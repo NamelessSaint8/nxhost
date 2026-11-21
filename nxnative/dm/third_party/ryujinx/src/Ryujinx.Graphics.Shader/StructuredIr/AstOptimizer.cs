@@ -63,7 +63,13 @@ namespace Ryujinx.Graphics.Shader.StructuredIr
             }
 
             return operation.Inst is Instruction.Call or Instruction.ImageLoad or Instruction.ImageAtomic or Instruction.TextureSample ||
-                   operation.Inst.IsAtomic();
+                   operation.Inst.IsAtomic() ||
+                   // Subgroup operations observe the participating invocations.
+                   // Propagating a shuffle into a consumer's divergent branch
+                   // can remove its source lane; a moved ballot changes its mask.
+                   operation.Inst is Instruction.Ballot or Instruction.Shuffle or Instruction.ShuffleDown or
+                       Instruction.ShuffleUp or Instruction.ShuffleXor or Instruction.SwizzleAdd or
+                       Instruction.VoteAll or Instruction.VoteAllEqual or Instruction.VoteAny;
         }
 
         private static bool UsedByCall(AstOperand propVar)

@@ -537,7 +537,15 @@ def job_for(key, name, rec, w):
         # NVN2 (Switch 2): Ampere code (a 0x80-byte SPH for the graphics stages, then the instructions, control +0x38 long), which the translator's Ampere
         # frontend reads (job arch sm86); its c1 segment lies between control +0x40 and +0x44. The NVN control fields the steps below read (VertexA / B,
         # transform feedback, early fragment tests) are not in an NVN2 section
-        mesh = dmsh_nvn2_mesh.metadata(rec[ci:], code)
+        try:
+            mesh = dmsh_nvn2_mesh.metadata(rec[ci:], code)
+        except ValueError as e:
+            # A mesh program whose output is not a triangle list cannot be expressed as a Metal mesh draw here (dmsh_nvn2_mesh.metadata's
+            # limits). Ocarina of Time ships 7 of them (6 in the vertex carrier, 1 in the domain carrier) and the old chain built no library
+            # for any of them either: they are reported and skipped, not fatal, so the other 56,332 programs still build
+            if 'not a triangle list' not in str(e): raise
+            SKIPPED[key] = str(e)
+            return None, None
         c1 = dmsh_ampere.c1_segment(rec[ci:], code)
         code = code[:dmsh_ampere.inst_len(rec[ci:])]
         extra['arch'] = 'sm86'
@@ -1360,6 +1368,7 @@ for _spec in [cache_root + ('=' + os.path.dirname(IOSOUT) if IOSOUT else '')] + 
         if _b.startswith('b-') and os.path.realpath(os.path.join(_mac, _b)) != os.path.realpath(out):
             for _ln in MTL.fill(os.path.join(_mac, _b), os.path.join(_ios, _b) if _ios else None, targets=TARGETS): print(_ln, flush=True)
 packs, jobs, c1s = {}, {}, {}
+SKIPPED = {}   # keys job_for refuses for a reason that is not a fault (an NVN2 mesh output that is not a triangle list): reported, no library
 digests, rule_fps, cache_reasons, cache_hits = {}, {}, {}, set()
 def rec_of(key):   # → (package name, the shader's record)
     name, k = loc[key]
@@ -1378,7 +1387,7 @@ for key in keys:
     hit, cache_reasons[key] = cache_lookup(key, digests[key], rule_fps[key], CODE_FP)
     if hit: cache_hits.add(key)
     else: jobs[key], c1s[key] = job_for(key, name, rec, w)
-misses = [key for key in keys if key not in cache_hits]
+misses = [key for key in keys if key not in cache_hits and key not in SKIPPED]
 chunks = [misses[i::NJ] for i in range(NJ)]
 def xl(ch):
     jp = os.path.join(w, f'job_{abs(hash(ch[0]))}.json'); json.dump([jobs[k] for k in ch], open(jp, 'w'))
@@ -1408,7 +1417,7 @@ def fin(key):
     if result[1] == 'ok': publish_cache(key, digests[key], rule_fps[key], CODE_FP)
     return result
 with cf.ThreadPoolExecutor(NJ) as ex:   # two phases: paired vertex shaders read their pixel shaders' MSL (vs_pad), so they go last
-    res = list(ex.map(fin, [k for k in keys if k not in PAIRS])) + list(ex.map(fin, [k for k in keys if k in PAIRS]))
+    res = list(ex.map(fin, [k for k in keys if k not in PAIRS and k not in SKIPPED])) + list(ex.map(fin, [k for k in keys if k in PAIRS and k not in SKIPPED]))
 # Passthrough geometry as mesh shaders (dmsh_mesh.py): <vertex key>_<geometry key>_m3 for each pair in the profile's geo_mesh.tsv whose two libraries exist; the host
 # draws a lean triangle-list geometry draw with it when its pair has one, and through the compute path otherwise (nvn_geometry.inc geo_mesh_draw)
 MESH_STATS = collections.Counter()
@@ -1431,6 +1440,8 @@ if _mesh.exists():
 shutil.rmtree(w, ignore_errors=True)
 st = collections.Counter(r[1] for r in res)
 print(f'shaders {len(res)}: ok {st["ok"]}, ' + ', '.join(f'{k} {v}' for k, v in st.items() if k != 'ok'))
+if SKIPPED:   # reported, never fatal: a program whose output this tool cannot express (see job_for) has no library, and the host prints its own red line if a draw asks for one
+    print(f'skipped {len(SKIPPED)}: ' + ', '.join(f'{k} ({v})' for k, v in sorted(SKIPPED.items())))
 print(f'shader cache: hit {PRE_STATS["hit"]}, rebuilt {PRE_STATS["miss"]}')
 for reason in ('new key', 'rule changed', 'code fingerprint changed: all rebuilt'):
     if PRE_STATS[reason]: print(f'  {reason} {PRE_STATS[reason]}')
