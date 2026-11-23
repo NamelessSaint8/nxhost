@@ -1517,6 +1517,9 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     if (nvn_async()) { uint64_t *c = malloc(sizeof *c * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) c[i] = rec_copy(h[i]); ((queue_t *)q)->submits++;
         static uint64_t ns, last; if (++ns % 600 == 0) { LOG("[nvn] submissions copied for the replay thread: %.2f MB each (last 600)", (g_flat_bytes - last) / 600.0 / 1048576); last = g_flat_bytes; }
         job_push((nvn_job){JOB_SUBMIT, n, c, q}); return; }
+    // Without DM_NVN_ASYNC the game's submitting thread runs the replay: place it as the replay thread is (DM_PIN_REPLAY), once per thread.
+    // Ocarina of Time's presentation thread never reached the prime cores by itself
+    { static __thread int placed; if (!placed) { placed = 1; dm_perf_replay_thread(); } }
     submit_now(q, n, h);
 }
 static void submit_now(NVNqueue *q, int n, const NVNcommandHandle *h) {

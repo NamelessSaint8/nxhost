@@ -1,7 +1,7 @@
 # Bring-up: Android reaches NVN2 submission, gRPC startup and AV1 decode.
 # Isolated cache preparation permits full compute; the title movie and menu render, with gameplay unverified.
 status	experimental
-tested	0.1-bringup Lenovo TB323FU / Adreno 840 / Android 16: title movie, visible Options settings and narrated New Game opening; about 215 ms GPU; player-controlled gameplay unverified
+tested	test-20261123 Lenovo TB323FU / Adreno 840 / Android 16: a hand-assembled APK played the forest save for about 5 minutes (mostly 13-15 fps, GPU-bound at 1,700-2,000 draws); saving into a shell-copied save folder failed (test setup), saves the app makes itself untested
 package	org.nx2a.ocarinaoftime
 orientation	landscape
 requires	bcn
@@ -14,3 +14,15 @@ env	DM_VK_NOPREWARM=1
 # with game.tsv mem_map_limit for memory headroom: both from the private benchmark host, matched on the TB323FU 2026-11-23
 env	DM_VK_ISOLATE_MESH=d98076e4148db34f/31939e82a58a9fbc,0c1ffecd02018fb0,25c4a740753e7d7a,101ecb327aafe9b1,a667b8bba94befa2,839241636fce850a,a934ed1af79131cc,eebdb9347d09b344,5b737961ae3e1b10
 env	DM_APP_POOL_MIB=9728
+# What the forest-route benchmark runs with (2026-11-23): shadow-handle draws through the compact pool, lazily imported and
+# file-backed CPU pools, the shader compiler's memory released, a 768 MiB GPU image cache, and the replay on the prime cores.
+# Submission slots stay at the default 6 (OoT submits 6 times a frame). Ten compute programs stay skipped: their raw-store
+# shaders' first dispatch materializes every guest pool as an AHardwareBuffer (4.8 GB in the menus instead of at the gameplay load),
+# and without the list the first APK stalled at the gameplay load with 0.4-0.75 GB free (TB323FU, 2026-11-23). No picture change seen
+env	DM_VK_CSKIP=4f41ccf24f163e0d,a8b4fb48fee0ccf8,ba079f68ae288dba,5a7d69b067a7f011,e6be82d835fbe4d3,0a56002cdc7e1fce,7f7ff0f36b54d90f,e2eebd7ba18fe35f,d15370a382630d4e,9442573ee4ace011
+env	DM_VK_SHADOW_POOL=1
+env	DM_VK_LAZY_POOLS=1
+env	DM_VK_CPU_BACKING=file
+env	DM_VK_COMPILER_PURGE=1
+env	DM_VK_IMAGE_BUDGET_MB=768
+env	DM_PIN_REPLAY=prime
