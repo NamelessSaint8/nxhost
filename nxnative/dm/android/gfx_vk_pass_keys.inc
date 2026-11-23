@@ -3,7 +3,7 @@
 // frame index. Different programs cannot silently inherit one another's label.
 static uint64_t g_pass_first[3],g_pass_previous[3],g_pass_sequence;
 static int pass_keys_on(void) {
-    static int on=-1;if(on<0){const char *e=getenv("DM_VK_PASS_KEYS");on=e&&atoi(e);}return on;
+    static int on=-1;if(on<0){const char *e=getenv("DM_VK_PASS_KEYS");on=e?atoi(e):0;if(on<0)on=0;}return on;   // N > 1: the report lists the N costliest (24 otherwise)
 }
 void vk_pass_program(const uint64_t keys[3]) {
     if(!pass_keys_on() || !memcmp(keys,g_pass_previous,sizeof g_pass_previous))return;
@@ -28,7 +28,8 @@ static void pass_keys_report(void) {
     unsigned order[1024];for(unsigned i=0;i<g_pass_key_count;i++)order[i]=i;
     for(unsigned i=0;i<g_pass_key_count;i++)for(unsigned j=i+1;j<g_pass_key_count;j++)
         if(g_pass_keys[order[j]].ms>g_pass_keys[order[i]].ms){unsigned t=order[i];order[i]=order[j];order[j]=t;}
-    for(unsigned i=0;i<g_pass_key_count && i<24;i++){
+    unsigned shown=pass_keys_on()>1?(unsigned)pass_keys_on():24;   // OoT's forest has ~250 steps a frame and the first 24 held 37 of its 88 ms
+    for(unsigned i=0;i<g_pass_key_count && i<shown;i++){
         pass_key_stat *s=&g_pass_keys[order[i]];pass_identity *k=&s->identity;
         VKLOG("GPU keyed step: %s=%016llx/%016llx/%016llx shape=%ux%u/%u sequence=%016llx calls=%llu draws=%llu total_ms=%.3f mean_ms=%.5f",
             k->compute?"compute":"first-shaders",(unsigned long long)(k->compute?k->compute:k->first[0]),
