@@ -10,3 +10,7 @@ setting	fps=1
 setting	docked=0
 env	DM_VK_METRICS=1
 env	DM_VK_NOPREWARM=1
+# Leaf prepass and forest meshes in primaries of their own (they wrote long false triangles otherwise), and a 9728 MiB application pool
+# with game.tsv mem_map_limit for memory headroom: both from the private benchmark host, matched on the TB323FU 2026-11-23
+env	DM_VK_ISOLATE_MESH=d98076e4148db34f/31939e82a58a9fbc,0c1ffecd02018fb0,25c4a740753e7d7a,101ecb327aafe9b1,a667b8bba94befa2,839241636fce850a,a934ed1af79131cc,eebdb9347d09b344,5b737961ae3e1b10
+env	DM_APP_POOL_MIB=9728

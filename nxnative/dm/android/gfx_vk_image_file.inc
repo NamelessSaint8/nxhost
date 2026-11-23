@@ -11,6 +11,8 @@ static uint64_t image_file_clock(void){struct timespec t;clock_gettime(CLOCK_MON
 static VkCommandPool g_if_pool;static VkCommandBuffer g_if_cmd;static VkFence g_if_fence;
 static VkBuffer g_if_buffer;static VkDeviceMemory g_if_memory;static uint8_t *g_if_map;
 extern pthread_mutex_t g_vk_queue_mu;
+static struct {vkimg_t *im;uint64_t used,last_use;} image_pending;
+static void image_finish_snapshot(int wait,int discard);
 static uint64_t image_file_budget(void){
     static uint64_t value=UINT64_MAX;
     if(value==UINT64_MAX){const char *e=getenv("DM_VK_IMAGE_BUDGET_MB");value=e && strtoull(e,NULL,10)>0?strtoull(e,NULL,10)<<20:0;}
@@ -32,6 +34,7 @@ static uint64_t image_file_allocate(uint64_t bytes){
     if(rounded>INT64_MAX-g_if_end)die("[RED] GPU image backing size overflow");uint64_t offset=g_if_end;g_if_end+=rounded;g_if_slots++;return offset;
 }
 static void image_file_release(vkimg_t *im){
+    if(image_pending.im==im) image_finish_snapshot(1,1);
     if(!im->file_bytes)return;if(im->file_paged)g_if_paged-=im->file_bytes;
     image_file_span *span=malloc(sizeof*span);if(!span)die("[RED] GPU image backing free-list allocation failed");*span=(image_file_span){im->file_offset,(im->file_bytes+4095)&~4095ull,g_if_free};g_if_free=span;im->file_bytes=0;
     if(!--g_if_slots){close(g_if_fd);g_if_fd=-1;g_if_end=0;while(g_if_free){span=g_if_free;g_if_free=span->next;free(span);}
@@ -55,21 +58,26 @@ static uint64_t image_file_size(const vkimg_t *im){
     for(unsigned mip=0;mip<im->levels;mip++){uint64_t w=im->w>>mip,h=im->h>>mip,d=im->d>>mip;if(!w)w=1;if(!h)h=1;if(!d)d=1;uint64_t n=w*h*d*im->layers*bpp;if(n>INT64_MAX-bytes)return 0;bytes+=n;}
     return bytes;
 }
-static void image_file_transfer(vkimg_t *im,VkBufferImageCopy *region,int restore){
+static void image_file_transfer(vkimg_t *im,VkBufferImageCopy *region,int restore,int defer){
+    if(image_pending.im) die("[RED] image transfer attempted to reuse a pending snapshot");
     VKCHK(vkResetCommandBuffer(g_if_cmd,0));VKCHK(vkResetFences(V.dev,1,&g_if_fence));VkCommandBufferBeginInfo begin={.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,.flags=VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};VKCHK(vkBeginCommandBuffer(g_if_cmd,&begin));
     VkImageMemoryBarrier image={.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,.srcAccessMask=im->layout==VK_IMAGE_LAYOUT_UNDEFINED?0:VK_ACCESS_MEMORY_READ_BIT|VK_ACCESS_MEMORY_WRITE_BIT,.dstAccessMask=restore?VK_ACCESS_TRANSFER_WRITE_BIT:VK_ACCESS_TRANSFER_READ_BIT,.oldLayout=im->layout,.newLayout=VK_IMAGE_LAYOUT_GENERAL,.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED,.image=im->img,.subresourceRange={im->aspect,0,im->levels,0,im->layers}};
     vkCmdPipelineBarrier(g_if_cmd,VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,NULL,0,NULL,1,&image);im->layout=VK_IMAGE_LAYOUT_GENERAL;
     VkMemoryBarrier host={.sType=VK_STRUCTURE_TYPE_MEMORY_BARRIER,.srcAccessMask=restore?VK_ACCESS_HOST_WRITE_BIT:VK_ACCESS_TRANSFER_WRITE_BIT,.dstAccessMask=restore?VK_ACCESS_TRANSFER_READ_BIT:VK_ACCESS_HOST_READ_BIT};
     if(restore){vkCmdPipelineBarrier(g_if_cmd,VK_PIPELINE_STAGE_HOST_BIT,VK_PIPELINE_STAGE_TRANSFER_BIT,0,1,&host,0,NULL,0,NULL);vkCmdCopyBufferToImage(g_if_cmd,g_if_buffer,im->img,VK_IMAGE_LAYOUT_GENERAL,1,region);vk_img_barrier_all(g_if_cmd);}
-    else{vkCmdCopyImageToBuffer(g_if_cmd,im->img,VK_IMAGE_LAYOUT_GENERAL,g_if_buffer,1,region);vkCmdPipelineBarrier(g_if_cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&host,0,NULL,0,NULL);}
-    VKCHK(vkEndCommandBuffer(g_if_cmd));VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&g_if_cmd};pthread_mutex_lock(&g_vk_queue_mu);VkResult result=vkQueueSubmit(V.q,1,&submit,g_if_fence);pthread_mutex_unlock(&g_vk_queue_mu);VKCHK(result);result=vkWaitForFences(V.dev,1,&g_if_fence,VK_TRUE,10000000000ull);if(result!=VK_SUCCESS)die("[RED] GPU image backing transfer did not finish: %d",result);
+    else{vkCmdCopyImageToBuffer(g_if_cmd,im->img,VK_IMAGE_LAYOUT_GENERAL,g_if_buffer,1,region);vkCmdPipelineBarrier(g_if_cmd,VK_PIPELINE_STAGE_TRANSFER_BIT,VK_PIPELINE_STAGE_HOST_BIT,0,1,&host,0,NULL,0,NULL);
+        if(defer)vk_img_barrier_all(g_if_cmd); }
+    VKCHK(vkEndCommandBuffer(g_if_cmd));VkSubmitInfo submit={.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO,.commandBufferCount=1,.pCommandBuffers=&g_if_cmd};pthread_mutex_lock(&g_vk_queue_mu);VkResult result=vkQueueSubmit(V.q,1,&submit,g_if_fence);pthread_mutex_unlock(&g_vk_queue_mu);VKCHK(result);if(defer)return;result=vkWaitForFences(V.dev,1,&g_if_fence,VK_TRUE,10000000000ull);if(result!=VK_SUCCESS)die("[RED] GPU image backing transfer did not finish: %d",result);
 }
 static void image_file_pixels(vkimg_t *im,int restore){
+    // A restore's pread overwrites staging before its transfer starts.
+    // Collect the preceding GPU snapshot before either action can use it.
+    if(image_pending.im) image_finish_snapshot(1,0);
     uint64_t offset=im->file_offset;
     for(unsigned mip=0;mip<im->levels;mip++){uint32_t w=im->w>>mip,h=im->h>>mip,d=im->d>>mip;if(!w)w=1;if(!h)h=1;if(!d)d=1;
         for(unsigned layer=0;layer<im->layers;layer++)for(unsigned aspect=1;aspect<=VK_IMAGE_ASPECT_STENCIL_BIT;aspect<<=1)if(im->aspect&aspect){unsigned bpp=image_file_bpp(im,aspect);size_t row=(size_t)w*bpp;uint32_t rows=(uint32_t)(IF_STAGE/row);
             for(unsigned z=0;z<d;z++)for(unsigned y=0;y<h;){uint32_t n=h-y<rows?h-y:rows;size_t bytes=row*n;VkBufferImageCopy region={.imageSubresource={aspect,mip,layer,1},.imageOffset={0,(int32_t)y,(int32_t)z},.imageExtent={w,n,1}};
-                if(restore)image_file_io(offset,bytes,1);image_file_transfer(im,&region,restore);if(!restore)image_file_io(offset,bytes,0);offset+=bytes;y+=n;
+                if(restore)image_file_io(offset,bytes,1);image_file_transfer(im,&region,restore,0);if(!restore)image_file_io(offset,bytes,0);offset+=bytes;y+=n;
             }
         }
     }
@@ -84,8 +92,115 @@ static void image_file_restore(vkimg_t *im){
     im->img=fresh->img;im->mem=fresh->mem;im->sub=fresh->sub;im->device_bytes=fresh->device_bytes;im->layout=fresh->layout;im->usage=fresh->usage;im->cflags=fresh->cflags;im->fixed_fmt=fresh->fixed_fmt;im->fmt2=fresh->fmt2;free(fresh);
     image_file_pixels(im,1);im->file_paged=0;g_if_paged-=im->file_bytes;g_if_loaded+=im->file_bytes;g_if_restored_bytes+=im->file_bytes;g_if_restored_count++;g_if_restore_ns+=image_file_clock()-start;
 }
+static void image_file_after_save(vkimg_t *im){
+        // Both writes and restores use this live, unlinked file descriptor: the kernel gives pread the completed pwrite bytes before
+        // writeback reaches storage, so no fdatasync is needed. DM_VK_IMAGE_FSYNC=1 (start-up, A/B) waits for the storage as before
+        static int fsync_wait=-1;
+        if(fsync_wait<0){const char *e=getenv("DM_VK_IMAGE_FSYNC");fsync_wait=e && atoi(e);}
+        if(fsync_wait && fdatasync(g_if_fd))die("[RED] sync GPU image backing: %s",strerror(errno));
+        posix_fadvise(g_if_fd,(off_t)im->file_offset,(off_t)im->file_bytes,POSIX_FADV_DONTNEED);
+}
+
+// One retired, single-subresource image can transfer into the existing staging buffer while replay continues; only a completed snapshot
+// of the same image use becomes its backing file (from OoT's private benchmark host, OOT_IMAGE_RETIRE_ASYNC). DM_VK_IMAGE_RETIRE_SYNC=1
+// (start-up, A/B) saves every retired image synchronously as before; DM_VK_IMAGE_RETIRE_AUDIT=1 saves each one both ways and compares
+static uint64_t image_retire_scheduled, image_retire_saved, image_retire_canceled;
+static int image_retire_audit;
+static uint64_t image_retire_compared;
+
+static VkBufferImageCopy image_single_region(const vkimg_t *im) {
+    return (VkBufferImageCopy){
+        .imageSubresource = {im->aspect, 0, 0, 1},
+        .imageExtent = {im->w, im->h, 1},
+    };
+}
+
+static int image_retire_async_enabled(void) {
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *flag = getenv("DM_VK_IMAGE_RETIRE_SYNC");
+        enabled = !(flag && atoi(flag));
+        const char *audit = getenv("DM_VK_IMAGE_RETIRE_AUDIT");
+        image_retire_audit = enabled && audit && !strcmp(audit, "1");
+        VKLOG("asynchronous retired image save=%d audit=%d", enabled, image_retire_audit);
+    }
+    return enabled;
+}
+
+static void image_publish_eviction(vkimg_t *im, uint64_t bytes) {
+    vk_lrz_forget(im);
+    vk_tex_view_drop_all_mode(im, 1);
+    if (im->full) {
+        vkDestroyImageView(V.dev, im->full, NULL);
+        im->full = VK_NULL_HANDLE;
+    }
+    vk_free_completed_image(im->img, im->mem, im->sub);
+    im->img = VK_NULL_HANDLE;
+    im->mem = VK_NULL_HANDLE;
+    im->sub = NULL;
+    im->file_paged = 1;
+    g_if_paged += bytes;
+    g_if_saved += bytes;
+}
+
+static void image_finish_snapshot(int wait, int discard) {
+    vkimg_t *im = image_pending.im;
+    if (!im) return;
+    VkResult result = vkWaitForFences(V.dev, 1, &g_if_fence, VK_TRUE, wait ? 10000000000ull : 0);
+    if (!wait && result == VK_TIMEOUT) return;
+    VKCHK(result);
+    image_pending.im = NULL;
+    if (discard || im->used != image_pending.used || im->last_use != image_pending.last_use ||
+        im->layout != VK_IMAGE_LAYOUT_GENERAL) {
+        ++image_retire_canceled;
+    } else {
+        if (image_retire_audit) {
+            size_t bytes = (size_t)im->file_bytes;
+            uint8_t *saved = malloc(bytes);
+            if (!saved) die("[RED] allocate image retire audit snapshot");
+            memcpy(saved, g_if_map, bytes);
+            VkBufferImageCopy region = image_single_region(im);
+            image_file_transfer(im, &region, 0, 0);
+            if (memcmp(saved, g_if_map, bytes)) {
+                size_t first = 0;
+                while (saved[first] == g_if_map[first]) ++first;
+                die("[RED] asynchronous image save changed original pixel bytes at present %llu, %ux%u format %u, offset %zu of %zu",
+                    (unsigned long long)g_tex_frame, im->w, im->h, (unsigned)im->fmt, first, bytes);
+            }
+            free(saved);
+            image_retire_compared += bytes;
+        }
+        image_file_io(im->file_offset, (size_t)im->file_bytes, 0);
+        image_file_after_save(im);
+        image_publish_eviction(im, im->file_bytes);
+        ++image_retire_saved;
+    }
+    uint64_t completed = image_retire_saved + image_retire_canceled;
+    if (completed <= 4 || !(completed % 32)) {
+        VKLOG("retired image saves queued=%llu written=%llu canceled=%llu compared_bytes=%llu",
+              (unsigned long long)image_retire_scheduled, (unsigned long long)image_retire_saved,
+              (unsigned long long)image_retire_canceled, (unsigned long long)image_retire_compared);
+    }
+}
+
+static int image_try_snapshot(vkimg_t *im, uint64_t bytes) {
+    if (!image_retire_async_enabled() || image_pending.im || im->levels != 1 ||
+        im->layers != 1 || im->d != 1 || bytes > IF_STAGE ||
+        (im->aspect != VK_IMAGE_ASPECT_COLOR_BIT && im->aspect != VK_IMAGE_ASPECT_DEPTH_BIT))
+        return 0;
+
+    VkBufferImageCopy region = image_single_region(im);
+    image_file_transfer(im, &region, 0, 1);
+    image_pending.im = im;
+    image_pending.used = im->used;
+    image_pending.last_use = im->last_use;
+    ++image_retire_scheduled;
+    return 1;
+}
+
 static void image_file_trim(void){
     uint64_t budget=image_file_budget(),resident=0,done=vk_fence_done();if(!budget)return;
+    image_finish_snapshot(0,0);
     for(int table=0;table<2;table++){nvn_hmap *map=table?&g_by_serial:&g_by_key;for(uint32_t i=0;i<map->cap;i++){vkimg_t *im=map->vals[i];if(im && im->img)resident+=im->device_bytes;}}
     uint64_t before=resident,start=image_file_clock(),written=0;unsigned evicted=0,rebuild=0;
     while(resident>budget){vkimg_t *old=NULL;uint64_t bytes=0;nvn_hmap *old_map=NULL;uint32_t old_index=0;
@@ -101,10 +216,14 @@ static void image_file_trim(void){
         }}
         if(!old)break;
         if(!old->gpu_w){akey key;memcpy(&key,old_map->keys+(size_t)old_index*old_map->klen,sizeof key);nvn_hm_del(old_map,&key);resident-=old->device_bytes;img_drop_completed(old);rebuild++;if(rebuild+evicted>=8 || image_file_clock()-start>=8000000ull)break;continue;}
+        if(image_pending.im)break;
         image_file_init();if(!old->file_bytes){old->file_offset=image_file_allocate(bytes);old->file_bytes=bytes;}else if(old->file_bytes!=bytes)die("[RED] GPU image backing size changed");
-        image_file_pixels(old,0);if(fdatasync(g_if_fd))die("[RED] sync GPU image backing: %s",strerror(errno));posix_fadvise(g_if_fd,(off_t)old->file_offset,(off_t)old->file_bytes,POSIX_FADV_DONTNEED);
-        vk_lrz_forget(old);vk_tex_view_drop_all_mode(old,1);if(old->full){vkDestroyImageView(V.dev,old->full,NULL);old->full=VK_NULL_HANDLE;}vk_free_completed_image(old->img,old->mem,old->sub);
-        old->img=VK_NULL_HANDLE;old->mem=VK_NULL_HANDLE;old->sub=NULL;old->file_paged=1;g_if_paged+=bytes;g_if_saved+=bytes;resident-=old->device_bytes;written+=bytes;evicted++;
+        if(image_try_snapshot(old,bytes))break;
+        image_file_pixels(old,0);
+
+        image_file_after_save(old);
+        image_publish_eviction(old,bytes);
+        resident-=old->device_bytes;written+=bytes;evicted++;
         // Spread transitions across presents instead of saving gigabytes in a
         // single sweep. An image remains atomic; its pixels cannot be dropped.
         if(written>=(32u<<20) || evicted+rebuild>=8 || image_file_clock()-start>=8000000ull)break;

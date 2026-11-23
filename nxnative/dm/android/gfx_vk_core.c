@@ -646,6 +646,10 @@ typedef struct occ_epoch occ_epoch;
 typedef struct { int kind; volatile uint32_t *val; uint32_t mode, v; uint64_t addr; uint32_t type; int q; occ_epoch *occ; uint64_t ticket, pool_serial; } post_op;
 struct vksub {
     VkCommandPool pool; VkCommandBuffer up, main; int up_used;
+    VkCommandBuffer isos[MAIN_CBS], ordered[MAIN_CBS];
+    int niso_alloc, niso_used, nregular_used, in_iso;
+    uint64_t iso_retired,iso_uses[MAIN_CBS],iso_last_fence[MAIN_CBS];
+    uint64_t iso_first_frame[MAIN_CBS],iso_last_frame[MAIN_CBS];
     VkCommandBuffer mains[MAIN_CBS]; int nmain_alloc, nmain_used, cb_err;
     VkCommandBuffer ups[MAIN_CBS]; int nup_alloc, nup_used; int nmain_sent;   // upload command buffers in order (one per part sent early), main buffers already submitted   // the submission's main command buffers in order (vk_cmd_split); main = the one being recorded
     uint64_t fence;   // the fence this slot last committed with (0 = never)
@@ -798,6 +802,7 @@ static vksub_t *cur(void) { if (g_cur < 0) die("[vk] no open submission"); retur
 int vk_sub_open(void) { return g_cur >= 0; }
 // A long submission is recorded into several command buffers, submitted together in order: Adreno's driver refuses a command buffer past some size at
 // vkEndCommandBuffer (VK_ERROR_OUT_OF_HOST_MEMORY), which NEO's handheld frames reached at about the 712th draw. The caller has ended the render pass.
+#include "gfx_vk_isolate_primary.inc"
 void vk_cmd_split(void) {
     vksub_t *s = cur(); if (s->nmain_used == MAIN_CBS || s->nup_used == MAIN_CBS) return;
     if (vkEndCommandBuffer(s->main) < 0) { s->cb_err = 1; static int n; if (n++ < 3) VKLOG("[RED] a part of a long submission was refused at its end (part %d)", s->nmain_used); }
@@ -805,9 +810,9 @@ void vk_cmd_split(void) {
     // 700 draws (NEO's handheld frames: VK_ERROR_OUT_OF_HOST_MEMORY at vkEndCommandBuffer whatever the draws were, and in one command buffer or several)
     const char *se = getenv("DM_VK_SUBMIT_SPLIT"); int send = !(se && !atoi(se));   // on unless DM_VK_SUBMIT_SPLIT=0
     if (send && !s->cb_err) {
-        VkCommandBuffer cbs[2]; uint32_t n = 0;
+        VkCommandBuffer cbs[1 + MAIN_CBS]; uint32_t n = 0;
         if (s->up_used) { vk_img_barrier_all(s->up); if (vkEndCommandBuffer(s->up) < 0) s->cb_err = 1; cbs[n++] = s->up; }
-        cbs[n++] = s->main;
+        for (int i=s->nmain_sent;i<s->nmain_used;i++) cbs[n++] = s->ordered[i];
         if (!s->cb_err) {
             VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, n, cbs, 0, NULL};
             pthread_mutex_lock(&g_vk_queue_mu); VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu);
@@ -821,10 +826,7 @@ void vk_cmd_split(void) {
             }
         }
     }
-    if (s->nmain_used == s->nmain_alloc) { VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, s->pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
-        VKCHK(vkAllocateCommandBuffers(V.dev, &ai, &s->mains[s->nmain_alloc])); s->nmain_alloc++; }
-    s->main = s->mains[s->nmain_used++];
-    VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}; VKCHK(vkBeginCommandBuffer(s->main, &bi)); g_cmd_gen++;
+    isolate_begin_part(s,0);
 }   // outside a submission nothing may be recorded (present, a pool finalized between frames)
 VkCommandBuffer vk_cmd(void) { return cur()->main; }
 void vk_cmd_sync_host(void) {   // caller has ended its pass and landed deferred buffer writes
@@ -834,10 +836,19 @@ void vk_cmd_sync_host(void) {   // caller has ended its pass and landed deferred
     VKCHK(vkEndCommandBuffer(s->main));
     if(s->up_used){vk_img_barrier_all(s->up);VKCHK(vkEndCommandBuffer(s->up));}
     VkCommandBuffer buffers[MAIN_CBS+1];uint32_t count=0;if(s->up_used)buffers[count++]=s->up;
-    for(int i=s->nmain_sent;i<s->nmain_used;i++)buffers[count++]=s->mains[i];
+    for(int i=s->nmain_sent;i<s->nmain_used;i++)buffers[count++]=s->ordered[i];
     VkSubmitInfo submit={VK_STRUCTURE_TYPE_SUBMIT_INFO,NULL,0,NULL,NULL,count,buffers};
-    pthread_mutex_lock(&g_vk_queue_mu);VkResult result=vkQueueSubmit(V.q,1,&submit,VK_NULL_HANDLE);
-    if(result==VK_SUCCESS)result=vkQueueWaitIdle(V.q);pthread_mutex_unlock(&g_vk_queue_mu);VKCHK(result);
+    // Wait for this submission's fence (it covers all earlier work on the queue) outside the queue lock, so the present and image-file
+    // threads can submit meanwhile; DM_VK_HOST_SYNC=idle (start-up, A/B) holds the lock through vkQueueWaitIdle as before. Taken from
+    // OoT's private benchmark host (OOT_FENCE_SYNC_HOST), where this sync runs once a frame or more
+    static int idle=-1;static VkFence fence;
+    if(idle<0){const char *e=getenv("DM_VK_HOST_SYNC");idle=e && !strcmp(e,"idle");
+        if(!idle){VkFenceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};VKCHK(vkCreateFence(V.dev,&ci,NULL,&fence));}}
+    if(fence)VKCHK(vkResetFences(V.dev,1,&fence));
+    pthread_mutex_lock(&g_vk_queue_mu);VkResult result=vkQueueSubmit(V.q,1,&submit,fence);
+    if(idle && result==VK_SUCCESS)result=vkQueueWaitIdle(V.q);pthread_mutex_unlock(&g_vk_queue_mu);
+    if(!idle && result==VK_SUCCESS)result=vkWaitForFences(V.dev,1,&fence,VK_TRUE,UINT64_MAX);
+    VKCHK(result);
     // Reuse the completed current command buffers, so repeated indirect spill
     // dispatches do not consume the finite list of early-submission parts.
     VKCHK(vkResetCommandBuffer(s->main,0));if(s->up_used)VKCHK(vkResetCommandBuffer(s->up,0));
@@ -912,12 +923,14 @@ void vk_deferred_memory_stats(uint64_t *ready,uint64_t *pending,uint64_t *object
 enum { IMG_CLASSES = 18, IMG_BLOCK = 32 << 20 };
 #define IMG_SLOT_MAX ((VkDeviceSize)2 << 20)
 typedef struct imgblk { VkDeviceMemory m; uint32_t type, cls, nslot, nfree; uint64_t bits[128]; struct imgblk *next; } imgblk;   // bits: 1 = slot free
-typedef struct { imgblk *b; uint32_t slot; } imgsub;
+typedef struct { imgblk *b; uint32_t slot, pages; } imgsub;   // pages: a run of 4 KB pages (gfx_vk_image_pages.inc), not a slot
 static imgblk *g_imgblk[IMG_CLASSES]; static pthread_mutex_t g_imgblk_mu = PTHREAD_MUTEX_INITIALIZER;
 static VkDeviceSize img_class_size(int c) { return (c & 1 ? 6144ull : 4096ull) << (c >> 1); }   // 4K, 6K, 8K, 12K, 16K, 24K, ... 2M
+#include "gfx_vk_image_pages.inc"
 void vk_image_heap_stats(uint64_t *reserved,uint64_t *occupied,uint64_t *empty){
     *reserved=*occupied=*empty=0;pthread_mutex_lock(&g_imgblk_mu);
     for(int c=0;c<IMG_CLASSES;c++)for(imgblk *b=g_imgblk[c];b;b=b->next){uint64_t size=img_class_size(c);*reserved+=size*b->nslot;*occupied+=size*(b->nslot-b->nfree);if(b->nfree==b->nslot)*empty+=size*b->nslot;}
+    for(imgblk *b=image_page_blocks;b;b=b->next){*reserved+=(uint64_t)b->nslot*IMAGE_PAGE_BYTES;*occupied+=(uint64_t)(b->nslot-b->nfree)*IMAGE_PAGE_BYTES;}
     pthread_mutex_unlock(&g_imgblk_mu);
 }
 VkDeviceMemory vk_image_memory(const VkMemoryRequirements *req, uint32_t type, VkDeviceSize *off, void **sub) {
@@ -927,6 +940,7 @@ VkDeviceMemory vk_image_memory(const VkMemoryRequirements *req, uint32_t type, V
         VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req->size, type}; VkDeviceMemory m;
         return vk_memory_allocate(V.dev, &ai, NULL, &m) ? VK_NULL_HANDLE : m;
     }
+    if (image_pages_enabled()) return image_page_memory(req, type, off, sub);
     pthread_mutex_lock(&g_imgblk_mu);
     uint32_t next_slots=4;imgblk *b = g_imgblk[c];
     while(b && (b->type!=type || !b->nfree)){if(b->type==type && b->nslot*2>next_slots)next_slots=b->nslot*2;b=b->next;}
@@ -943,10 +957,11 @@ VkDeviceMemory vk_image_memory(const VkMemoryRequirements *req, uint32_t type, V
     uint32_t i = 0; while (!b->bits[i >> 6]) i += 64; i += (uint32_t)__builtin_ctzll(b->bits[i >> 6]);
     b->bits[i >> 6] &= ~(1ull << (i & 63)); b->nfree--;
     pthread_mutex_unlock(&g_imgblk_mu);
-    imgsub *s = malloc(sizeof *s); s->b = b; s->slot = i; *sub = s; *off = (VkDeviceSize)i * img_class_size(c);
+    imgsub *s = malloc(sizeof *s); s->b = b; s->slot = i; s->pages = 0; *sub = s; *off = (VkDeviceSize)i * img_class_size(c);
     return b->m;
 }
 static void img_sub_free(imgsub *s) {   // called only after the last GPU use has completed
+    if (s->pages) { image_page_free(s); return; }
     pthread_mutex_lock(&g_imgblk_mu);imgblk *block=s->b;block->bits[s->slot>>6]|=1ull<<(s->slot&63);block->nfree++;
     if(block->nfree==block->nslot){
         int spare=0;for(imgblk *b=g_imgblk[block->cls];b;b=b->next)if(b!=block && b->type==block->type && b->nfree==b->nslot){spare=1;break;}
@@ -1020,10 +1035,11 @@ void mtl_sub_begin(void) {
     // for the one before to finish on the GPU, which kept the replay of a frame from overlapping the GPU work of the last)
     static int next; g_cur=next;next=(next+1)%submission_slots();vksub_t *s=&g_slot[g_cur];
     slot_recycle(s);
+    s->iso_retired=s->fence; s->niso_used=0; s->nregular_used=1; s->in_iso=0;
     vk_memory_census();   // replay-thread snapshot: no concurrent image uploads
     s->npost = 0; s->up_used = 0; s->ngw = 0; s->gmem_valid=0; s->ngmem_logs=0;
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-    s->main = s->mains[0]; s->nmain_used = 1; s->cb_err = 0; s->up = s->ups[0]; s->nup_used = 1; s->nmain_sent = 0;
+    s->main = s->ordered[0] = s->mains[0]; s->nmain_used = 1; s->cb_err = 0; s->up = s->ups[0]; s->nup_used = 1; s->nmain_sent = 0;
     VKCHK(vkBeginCommandBuffer(s->main, &bi)); g_cmd_gen++;
     // copied pools: what the game wrote before submitting goes into the GPU copy before any part of the submission can reach the GPU (DM_VK_CB_DRAWS sends
     // parts early; synced at the commit, those parts read the copy as the last submission left it), and only once no earlier submission still reads it
@@ -1274,7 +1290,7 @@ static void *completion_main(void *a) {
         free(oq);
         pthread_mutex_lock(&g_cmu); g_ch = c->next; if (!g_ch) g_ct = NULL; pthread_mutex_unlock(&g_cmu);
         if (g_prereset > 0 && c->rslot >= 0) { vksub_t *s = &g_slot[c->rslot];   // its command buffers reset here (slot_recycle); the slot is not taken before g_done passes this fence
-            if (s->fence == c->fence) { for (int i = 0; i < s->nmain_alloc; i++) vkResetCommandBuffer(s->mains[i], 0); for (int i = 0; i < s->nup_alloc; i++) vkResetCommandBuffer(s->ups[i], 0); } }
+            if (s->fence == c->fence) { for (int i=0;i<s->niso_alloc;i++) vkResetCommandBuffer(s->isos[i],0); for (int i = 0; i < s->nmain_alloc; i++) vkResetCommandBuffer(s->mains[i], 0); for (int i = 0; i < s->nup_alloc; i++) vkResetCommandBuffer(s->ups[i], 0); } }
         pthread_mutex_lock(&g_done_mu); if (c->fence > g_done) __atomic_store_n(&g_done, c->fence, __ATOMIC_RELEASE); pthread_cond_broadcast(&g_done_cv); pthread_mutex_unlock(&g_done_mu);
         free(c->ops); free(c);
     }
@@ -1295,7 +1311,7 @@ uint64_t mtl_sub_commit(void) {
             s->nmain_sent = s->nmain_used; s->up_used = 0; s->cb_err = 0; s->no_ts = 1; vk_ubd_land_drop();
         } else {
             vkResetCommandPool(V.dev, s->pool, 0); VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
-            s->main = s->mains[0]; s->nmain_used = 1; s->cb_err = 0; s->no_ts = 1;   // no timestamps: the slot's queries still hold an older submission's
+            s->main = s->ordered[0] = s->mains[0]; s->nmain_used = 1; s->cb_err = 0; s->no_ts = 1;   // no timestamps: the slot's queries still hold an older submission's
             if (s->nup_used > 1) { s->up = s->ups[0]; s->nup_used = 1; }
             VKCHK(vkBeginCommandBuffer(s->main, &bi)); g_cmd_gen++; s->up_used = 0; vk_ubd_land_drop();
             VKCHK(vkEndCommandBuffer(s->main));
@@ -1305,11 +1321,12 @@ uint64_t mtl_sub_commit(void) {
     { extern uint32_t g_sub_ops[64]; memset(g_sub_ops, 0, sizeof g_sub_ops); }
     if (s->up_used) { vk_img_barrier_all(s->up); VKCHK(vkEndCommandBuffer(s->up)); }
     uint64_t f = ++g_fence;
-    VkCommandBuffer cbs[1 + MAIN_CBS]; uint32_t ncb = 0; if (s->up_used) cbs[ncb++] = s->up; for (int i = s->nmain_sent; i < s->nmain_used; i++) cbs[ncb++] = s->mains[i];
+    VkCommandBuffer cbs[1 + MAIN_CBS]; uint32_t ncb = 0; if (s->up_used) cbs[ncb++] = s->up; for (int i = s->nmain_sent; i < s->nmain_used; i++) cbs[ncb++] = s->ordered[i];
     VkTimelineSemaphoreSubmitInfo ts = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, NULL, 0, NULL, 1, &f};
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, &ts, 0, NULL, NULL, ncb, cbs, 1, &g_timeline};
     struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); pthread_mutex_lock(&g_vk_queue_mu); VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu); clock_gettime(CLOCK_MONOTONIC, &t1); g_ns_submit += (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000000ll + (t1.tv_nsec - t0.tv_nsec));
     if (r) { void vk_crumbs_report(void); vk_crumbs_report(); die("[vk] vkQueueSubmit: %d (device lost?)", r); }
+    for (int i=0;i<s->niso_used;i++) s->iso_last_fence[i]=f;
     s->fence = f;
     cpend *c = calloc(1, sizeof *c); c->fence = f; c->frame = __atomic_load_n(&g_cur_frame, __ATOMIC_RELAXED); c->n = s->npost; c->rslot = g_cur; c->slot = s->no_ts ? -1 : g_cur; s->no_ts = 0;
     c->oq=s->oq;c->noq=s->noq;

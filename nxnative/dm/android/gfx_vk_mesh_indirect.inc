@@ -68,7 +68,9 @@ static int draw_mesh_indirect_gpu(const uint8_t *op,uint64_t args,VkBuffer sourc
     g_draw_binst=0;
     // mesh bit 1 selects the device-argument module variant, while bit 0
     // retains the native task/mesh pipeline and its original eight-byte ABI.
-    if(!prepare_draw(4,0,3))return 1;
+    int iso=isolate_select(mesh,S.sh[1]);
+    if(!prepare_draw(4,0,3)){if(iso)isolate_finish_draw(0);return 1;}
+    int issued=0;
     int allowed=draw_allowed();if(!(dbg_draw()&1) && allowed){
         uint64_t snapshot=entry->snapshot;
         VkShaderStageFlags stages=VK_SHADER_STAGE_MESH_BIT_EXT|(V.has_task?VK_SHADER_STAGE_TASK_BIT_EXT:0);
@@ -76,6 +78,8 @@ static int draw_mesh_indirect_gpu(const uint8_t *op,uint64_t args,VkBuffer sourc
         uint32_t query=vk_occ_begin(vk_cmd());
         vkCmdDrawMeshTasksIndirectEXT(vk_cmd(),entry->converted,entry->to,1,12);
         vk_occ_end_mesh(vk_cmd(),query,entry->converted,entry->to,entry->limit);
+        issued=1;
     }
+    if(iso)isolate_finish_draw(issued);
     return 1;
 }

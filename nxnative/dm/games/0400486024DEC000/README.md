@@ -5756,3 +5756,33 @@ frame time drops from 157.13 to 151.67 ms. Two paired
 screenshots retain the visible scene and show animation
 differences. The trial remains separate from the default
 renderer. See `late-scene-cost-20261123/CHECKPOINT.json`.
+
+## Follow-up 2026-11-23: the private benchmark host's fixes in the repo
+
+The benchmark host `9263d059` was a private build: its leaf isolation, report maps, image pages, image retirement, host-sync fence,
+CPU shadow snapshot, typed shadow pools and memory budget lived only in the external work folder. All of them are now in the core
+(quick tasks 261123-1x3 and 261123-f8s); this profile carries the game's part:
+- `android.tsv`: `DM_VK_ISOLATE_MESH` (the leaf prepass `d98076e4…/31939e82…` and eight forest meshes) and `DM_APP_POOL_MIB=9728`;
+- `game.tsv`: `mem_map_limit on`.
+
+On the TB323FU, with the same save route, keys, bundle `06217fe1` and seed cache, at 3 slots and 768 MiB images:
+- A repo-built host now draws the forest as the private host does. The frame-difference mean is 1.7-2.0 against 1.5-1.8 between two
+  private runs, with the same foliage-edge and falling-leaf differences. Before, it drew black silhouettes and streaks.
+- Frame rates match the adjacent private run within its own spread:
+
+  | Segment | Repo host (fps) | Private host (fps) |
+  |---|---|---|
+  | Indoor approach | 13.2 / 13.8 | 14.1 (16.3 in another run) |
+  | Transition | 7.8 / 7.8 | 7.8 |
+  | Flyover | 9.1 / 9.0 | 9.0 |
+  | Dialogue | 14.8 | 14.8 |
+  | Late walk | 9.0 | 8.2 |
+
+  The second repo run met the guard at present 5387, as back-to-back private runs did earlier in the day.
+
+- Without `mem_map_limit` the repo host held 300-480 MiB more and met the 512 MiB guard at present 4634.
+
+The outdoor isolation now applies from the start, not from present 4370; those meshes are first drawn around present 4500. Still not
+in the repo: the benchmark's `DM_VK_CSKIP` list (ten compute programs skipped since 2026-11-14) and its mimalloc preload. Evidence:
+`replay-cost-20261123/CHECKPOINT.json` in the game work folder.
+

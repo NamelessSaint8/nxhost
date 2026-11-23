@@ -42,3 +42,9 @@ shader_note	The Legend of Zelda: Ocarina of Time shaders
 # ---- Graphics ----
 # agl wraps its clears in render conditions on Donkey Kong Bananza and Splatoon Raiders; the same library here, to be confirmed on this game
 render_cond	on
+
+# ---- Memory ----
+# MapPhysicalMemory refused beyond the application pool (hle_svc.c), with the pool at 9728 MiB on Android (android.tsv DM_APP_POOL_MIB).
+# Measured on the Lenovo TB323FU 2026-11-23: without it the forest route held 300-480 MiB more and met the 512 MiB free-memory guard
+# at presents 4634 and 6240 where the private benchmark host (on since 2026-11-21, correct pictures) finished the route.
+mem_map_limit	on

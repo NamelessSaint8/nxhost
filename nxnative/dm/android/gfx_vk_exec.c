@@ -263,16 +263,27 @@ static int g_rc_skip;   // a render-enable block evaluated false is active
 #define RC_PEND 256
 static struct { uint64_t addr; int kind; } g_rc_pend[RC_PEND]; static int g_rc_npend;   // reports replayed in this submission: kind 1 = timestamp (counter 0), 2 = another counter (unknown)
 static uint64_t g_rc_occ[4096];   // addresses ever written by a non-timestamp report (open addressing): conditions on them keep drawing
-static void rc_occ_add(uint64_t a) { for (uint32_t i = (uint32_t)(a >> 4) & 4095, k = 0; k < 4096; k++, i = (i + 1) & 4095) { if (g_rc_occ[i] == a) return; if (!g_rc_occ[i]) { g_rc_occ[i] = a; return; } } }
-static int rc_occ_has(uint64_t a) { for (uint32_t i = (uint32_t)(a >> 4) & 4095, k = 0; k < 4096; k++, i = (i + 1) & 4095) { if (g_rc_occ[i] == a) return 1; if (!g_rc_occ[i]) return 0; } return 0; }
+// DM_VK_REPORT_MAPS=0 (start-up, A/B): the scanned set and the capped pending list as before. By default both are hash maps giving the same
+// answers (the set keeps its 4096-address limit). OoT's forest replays thousands of reports a frame: the scans cost replay time and the
+// pending list overflowed its 256 (OOT_PENDING_REPORT_MAP / OOT_COUNTER_REPORT_MAP in the private benchmark host)
+static int g_rc_maps = -1; static nvn_hmap g_rc_occ_map = {.klen = sizeof(uint64_t)}, g_rc_pend_map = {.klen = sizeof(uint64_t)};
+static int rc_maps(void) { if (g_rc_maps < 0) { const char *e = getenv("DM_VK_REPORT_MAPS"); g_rc_maps = !(e && !atoi(e)); } return g_rc_maps; }
+static void rc_occ_add(uint64_t a) {
+    if (rc_maps()) { if (a && g_rc_occ_map.n < 4096 && !nvn_hm_get(&g_rc_occ_map, &a)) nvn_hm_put(&g_rc_occ_map, &a, &g_rc_occ_map); return; }
+    for (uint32_t i = (uint32_t)(a >> 4) & 4095, k = 0; k < 4096; k++, i = (i + 1) & 4095) { if (g_rc_occ[i] == a) return; if (!g_rc_occ[i]) { g_rc_occ[i] = a; return; } } }
+static int rc_occ_has(uint64_t a) {
+    if (rc_maps()) return a ? nvn_hm_get(&g_rc_occ_map, &a) != NULL : g_rc_occ_map.n < 4096;   // the scanned set's empty slots matched a search for 0
+    for (uint32_t i = (uint32_t)(a >> 4) & 4095, k = 0; k < 4096; k++, i = (i + 1) & 4095) { if (g_rc_occ[i] == a) return 1; if (!g_rc_occ[i]) return 0; } return 0; }
 static void rc_note(uint64_t a, int kind) {
     if (kind == 2 && !vk_occ_counter_tracked(a)) rc_occ_add(a);
+    if (rc_maps()) { nvn_hm_put(&g_rc_pend_map, &a, (void *)(uintptr_t)kind); return; }   // the latest report at the address wins
     for (int i = 0; i < g_rc_npend; i++) if (g_rc_pend[i].addr == a) { g_rc_pend[i].kind = kind; return; }
     if (g_rc_npend < RC_PEND) { g_rc_pend[g_rc_npend].addr = a; g_rc_pend[g_rc_npend++].kind = kind; }
 }
 static int rc_value(uint64_t a, uint64_t *v) {   // 0 = unknown at replay time
     if (!vk_occ_enabled() && rc_occ_has(a)) return 0;
-    for (int i = g_rc_npend - 1; i >= 0; i--) if (g_rc_pend[i].addr == a) { if (g_rc_pend[i].kind != 1) return 0; *v = 0; return 1; }
+    if (rc_maps()) { int kind = (int)(uintptr_t)nvn_hm_get(&g_rc_pend_map, &a); if (kind) { if (kind != 1) return 0; *v = 0; return 1; } }
+    else for (int i = g_rc_npend - 1; i >= 0; i--) if (g_rc_pend[i].addr == a) { if (g_rc_pend[i].kind != 1) return 0; *v = 0; return 1; }
     int tracked=vk_occ_counter_value(a,v);if(tracked>=0)return tracked;
     if(rc_occ_has(a))return 0;
     *v = *(const volatile uint64_t *)(uintptr_t)a; return 1;
@@ -291,7 +302,7 @@ static void render_cond(const p_render_cond *rc) {
 
 void vk_exec_reset(void) {   // a new submission: NVN state does not carry over between command buffers, the replay starts from the defaults
     static int inited; if (!inited) { inited = 1; state_reset(); prewarm_start(); }
-    g_rc_npend = 0; g_rc_skip = 0;
+    g_rc_npend = 0; g_rc_skip = 0; if (rc_maps()) nvn_hm_clear(&g_rc_pend_map, NULL);
     S.pass_open = 0; S.bound_pipe = VK_NULL_HANDLE; g_cb_draws = 0; g_ord_parts = 0; g_psplit_now = 0; g_set_epoch++; x_read();
 }
 
@@ -1560,6 +1571,7 @@ static void rd_read(const uint64_t *a, int n) {
 static VkPipelineLayout g_draw_layout;
 #include "gfx_vk_missing_draw.inc"
 #include "gfx_vk_pixel_history.inc"
+#include "gfx_vk_isolate_draw.inc"
 static int prepare_draw_impl(int prim, int indexed, int mesh) {
     const int gst[3] = {mesh ? 7 : 0, 1, mesh ? 6 : 2};
     vkshader_t *draw_sh[3] = {S.sh[gst[0]], S.sh[1], S.sh[gst[2]]};
@@ -1627,7 +1639,9 @@ static int prepare_draw_impl(int prim, int indexed, int mesh) {
         int vk_cmd_parts_left(void); if (vk_cmd_parts_left() > 0) { { static int n; if (n++ < 3) VKLOG("pass split: pass %d (%ux%u) after %llu draws, depth %d", g_sub_pass - 1, S.pass_w, S.pass_h, (unsigned long long)g_pass_draws, S.dfmt); }
             vk_end_pass(); g_psplit_now = 1; } }
     else if (g_psplit > 0 && S.pass_open == 1 && g_pass_draws == (uint64_t)g_psplit && S.daspect && !g_psplit_depth) { static int n; if (n++ < 3) VKLOG("pass split: pass %d (%ux%u) has depth (format %d): not split", g_sub_pass - 1, S.pass_w, S.pass_h, S.dfmt); }
-    if (!begin_pass() || !pass_commit()) { g_vkst.skip_rt++; return 0; }
+    if (!begin_pass()) { g_vkst.skip_rt++; return 0; }
+    if (isolate_request) isolate_try_open();
+    if (!pass_commit()) { g_vkst.skip_rt++; return 0; }
     if (g_x_tracepass >= 0 && g_sub_pass - 1 == g_x_tracepass) g_tracing = 1;
     uint64_t t0 = tick();
     VkCommandBuffer cb = vk_cmd();
@@ -2579,6 +2593,7 @@ static void exec_ops(const uint8_t *p) {
         case OP_SIGNAL_EVENT: { volatile uint32_t *val; uint32_t m, v; memcpy(&val, a, 8); memcpy(&m, a + 8, 4); memcpy(&v, a + 12, 4); mtl_sub_event(val, m, v); break; }
         case OP_REPORT_COUNTER: { uint64_t t, ad; memcpy(&t, a, 8); memcpy(&ad, a + 8, 8);
             counter_metric(t,0);
+            if (g_x_tracepass == -2) { const volatile uint64_t *m = (const volatile uint64_t *)(uintptr_t)ad; VKLOG("--- report type %llu at %#llx (holds %#llx %#llx) after pass %d", (unsigned long long)t, (unsigned long long)ad, (unsigned long long)m[0], (unsigned long long)m[1], g_sub_pass - 1); }
             mtl_sub_counter(ad, (uint32_t)t);if(DM_GAME_RENDER_COND)rc_note(ad,t==0 || t==0x10?1:2);break; }
         case OP_RESET_COUNTER: { uint64_t t;memcpy(&t,a,8);counter_metric(t,1);if(t==NVN_COUNTER_TYPE_SAMPLES_PASSED)vk_occ_reset();if(g_x_tracepass==-2)VKLOG("--- reset type %llu after pass %d",(unsigned long long)t,g_sub_pass-1);break; }
         case OP_FENCE_SYNC: { sync_t *s; memcpy(&s, a, 8); s->fence = mtl_last_fence() + 1; s->fenced = 1; break; }
