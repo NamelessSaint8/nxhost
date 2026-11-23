@@ -38,6 +38,15 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [Hyrule Warriors: Age of Calamity](../../dm/games/01002B00111A2000/README.md); [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md); [Metroid Dread](../../dm/games/010093801237C000/README.md); [Catherine: Full Body](../../dm/games/0100BF00112C0000/README.md) (SDK 8.2.1; one boot). The source names no game for the late failures in a busy scene.
 - **Check:** probe `DM_SVC=1`'s `svc 0x1` request and the `AllocateMemoryBlock` result.
 
+### Audit guest memory-budget queries
+
+- **Symptom:** a resource-heavy route grows its mapped memory while the guest's reported used-memory value stays flat.
+- **Cause:** `GetInfo` charges alias mappings only with the profile's `mem_map_limit` policy. Host resident-memory figures do not reveal which budget values the guest actually receives.
+- **Diagnostic:** `DM_MEM_INFO_METRICS=1` logs the first four and every 300th total/used memory query (IDs 6/7 and 21/22), plus totals on normal process exit. Used-memory rows retain the exact response and opened-heap, mapped-alias and profile/BSS components captured under the existing map lock. Logging occurs after unlocking. These are guest accounting components, not physical host RAM; returned values and allocation decisions are unchanged.
+- **Limit:** reporting and enforcement must remain coherent. If adding mapped pages would exceed the reported pool, changing only the response cannot establish correct budget or eviction behavior. Inspect the actual SDK consumers and map-failure/retry behavior before changing policy; no clamp or empirical slack is supplied by this diagnostic.
+- **Check:** `make -C dm/host/tests GAME=<id> memory-info` tests production `GetInfo` responses with metrics off/on for limited, unlimited and 16-KiB sanitizer variants. It is a focused query probe, separate from the full allocator matrix.
+- **Found on:** [Ocarina of Time](../../dm/games/0400486024DEC000/README.md#counter-and-memory-audit-2026-11-21), during the saved-game memory-budget audit.
+
 ### Offline NRO copies are not additional guest memory
 
 - **Symptom:** `SetHeapSize OOM: req 0xffffffffe0000000 > cap 0xd0000000`, followed by an abort when allocating the launcher NRO.

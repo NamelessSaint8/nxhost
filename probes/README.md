@@ -1,5 +1,145 @@
 # Bounded Android Vulkan proofs
 
+## Block attachment views
+
+Build the synthetic bundle and production-backend replay executable with
+`make_nvn2_replay.py OUT --ndk NDK --game TITLE --build-out BUILD`.
+Run `vknvn2_replay OUT/replay.dmsv --block-views` with `DM_VK_VALIDATE=1`.
+Eight checks render BC4/BC5 blocks through RGBA16UI/RGBA32UI views, inspect
+their exact bytes, and sample the compressed images into RGBA8. Odd extents,
+two mip levels, and array layer 1 check the view dimensions and subresources.
+Disabling only block reinterpretation fails all eight checks. This is synthetic
+data; no game files are required.
+
+## Array varying interfaces
+
+The same executable's `--interface-arrays` mode checks a sixteen-location
+fragment array against sparse vectors, an array, and sixteen separate vertex
+outputs. Seven checks inspect runtime location masks and complete GPU colors.
+Run with validation: location padding alone can remove API errors while still
+producing the wrong alpha because an array and separate vectors have different
+interface types. The production transform in `gfx_vk_spv_interface.inc`
+exposes individual varyings and preserves the shader's array indexing through
+a private array. `spv_interface.c INPUT OUTPUT STAGE` tests that exact transform
+without a GPU; `test_android_interface.py` covers dynamic indexing, multiple
+arrays, early returns, idempotence, and unchanged geometry-stage modules.
+
+## Native mesh output observations
+
+`capture_mesh_exports.py INPUT.spv OUTPUT.spv` observes the values at the
+original EXT mesh position, triangle-index and `SetMeshOutputsEXT` instructions.
+It preserves those instructions and their control flow. `--locations 0 1`
+also records selected per-vertex scalar/vector varyings. It never loads a mesh
+output variable. Unsupported output pointers, partial triangle-index writes,
+missing locations and an occupied diagnostic binding fail explicitly.
+
+The caller supplies set 2 binding 31 by default: a zeroed 64-word header followed
+by one record per X workgroup, initialized with a sentinel. The generated JSON
+defines each record's counts, positions, indices and optional varying offsets.
+Use a one-dimensional dispatch and enable `vertexPipelineStoresAndAtomics`.
+Every observation uses a bounded atomic store; header word 0 counts attempts
+past the descriptor. Reserve the full header even for an overflow control.
+
+Build `vk_mesh_capture_replay.c` with NDK clang, Vulkan headers and
+`-O1 -Wall -Wextra -Werror -lvulkan -lm`. Set `DM_MESH_OUTPUT_PREFIX=NAME`
+to save descriptor results as `NAME.sSTAGE.bBINDING.after.bin`, and
+`DM_MESH_DEPTH_OUT=NAME.depth.bin` for the whole D32 attachment. Output dumping
+enables the required mesh-store feature. The default fragment is constant;
+matching its image does not establish the game's alpha or material coverage.
+
+Use `replay MANIFEST MESH real` to restore the captured depth fragment, its
+buffers, and its BC3 sRGB array texture and sampler. For an opaque control,
+set `DM_MESH_FRAGMENT_SPV=mesh-isolate.frag.spv` on the same command so the
+fragment module is the only changed input. Compare the D32 files pixel by
+pixel. An alpha discard can expose a triangle behind the first one, so compare
+the depth values as well as the number of covered pixels.
+
+For a depth-prepass capture, set `DM_MESH_CAPTURE_VIEWPORT=positive` or
+`negative` to apply the recorded attachment, raster, depth range and scissor
+rows with the specified Vulkan viewport height direction. This option accepts
+a full 854×480 viewport, one single-sample B10G11R11 color attachment with
+writes disabled, and a D32 depth attachment with LESS and writes enabled.
+The manifest records the guest viewport before the host's origin and swizzle
+transforms. Establish the effective direction from the capture run or compare
+both directions when testing against a known game pixel. For an NVN near=-w
+draw on a host with depth clip control, set `DM_MESH_CLIP_NEGATIVE_ONE=1`.
+This requests `VK_EXT_depth_clip_control` and maps the guest clip-depth range
+to D32 as the game host does. The standalone attachment starts cleared to 1.
+Set `DM_MESH_DEPTH_IN=before.depth.bin` to load captured gameplay depth
+before the draw. The file must contain exactly 854×480 tightly packed
+little-endian D32 floats in framebuffer row order, each finite and in [0, 1].
+With this option, the reported changed count compares the output and input
+depth words. A rasterizer-discard run should preserve the entire input.
+
+`DM_MESH_INDIRECT=1` selects the host's production device-argument mesh
+transform and GPU conversion shader. The converter reads the fixture's
+`{count,first}` pair, builds the EXT command, and saves both NV words next
+to it. The shader reads that snapshot during an indirect mesh draw. The
+runner checks all five converted words after the fence. Compare this with
+the same inputs and `DM_MESH_INDIRECT=0` to measure direct/indirect output
+or depth differences for the same captured draw.
+
+For packed color meshes, compile `shaders/mesh-varying-coverage.frag`
+with `glslangValidator -V --target-env vulkan1.2 -Os`. Its six vec4 inputs
+have a flat location 0 and smooth locations 1–5. Adding
+`-DEXTRA_NOPERSPECTIVE=1` selects seven inputs with noperspective location 1
+and smooth locations 2–6. Match the mesh's declared interpolation modes.
+Supply the resulting module with `DM_MESH_FRAGMENT_SPV` and set
+`DM_MESH_COLOR_OUT=NAME.color.bin`. This opts into RGB writes and saves a
+second 854×480 image in B10G11R11 format. Every covered pixel has red 1
+(low 11 bits 0x3c0). Green and blue encode a checksum that depends on all
+input components, keeping the fragment interface live during compilation.
+These channels are a diagnostic tag and the checksum can collide.
+
+`make_mesh_export_proof.py OUT` produces game-free inputs for these cases:
+
+| Output prefix | Manifest | Mesh |
+|---|---|---|
+| baseline | complete | baseline.spv |
+| observed | complete | observed.spv |
+| short | short | observed.spv |
+| negative | complete | negative.spv |
+| varying | varying | varying.spv |
+
+Run `replay MANIFEST MESH` on a mesh-capable Android device with Vulkan
+validation enabled and the two output variables above. Pull the output files
+into OUT and run `check_mesh_export_proof.py OUT`. Literal vector/scalar stores,
+overwrites, integer varyings and both workgroups must match. Baseline, observed,
+short and varying depth images must be identical; the changed-position negative
+must differ. The short case must report overflow while preserving rendering.
+The generator separately checks rejection of an occupied binding, an absent
+varying location and invalid partial primitive-index writes.
+
+For captured read-only BDA inputs, the mesh runner also accepts `capture 2`,
+`readonly_pools 1`, `pool INDEX GUEST BYTES FILENAME`, and
+`global_memory 7 BINDING map`. Buffer rows retain the mesh-capture format
+`buffer STAGE BINDING TYPE OFFSET BYTES FILENAME`; file paths have the manifest
+prefix prepended. Pools must be disjoint and indexed consecutively. Map ranges
+must exactly match a captured pool; only their device-address deltas change.
+The preparer must prove the original module has no resource/physical-address
+stores. Descriptor copies do not preserve aliases, so writable or aliased
+fixtures belong in `vk_compute_replay.c`. Every raw pool is checked unchanged
+after the draw and optionally dumped as `NAME.pINDEX.after.bin`.
+
+## Original-shader pixel history
+
+`DM_VK_PIXEL_HISTORY=WxH:x,y#PRESENT` records one matching frame to
+`DM_ROOT/pixel-history.tsv`. It samples a selected four-byte color texel and
+D32 depth after each ordinary or mesh draw command, including rows for skipped
+draws. Each row includes the declared shader identities, failed-stage mask,
+attachment serials, channel mask and depth state. Compare serials within the
+same run; they change between runs. Packed colors remain raw words. `DM_VK_PIXEL_HISTORY_GRID=2..8` samples a
+regular grid instead of the single coordinate, with x/y appended to each row.
+The event number stays shared by all samples of one command; at most 1,024
+commands from one frame are recorded. The maximum grid passes a further five
+GPU checks over 192 color/depth samples.
+
+Sampling ends passes, lands deferred buffer updates, copies pixels, and waits.
+It changes ordering and is excluded from performance measurements. A changed
+picture under the probe requires a separate ordering investigation. The
+`--pixel-history` synthetic mode checks the original shader keys, front color
+and depth, an occluded draw, and a later depth overwrite (five checks).
+
 `vk_compute_replay.c` replays one raw compute capture from the Android host.
 Set `DM_VK_CAPTURE_CS=<shader key>#<minimum present>` and `DM_ROOT` on a debug
 host. The first matching dispatch saves `capture_<key>_<present>.tsv` and raw
@@ -82,25 +222,72 @@ each and 256 MiB total. `DM_VK_CAPTURE_POOL_ADDRS=hex,...` explicitly includes
 additional indirect targets. `DM_VK_CAPTURE_FRAME=N` captures every dispatch of
 one frame, adding a sequence suffix so repeated kernels remain distinct.
 
+Set `DM_VK_CAPTURE_POOLS=slices` for version 3. It captures concrete descriptor
+ranges and the raw spans supplied as `DM_VK_CAPTURE_POOL_SLICES=address+size,...`.
+The addresses and sizes accept decimal or hexadecimal values. To repeat a capture
+after the guest address space moves, use `DM_VK_CAPTURE_POOL_LAYOUT=offset+size,...`.
+Offsets begin at zero and identify a unique set of complete ranges in the live
+address table. The capture aligns and merges overlapping or adjacent slices from
+the same pool and records rebased descriptor aliases. It supports 32 slices,
+with the same 64 MiB per-slice and 256 MiB total limits.
+Slices used only by uniform descriptors carry an `input` flag. The capture
+saves their pre-dispatch bytes, and replay checks that the shader preserves
+them. Raw selections and slices shared with storage descriptors retain
+post-dispatch output checks.
+
 Before replaying a raw-address shader, run:
 
 ```sh
-python3 probes/raw_memory_guard.py shader.spv guarded.spv
+python3 probes/raw_memory_guard.py shader.spv guarded.spv --ranges N
 vk_compute_replay capture_prefix guarded.spv output_prefix
 ```
 
-The runner allocates each pool once, checks descriptor aliases against captured
-bytes and rebases the original global table to actual new Vulkan addresses.
-Uncaptured ranges receive no address delta. Binding 30 guards every supported
-32-bit physical load/store before dereference; an uncaptured access increments
-a fault counter and fails with exit 6. Physical atomics/copies and occupied guard
-bindings are rejected during instrumentation. Keep original guest pointers in
-captured buffers. The runner compares whole-pool outputs and nonaliased storage
-images, failing with exit 5 on differences. `DM_REPLAY_ALLOW_DIFFERENCE=1` permits
+Use the number of `pool` records for `N`. The runner allocates each captured
+range once, checks descriptor aliases against captured bytes, and rebases the
+global table to actual Vulkan addresses. Version 3 splits raw ranges at slice
+boundaries and directs omitted intervals to addresses outside the replay
+buffers. Binding 30 checks the bounds and alignment of 32-bit physical loads,
+stores, atomic adds, and unsigned atomic max operations. An uncaptured or
+misaligned access increments a fault counter and fails with exit 6.
+Instrumentation rejects other physical atomics, physical copies and occupied
+guard bindings. Keep original guest pointers in captured buffers. The runner
+compares captured backing bytes and storage outputs, failing with exit 5 on
+differences. `DM_REPLAY_ALLOW_DIFFERENCE=1` permits
 intentional numerical experiments; it never disables address checks. Repetitions
 reset complete pools and check stable outputs, excluding write-log hash order.
 Guard instrumentation changes execution cost; use ordinary game shaders for
 frame-rate conclusions.
+
+For a version 3 shader that also atomically marks the selected raw map row,
+`DM_REPLAY_REPORT_MISSES=1` clears the diagnostic bits before dispatch and
+prints each marked omitted guest interval on exit 6. The mark ABI uses bits
+0, 1 and 2 of the row's reserved 32-bit word for read, write and atomic,
+respectively. The replayer sets bit 31 of the separate flags word on omitted
+intervals so the shader can avoid marking backed rows with a read-only test.
+The shader must mark the row before its guarded physical access. A faulting
+attempt saves no outputs. A driver can add missing slices
+from the original capture and start a fresh replay from the same input
+snapshots. Some faults, such as misalignment, need no additional slice.
+Verify the final outputs with the guarded shader that omits the row marks.
+
+The v3 buffer transaction probe stages writable ranges in private allocations.
+Set `DM_REPLAY_TX_COMMIT` to the Vulkan 1.2 SPIR-V built from
+`shaders/raw-transaction-commit.comp`. Build the dispatch shader with
+`raw_memory_guard.py --restrict-writes`. Set `DM_REPLAY_TX_WRITE_MASK` to a
+bitmask of the raw pool indices that may be written. The replayer adds storage
+buffer aliases and standalone storage buffers to staging. The guard rejects
+physical writes outside the writable ranges. Sampled image inputs are uploaded
+once and reused by each attempt. Storage image descriptors are unsupported.
+
+The GPU reads the guard's sticky fault flag and writes zero or nonzero indirect
+dispatch dimensions for the publication shader. A later transfer in the same
+submission reads the canonical destinations. The probe compares that readback
+with the staging bytes on success and with the original inputs on failure.
+`DM_REPLAY_TX_OMIT` withholds a non-aliased pool from the raw map on the first
+attempt. `DM_REPLAY_TX_DENY` clears a raw write permission for the first attempt.
+Both values are one-based pool indices and exercise retry from the same
+canonical buffers. `DM_REPLAY_TX_SAMPLES=N` measures staging, the guarded
+dispatch, and publication separately using GPU timestamps.
 
 `cache_raw_lookup.py INPUT OUTPUT` applies the generic last-pool lookup cache.
 It changes no arithmetic, checks both guest range bounds on every hit and retains
@@ -148,6 +335,20 @@ an independent CPU matrix product. A transposed LDSM case verifies byte addressi
 and the transpose's row/column layout. The complete run has sixteen checks. Safe legacy controls must reproduce the old upper-warp
 errors on wave64; the legacy HMMA path is never dispatched because its scratch
 accesses can exceed their array. Each submission has a ten-second fence timeout.
+
+`make_subgroup_participation_proof.py OUT --xlate TRANSLATOR` generates six
+optimized/debug fixtures in which every lane performs a collective before
+only lane zero consumes it. Run them with `vk_warp32 OUT`; the expected words
+are independent references, with canaries in all other lanes. The original
+optimizer fails ballot and REDUX; the corrected translator passes all six.
+For Metal, convert each generated `.vk.spv` with the bundled `spirv-cross
+--msl --msl-version 30000`, writing the corresponding `.metal` file, then run:
+
+```sh
+clang -O1 -Wall -Wextra -Werror -fobjc-arc -framework Foundation -framework Metal \
+    probes/metal_subgroup_participation.m -o /tmp/metal-subgroup-participation
+/tmp/metal-subgroup-participation "$PROBE_OUT"
+```
 
 Add `--hmma-lds` to build twenty cases with the Android matrix lowering, including
 dependent tile reuse, aliased input/output fragments, fractional halves and
@@ -328,6 +529,15 @@ DMSH_TEST_XLATE="$PWD/nxnative/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate" \
 
 ## Production command replay
 
+`DM_VK_SHADOW_POOL=1 vknvn2_replay replay.dmsv --shadow-pools` exercises
+per-pixel depth-texture and comparison-sampler selection through the production
+compact pool. Literal whole-image comparisons cover CPU/GPU handle updates,
+different comparison samplers, storage alignment prefixes, two draws with
+intervening GPU writes, unbound descriptors, explicit capacity rejection and
+recovery, and a robust out-of-range zero that selects a valid texture absent
+from the source words. Repeat with `DM_VK_NO_ZEROCOPY=1` and Vulkan validation.
+The source shaders and metadata are generated by `make_nvn2_replay.py`.
+
 `vknvn2_replay.c` links the real Android host/backend objects. Its synthetic
 shader-key lookup replaces guest program input; its NVN command records exercise
 production bindings, pipelines, draw dispatch and readback. It needs no game files.
@@ -351,6 +561,90 @@ fragment starts as SPIR-V 1.0 to exercise the runtime's mesh-qualification upgra
 records with the opt-in readback replay. The live case draws green.
 Zero counts, nonzero middle words, and readback alone preserve the blue
 clear color.
+`--mesh-indirect-native` checks the ordinary eight-byte `{count,first}`
+command, including nonzero mesh/task first, zero count, a wrong-first negative,
+a record ending at the pool boundary, oversized counts, first-range overflow and
+an incompatible task binding rejected before argument readback.
+`DM_VK_INDIRECT_METRICS=1` prints which path ran; repeat with
+`DM_VK_MESH_INDIRECT_CPU=1` to exercise the ordered fallback.
+`--mesh-batches` compares complete images with bounded native argument batching
+disabled/enabled. Its 42 checks cover mixed task/mesh programs, distinct and
+invalid argument records, the 32-draw bound, buffer clears, inline updates,
+barriers, a graphics storage writer, command-stream end and completion-only
+counter reports with resets. Nested command buffers cover live caller ancestry,
+writers inside callees and jumps over dead writes. It also reads the
+production preparation counters: 40 safe draws must use two runs, with 38 reused
+records. Run under Vulkan validation. `DM_VK_MESH_INDIRECT_BATCH=1` enables the
+experimental candidate in ordinary replay; default is off pending matched game
+measurements. It does not select CPU argument readback.
+
+The CPU planner proof uses the production scanner with mocked shader/buffer
+resolution and real NVN command records. Seventy-two checks cover writer classes,
+ordering boundaries, stage masks, device limits, bounded call/jump traversal,
+live ancestry, loop/depth fallback and submission invalidation:
+
+```sh
+clang -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror \
+  -I nxnative/dm/gfx/nvn -I nxnative/dm/gfx/nvn/include \
+  probes/mesh_batch_plan.c -o "$REPLAY_OUT/mesh_batch_plan"
+"$REPLAY_OUT/mesh_batch_plan"
+```
+
+`DM_VK_OCCLUSION=1 vknvn2_replay bundle.dmsv --occlusion` checks precise
+samples-passed reports through production replay and conditional rendering.
+Its 108 checks cover literal triangle coverage, depth-occluded and empty draws,
+multiple report prefixes, cross-pass/submission accumulation and resets,
+unsupported work retaining unknown status, indexed/native/task draws and
+GPU-written changes after indirect argument snapshots. Timeline gates make
+superseded reports and recycled pools deterministic. Mixed timestamp/sample
+address use, CPU rearming, the 8,192-query capacity and forty submissions through
+the slot ring are checked. Repeat with `DM_VK_MESH_INDIRECT_BATCH=1` and
+`DM_VK_X_NOPRERESET=1`, under Vulkan validation. This experimental backend option
+is off by default; synthetic correctness does not establish game performance.
+
+`--mesh-indirect-bench` compares 128 identical direct, CPU-indirect and GPU-indirect
+draws for zero and nonzero counts. It checks complete image hashes and reports
+encode/completion medians after two warmups; its timings are synthetic, not game FPS.
+`--mesh-output-limit` checks an interface
+at the Adreno 32 KiB output boundary and a rejected 36 KiB interface. Run
+these with Vulkan validation; pixel agreement alone does not establish valid
+API use.
+`--missing-fragment` reads depth to distinguish an unavailable declared
+fragment from an intentional depth-only program, checks fragment-only rebinding,
+and verifies stage metadata after `SetShaders` releases its caller's control.
+The original replay fails the missing-fragment depth check.
+
+`--texture-expressions` exercises proven uniform texture-pool handle extraction
+through actual descriptor sampling. Eleven checks cover vertex/fragment CPU and GPU material
+records, graphics storage producers and a deliberately untracked negative,
+deferred constant updates, pool rebasing, producer-ledger overflow and sparse
+atlas sampling. Run with
+Vulkan validation and `DM_VK_TEX_EXPR_METRICS=1`; the positive GPU cases must
+perform ordered input reads. `tex_expr_eval.c` separately evaluates production
+expression tapes against an external missing-draw capture. Its inputs stay in
+the game's work folder.
+
+`DM_VK_PIPE_CAPTURE=<first-stage key>` (or `all`) writes the exact PPE3
+pipeline state before native compilation into `DM_ROOT/pipeline_KEY.ppe`.
+Unlike successful-state recording, this retains a reproducer if the compiler
+aborts. Copy a recipe to a private `DM_ROOT/vk_pipelines.bin` and use
+`vknvn2_replay bundle.dmsv --prewarm-recorded` for isolated preparation.
+Pipeline caches require compatible shader bytes, device and driver. This
+diagnostic file output belongs outside benchmark runs.
+For states hidden by zero-count CPU draws, run a private game replay with
+`DM_VK_MESH_INDIRECT_CPU=1 DM_VK_CAPTURE_MESH_INDIRECT_PIPELINES=1`.
+Its `indirect-pipelines.ppe` contains exact prospective GPU variant states without
+compiling or issuing them. Use it as the isolated prewarm recipe, then disable
+the export for gameplay timing.
+For newly enabled ordinary materials, `DM_VK_PIPELINE_RECIPE_KEYS=<hex,hex>`
+exports `prospective-pipelines.ppe` and suppresses those selected draws before
+compilation. Use the same isolated prewarm procedure, then remove the switch
+for visible validation. `DM_VK_MISSING_DRAWS=<minimum present>` inventories
+unavailable program triplets; `DM_VK_CAPTURE_MISSING=<key>#<minimum present>`
+captures one bounded set of buffers and metadata-only descriptor registries.
+`DM_VK_CAPTURE_DRAW=<key>#<minimum present>` captures the same inputs for an
+already available program. Both diagnostics synchronize and belong outside
+performance measurements.
 An optional `vknvn2_replay bundle.dmsv --load-only` checks bundle/runtime metadata
 and creates shader modules and descriptor layouts without dispatch.
 Keep game-derived bundles external and explicitly identify load-only results.
@@ -1101,3 +1395,37 @@ spirv-val --target-env vulkan1.2 CLEANUP.spv
 Compare reflection, workgroup dimensions, complete images and source pools on
 the same input. Time each pass subset with bracketed controls. Fewer SPIR-V
 instructions or barriers alone do not predict a faster device binary.
+
+
+`make_f2ip_proof.py OUT --xlate TRANSLATOR` checks the verified unsigned-byte
+F2IP forms with zero first and carrier operands. Twelve `vk_warp32` cases
+cover nearest-even and truncation, NaNs, infinities, saturation boundaries,
+predication, source/destination aliasing and zero registers. Each uses 64
+independently specified FP32 input patterns. `f2ip_reference.ptx` reproduces
+NVIDIA ptxas 12.9.86's instruction selection; compile and disassemble it with
+the commands in its header. Unverified packing operands, signed/RELU forms,
+other rounding modes and reserved flags must fail translation.
+
+The `--pixel-history` replay also accepts the fixed synthetic sample list
+`DM_VK_PIXEL_HISTORY_POINTS='1,1;2,3;4,4;6,6'`. It checks all twelve samples
+against literal color/depth, original shader identities and coordinates.
+For game diagnostics this option takes at most 64 semicolon-separated pixel
+coordinates within `DM_VK_PIXEL_HISTORY`'s declared target size; an invalid
+list disables history. Samples end passes and wait, so exclude these runs
+from performance comparisons.
+
+
+`DM_VK_CAPTURE_DRAW=key,key#present` captures up to four available draw keys
+once each, including exact indirect arguments when present. Add
+`DM_VK_CAPTURE_RAW_POOL=7:1` to retain a bounded registered-pool window around
+mesh storage slot 1. The optional third field follows a GPU-visible 64-bit
+pointer in that bound buffer: `7:1:4` follows qword 4. The qword must be below
+32 and wholly inside the bound range. A comma-separated list accepts at most
+four requests, with 16-MiB windows; one request uses a 32-MiB window. Targets
+already inside a copied window are deduplicated, and constant/storage copies
+plus raw windows share a 64-MiB budget. Metadata records each followed pointer
+and copied guest range. Synthetic native-indirect checks verify direct pools,
+followed pointers and deduplication against independently checked GPU-generated
+argument bytes for both requested shaders.
+`vk_compute_replay` accepts either 4,096- or 8,192-entry raw maps and retains
+its physical-address guard and captured-pool checks.

@@ -55,9 +55,6 @@ void *nvn_big_real[NVN_NFUNC];            // the real implementation of function
 void *nvn_real[NVN_NFUNC];               // DM_NVN_PROF: the real implementation called by the timing wrapper
 _Atomic uint64_t nvn_prof_ticks[NVN_NFUNC]; // DM_NVN_PROF: cumulative time of each function (cntvct counts)
 static uint8_t g_unimpl_seen[NVN_NFUNC];
-#ifdef DM_ANDROID
-static void trace_mesh_indirect(NVNcommandBuffer *c, uint64_t args);
-#endif
 
 uint64_t nvn_unimpl_c(nvn_slot_t *slot, uint64_t x0, uint64_t x1, uint64_t x2, const void *caller) {
     unsigned i = (unsigned)(slot - nvn_slot);
@@ -68,13 +65,6 @@ uint64_t nvn_unimpl_c(nvn_slot_t *slot, uint64_t x0, uint64_t x1, uint64_t x2, c
         if (m) LOG("[nvn] %s called from %s+%#llx", nvn_names[i], m->name,
             (unsigned long long)((uintptr_t)caller - (uintptr_t)m->base));
     }
-#ifdef DM_ANDROID
-    if (!strcmp(nvn_names[i], "nvnCommandBufferDrawMeshTasksIndirect")) {
-        const char *mesh_trace = getenv("DM_VK_TRACE_MESH_INDIRECT");
-        if (mesh_trace && *mesh_trace && strcmp(mesh_trace, "0"))
-            trace_mesh_indirect((NVNcommandBuffer *)(uintptr_t)x0, x1);
-    }
-#endif
     return 0;
 }
 
@@ -662,7 +652,7 @@ NVN(nvnProgramInitialize, NVNboolean, NVNprogram *p, NVNdevice *d) {
 static void pk_drop(const void *p);
 NVN(nvnProgramFinalize, void, NVNprogram *p) { mtl_prog_release((prog_t *)p); ((prog_t *)p)->magic = 0; pk_drop(p); }
 // a program's per-stage keys (side table: guest NVNprogram address → host object; bit i of ok = stage i computed)
-typedef struct { uint8_t key[6][8]; uint8_t ok; } prog_keys_t;
+typedef struct { uint8_t key[6][8]; uint8_t ok, stage_ok; int8_t stage[6]; } prog_keys_t;
 static pthread_mutex_t g_pk_mu = PTHREAD_MUTEX_INITIALIZER; static CFMutableDictionaryRef g_pk;   // a dedicated table (keys not shared with other side tables)
 static prog_keys_t *pk_get(const void *p, int make) {
     pthread_mutex_lock(&g_pk_mu);
@@ -688,6 +678,26 @@ void (*g_nvn_on_shader)(const uint8_t key[8], const void *control, uint64_t data
 // own hash at +0x20 and the code lengths), +0x30 hashed as zero: Donkey Kong Bananza's BNSH files hold the section's length there (0xd8, 0xd0 in effects), agl's BAHS 0, also in memory
 #define NVN2_KEY_CTL 0x48
 static int nvn2_ctl(const uint8_t *c) { uint32_t magic, ver; memcpy(&magic, c, 4); memcpy(&ver, c + 4, 4); return magic == 0x98761234u && ver == 0xc9; }
+int nvn_shader_stage(const void *control, const void *code, uint32_t size) {
+    if (!control || !code || size < 4) return -1;
+    const uint8_t *c = control, *b = code; uint32_t word; memcpy(&word, b, 4);
+    if (nvn2_ctl(c)) {
+        if (c[0x56] >= 5 && c[0x56] <= 7) return c[0x56];
+    } else {
+        if (word == 0x12345679u) return 5;
+        if (word != 0x12345678u || size < 0x80) return -1;
+        memcpy(&word, b + 0x30, 4);
+    }
+    // SPH stage values: VertexA/B, hull, domain, geometry, pixel.
+    static const int8_t stages[] = {0, 0, 3, 4, 2, 1};
+    unsigned stage = (word >> 10) & 15;
+    return stage < sizeof stages ? stages[stage] : -1;
+}
+int prog_stage(const prog_t *p, unsigned index) {
+    if (index >= p->nstage || index >= 6) return -1;
+    prog_keys_t *k = pk_get(p, 0);
+    return k && (k->stage_ok >> index & 1) ? k->stage[index] : -1;
+}
 void nvn_ctl_lens(const void *control, uint32_t *nctl, uint32_t *ncode) {
     const uint8_t *c = control; uint32_t own;
     if (nvn2_ctl(c)) { memcpy(ncode, c + 0x44, 4); *nctl = NVN2_KEY_CTL; return; }
@@ -731,9 +741,14 @@ NVN(nvnProgramSetShaders, NVNboolean, NVNprogram *p, int n, const NVNshaderData 
     static const char *trace; static int trace_init;
     if (!trace_init) { trace = getenv("DM_NVN_PROGTRACE"); trace_init = 1; }
     prog_keys_t *k = pk_get(p, 1);
-    k->ok = 0;
+    k->ok = k->stage_ok = 0;
     for (int i = 0; i < n; i++) {
         if (keys_hash(&sd[i], 1, k->key[i])) k->ok |= (uint8_t)(1u << i);
+        if (k->ok >> i & 1) {
+            uint32_t nctl, ncode; nvn_ctl_lens(sd[i].control, &nctl, &ncode);
+            k->stage[i] = (int8_t)nvn_shader_stage(sd[i].control, (const void *)(uintptr_t)sd[i].data, ncode);
+            k->stage_ok |= (uint8_t)(1u << i);
+        }
         if (g_nvn_on_shader && (k->ok >> i & 1)) { uint32_t ncode, nctl; nvn_ctl_lens(sd[i].control, &nctl, &ncode); g_nvn_on_shader(k->key[i], sd[i].control, sd[i].data, ncode); }
         // Diagnostic: trace the loader of selected shader keys (comma-separated hex).
         if (trace && (k->ok & (1u << i))) {
@@ -1076,8 +1091,8 @@ NVN_NOPROTO(nvnCommandBufferDrawMeshTasks, void, NVNcommandBuffer *c, uint32_t f
     *REC(c, OP_DRAW_MESH, p_draw_mesh) = (p_draw_mesh){first,count};
 }
 #ifdef DM_ANDROID
-static void trace_mesh_indirect(NVNcommandBuffer *c, uint64_t args) {
-    *REC(c, OP_TRACE_MESH_INDIRECT, p_trace_mesh_indirect) = (p_trace_mesh_indirect){args};
+NVN_NOPROTO(nvnCommandBufferDrawMeshTasksIndirect, void, NVNcommandBuffer *c, uint64_t args) {
+    *REC(c, OP_DRAW_MESH_INDIRECT, p_draw_mesh_indirect) = (p_draw_mesh_indirect){args};
 }
 #endif
 NVN(nvnCommandBufferBindProgram, void, NVNcommandBuffer *c, const NVNprogram *p, int stages) {

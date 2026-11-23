@@ -92,6 +92,7 @@ int main(void) {
     uint64_t *ext = emit(&s0, OP_REPORT_COUNTER, 16); ext[0] = 2; ext[1] = 0x12345678;   // an address outside every pool: kept as it is
     p_copy_t2t *ct = emit(&s0, OP_COPY_T2T, ((sizeof(p_copy_t2t) + 7) & ~7ul) + sizeof(tex_t)); { tex_t *in = (tex_t *)((uint8_t *)ct + ((sizeof(p_copy_t2t) + 7) & ~7ul)); *in = game_tex; in->serial = 80; ct->src = in; ct->dst = &game_tex; }
     p_dispatch *dp = emit(&s0, OP_DISPATCH, sizeof *dp); dp->x = dp->y = dp->z = 1; dp->caller = 0x7100001234; dp->ind = 0;
+    p_draw_mesh_indirect *mesh_ind = emit(&s0, OP_DRAW_MESH_INDIRECT, sizeof *mesh_ind); mesh_ind->args = (uint64_t)(uintptr_t)pool_b + 16376;
     uint64_t *call = emit(&s0, OP_CALL, 8); *call = (uint64_t)(uintptr_t)s1.p;
     uint64_t *jump = emit(&s0, OP_JUMP, 8); *jump = (uint64_t)(uintptr_t)s2.p;
     p_clear_buf *cb = emit(&s1, OP_CLEAR_BUF, sizeof *cb); *cb = (p_clear_buf){(uint64_t)(uintptr_t)pool_a + 0x8000, 0x100, 0xdeadbeef, 0};
@@ -157,6 +158,7 @@ int main(void) {
     CHECK(AT(0, us, p_bind_ubo_small).addr == (uint64_t)(uintptr_t)new_base[1] + 0x1000, "compact uniform buffer relocated");
     CHECK(AT(0, bh, p_bind_handles).src == (uint64_t)(uintptr_t)new_base[2] && !memcmp(new_base[2], heap_handles, sizeof heap_handles), "deferred handles: their own region, relocated");
     CHECK(AT(0, di, p_draw_idx).ibuf == (uint64_t)(uintptr_t)new_base[0] + 0x3000 && AT(0, di, p_draw_idx).ind == (uint64_t)(uintptr_t)new_base[0] + 0x3100, "index buffer and indirect arguments");
+    CHECK(AT(0, mesh_ind, p_draw_mesh_indirect).args == (uint64_t)(uintptr_t)new_base[1] + 16376, "eight-byte mesh indirect record relocated at pool end");
     CHECK(AT(0, ev, uint64_t) == (uint64_t)(uintptr_t)new_base[1] + 0x10, "event word relocated");
     CHECK(AT(0, ct, p_copy_t2t).dst == &new_tex && AT(0, ct, p_copy_t2t).src->serial == 80 && AT(0, ct, p_copy_t2t).src->mem == new_base[0] + 0x2000, "texture copy ends");
     CHECK(AT(0, call, uint64_t) == (uint64_t)(uintptr_t)segbuf[1] && AT(0, jump, uint64_t) == (uint64_t)(uintptr_t)segbuf[2], "call and jump → the copied segments");

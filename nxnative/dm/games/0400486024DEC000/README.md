@@ -13,7 +13,12 @@ see [the latest experiment](#follow-up-2026-11-17-cooperative-only-log-specializ
 The full rebuilt bundle now renders readable New Game and Options text over the title movie. The missing text was a guarded
 deferred-register-write bug in the translator. Down selects Options, A opens it and B returns to the title menu.
 Visible Options labels now render after adding omitted UI shaders, and New Game reaches the narrated tapestry opening.
-Real-time playback and player-controlled gameplay remain open.
+The preserved autosave now reloads into player-controlled gameplay in Link's
+house, with textured room surfaces, tunic, face and hair. Dark limbs and long
+black triangles remain. The latest completed saved-route windows are about
+35–37 ms at the median and 53–56 ms at p95 with diagnostics and image retention
+enabled; this does not establish locked 30 FPS. See the
+[November 21 follow-up](#follow-up-2026-11-21-character-materials-and-renderer-validation).
 
 Reference: `NX2navi-0.5.0` beside the dump is a static recompilation of this game (v1.1.1) to Windows x86-64 with a Vulkan renderer. It is read for
 **what the game asks of the SDK** — its architecture notes enumerate the services it had to serve (`fs`, `hid`, the audio renderer, `nn::codec`
@@ -100,6 +105,23 @@ split and built in the background rather than inline in a probe.
 
 ## Found on this game
 
+- [Batch native indirect mesh argument preparation](../../../docs/reference/rendering.md#batch-native-indirect-mesh-argument-preparation): validated nested-stream batching removes 18 preparation runs per frame; mixed FPS results keep it experimental and off by default.
+- [Inventory Vulkan counter use](../../../docs/reference/rendering.md#inventory-vulkan-counter-use-before-adding-queries): real occlusion work and conservative unknown conditions are measured before implementing query results.
+- [Completed Vulkan occlusion results](../../../docs/reference/rendering.md#completed-vulkan-occlusion-results-retain-queue-and-report-lifetimes): cumulative query prefixes, submission storage and report-address lifetimes are checked before enabling culling.
+- [Audit guest memory-budget queries](../../../docs/reference/memory.md#audit-guest-memory-budget-queries): repeated queries omit 3.34 GiB of mapped alias pages in this route; reporting and enforcement need a coordinated change.
+- [Ampere unsigned-byte F2IP conversion](../../../docs/reference/shaders.md#ampere-unsigned-byte-f2ip-conversion-is-missing) — verified byte conversion restores missing foliage color shaders; packing and geometry agreement remain separate checks.
+- [Compressed block views as Vulkan attachments](../../../docs/reference/rendering.md#compressed-block-views-as-vulkan-attachments) — retain the integer block view and its attachment usage.
+- [Array varyings need matching SPIR-V interface types](../../../docs/reference/shaders.md#array-varyings-need-matching-spir-v-interface-types) — location padding alone can pass validation while returning wrong alpha.
+- [Uniform texture-pool handles exceed the descriptor ABI](../../../docs/reference/shaders.md#uniform-texture-pool-handles-exceed-the-descriptor-abi): prove read-only material expressions and resolve selected descriptors.
+- [Per-fragment shadow handles](../../../docs/reference/shaders.md#per-fragment-shadow-handles-cannot-be-evaluated-as-draw-constants): preserve pixel-dependent selection with a complete compact descriptor map; experimental and off by default.
+- [Capture unavailable material draws](../../../docs/reference/rendering.md#capture-unavailable-material-draws-before-pipeline-compilation): bound material captures and export prospective states.
+- [Rasterizer discard ignores dynamic stencil declarations](../../../docs/reference/rendering.md#rasterizer-discard-ignores-dynamic-stencil-declarations): preserve API validity around graphics storage producers.
+- [Subgroup expressions move into divergent consumers](../../../docs/reference/shaders.md#subgroup-expressions-move-into-divergent-consumers): preserve participating lanes in optimized mesh output and reductions.
+- [Native compiler exhausts the host takeover stack](../../../docs/reference/shaders.md#native-compiler-exhausts-the-host-takeover-stack): Android reserves adequate guarded compiler stack.
+- [Vulkan mesh output accounting excludes primitive indices](../../../docs/reference/rendering.md#vulkan-mesh-output-accounting-excludes-primitive-indices): admit interfaces that fit the actual output budget.
+- [Native one-dimensional indirect mesh records](../../../docs/reference/rendering.md#native-one-dimensional-indirect-mesh-records): replay the GPU-written count and first group.
+- [Indirect waits and shader-identity timing](../../../docs/reference/rendering.md#attribute-indirect-waits-and-gpu-passes-by-shader-identity): separate argument synchronization from expensive model passes.
+- [Missing fragment shaders are not intentional depth-only programs](../../../docs/reference/rendering.md#missing-fragment-shaders-are-not-intentional-depth-only-programs): unavailable fragments no longer create invisible depth writers.
 - [Logical NVIDIA warps on wider Vulkan subgroups](../../../docs/reference/shaders.md#logical-nvidia-warps-on-wider-vulkan-subgroups): corrected Android job configuration and Ampere lane exchanges.
 - [Native compiler exceeds the allocator mapping budget](../../../docs/reference/shaders.md#native-compiler-exceeds-the-allocator-mapping-budget): isolated cache preparation avoids the Scudo failure; cold compilation still needs substantial memory.
 - [Dead matrix results detach live inputs or erase output calls](../../../docs/reference/shaders.md#dead-matrix-results-detach-live-inputs-or-erase-output-calls): two shared optimizer liveness fixes, with separate-result and call-order GPU regressions.
@@ -2916,3 +2938,2821 @@ readback and draw path. Both real pairs pass SPIR-V validation for
 Vulkan 1.2. Visual correctness in the game and the cause of device
 loss for the first pair remain open. The opt-in replay synchronizes
 every sampled draw and supplies no performance measurement.
+
+## Follow-up (2026-11-20): gameplay mesh corrections
+
+The methodical saved-game investigation first isolated mesh
+`839241636fce850a` / fragment `37c8ff9d85f7eb20`, with completing mesh
+`d98076e4148db34f` / fragment `31939e82a58a9fbc` as its control. The
+original failing mesh completed standalone but changed no depth pixels;
+the control changed 93,609. Both used real captured resources with zero
+Vulkan validation errors.
+
+The cause was [subgroup expression propagation](../../../docs/reference/shaders.md#subgroup-expressions-move-into-divergent-consumers).
+A bounded replay of the original body produces 108 incorrect primitive-index
+words out of 120, all out of range. Retaining subgroup operations at their
+original execution points gives all 120 independently calculated indices,
+40 triangles and 50 changed depth pixels with the real fragment. A private
+live-game replay completes the formerly failing draw at present 4500 and
+continues beyond 5700. Six synthetic shuffle/ballot/REDUX tests pass on both
+Adreno840 and Metal; the original optimized ballot and REDUX fail on both.
+
+The fixed shipped translator has chain `b05abe366895`. The full affected
+subset rebuild changes 183 modules (91 fragment, 47 compute, 43 mesh,
+two task), validates all modules and preserves their resource signatures.
+The diagnostic bundle preserves the prior movie experiments and packed
+foliage pair. A full production Metal shader rebuild is still blocked by
+the pre-existing installed-versus-pinned Metal compiler version mismatch
+(32023.922 versus 32023.921); the compiler pins were retained.
+
+[Correct output-budget accounting](../../../docs/reference/rendering.md#vulkan-mesh-output-accounting-excludes-primitive-indices)
+admits four previously rejected mesh interfaces. Four other isolated foliage
+pairs have diagnostic packed interfaces retaining smooth, flat and
+no-perspective interpolation: `eed1add7c89f5d34/bc214ce5c4f88db8`,
+`73dc0b90c4082e43/4a1bf8a23dd76493`,
+`17c8ab6419068d4b/73f646b30d90fd57` (32 KiB each), and
+`4c7d6be5a7717c8d/4b825abdc0916973` (24 KiB).
+Two additional model interfaces still exceed the output limit.
+
+Android now records the ordinary
+[indirect mesh command](../../../docs/reference/rendering.md#native-one-dimensional-indirect-mesh-records)
+with its eight-byte `{count,first}` ABI. Four GPU checks pass under validation,
+including nonzero first and a record at the pool boundary. That initial
+correctness path waited for the GPU once per draw. The performance follow-up
+below replaces those argument readbacks while retaining count and first.
+
+Compiling the first packed foliage pipeline exposed a separate
+[512 KiB takeover-stack overflow](../../../docs/reference/shaders.md#native-compiler-exhausts-the-host-takeover-stack).
+The Android reserve is now 8 MiB with its guard retained. The larger stack
+then exposes the known native compiler allocator mapping limit. With a
+process-local pooling allocator, all four packed foliage pipelines compile
+in isolation, taking roughly 47–52 seconds each. Ordinary gameplay with
+the resulting cache creates these four pipelines in 1.5–3.8 ms. Other newly
+admitted states were prepared from their exact recorded recipes as needed.
+
+The live replay exposed 216 additional missing keys. Bounded extraction and
+one-worker translation produce 113 independently validated modules (53 vertex,
+52 fragment, four compute, four mesh), with no unknown reflection bindings.
+The 2,852-entry diagnostic bundle preserves all prior entries. Ninety-four
+other shaders need texture-pool arrays beyond the current reflection ABI;
+five stop on Ampere opcode `0x243`, two use non-triangle mesh output and two
+have no recovered source. These remaining 103 keys are explicitly open.
+The expanded picture shows pots, baskets and hanging objects previously
+absent from the room, but large surfaces and Link remain missing or dark.
+
+A separate [missing-fragment fix](../../../docs/reference/rendering.md#missing-fragment-shaders-are-not-intentional-depth-only-programs)
+prevents an absent translated fragment from becoming a depth-only draw. Its
+sensitive negative writes depth zero where the corrected replay retains the
+clear value one. Genuine depth-only draws and masked fragment rebinding still
+work; stage identity survives release of the caller's control section. All
+17 checks pass under Vulkan validation. This fixes incorrect depth writes
+without supplying the missing materials.
+
+Artifacts, original translator backup, exact bundle hashes, recipes and
+logs remain external under `methodical-20261120/` in this game's work folder.
+The full Mac graphics suite passes. The five-game regression harness cannot
+run because the selected OoT, MKW, Bananza, Xenoblade 3 and Persona 5 Royal
+Mac builds are absent from the supplied games directory; this is not a
+five-game regression pass. The scene's darkness remains open.
+
+### Matched saved-game measurements
+
+Four runs use the same preserved save, handheld mode, frame-key route and
+compatible initial pipeline caches, in baseline A / candidate A / candidate B /
+baseline B order. The baseline is the preserved `dmhost-mesh-capture-v2`
+(`a17e85a412d0…`) and 2,739-entry packed-pair bundle (`8da268b41f70…`).
+The candidate host is `97325df70ac7…`, with the 2,852-entry bundle
+`dd812de08640…`. Full binary, bundle, initial-cache and source-save hashes,
+commands and memory samples are in the external benchmark manifests.
+
+Shader capture, indirect-argument tracing, pipeline capture and program-bind
+diagnostics are off. Screenshots at 4200 and 6000 fall outside the measured
+300-frame windows ending at 4800 and 5400. The runtime's ordinary indirect
+draw readback remains part of its implementation and timing. All four runs
+reach 6000, respond to the camera/movement input and exit gracefully with
+status zero, without device loss.
+
+| 300-frame window ending at | Baseline A p50 / p95 | Baseline B p50 / p95 | Candidate A p50 / p95 | Candidate B p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 4800, fixed view | 33.47 / 39.77 ms | 30.84 / 35.55 ms | 83.14 / 132.83 ms | 86.50 / 132.85 ms |
+| 5400, turn and movement | 32.94 / 43.42 ms | 33.41 / 41.33 ms | 86.20 / 136.44 ms | 89.03 / 137.81 ms |
+| 6000, after movement | 33.22 / 40.19 ms | 33.03 / 38.55 ms | 85.86 / 130.43 ms | 85.86 / 135.12 ms |
+
+Baseline A has a 1,502.25 ms maximum in the movement window; baseline B's
+maximum there is 49.45 ms. These runs compare different rendering coverage,
+so they do not isolate the cost of any one correction. They establish that
+the initial correctness path was substantially slower, approximately 11–12 fps
+from the candidate window medians. The per-indirect-draw GPU wait remains a
+performance target; a GPU-only implementation must preserve both count and
+first group.
+
+In the 600 presents ending at 4800, baseline A issues 285,611 draws and
+52,800 dispatches; candidate A issues 294,259 draws and 55,200 dispatches.
+The program-skip counters are 103,102 and 107,397 respectively. The candidate
+now counts unavailable fragments as failed programs rather than silently
+issuing them depth-only, so those skip counters cannot directly measure a
+coverage regression. Both report zero pipeline skips in that interval.
+
+Sampled process RSS peaks at 2,962 / 3,546 MiB in the baseline runs and
+3,432 / 3,442 MiB in the candidate runs. This is not total GPU-plus-process
+memory: Vulkan allocation figures overlap process residency. Candidate runs
+reach only 620.5 / 525.7 MiB sampled system MemAvailable, above the diagnostic
+512 MiB stop guard; memory headroom remains tight.
+
+Both candidate screenshot pairs show restored furnishings and the changed
+camera position, while Link and large room surfaces remain missing or dark.
+Material coverage remains the next graphics task, particularly dynamic
+texture-pool handling for the 94 rejected shaders in the initial missing-key
+batch. The missing-key logger reaches its 256-key cap in the complete route;
+the initial batch is not an exhaustive full-game inventory. Complete material
+coverage before assessing the remaining lighting arithmetic. Cold native
+compilation still requires the separately documented cache preparation.
+
+### Performance follow-up: GPU indirect arguments
+
+The first CPU profile completes through 4800 with the same 2,852-entry
+`dd812de08640…` bundle. Its twelve largest indirect groups account for at least
+44 ms/frame blocked; about 35 ms/frame is in groups whose counts are always
+zero in that interval. These are elapsed waits, including real GPU work,
+not a prediction of the time removable from the frame.
+
+The [GPU conversion and snapshot](../../../docs/reference/rendering.md#native-one-dimensional-indirect-mesh-records)
+keep count and first on the GPU without changing the bundle or direct modules.
+All 59 native task/mesh modules independently pass SPIR-V validation after
+the runtime transformation. Five portable parser/ABI controls pass.
+The first live GPU replay still reads back two rejected interfaces:
+`65a079a285d693a0/781c35b5844c09bd` and
+`eb021183bf9b0092/087ef21b3a72ad3a`. They account for 1,200 calls in 600
+presents and roughly 28–30 ms/frame blocked before the existing direct
+interface check rejects them. Sharing that check before argument access
+removes their readbacks without changing which interfaces can draw.
+
+The revised profile reports 19,800 calls per 600 gameplay presents:
+18,600 GPU indirect commands and 1,200 preflight rejections, zero CPU argument
+groups and zero argument-wait time. GPU zero-count draws encode commands;
+their draw-counter increase is not evidence of additional visible geometry.
+
+Identity-based timing identifies a 128x128 model-pass family beginning with mesh
+`65d281ec666939bc`, task `a5288d0a6c4971fd`, and fragments
+`36a7367fe0cdcd6d` / `eac11c8140d0b809`. The old 2,739-entry benchmark bundle
+contains the task but lacks that mesh and both fragments. This is additional
+rendering work restored by the coverage expansion, separate from argument
+synchronization. In the revised profile's 600 presents ending at 4800, the
+five reported sequence groups total 9.71 ms/frame of queried GPU time. These
+are whole-pass timings, not isolated costs of the first shader. The
+ordered-transition identity and query budget limits are
+documented in [the profiling mechanism](../../../docs/reference/rendering.md#attribute-indirect-waits-and-gpu-passes-by-shader-identity).
+
+GPU zero-count states require native pipelines that CPU replay previously
+skipped. A first partial prewarm missed one and reproduced the known Scudo
+mapping failure. The exact-state CPU diagnostic exports 21 GPU variant states
+over the complete 6000-frame route. Isolated process-local allocator preparation
+accepts all 21 under validation in 57.88 s, producing a 48,828,879-byte cache.
+Normal gameplay uses the ordinary allocator. This prepares the observed route;
+new states elsewhere can still expose the cold compiler limit. Artifacts are
+external under `perf-attribution-20261120/`.
+
+#### Matched CPU/GPU comparison
+
+CPU A / GPU A / GPU B / CPU B use the identical final host
+`5495ff71d610…`, unchanged 2,852-entry bundle `dd812de08640…`, initial cache
+`dceb9db277dc…`, original save and frame-key route. Both paths include the
+same early interface check; only CPU runs set `DM_VK_MESH_INDIRECT_CPU=1`.
+Argument tracing, recipe export, shader-key profiling and pipeline capture
+are off. Screenshots at 4200 and 6000 sit outside the primary measured
+300-frame windows ending at 4800 and 5400. All four reach 6000 and exit zero
+without device loss.
+
+| Window ending at | CPU A p50 / p95 | CPU B p50 / p95 | GPU A p50 / p95 | GPU B p50 / p95 |
+| --- | ---: | ---: | ---: | ---: |
+| 4800, fixed view | 85.65 / 131.27 ms | 87.06 / 134.68 ms | 32.55 / 45.00 ms | 32.65 / 44.76 ms |
+| 5400, turn and movement | 88.26 / 134.65 ms | 90.04 / 136.65 ms | 32.12 / 46.35 ms | 32.53 / 45.39 ms |
+| 6000, after movement | 84.67 / 131.22 ms | 86.99 / 133.86 ms | 32.00 / 45.93 ms | 32.61 / 43.61 ms |
+
+The average of the two run medians falls 62.25% in the fixed view and
+63.74% through movement, about 2.65–2.76 times the throughput implied by
+those medians. These are averages of run medians, not pooled percentiles.
+The large frame-time regression is removed on this route while retaining
+the expanded shader coverage. Both GPU screenshot pairs retain the restored
+furnishings and changed camera position; Link and large surfaces remain
+missing or dark. Dynamic texture-pool material coverage remains open.
+
+Sampled peak RSS is 3,420.5 / 3,294.6 MiB for CPU A/B and
+3,229.7 / 3,338.8 MiB for GPU A/B. Minimum sampled system MemAvailable is
+724.5 / 809.8 and 1,057.5 / 696.4 MiB respectively, above the private 512 MiB
+stop guard. Memory headroom remains tight; these RSS values exclude some
+GPU/driver residency and must not be added to overlapping Vulkan allocations.
+
+Final runtime controls pass under Vulkan validation: eight native indirect
+checks on each path, ten general draw checks, two mesh-output-limit checks
+and seventeen missing-fragment/stage checks, 45 total with zero API errors.
+The incompatible-task case reports one rejection and no argument readback;
+the GPU suite reports seven GPU commands and zero argument-wait time.
+The 26 translator/chain/parser tests also pass. The five-game harness remains
+unavailable because the selected local Mac builds are absent. Documentation
+checks retain three existing failures: a missing game note, an oversized
+debugging guide and old broken links; regenerated indexes are current.
+
+The final synthetic 128-draw comparison runs without validation after two
+warmups and compares every output byte. All six image comparisons pass:
+
+| GPU-written count | Direct completion p50 | CPU indirect completion p50 | GPU indirect completion p50 |
+| --- | ---: | ---: | ---: |
+| 0 | 0.59 ms | 62.93 ms | 19.93 ms |
+| 1 | 13.91 ms | 154.21 ms | 25.58 ms |
+
+GPU conversion still has overhead relative to direct draws. These are
+synthetic batch times, not gameplay FPS. Full commands, source/save/binary/
+bundle/cache hashes, memory samples, validation logs, screenshots and the
+tested host are preserved in the external performance artifact folder.
+
+## Follow-up 2026-11-20: uniform material handles
+
+**Current:** material coverage work is in progress. The previous measured
+GPU-indirect performance result remains the baseline; this work does not yet
+establish complete rendering or locked 30 FPS. Evidence is external under
+`0400486024DEC000-work/materials-20261120/`.
+
+The initial missing-shader batch contains 94 texture-pool reflection failures.
+These declare up to 1,048,576 textures and 4,096 samplers. A registry snapshot
+contains 18,123 distinct texture serials with about 9.62 GiB of declared storage;
+eagerly creating the entire pool would exceed available memory. The general
+[uniform-handle extraction](../../../docs/reference/shaders.md#uniform-texture-pool-handles-exceed-the-descriptor-abi)
+instead proves the selected descriptor expressions. Sixty-five of these 94
+modules qualify and independently validate. Twenty-eight require guarded
+storage-load recipes, and one uses an unsupported conversion. Rejection is
+retained for those 29; these counts cover the initial batch, not every game
+shader.
+
+Two captures of fragment `03ab1cfada13bafc`, paired with vertex
+`9b1e86f3733415da`, independently reproduce all three production-evaluator
+handles. In the `material-inputs` capture they select IDs 22981/22982/22983 and
+sampler 258: a 3048x1856 2D texture and two 1524x928x3 arrays, all sparse. IDs
+change between runs, so each capture must use its own descriptor registry.
+The constant-magenta diagnostic identifies only a narrow strip in the saved
+room; this is not evidence that the draw is Link.
+
+The first real candidate adds fragments `03ab1cfada13bafc` and
+`792f87d4fb3b972d` while preserving every baseline entry, for 2,854 shaders.
+Each uses three proven expressions and checked atlas sampling. A recipe-only
+private-save replay completes through 4,500 and evaluates 7,200 expressions
+with 21,600 buffer reads and zero GPU input waits in its final reported window.
+It deliberately suppresses those new draws, so it is not visual validation.
+Four exact prospective pipeline states precompile successfully in 7.83 seconds
+in an isolated process; the ordinary gameplay host retains its normal allocator.
+
+Eleven synthetic GPU checks pass with Vulkan validation clean, including actual
+expression-selected sparse sampling. Six compiler/evaluator tests and seven
+existing mesh/warp tests also pass, with both translator-dependent tests enabled.
+The graphics-producer negative deliberately omits write metadata and reads the
+stale red texture; the correctly tracked producer reads green. The same work
+corrects stencil-state commands around rasterizer-discard producers.
+
+The first validation-enabled gameplay candidate stops at the existing 512 MiB
+system-memory guard before present 4,200, with an orderly exit. The original
+2,852-entry bundle, using the exact same host, also reaches that guard. Both
+report the same ten Vulkan errors: compressed BC4 attachment usage and missing
+stage-interface locations 9/11/13. These are baseline defects, not a clean
+gameplay validation pass. The ordinary run without validation completes through 6,000 with exit 0 and
+sampled available system memory at least 873.9 MiB. The bed surface is visible
+at 4,200; Link and most room surfaces remain dark. Every reported expression
+window has zero GPU input waits. Medians at 4,800/5,400/6,000 are
+36.56/33.16/32.84 ms, with p95 53.08/50.05/48.47 ms. These are instrumented
+coverage diagnostics, not a balanced performance comparison or locked 30 FPS.
+Host SHA256 is `7a2a84721e8420670140f458769b766627c65f2100aa9391f12d550c29eec64d`;
+bundle SHA256 is `2bd77bad326444af1daade50b5fc3bd2f04e7796fb2908c7b815edb4e0189afd`.
+
+A separate diagnostic adds constant colors for the 13 missing main-view
+fragments with usable vertex stages. It exposes floor/wall/bed geometry, but
+Link remains a dark silhouette. His visible draw therefore requires tracing
+an already available program rather than attributing it to one of these
+missing fragments. False-color output is not promoted as material correctness.
+
+The final shader-chain fingerprint includes `texture_expr.py`; the Android
+host and fixture rebuild successfully. All 48 selected GPU checks pass with
+validation clean (ordinary draws, native indirect mesh, mesh limits, missing
+fragments and texture expressions). The previously observed compiler pin mismatch has been resolved by concurrent
+work. An initial Mac/iOS rebuild attempt used the wrong package directory.
+The actual packages and a concurrent full Metal build are under `.gamedump`;
+this turn has not completed the new fingerprint’s Metal rebuild. The selected OoT, MKW, Bananza, XC3 and P5R Mac regressions remain
+unavailable because their Mac builds are absent.
+
+The next bounded batch enables eleven of the thirteen observed missing
+main-view fragments. One requires a guarded storage recipe; one is outside
+this pool batch. All eleven real modules validate, and their 29 exact states
+precompile in 37.25 seconds. The recipe run reports 77,958 expressions and
+233,874 buffer reads with zero GPU input waits in its final window.
+
+The real 2,863-entry bundle restores floor, wall, bed-frame and lighting
+textures at 4,200 and completes the movement route through 6,000 with exit 0.
+Link remains black, and long black triangles cross the room. Sampled available
+system memory stays above 878.0 MiB. Handle evaluation reports zero GPU input
+waits throughout. Diagnostic timings are:
+
+| Window ending | Frame p50 | Frame p95 | GPU p50 |
+| --- | ---: | ---: | ---: |
+| 4,800 | 36.73 ms | 52.39 ms | 36.38 ms |
+| 5,400 | 36.84 ms | 56.28 ms | 36.58 ms |
+| 6,000 | 34.46 ms | 49.64 ms | 34.52 ms |
+
+Capture, pipeline export and a late allocation census are enabled in this
+coverage run. These numbers do not establish a balanced performance delta;
+they already exceed the 33.3 ms budget, especially in the tails. Host SHA256:
+`ebdaed40952d4e26b9d9609d5e2fccca07c6d8c9913b3656e083bac34ed3b055`.
+Bundle SHA256:
+`e8e835c832b1d1dd552ff95e755e04f7803d4a0fd3eccc0d3278c9bea369e1c3`.
+
+A one-frame main-view trace records 256 draws in 70 program groups. Eight
+constant-color variants around vertex `299a846c030b7a5c` identify room props,
+not Link. A second model family also colors scenery, not Link. Available-draw
+capture now saves current driver/push segments and pool bases as well as
+bounded GPU-visible buffers, so the actual material inputs can be traced.
+Eleven API-validated GPU checks still pass with capture enabled; the captured
+constant bytes, material words, SSBO driver descriptor and texture-handle
+segment independently match the fixture's expected values.
+
+Two larger candidates remain diagnostic. Enabling four missing vertex/fragment
+pairs adds seven proven modules; eleven expression GPU checks cover both
+stages, including GPU-produced vertex handles. The real candidate restores more
+upper-room detail but still leaves Link black and stops at the 512 MiB system
+guard after 5,100, with exit 0. Its last allocation census reports about
+7.30 GiB of explicit Vulkan allocations, including 5.32 GiB of pool buffers and
+1.90 GiB of images. These overlap process RAM; the source of growth still needs
+attribution.
+
+Six additional model shaders omitted by the initial capped inventory translate
+and validate without unknown bindings. Five exact states precompile, but the
+real run reaches the memory guard around 3,600. Its early screenshot still
+shows black Link and long triangles. This candidate is not a completed route
+or performance result. Keep `room-materials.dmsv` as the completed 6,000-present
+coverage result while investigating the remaining draw and baseline BC4
+attachment/interface errors. No candidate establishes locked 30 FPS.
+
+### Follow-up 2026-11-21: character materials and renderer validation
+
+**Initial material pass:** Link's tunic, face, hair, arms, legs, boots and belt render
+with real materials. At this stage the eyes and remaining character details are incomplete;
+restored surfaces do not establish complete character texturing. The focused
+material candidate reaches 6,000 presents
+with exit 0 using the separately checked lossless image-retention option.
+Long black streaks remain; this is not complete rendering or locked 30 FPS.
+Evidence is external under `draw-attribution-20261121/` and
+`foliage-colour-20261121/`.
+
+An original-shader pixel history at internal coordinate (426,300) identifies
+what owns the torso. The depth prepass uses `e3d81ddfed3e0ec8` /
+`00ce4088af2c8e12` for 6,996- and 9,702-index draws. Their material programs
+were omitted from the earlier capped shader inventory. Five focused real
+programs translate and independently validate. The 9,702-index color pair
+`6b0608a302dc88bd` / `47e804143a060733` writes packed torso color `41d5e2b6`;
+the screenshot confirms the textured tunic. No constant-color replacement is
+used. The history ends passes and waits, so its timings are diagnostic.
+
+`link-owner-live` completes the stationary/turn/movement route through 6,000,
+exit 0, with sampled available memory at least 724.9 MiB. Its bundle has 2,868
+entries and SHA256
+`bd32fad8487cb524d042055817bf8181430d768d15e73867aea6178cfa417449`.
+The final allocation census is about 7.30 GiB of explicit Vulkan allocation:
+5.32 GiB pool buffers and 1.92 GiB image allocations, overlapping RSS/PSS.
+It reports no completed dedicated-free backlog. Memory remains tight.
+
+Two shared renderer defects are now attributed and corrected:
+
+- [Compressed block attachment views](../../../docs/reference/rendering.md#compressed-block-views-as-vulkan-attachments): retain the game's integer view and the corresponding image usage and block-sized render area. Eight BC4/BC5 GPU checks verify exact blocks and decoded colors across odd extents, mips and an array layer. Disabling only reinterpretation fails all eight. The real-game validation count falls from ten to three errors.
+- [Array varying types](../../../docs/reference/shaders.md#array-varyings-need-matching-spir-v-interface-types): a fragment array and separate vertex vectors need the same interface representation. Merely padding missing locations removes validation errors but fails an alpha comparison. The accepted conversion preserves indexing in a private array and exposes individual varyings. Seven GPU checks pass exact color/alpha with zero API errors.
+
+With both corrections, `interface-validation` reports zero API errors up to
+its memory guard during scene loading, then exits cleanly. It does not reach
+its screenshot. Isolated preparation of 514 observed/prospective states also
+reports zero API errors, about 590,040 KiB RSS and 3.0 seconds elapsed. The
+complete affected GPU suite passes 73 checks with zero API errors; all 58
+Android Python checks and 13 chain checks pass. The selected five-game Mac
+regression cannot run because those builds are absent under the external
+games root.
+
+A larger seven-shader candidate adds two fragments paired with an 8,340-index
+draw, but those are other surfaces, not the head. It retains a black head and
+long triangles, and reaches the memory guard after 5,100. Do not promote it as
+the completed route. The head history at (426,235) instead identifies a
+31,608-index depth draw, `900e3d2ce5aa4ea0` / `4292480dd28ad72a`. Its missing
+color pair is `892dc7cbb498bc9e` / `d58cfc53e4dbb2b6`. A preceding 7,770-index
+draw uses missing `f53a20e518d016e7` / `77442785c7d3d2b9`. These four real
+programs translate and validate; their focused candidate excludes the two
+unrelated fragments. The head pair writes packed color `45561302` at the
+measured coordinate, and the screenshot confirms face and hair.
+
+`head-owner-retained` completes through 6,000 with exit 0 using
+`DM_VK_IMAGE_BUDGET_MB=1024`, with sampled available memory at least 528.6 MiB.
+The existing lossless retention implementation passes 30 independent GPU
+checks, including changed pixels and multiple subresources, with zero API
+errors. Its implementation and default remain the concurrent workstream's;
+this run changes only an isolated launch setting. The bundle has 2,872 entries
+and SHA256
+`126bc261838b965d7e88fcd64b5eca73066819e8e32fbca9c25e56ccdf2957a8`.
+
+| Window ending | Frame p50 | Frame p95 |
+| --- | ---: | ---: |
+| 4,800 | 37.39 ms | 56.01 ms |
+| 6,000 | 35.37 ms | 53.09 ms |
+
+Single-frame history and allocation diagnostics are enabled; pass timing is
+disabled. These are route measurements, not a balanced performance delta.
+Late retention holds about 264 MiB in private file storage. Individual
+3.46-MiB restores take about 9–18 ms and saves about 22–32 ms, so retention
+preserves correctness and headroom but still adds stalls. A single point
+missed the moving triangles; a bounded grid ownership trace is in progress.
+
+The completed 8×8 ownership trace records 24,832 samples. Sampled long black
+regions acquire their nearest depth from mesh `d98076e4148db34f` / fragment
+`31939e82a58a9fbc`, with another region from `eebdb9347d09b344` /
+`4dac13209a57b654`; their material color remains zero. This attributes the
+occlusion to specific foliage draws, not a room material guess. A bounded
+standalone replay of the earlier exact 150-group `d98076e4148db34f` capture
+finds no invalid primitive counts or indices, no unwritten/nonfinite referenced
+positions, and canonical triangle/quad topology in every group. That rules
+out those output-validity failures on that capture; it does not prove the
+live depth/color pair agrees. Compare its paired material draw and inputs
+next. No foliage draw is suppressed and no index/position clamp is added.
+
+
+#### Foliage color coverage and limb ownership
+
+The two depth owners have missing color mesh partners:
+`d98076e4148db34f` pairs with `fed302d791a4ba43` / `0fb4823639295a2d`, and
+`eebdb9347d09b344` with `604134a5262ff670` / `bff828d56948fe9c`.
+Both mesh translations failed on opcode `0x243`. The shared
+[F2IP correction](../../../docs/reference/shaders.md#ampere-unsigned-byte-f2ip-conversion-is-missing)
+accepts only independently established unsigned-byte conversion forms.
+Both meshes now translate and independently validate.
+
+Their original interfaces still request 40,960 bytes of mesh output on this
+device, exceeding 32,768. Bounded paired-interface packing retains 21/19
+material input scalars across 6/7 packed locations, including interpolation
+modes. Device-rounded output becomes 28,672/32,768 bytes. Resource signatures
+remain unchanged. This uses the existing external paired-interface diagnostic;
+a general production packing pass remains open. Two exact states precompile
+with zero API errors in 18.38 seconds and about 2,062,224 KiB final RSS.
+
+`foliage-live` completes through 6,000 presents, exit 0, with both real color
+meshes enabled. Sampled available memory stays above 1,201.7 MiB. The bundle
+has 2,874 entries, SHA256
+`680a7be6be1f4d26fa60b8456c0d5ec2bc93c66b3164a7e761a3ebe8ca2d307d`.
+The streaks and dark limbs remain in its screenshot. Thus missing shader
+coverage was a real defect, but restoring it does not establish the streaks'
+root cause. At present 4,199 the color meshes are available (`failed=0`),
+yet the sampled black foliage pixel remains zero. The paired-input comparison
+below narrows the remaining material-coverage investigation.
+
+Diagnostic frame p50/p95 is 42.34/59.40 ms at 4,800 and 38.22/58.49 ms at
+6,000. History samples end passes and wait, so these are not balanced timings
+or evidence of locked 30 FPS. Eight targeted samples identify missing
+7,842-index color pair `bdc03c2561a6f998` / `f75776d624b1e66b` for the arms,
+and 12,378-index `7aef469cbe763c3b` / existing `47e804143a060733` for boots.
+All three missing programs translate and independently validate. Their two
+exact states precompile in 3.50 seconds with zero API errors. `limb-live`
+visibly restores the arms, legs, boots and belt, and completes 6,000 presents
+with exit 0 and sampled available memory at least 766.4 MiB. Its bundle has
+2,877 entries, SHA256
+`5ac080386cb7ab979d34e2d7d6454e321513648931e4be447ebfa67b5c0899b7`.
+Diagnostic final-window p50/p95 is 40.91/58.82 ms. Both foliage captures in
+the same frame use indirect address `0x643e97d000`, command `(103,0)`, and
+identical instance-pool and shared-frame uniform bytes. Their storage-slot
+order differs, so compare inputs by reflected resource identity. Captures
+and pixel history perturb these timings; capture-free bracketed measurements
+follow below.
+
+The current pinned translator and generated chain are `8a64e74686fd`.
+The full Mac shader rebuild completed in a separate external directory. Of
+56,332 reported programs, 56,303 build, 27 still fail translation and two retain
+their previous Metal nesting failures; seven unsupported mesh topologies are
+separately skipped. Compared with the prior `d830194ceb56` report, sixteen
+previously failing programs now build and no previously successful program
+regresses. All resource slots decode, the profile stamp is `022ae1d1539a`, and
+generated uniform/storage extent tables name the current chain and inputs.
+The 650 unproven c1 bounds match the previous build. Full iOS refresh and Mac
+gameplay remain separate validation items; all twelve synthetic conversion
+cases also pass on Metal. Exact comparison: external `metal-regression.json`.
+The selected five-game regression
+reports absent Mac builds for OoT, BotW, TotK, Unicorn Overlord and Mario Kart
+World. All 58 Android Python tests, 13 chain tests, two new F2IP tests and the
+existing scoreboard test pass. GPU validation passes 12 conversion checks,
+76 affected renderer checks and eight additional paired-capture checks.
+Documentation retains the same three pre-existing failures. Evidence is under
+external `foliage-colour-20261121/`; no full-game completion claim is made.
+
+
+Capture-free bracketed runs retain the same host, source save, frame-key route,
+starting union cache and 1,024-MiB image budget. History, captures, pass timing
+and allocation census are disabled. All three reach 6,000 with exit 0.
+
+| Bundle / order | Fixed-view p50 / p95 (4,800) | Moving-view p50 / p95 (6,000) |
+| --- | ---: | ---: |
+| Previous head materials A | 37.79 / 58.82 ms | 34.63 / 54.08 ms |
+| Complete focused materials B | 42.31 / 59.06 ms | 41.20 / 58.61 ms |
+| Previous head materials C | 37.23 / 57.73 ms | 35.06 / 54.25 ms |
+
+The added real draws cost about 4.80 ms in the fixed view and 6.36 ms while
+moving relative to the bracketed control mean. The complete candidate's
+median corresponds to about 24 FPS; reaching 30 needs roughly 8 ms less per
+frame, with tail latency still open. This is a measured coverage cost, not a
+claim that rendering is complete. GPU medians also rise (40.28 ms complete
+versus 34.56/34.96 ms controls at 6,000). Sampled available-memory minima are
+737.8/540.2/516.6 MiB in run order, so headroom is still tight. Battery readings
+rise from 28.7 to 30.3°C across the bracket; the controls differ by only 0.43 ms
+in the final median. Exact launch/hash/thermal records and windows are retained
+in `bracketed-timing.json` beside the external run directories.
+
+A separate instrumented run attributes **10.08 ms per frame** to the five
+128×128 model-pass groups first identified by mesh `65d281ec666939bc`, task
+`a5288d0a6c4971fd` and pixels `36a7367fe0cdcd6d`, `eac11c8140d0b809` or
+`239076f65dfbeb66`. These are whole-pass timestamps over 600 presents ending
+at 6,000, not isolated shader costs. The two restored foliage-color groups
+account for about 2.9 ms per frame. The model-pass family is the next measured
+performance target. The first program keys identify each pass; they do not
+attribute all its work to those programs.
+
+A private fragment lookup-cache experiment changes only those three pixels;
+resource/IO signatures are unchanged and all modules validate. Independent
+GPU references pass for both 4,096- and 8,192-entry maps, and all 518 recorded
+pipeline states precompile with zero API errors. Its quiet sequential comparison
+uses the same archived host, save, route and starting union cache. Both runs
+complete 6,000 with exit 0, but control/candidate fixed-view p50 is
+44.41/46.36 ms and moving-view p50 is 38.41/42.13 ms. The candidate is rejected:
+there is no demonstrated repeatable median gain, and production fragment
+translation remains unchanged. Earlier mixed timings are excluded from
+acceptance because stage-replay overlap was not ruled out. Exact records are in
+external `fragment-cache-comparison.json`; scripts and source hashes are under
+`evidence/`.
+
+A subsequent size-filtered trace, armed after present 3,900, completes through
+4,500 with exit 0. One 128×128 pass records 96 pipeline preparations and 93
+ordinary indexed draws spanning eleven vertex/pixel program triplets. The most
+frequent triplets occur 27 and 20 times. This reinforces the need to measure
+the complete scene pass before targeting its first model fragment. The existing
+trace omits per-preparation native mesh identities, so this inventory does not
+establish the exact keyed timing sequence or per-draw GPU costs. Those remain
+the next performance attribution step. Full inventory and limits are in external
+`model-pass-members.json`; the diagnostic is excluded from FPS comparisons.
+
+The first color-stage replay lacked pointee data and counted 833,382 missing
+global reads; its output is invalid for geometry comparison. The expanded
+same-frame capture follows pointer-table qwords 0 and 4 into two bounded
+registered-pool windows. Replaying the unmodified depth/color stage bodies as
+bounded compute now reports **zero missing descriptor/global reads and zero
+physical guard faults**, with all captured inputs unchanged. Across 103 groups,
+all primitive-map words and all 13,096 referenced vertices' position and
+UV/texture-layer words match bit for bit. Unused stage outputs are sentinel
+initialized; only referenced vertices are compared. Mesh output uses a fixed
+128-vertex bound; `map[1]` is not a vertex count. This rules out those captured
+body-output differences, while native rasterization, depth-equality coverage
+and fragment material behavior remain open. No geometry clamp, skipped draw or
+depth-test workaround was added. Exact results are in external
+`paired-stage-comparison.json`, with inputs in `foliage-two-pointer-inputs`.
+
+## Follow-up 2026-11-21: indirect preparation batching
+
+**Current: experimental, off by default.** The Triforce v0.6.0 review led to
+the general [bounded argument-preparation candidate](../../../docs/reference/rendering.md#batch-native-indirect-mesh-argument-preparation).
+No Triforce code was copied. The existing material bundle, shader chain and
+shadow quality are unchanged. Enable the candidate with
+`DM_VK_MESH_INDIRECT_BATCH=1`; zero retains one preparation run per draw.
+
+The initial linear scanner completes a 6,000-frame diagnostic but reuses no
+records. Allowing completion-only counter reports and resets is insufficient:
+73% of preparation runs then stop at calls into child command buffers.
+The final scanner follows actual calls, returns and jumps with bounded live
+ancestry. In steady 600-present windows it prepares the same 19,800 records
+in **9,000 runs, with 10,800 reused records**: 33 to 15 runs per frame, a 55%
+reduction. Actual render-pass totals also fall by about 18 per frame in the
+fixed view. A full 6,000-frame diagnostic completes with exit 0; inspected
+4,200/6,000 captures retain Link and the furnishings. Known foliage streaks
+remain. Synthetic complete-image comparisons are exact; game captures have
+animation differences and are not byte-identical.
+
+After the user confirmed exclusive tablet access, Persona 5 was closed.
+Earlier memory-guard interruptions during concurrent tablet use are excluded.
+Three quiet off/on/off runs use one frozen host, the accepted
+`limb-materials.dmsv`, the same starting union cache, source save, route and
+1,024-MiB image budget. Extra tracing, pass timing and screenshots are off.
+All reach 6,000 with exit 0; all input hashes match.
+
+| Batching / order | Fixed-view p50 / p95 (4,800) | Moving-view p50 / p95 (6,000) |
+| --- | ---: | ---: |
+| Off A | 42.61 / 60.46 ms | 39.55 / 56.59 ms |
+| On B | 43.27 / 59.12 ms | 39.24 / 58.36 ms |
+| Off C | 41.53 / 58.23 ms | 42.26 / 58.52 ms |
+
+This is **not a demonstrated consistent FPS gain**. The candidate is 1.20 ms
+slower than the bracketed control mean in the fixed view and 1.67 ms faster
+while moving, where the controls themselves differ by 2.71 ms. It remains off
+by default. The best moving median here is about 25.5 FPS; stable 30 FPS and
+tail latency are still open. Sampled available-memory minima are
+730.0/694.8/719.0 MiB, and battery readings rise from 30.3 to 31.5°C.
+The frozen timing binary is `100406189acd…`; the final build additionally
+avoids scanning or repeating buffer resolution when batching is disabled and
+contains opt-in audit hooks. Its separate hash and validation are archived.
+
+### Counter and memory audit (2026-11-21)
+
+A separate diagnostic completes through 4,500 with exit 0. In the 600 presents
+ending at 4,200 it records **193,058 samples-passed resets and reports**,
+about 322 per frame. Of 107,120 conditional comparisons, 86,720 remain unknown
+and keep drawing, about 145 per frame; 4,200 known comparisons skip their
+blocks. A one-submission trace independently records 320 resets, 359 reports
+of all types and 178 conditional comparisons. Unknown trace values are
+placeholders, not measured zero-sample results.
+
+At this audit snapshot Android publishes fixed nonzero samples-passed values. Real culling
+needs completed query accumulation across passes/submissions and correct
+report/condition lifetimes. A query whose required draw was omitted by the
+host because a shader or interface is unsupported must remain unknown:
+zero host samples would not prove that the guest object was occluded.
+Auxiliary host draws must not contribute to NVN sample counts. These are
+correctness requirements for the implementation below; the audit itself adds no culling.
+
+The game repeatedly asks `GetInfo` for total/used non-system memory (IDs
+21/22), at least 6,600 times each by the end of the diagnostic. A late query
+reports **9.2637 GiB used**: a 9.2012-GiB opened heap plus 0.0625 GiB of
+profile/module accounting, while **3.3427 GiB of mapped alias pages** are
+omitted with `mem_map_limit=0`. Adding them to the current accounting would
+total 12.6064 GiB against a 12-GiB application pool. Reporting and allocation
+enforcement therefore need a coordinated change, checked against the SDK's
+budget use and multi-area eviction/retry behavior. The diagnostic changes no
+returned value or allocation decision. These are guest accounting figures,
+not resident host RAM. No empirical memory slack or shadow-quality reduction
+was copied from Triforce.
+
+Validation includes 72 ASan/UBSan planner checks, 42 batching GPU checks,
+eight native-indirect controls, eleven texture-expression checks and six
+direct/CPU/GPU indirect image comparisons, with no Vulkan API errors.
+The focused five Python indirect-module tests and configured Ruff check pass.
+The memory-info probe passes with diagnostics off/on across the limited,
+unlimited and 16-KiB sanitizer variants. The full allocator matrix still hits
+the same native-page alignment assertion reproduced against pre-audit HEAD;
+this is not a full memory-suite pass. Missing non-memory IPC link stubs in
+that fixture were supplied so the dispatcher can be tested.
+
+Commands, source/binary/bundle/cache/save hashes, memory/thermal samples and
+captures are in external `indirect-batch-20261121/`, with updated evidence in
+`evidence-v2/`, `bracketed-timing.json` and `counter-memory-audit.json`.
+The five-game Mac harness is blocked by absent selected builds. The docs
+suite retains three pre-existing failures; clang-tidy and pyright remain
+unavailable. No commit or cross-game gameplay pass is claimed.
+
+## Follow-up 2026-11-21: real occlusion and coherent memory budget
+
+**Current: experimental occlusion, off by default; memory policy remains in a
+private derived profile.** The general
+[completed-query implementation](../../../docs/reference/rendering.md#completed-vulkan-occlusion-results-retain-queue-and-report-lifetimes)
+uses precise samples-passed results while preserving cumulative reset/report
+prefixes and conservative unknown results for unsupported work. No game shader,
+shadow-quality setting or additional skip was changed. Native indirect scratch
+now retains the original count even when its launch is rejected, so that an
+invalid launch cannot be mistaken for a genuinely empty query.
+
+A separate 6,000-frame occlusion diagnostic exits 0. The 600-present window
+ending at 4,200 records 252,979 GPU queries, 167,092 known sample reports
+(80,691 zero) and 24,469 unknown reports. Conditional blocks skipped rise from
+about 4,200 in the earlier audit to 9,600 per 600 presents, roughly nine more
+per frame. Unknown comparisons remain about 86,700, so completed-report totals
+do not establish usable conditions; their remaining causes need targeted tracing.
+Published zero reports
+are not a count of eliminated draws. Inspected 4,200/6,000 captures retain Link
+and the room furnishings; the existing foliage streaks remain. This first
+diagnostic is slower and does not establish an FPS benefit.
+
+Three quiet off/on/off runs then use one frozen host (`a693490ddafd…`), the
+same material bundle, starting pipeline cache, save and frame-key route.
+Input hashes match; every run reaches 6,000 and exits 0. History, captures,
+extra counter/memory inventory and pass timing are disabled.
+
+| Occlusion / order | Fixed-view p50 / p95 (4,800) | Moving-view p50 / p95 (6,000) |
+| --- | ---: | ---: |
+| Off A | 42.53 / 59.78 ms | 41.43 / 61.80 ms |
+| On B | 57.39 / 84.93 ms | 49.62 / 73.29 ms |
+| Off C | 44.59 / 63.44 ms | 41.66 / 61.75 ms |
+
+The query implementation is **slower**, adding 13.83 ms in the fixed view
+and 8.08 ms while moving against the bracketed median means (32%/19%).
+It stays off by default. The implementation supplies correctness machinery
+and evidence about usable conditions; it does not move this route toward
+30 FPS. Available-memory minima are 1,264/859/1,029 MiB and battery readings
+rise from 28.1 to 30.3°C. These measurements still use incomplete character
+materials and are not the final visual baseline.
+
+The private profile changes only `mem_map_limit` to `on`. The existing key
+charges mapped alias pages in used-memory queries and enforces the same pool
+in `MapPhysicalMemory`; it adds no invented slack or changed total. Its first
+6,000-frame diagnostic exits 0 with the same fixed-view contents. Late guest
+accounting is 12,748,603,392 bytes used against 12,884,901,888 total: opened heap
+9,877,585,920, mapped alias 2,803,908,608 and profile/BSS 67,108,864 bytes.
+Alias storage is about 749 MiB below the previous unlimited snapshot. Sampled
+system MemAvailable never falls below 1,516 MiB, compared with about 695 MiB
+in the occlusion diagnostic. These are separate diagnostics, not a matched
+performance comparison. There are no physical-map refusals in this route, so
+SDK retry after an enforced refusal is not demonstrated. Cross-area behavior
+and adoption in the normal profile remain under evaluation.
+
+The GPU proof covers 108 checks, repeated with argument batching enabled and
+command-buffer pre-reset disabled. It checks exact raster coverage, cumulative
+prefixes, native/task/indirect draws, argument mutation, unsupported and
+bisection-omitted work, report/pool reuse, mixed timestamp/sample incarnations,
+query-capacity overflow and forty submissions through the slot ring. Existing
+timestamp (nine checks with occlusion on and off), native-indirect (eight),
+batching (42), texture-expression (eleven) and indirect-image benchmark (six)
+fixtures also pass without Vulkan validation errors. Six focused Python tests
+and all six memory-info probe configurations pass. The earlier full allocator,
+docs, tooling and absent five-game Mac-build limitations still apply.
+
+Exact commands, frozen executables, source/input hashes, captures and memory/
+thermal samples are in external `occlusion-memory-20261121/`. Quiet occlusion
+off/on/off measurements are separate from these diagnostics. The private-profile
+transition check remains open. No commit or cross-game gameplay pass is claimed.
+
+### Remaining character textures take priority
+
+The next correctness pass targets Link's missing eye appearance and hat
+patterns before further FPS tuning. The source child model names dedicated
+`Mt_Eye_Inner` and `Mt_Eye_Outer` materials and references separate iris,
+sclera, eye-normal and mask textures; those texture files exist in RomFS.
+This establishes source assets, not successful GPU sampling. Trace actual
+surface ownership, missing stages, texture bindings and sampled data before
+choosing a fix. Skin-colored eye regions alone cannot distinguish omitted eye
+draws from incorrect material inputs. The localized original-shader history and
+head input capture use the existing material bundle with experimental occlusion
+and indirect batching off; their timings are diagnostic. Evidence is external
+under `texture-recovery-20261121/`.
+
+A 64-point head history records 24,832 samples at present 4,199. Eighteen
+points on the black hat fabric have nearest depth from the 3,090-index draw
+`25e5ed4318651b7d` / `00ce4088af2c8e12`. Its color counterpart is
+`54351d4a850d0e9b` / existing `47e804143a060733`, skipped with missing-vertex
+mask 1. Restoring that one real source program (shader-map vertex index 3,959)
+produces private `hat-materials.dmsv`, 2,878 entries, SHA256
+`4640fd1622f5c13c7a76bfe7961889bb321d4dc5e594cdfccad11122453e217e`.
+Translation and independent SPIR-V validation pass. `hat-restored-validation`
+reaches 4,500 with exit 0 and zero Vulkan validation errors. At the measured
+hat pixel (426,217), the formerly omitted color draw now contributes real
+material color; the fixed-view comparison restores green fabric and trim.
+This is an original-program restoration, with no constant-color replacement.
+It does not establish complete hat detail in every view or complete character
+rendering. The eyes remain visibly incomplete.
+
+The source iris, sclera, eye-normal and mask containers all decompress. All
+sixteen captured face-fragment texture handles resolve to registered textures;
+that does not establish correct contents or sampling, nor identify a separate
+eye draw. Eye ownership and material sampling remain the next investigation.
+The restoration run uses Vulkan validation and pixel history, so its timing
+does not measure an FPS delta. No new performance experiments are accepted
+against this incomplete visual baseline.
+
+The earlier material restoration already added 4.80 ms in the fixed view and
+6.36 ms while moving against bracketed controls. All current FPS measurements
+therefore describe partial rendering. Establish the known visible character
+and room materials, check the existing foliage defects, then repeat a quiet
+representative-route baseline before accepting performance changes.
+
+### Eye-material attribution and per-fragment shadow candidates
+
+The late forward candidates `8125e436cced8a78` / `fa20be590aae1d99`
+(two 24-index draws) and `1e85a147a97f7ebd` / `e2f868a2799ed178`
+(726 indices) require pixel-dependent shadow selection. Their float-to-integer
+handle-expression rejection comes from pixel-position-driven light addressing,
+not a missing uniform integer operation. The final packed handles come from
+read-only fragment storage slot1. The captured 98,368-byte source references
+three valid 2D depth maps, rather than the whole 32,768-entry texture registry.
+The general compact-pool mechanism is linked above; it preserves the original
+per-pixel calculations and comparison samplers.
+
+All three original stage programs translate and independently validate.
+The combined diagnostic bundle has 2,881 entries, SHA256
+`6bf3a4a01fa8393872d2ea20a14d1fa72f6ac6f0077fe9a2f52fae17aa7668ac`.
+Two exact pipeline states precompile in isolation in 10.45 seconds with zero
+Vulkan validation errors. The initial recipe capture stops at the available-
+memory guard; its images and timing are not correctness or performance results.
+
+Separate `eye-pair24-visual` and `eye-single726-visual` runs each reach 4,500
+and exit 0 with zero Vulkan validation errors, using the previously tested
+private memory-limit profile. Neither restores the eye appearance at frame
+4,200. Original-shader history samples 35 points over the eye region: the
+24-index draws change none of those color values; the 726-index draw changes
+all 35 but does not recover iris/sclera detail. These candidates stay
+diagnostic; `hat-materials.dmsv` supplies the following restoration's baseline.
+The 24-index vertex translator also reports unknown attribute offset 0x5C;
+its meaning and relevance remain open. No eye ownership is inferred from
+shader acceptance or index count.
+
+The same history exposes a separate missing 1,320-index forward fragment,
+`f2ea38def967e793`, with existing vertex `f53a20e518d016e7`. Its prepass uses
+`76136fb7171479cd` / `00ce4088af2c8e12`. Source-model parsing now identifies
+that mesh as `C_Eyelid_U__Mt_Face_Eyelid`, rather than the inner eye.
+The eight shadow-lowering tests, six uniform-expression tests and interface
+test pass; ten shadow GPU checks pass in both buffer modes, and all eleven
+existing texture-expression GPU checks pass. Ruff passes. The docs suite
+retains its three previously recorded failures, and the five-game Mac harness
+cannot run because the selected builds are absent. Sources, frozen binaries,
+commands and test logs are external under `texture-recovery-20261121/shadow-proof/`.
+The synchronous shadow path is expensive and stays off by default; these
+validated diagnostic runs do not establish a route toward 30 FPS.
+
+The read-only `player-shape-inventory.json` parses all 25 consecutive FSHP
+records and their three LOD meshes from the verified source model. Shape 13,
+`Eye_Inner__Mt_Eye_Inner`, has index counts 2,280/384/189; shape 14,
+`Eye_Outer__Mt_Eye_Outer`, has 2,280/312/153. Runtime forward draws 350 and 360
+have the matching middle-LOD counts and share missing vertex
+`9e1f7a7ed5e897b9`, with missing inner fragment `f14f0f8863871723` and outer
+fragment `74a006f0005b2f7a`. The latter needs the compact shadow-pool path;
+the inner fragment uses existing ordinary texture bindings. The source layout
+is checked against BfresLibrary's
+[shape reader](https://raw.githubusercontent.com/KillzXGaming/BfresLibrary/master/BfresLibrary/Switch/Model/ShapeParser.cs)
+and [mesh reader](https://raw.githubusercontent.com/KillzXGaming/BfresLibrary/master/BfresLibrary/Shared/Models/Shape/Mesh.cs).
+
+The three eye stages translate with no undecoded bindings and pass SPIR-V
+validation. On top of the one restored eyelid fragment and accepted hat bundle,
+private `eye-true-materials.dmsv` has 2,882 entries, SHA256
+`eedff16de4ed38d8fd709e6a9ab502930c64fd613b7db3a364d006e5ba6120ca`.
+The shared eye vertex's offset 0x5C warning is an AST output store at code+0x840,
+whose last source assignment is immediate 2. Its export semantics remain open.
+The isolated eye recipe capture and two-pipeline prewarm succeed in 2.78 seconds.
+
+`eye-true-visual` reaches 6,000, including the scripted camera/player movement,
+and exits 0 with zero Vulkan validation errors. At frame 4,200 the original
+inner and outer draws both execute with failed mask0 and change the two
+sampled eye centers (418,250) and (434,250). The screenshot restores irises and
+eye whites. The measured eyelid draw changes none of these 35 sample points.
+The post-movement frame 5,600 retains the detailed rear hat pattern, but faces
+away from the camera, so it is not a second-angle eye appearance check.
+Sampled available RAM stays above 850.8 MiB; battery readings start/end at
+29.3 degrees C. The invalid overlapping recipe attempt is explicitly excluded;
+the successful retry is `eye-true-recipes-b`.
+
+`eye-true-materials.dmsv` is the new private visual candidate, with
+`DM_VK_SHADOW_POOL=1` and the private memory-limit host. The production profile
+and shader package remain unchanged. No additional compute skips, reduced
+shadows or replacement colors are introduced. All fifteen focused portable
+tests and the existing eleven texture-expression GPU checks pass; the ten
+shadow GPU checks pass in both buffer modes. The default-off shadow path
+still performs synchronous readbacks. These validation timings are expensive
+and are excluded from FPS comparisons; no 30 FPS result is established.
+
+The subsequent source-confirmed character omissions were the eyelashes (63/132/141
+indices) and eyebrows (1,527). Their prepass lacks vertex `e858f344f31860a3`
+with existing fragment `f48e795040c5dc9a`; their forward draws lack vertex
+`cbc29952118b817f` and fragments `b41a4c84b127d96f` / `8ac95631120e59e0`.
+The 291-index eye-shadow forward layer `a54e73f06620e432` /
+`f7f79cd89bdeea5e` was also omitted. These supplied the following restoration
+pass. The foliage streaks and full room rendering remain open.
+The before/after comparison, original-shader history, exact commands, frozen
+executables, recipes and hashes are external in `texture-recovery-20261121/`.
+
+### Eyelash and eye-shadow material recovery
+
+**Current:** the six stage programs listed above translate with all bindings
+decoded and pass independent SPIR-V validation. Private
+`face-details-materials.dmsv` has 2,888 entries, SHA256
+`3583513535d8eae1453315b013ce1f22385d1c38bd295e15bc50a2ad1fc5d1d9`.
+Every one of the preceding bundle's 2,882 stage records is byte-for-byte
+unchanged. The three new vertex translations retain the already recorded
+unknown AST output at 0x5C; no translator or renderer change is made here.
+
+`face-details-recipes` captures six distinct pipeline states, including two
+depth variants and two eyelash variants. Isolated prewarm completes all six
+with validation clean in 2.85 seconds. `face-details-visual` then reaches
+6,000, including the same camera/player movement, and exits 0 with zero Vulkan
+validation errors. The frozen private memory-limit host, original save,
+existing compute-skip list and experimental-feature settings are retained.
+Sampled available RAM stays above 917.5 MiB; battery readings are 28.1 to
+28.5 degrees C. These instrumented timings are not an FPS comparison.
+
+The first image shows the darker upper-eye detail. The broad 64-point face
+history misses the thin lashes but measures three eye-shadow color changes.
+Two supplementary 4,500-frame captures use dense 8-by-8 regions over the left
+eye and right brow. The left region proves original 132- and 63-index lash
+draws: their depth prepass changes (416,249) and (415,250), and the matching
+color draws change those same pixels. The eye-shadow draw changes seven
+left-region pixels. All restored draws have failed mask0. The 141-index lash
+draw loads but has no measured pixel contribution in these samples.
+
+The eyebrow program also loads, but neither dense region measures its color
+or depth contribution. This establishes shader availability, not visible brow
+recovery; another pose or a full-draw coverage diagnostic remains open. The
+rear-facing movement image likewise does not establish alternate-angle facial
+appearance. The separate captures can differ in animation and are not treated
+as identical pixel frames. Exact valid-attachment comparisons are in
+`face-details-restoration.json`; the visual comparison is
+`face-details-before-after.png` under the external work folder.
+
+`face-details-materials.dmsv` is the new private visual candidate. It retains
+the original eye materials and requires the existing experimental shadow-pool
+path. The normal profile/package and default switches remain unchanged.
+Remaining character-count matches include fur, collar, metal, feather and
+teeth passes; their visibility and purpose require attribution before treating
+them as missing visible materials. `character-missing-before-face-details.json`
+records those candidates without inferring ownership from count alone.
+
+A related read-only foliage audit projects the previous bounded body output:
+6,520 triangles and 13,096 referenced vertices are finite, all referenced W
+values are positive (2.0681 to 33.1805), and the largest projected edge is
+0.21795 in normalized device coordinates. This excludes a near-zero/negative-W
+explanation in that captured body. It does not validate the actual native mesh
+export, native raster coverage or fragment alpha, and does not fix the streaks.
+The native export comparison is recorded in the follow-up below.
+The source/output hashes and exact calculation are in external
+`foliage-colour-20261121/projected-body-audit.json`.
+
+## Follow-up 2026-11-21: native foliage exports
+
+**Current: native geometry and UV/layer exports match; foliage streaks remain
+open.** The [output-store observer](../../../docs/reference/shaders.md#observing-native-mesh-exports-without-reading-output-variables)
+checks the exact accepted depth mesh `d98076e4148db34f` and packed color mesh
+`fed302d791a4ba43` from the private 2,888-entry `face-details-materials.dmsv`.
+No production renderer or game bundle changes are introduced by this check.
+
+Both meshes run with the saved 103-group inputs on Adreno840. All 6,520
+triangles' index words and all 13,096 referenced positions match their bounded
+body results bit for bit. Original, observed and dynamic-uniform-buffer cases
+produce identical whole depth attachments, including equality between the
+depth and packed color meshes. Every run exits 0 with zero Vulkan validation
+errors, zero observation overflows and no nonfinite depth pixels. Descriptor
+inputs remain unchanged; the color mesh's ten read-only raw pools remain
+unchanged, and map range/flag words are preserved during address relocation.
+Static inspection of the accepted color module finds no resource or physical
+address writes, allowing separate read-only descriptor and pool copies.
+
+Optional varying observations compare 52,384 depth words and 314,304 packed
+color words with the saved body results. Referenced UV and layer values match
+bit for bit between both native meshes and both bodies. They are finite; UV
+ranges are approximately -0.22583..1.40257 and -0.38211..1.48467, with layer
+values 48.1..71.1. This establishes exported values, not the texture view or
+sampling behavior at the fragment stage.
+
+The other color varyings are not entirely bit-identical: 2,281 words differ in
+packed location 4 z/w and location 5 x/y/z/w, by 1–3 float32 ULP and at most
+2.38419e-7 absolute. No differing value is nonfinite. Their cause and effect on
+the real fragment output remain unestablished; no tolerance-based whole-shader
+pass is claimed. Observing all varyings leaves the whole depth image unchanged.
+
+The fixture uses a constant fragment with controlled depth state and cleared
+attachments. It does not reproduce the game's alpha test, actual textures,
+interpolation or color/depth-pass coverage. The next useful check is a bounded
+capture of the original foliage fragment resources and texture bytes, followed
+by real cutout coverage comparison. Geometry and UV exports alone do not fix
+the streaks or establish full scene correctness.
+
+The five synthetic observer cases pass on the tablet, including overflow and
+changed-output controls. NDK compilation with warnings as errors, SPIR-V
+validation and Ruff pass. The documentation suite retains its three previously
+recorded failures; the five-game Mac harness remains blocked by absent selected
+builds. Exact modules, input/output hashes, comparison scripts, validation logs
+and the frozen standalone replay are external in `foliage-native-20261121/`.
+The accepted private bundle, normal package and experimental feature settings
+remain unchanged. These diagnostics provide no new FPS measurement.
+
+Found on this game: [native mesh output observation](../../../docs/reference/shaders.md#observing-native-mesh-exports-without-reading-output-variables).
+
+## Follow-up 2026-11-21: leaf cutout and streak depth
+
+**Current. The original leaf texture and cutout work in isolation. The leaf
+prepass writes the depth at seven sampled black streaks in gameplay.**
+The texture capture at present 4,199 contains all 1,924,736 BC3 bytes of
+`Foliage_ShootLeaf_Alb.bntx.zs`. They match the source across all eight
+mips and 88 layers. On Adreno840 the 104-group native mesh covers 105,272
+pixels with an unconditional fragment. Its original depth fragment retains
+87,979 pixels. Making only the texture alpha transparent reduces that count
+to zero. An independent CPU rasterizer reproduces the geometry mask exactly
+and the alpha mask with 99.74% intersection over union. At (160,90) both
+retain layer 48, where the CPU samples alpha 0.996 against a 0.5 cutoff.
+This draw was captured with other indirect draws suppressed.
+
+Normal full-scene gameplay establishes ownership separately. All seven
+sampled streak centers retain D32 written by `leaf` mesh
+`d98076e4148db34f`. Each color target still reads zero immediately after
+its paired `fed302d791a4ba43` draw. The final screenshot has intensities
+0–3 out of 255 at these points. Thirteen of fourteen nearby controls show
+nonzero color after the same draw. One pair of controls brackets the streak
+at (576,155) with visible background at (576,151) and (576,159).
+
+A private diagnostic bundle changes only six RGB export operands in the two
+`leaf` and `stalk` fragment programs. In the 64-point marker capture,
+3 of 16 retained leaf depths receive magenta and 0 of 4 retained stalk
+depths receive cyan. The ordered CPU indirect-argument path also misses
+color on 40 of 43 retained samples in its own capture. Animation varies
+between runs. The frozen 103-group standalone fixture produces bit-identical
+D32 at all 854 × 480 pixels for direct and production-converted indirect
+submissions of either native mesh, including the packed color mesh with a
+fragment that consumes all six varyings.
+
+A second gameplay run captures the 103-group guest draw buffers and pixel
+history together. Six of the seven streak coordinates acquire new leaf
+depth in this run. With the same buffers and camera, four of those six
+coordinates have no isolated geometry even before the alpha test. The other
+two have geometry at a different depth. One nearby control, (32,229),
+reproduces the live depth write exactly. Enabling and disabling core Vulkan
+buffer robustness produces bit-identical geometry and cutout depth images.
+The guest capture reads registered buffers. The runtime can also bind host
+copies when it applies deferred uniform updates.
+
+Moving only the five position exports of the `leaf` depth mesh offscreen
+removes the long black streaks from the room. All seven sampled centers
+show background color again. Leaf depth changes at 0 of 56 sampled positions
+in this control, versus 36 of 56 in the original run. It also removes
+legitimate leaf coverage, so the control bundle is for diagnosis only.
+The two independent same-camera screenshots are in `leaf-depth-control.png`.
+
+The final normal-draw capture retains every gameplay draw. It copies D32
+immediately before and after the native indirect submission and records the
+resolved descriptor bytes, dynamic offsets, shader modules and effective
+viewport. Both stage descriptor sets were built fresh. The recorded viewport
+is (0,480,854,−480), with a 0–1 depth range and GL clip depth.
+The GPU converted {103,0} to {103,1,1} and supplied the same {103,0} to
+the mesh. The post-draw image matches all 56 pixel-history samples.
+
+Using this capture, gameplay changes 48,316 depth pixels and the isolated
+original cutout over the same pre-draw image changes 28,241. The masks share
+18,119 pixels, of which 6,974 have bit-identical resulting D32. The 30,197
+gameplay-only pixels include the long triangular streaks. The 10,122
+replay-only pixels follow leaf silhouettes. Even an opaque fragment over the
+isolated mesh cannot win the depth test at 27,603 of the live writes.
+Submitting directly or indirectly gives identical isolated results. Loading
+the real prior D32 also reproduces the per-pixel minimum of the prior D32
+and a cleared-target replay exactly. A discard-only control preserves every
+input depth word. All five runs exit 0 with zero Vulkan validation errors.
+See `normal-bound-comparison.json` and `leaf-depth-coverage.png`.
+
+Fitting the live depth planes to the captured vertex exports identifies
+triangles that cross the source index boundaries. Workgroup 8 emits [40,42,43]
+and [44,45,46]. One live streak instead uses [42,43,44], starting one
+scalar index into the first triangle. Twelve streak planes independently
+yield a unique vertex triple with this pattern. All 48,316 gameplay depth
+writes fit triangles assembled one index late to within four D32 ULP.
+Among the 41,342 live writes whose depth differs from isolated replay,
+40,524 match only the +1 phase when testing phases 0, +1 and +2.
+This comparison checks geometric consistency at written pixels. Full
+alpha and occlusion ordering are outside that fit. The normal unmodified
+standalone module still produces canonical triangles with the game's warm
+pipeline cache, imageless render pass and dynamic viewport state, including
+confirmed cache hits. The index-plane evidence and tolerances are in
+`normal-bound/triangle-attribution/summary.json`.
+
+A separate control keeps all original vertex positions and primitive counts
+and exports [0,0,0] as each index triple. The leaf draw then changes depth
+at 0 of 56 samples, and all seven streak centers regain background color.
+The live result depends on the exported indices.
+
+Rotating the exported index stream back by one scalar per workgroup did
+not repair the scene. Six of the seven streak centers remained dark. The
+repeated capture verified the rotated mesh module by SHA-256 and recorded
+the actual cached BC3 view and sampler. Gameplay changed 49,715 depth
+pixels. All 49,715 still fit the original stream at +1, and the full depth
+image differs from the canonical original replay at 52,530 pixels.
+At least 51,830 of those differences cannot be attributed to the final
+triangle in each workgroup. The initial rotated run omitted the cached
+texture view from its diagnostic manifest and is excluded from this
+comparison. The probe now explicitly rejects a real-fragment replay whose
+manifest lacks its texture row.
+
+The inverse rotation and degenerate bundles are private controls. Retain
+`face-details-materials.dmsv` as the gameplay candidate. The evidence for
+the inverse rotation is in `phase-control-comparison.json` and
+`phase-control/boundary/`.
+
+The game archive also identifies an unavailable color mesh for `leaf_near`
+and an unavailable task stage for `moss`. The sampled streak depth belongs
+to `leaf`. The private face-detail bundle remains the gameplay baseline.
+These diagnostic captures provide no FPS measurement. Raw histories, draw
+inputs, standalone runs and source comparisons are under external
+`foliage-cutout-20261121/` and `texture-recovery-20261121/cutout-*/`.
+
+#### Live leaf mesh exports on Adreno 840 (current)
+
+At present 4199, event 151, an observer on the normal indirect leaf draw
+copied the operands of its position and primitive-index stores into a
+separate GPU buffer. All 103 workgroups completed. They emitted 13,184
+clip-space positions and 6,521 local triangle triples. Replaying the same
+draw inputs on the same tablet reproduced every triple and all four
+position components of every one of the 13,099 referenced vertices bit for
+bit. The 85 unused positions differed. All indices were in range and the
+observer buffer guards were intact. The original and observed shaders
+produced identical full depth images in standalone replay.
+
+Gameplay changed 53,294 depth pixels. The standalone replay changed
+28,126. All 56 pixel-history samples agree with the live depth copies
+before and after the draw. Six of seven sampled streak centers acquired
+leaf depth. Each of the six fits only a triangle starting one scalar index
+late among the three alignments tested. At pixel (576,155), workgroup 6
+emitted primitives 19 and 20 as [36,38,39] and [40,41,42]. The recorded
+depth fits the triangle [38,39,40] across those two triples.
+
+Across the full depth image, 53,263 live writes fit the one-index shift
+within four D32 ULP using the projected vertices, including 45,095 that
+fit it exclusively. The remaining 31 pixels fit a single shifted triangle
+from workgroup 12 after clipping it to the right viewport edge and rounding
+its screen coordinates to 1/256 pixel. Its largest depth error is then
+1.55 D32 ULP. All 28,126 standalone writes fit the emitted triangles.
+The observed difference is downstream of the values supplied to the mesh
+output stores.
+
+The raw draw is under `texture-recovery-20261121/live-leaf-observer-a/` in
+the game work folder. Under `live-leaf-exports-20261121/analysis/`,
+`live-vertices.csv.gz` includes workgroup, local vertex, reference status
+and clip coordinates in decimal and raw float bits. `live-triangles.csv.gz`
+contains the three local vertex indices for each primitive.
+`comparison.json`, `pixel-witnesses.json` and `unmatched.json` record the
+depth fits and the viewport-edge check.
+
+#### Minimum live sequence for the leaf streak (current)
+
+One direct leaf draw in a fresh game command buffer reproduces the original
+gameplay D32 bit for bit. At present 4199 of `leaf-retained-prefix-b`, the
+original event 149 changed 49,158 depth pixels. With the same prior D32
+restored before each trial, all nine drawing trials reproduced the full
+854×480 result. These included a direct launch of 103 workgroups, a rebuilt
+pipeline with new color and depth attachments, and a repeat with the
+original argument converter. An empty pass preserved the input D32. The
+game's original post-draw D32 was restored and verified before continuing.
+
+The native trace shows the previous draw's queue submission completed
+before the leaf command buffer began. The immediate predecessor
+`a667b8bba94befa2` launched zero workgroups. Replaying its bindings and
+draw, followed by the leaf's 27 captured commands through its draw, in a
+separate process produced 28,333 changed pixels and a final D32 differing
+from gameplay at 51,916 pixels. The earlier `839241636fce850a` pipeline
+was also tested as a bind only. Its full draw arguments were unavailable.
+The single-draw result establishes sufficiency within the running game.
+
+In `leaf-retained-clones-c`, the same test used new descriptor sets, an
+independent allocation for each of the eight buffer bindings, a new
+argument buffer and device address, and a new BC3 image, view and sampler.
+The texture's eight mip levels and 88 layers matched after a GPU readback.
+All eleven drawing trials reproduced the 42,436 gameplay depth writes and
+the full depth image exactly. The all-cloned direct draw also reproduced
+all index triples and all 13,127 referenced clip-space positions.
+
+The standalone renderer also ran inside that same game process, on the
+game's own Vulkan device and queue. It changed 28,299 pixels and produced
+the separate-process reference image bit for bit. Loading the game
+pipeline cache and repeating on a new device and a new instance gave the
+same result. At the shader stores, active indices and referenced positions
+agreed in all four cases. The two rendering paths therefore provide a
+controlled comparison on one device using the same frame.
+
+In `leaf-pipeline-cross-d`, both renderers used the same live device and
+queue and exchanged their actual Vulkan pipeline handles. The game issued
+one direct draw with the independent renderer's pipeline. Its 49,216
+depth writes reproduced the original streak image at every pixel. The
+independent renderer issued the draw with the game's pipeline. Its 28,226
+writes reproduced the clean reference image at every pixel. The two images
+differed at 51,993 of 409,920 pixels. The reciprocal draw matched all
+19,587 active index words and all 13,115 referenced positions. All 18
+independent-renderer pipeline controls produced the clean image.
+
+Each renderer still supplied its own command buffer, descriptors and
+attachments during the pipeline crossover. The shared-recorder tests
+below held those resources and the recorded draw fixed.
+
+The game work folder `leaf-prefix-20261121/` holds the native command
+traces, both standalone sequence comparisons and the in-process results
+in `retained/results.json`, `binding-clones/results.json` and
+`embedded/results.json`. `crossover/results.json` records the two-way
+swap, and `pipeline-swap.png` shows its four measured depth-write masks.
+
+#### Command buffer used for the leaf draw (Adreno 840)
+
+At present 4199 in `leaf-shared-command-e`, the same function recorded
+the same Vulkan commands against the same pipeline, descriptor sets,
+argument buffer and attachments. Four draws on the original game primary
+command buffer reproduced all 45,675 gameplay depth writes. Six draws on
+new primaries, including one allocated from the game's own pool, reproduced
+the separate-process reference's 27,870 writes. The two final depth
+images differed at 48,498 of 409,920 pixels. The draw emitted the same
+6,519 triangles and all 13,095 referenced positions in both cases. The
+empty pass preserved the starting depth.
+
+In `leaf-shared-resources-f`, all 24 resource and recording-state swaps on a
+fixed fresh primary reproduced that capture's reference image. In
+`leaf-shared-handle-g`, sending the original primary through a direct
+queue submit kept the streak. Sending a fresh primary through the game's
+submission function produced the clean reference. Submitting the same
+executable buffer three times with alternating fence and queue-idle waits
+preserved its result. Resetting the affected primary with
+`VK_COMMAND_BUFFER_RESET_RELEASE_RESOURCES_BIT` also preserved the streak.
+Two other previously allocated game buffers produced the clean result.
+
+The ordinary indirect leaf draw gave the same result in gameplay.
+`leaf-normal-fresh-h` selected a fresh primary from the same pool for
+that one draw. All 409,920 depth values matched the independent original
+shader, including 28,280 pixels written by the leaf. Replaying the same
+frame's inputs on the original primary changed 42,677 pixels and differed
+from the reference at 46,569. Both emitted the same 6,527 triangles and
+13,111 referenced positions. In the matched control `leaf-normal-original-i`,
+the same submission boundary kept the original primary. The actual draw
+again differed from its own reference at 48,068 pixels.
+
+The black triangles across the room disappeared in the presented frame
+after the fresh-buffer draw. At seven previously sampled streak locations,
+the foliage color pass left six black in the original-buffer control and
+gave all seven nonzero color in the fresh-buffer run. In the external game
+work folder, `leaf-shared-recorder-20261121/saved-room-foliage.png` compares
+the two screenshots. `normal-leaf-depth.png` compares the two command
+buffers and the independent reference using one frame's draw inputs.
+
+Explicitly binding a new 8-, 16- or 32-bit index buffer immediately before
+the mesh draw on the affected primary preserved its depth image at both
+tested offsets for each type. The history that puts a primary into the
+affected state remains open.
+
+#### Reusing foliage command buffers in gameplay (Adreno 840)
+
+The private Android host under `leaf-reuse-20261122/reproduction/host/`
+supports `OOT_LEAF_REUSE=1` with the face-details material bundle. It
+records the indirect leaf depth draw in a primary reserved for that
+in-flight slot. The original primary, foliage primary and following primary
+enter the existing queue submission in draw order. The slot's existing
+completion signal governs reuse. The foliage path adds no queue wait.
+
+All 2,498 leaf draws from presents 3516 through 6013 reached their reserved
+buffers. Six primaries served the route, with 2,492 reuses after recorded
+fence retirement. Nine paired screenshots covered the original view, the
+camera turn and Link's movement. The black triangles disappeared in all
+nine. At present 4200 all seven preselected streak locations had color in
+the candidate, while six were black in the stock image. The gameplay
+screenshots and handle histories are in
+`leaf-reuse-20261122/visual-comparison/`.
+
+Three capture-free runs used the same private host, 2,888-shader bundle,
+starting pipeline cache, save and inputs. Only the foliage switch changed.
+Presentation intervals over frames 3900–5999 included a camera turn and
+a short walk.
+
+| Foliage command buffer | Mean FPS | Mean frame time | p95 frame time |
+| --- | ---: | ---: | ---: |
+| Original, first run | 12.77 | 78.31 ms | 118.08 ms |
+| Dedicated, reused | 12.76 | 78.39 ms | 118.66 ms |
+| Original, repeat | 12.58 | 79.46 ms | 121.27 ms |
+
+The corrected run stayed within the two controls on mean FPS. None of its
+2,100 gameplay frames met the 33.33 ms budget for 30 FPS. The native Vulkan
+pipeline total rose from 509 at present 4200 to 528 at 6000 in the first
+control despite the seeded cache. The timing evidence is in
+`leaf-reuse-20261122/benchmark.json`.
+
+In a separate profile of stationary frames 3900–4499, the renderer waited
+once per frame to read about 98,400 bytes of shadow texture handles from
+the GPU. That wait averaged 19.30 ms (median 16.13 ms). Scanning the handle
+recipes took another 8.08 ms on average. The full aligned range had no
+tracked pending GPU write on 598 of 600 frames. A same-draw comparison of
+CPU-visible bytes against the existing GPU copy can now test whether those
+waits are necessary. Earlier work in the queue contributes to the measured
+wait, so removing it can shift time to another point in the frame.
+`leaf-reuse-20261122/shadow-profile-summary.json` records this separate run.
+
+#### Link's cap fringe and tunic hem (Adreno 840)
+
+A separate 2,889-entry trial added the original fragment program
+`c81fc5a23826cad2` to the timed foliage bundle. All 2,888 prior entries
+are byte-identical. The 27,904 bytes of guest shader code match both the
+retail package and the gameplay capture. The rebuilt 352,136-byte SPIR-V
+module compiled on the tablet with its original vertex program
+`c34adddc3ec22544`.
+
+At presents 4200 and 5601 the complete GPU-read index stream matched the
+child-player model's `Angin_Knot_Head_Band__Mt_Cloth_Parts_AlphaMask`
+mesh at LOD1. All 4,653 U16 indices and the base vertex (2,926) matched.
+The 9,306 index bytes occur once in the decompressed model. A before/after
+copy around the ordinary indexed draw reproduced its contribution in the
+same frame. In the front view 44 pixels on the crown and 86 on the hem
+changed from black to color. In the rear view 42 pixels on the crown/edge
+and 62 on the hem changed from black to color. Depth matched throughout
+each 854×480 image. The dark loops in the center of the rear cap were
+already present before the draw. All 342 near-black samples in the
+measured central patch were also exactly zero in the material's color
+attachment. A rear pixel at (426, 258) has surface depth and zero color,
+while the nearby cloth at (415, 240) has color. The draw producing the
+pattern and its intended shading remain open. The matched crops, original programs and texture-binding
+evidence are in `leaf-reuse-20261122/hat-check/`.
+
+With all draw capture and screenshots off, the fringe-restored bundle ran
+the same 2,100 gameplay frames at 12.71 FPS (78.70 ms mean, 119.00 ms p95).
+The regular foliage host, seed cache, save and input sequence matched the
+12.76 FPS foliage-only measurement. The difference was 0.31 ms per frame,
+smaller than the 1.16 ms difference between the two foliage-off controls.
+No frame in the fringe-restored run met 33.33 ms. The single additional
+timing run is recorded in `leaf-reuse-20261122/hat-timing.json`.
+
+#### Reading shadow texture handles without a GPU wait (Adreno 840)
+
+The private host in `leaf-reuse-20261122/reproduction/shadow-snapshot/`
+checks the whole aligned storage-buffer range. It restricts CPU snapshots
+to ordinary, unaliased zero-copy pools with no tracked pending GPU writes.
+The snapshot overlays the same deferred updates as the renderer's other
+CPU reads. Pending writes, copied pools and ineligible ranges keep the
+ordered GPU copy.
+
+In audit mode the host took the CPU snapshot before the queue wait and
+then performed the ordinary GPU copy. Across frames 3900–5999, 2,098
+comparisons matched across all 206,443,264 bytes, including during the
+camera turn and walk. The two remaining snapshots had pending GPU writes
+and used the GPU path. See `leaf-reuse-20261122/shadow-snapshot-audit.json`.
+
+The dedicated foliage draw, Link's recovered fringe, and the room
+lighting remain visible in all three paired views. Each pair has a
+median absolute RGB-channel difference of one after local registration.
+The separately captured views include animation differences. See
+`leaf-reuse-20261122/shadow-snapshot-cpu-visual.png`.
+
+Both recipes for fragment `74a006f0005b2f7a` read only the current packed
+word. A separate CPU test of two captured source buffers kept the same
+ordered texture and sampler IDs while evaluating only changes between
+adjacent words. Each recipe went from 24,593 evaluations to 391,
+including the case for robust out-of-range reads.
+
+The same-binary timing runs use the fringe-restored 2,889-entry bundle,
+matching save, pipeline cache and input script. Each covers 2,100 gameplay
+frames with screenshots and byte auditing off.
+
+| Shadow snapshot | Mean FPS | Mean frame time | p95 frame time |
+| --- | ---: | ---: | ---: |
+| Ordered GPU readback | 13.45 | 74.34 ms | 115.83 ms |
+| Guarded CPU snapshot | 17.81 | 56.14 ms | 82.55 ms |
+
+The earlier fringe-restored benchmark averaged 12.71 FPS. The guarded
+path saves 18.20 ms per frame against the fresh GPU control and reaches
+14.99 FPS through the camera turn and walk. Its last cumulative receipt
+records 2,397 CPU snapshots and three pending-write fallbacks. Raw timings
+and the executable's rebuild record are linked from
+`leaf-reuse-20261122/shadow-snapshot-CHECKPOINT.json`.
+
+The combined private host enables adjacent duplicate elimination with
+`OOT_SHADOW_WORD_RUNS=1` only for recipes whose loads use the snapshot
+parameter. It averages **20.77 FPS** (48.14 ms mean, 72.50 ms p95) across
+the same 2,100 frames, with 103 intervals at or under 33.33 ms. The turn
+and walk average 16.66 FPS. The cumulative counter at frame 5929 shows
+1,439,410 evaluations for 118,084,800 input words including robust zero.
+Three paired images preserve the room lighting, foliage and fringe, with
+median absolute RGB-channel error of one in each separately captured view.
+The additional FPS observation uses a separate executable. The initial
+interrupted launch is excluded because Persona 5 Royal resumed during
+the run and the tablet crossed the memory guard.
+
+#### Remaining raw-write wait and rear cap (Adreno 840)
+
+With both shadow-handle optimizations enabled, the remaining regular
+synchronous submit comes from foliage culling compute `5a2e37058f21c8a5`.
+It averaged 14.19 ms per stationary frame and 9.80 ms during the turn and
+walk. The raw address table was coherent in all 1,650 profiled writes
+and no copied-pool bytes needed publication. Three samples with GPU
+logging enabled for zero-copy pools each tracked ten written pages in
+six allocations. These samples show no overlap with tracked CPU shadow
+reads. They do not establish a general destination bound. See
+`leaf-reuse-20261122/remaining-waits-and-cap/findings.json`.
+
+The same-binary lossless image-cache test measured 21.13 FPS and 66.49 ms
+p95 with ordinary writeback for the already unlinked process-local file.
+The forced-flush control measured 20.58 FPS and 72.39 ms p95. All captures
+and material inputs used the same bundle. The timing record is in
+`leaf-reuse-20261122/image-writeback-timing.json`.
+
+At rear present 5600 the opaque depth sample at (426, 258) came from
+the 8,340-index prepass. The corresponding color draw was missing
+fragment `2cc0745bb4bfff50`. Adding that original program retains all
+2,889 validated entries. At presents 4200 and 5601 the color draw's
+16,680 GPU-read index bytes and base vertex match the original
+`Angin_Parts_Collar_R__Mt_Cloth_Parts` LOD1 index stream. The front
+view has 208 black-to-color changes and the rear has 906, including
+353 in the central cap patch. Both full depth attachments match
+before and after. The rear feature is visible with its original
+color in `leaf-reuse-20261122/rear-cap-material-diagnostic/rear-cap-same-draw.png`.
+
+With the original cap pattern and collar enabled, changing the command
+submission threshold from 128 to 64 draws raises the quiet route from
+20.91 to 21.70 FPS. Mean frame time falls from 47.82 to 46.09 ms. The
+64-draw run measures 67.61 ms p95 and meets 33.33 ms on 126 of 2,100
+frames. See `leaf-reuse-20261122/rear-cap-restored-timing.json`.
+
+A private coherent-output trial submitted the foliage producer early and
+waited on its dedicated fence only if a later CPU read could conflict.
+Its address audit and three visual pairs passed on this route. With
+address logging off, the same-binary control averages 21.29 FPS and the
+extra submission averages 16.54 FPS. No late CPU fence wait occurred.
+The earlier command boundary is rejected for this route. See
+`leaf-reuse-20261122/raw-defer-timing.json`.
+
+A second variant keeps the ordinary submission boundary and retires the
+coherent producer with its existing fence. The audit attributed 21,000
+written pages across 2,100 dispatches to the observed small coherent pools.
+Three paired views passed the visual comparison. With write logging off,
+the same-host control averaged 21.46 FPS and the deferred path 21.66 FPS.
+The turn and walk fell from 17.79 to 16.54 FPS and from five frames within
+33.33 ms to zero. The ordinary publication path remains the comparison
+baseline. See `leaf-reuse-20261122/raw-natural-timing.json`.
+
+#### Original boot fur and clothing draws (Adreno 840)
+
+The 2,898-program clothing bundle adds the original vertex and fragment
+programs for two layers of boot fur, pants, and pants stitching. Each of
+the four draws uses the original LOD1 index bytes and base vertex in both
+checked views. Main fur fills 299 previously zero color pixels in the
+front view and 469 in the rear. The alpha-mask layer changes two and
+fifteen color pixels, respectively. All sampled depth attachments match
+before and after. Pants and stitching issue successfully and leave the
+sampled attachments unchanged in both views.
+
+See `leaf-reuse-20261122/player-cloth-material-diagnostic/clothing-comparison.png`
+and the same directory's `source-index-match.json`.
+
+The quiet same-host test changes the lossless image residency budget
+and uses the same clothing bundle, seed cache, save and five input
+steps in both runs. Each arm covers 2,100 gameplay frames.
+
+| Image budget | Mean FPS | Mean frame time | p95 frame time | Image save sweeps |
+| --- | ---: | ---: | ---: | ---: |
+| 1,024 MiB | 21.34 | 46.85 ms | 67.12 ms | 256 |
+| 1,536 MiB | 22.12 | 45.21 ms | 61.65 ms | 42 |
+
+The 1,536 MiB arm records 126 frames within 33.33 ms and at least
+1,503.8 MiB of sampled system memory available. This budget carries
+forward into the next private route comparisons. See
+`leaf-reuse-20261122/player-cloth-timing.json`.
+
+#### Driver constant reuse trial (Adreno 840)
+
+A private renderer reuses driver constant banks within a submission
+when their NVN input generations, any affected draw or dispatch
+parameters, and scratch storage lifetime match. Indirect compute
+retains its GPU snapshot. The diagnostic rebuilds and compares
+every hit's 4,096 bytes, with 354,119 matches through present 5700.
+The independent timing arms use the same host and clothing bundle.
+The reuse arm records 21.40 FPS and 73 frames within 33.33 ms. The
+control records 21.70 FPS and 102. The trial remains disabled.
+See `leaf-reuse-20261122/driver-bank-timing.json`.
+
+#### Roof material around the opening (Adreno 840)
+
+The depth history attributes seven black samples around the opening
+to the 1,551-index draw using `ab00a7150d4383ac/00ce4088af2c8e12`.
+The room's color pass had neither `d13b90bdeeb8b4b3` nor
+`b789801d14d63e75`. Both original programs match live captures
+and are added to the 2,900-program trial bundle. Both recorded
+pipeline states prewarm under Vulkan validation.
+
+On present 4199 the depth and color draws read the same 3,102 index
+bytes at base vertex zero. The original color draw replaces 9,954
+zero color samples, including all seven roof samples, and keeps
+the full depth attachment identical. See
+`leaf-reuse-20261122/room-roof-verified/roof-comparison.png`
+and its draw receipts.
+
+#### Shader and buffer reuse trials (Adreno 840)
+
+Two smaller task and mesh modules pass SPIR-V validation and prewarm
+in all eleven recorded pipeline states. The offscreen probe captures
+land on different frames, and the optimized view at present 4200
+shows dark streaks. This trial did not advance to quiet timing.
+See `leaf-reuse-20261122/probe-mesh-visual-rejected.json`.
+
+Directly binding a deferred uniform upload requires the newest
+overlapping update to cover the entire binding. The instrumented
+route finds zero eligible bindings.
+
+The raw address-table cache takes a complete copy for each submission
+and avoids requerying device addresses for an unchanged pool registry.
+The audit compares 1,085,538,304 bytes against fresh tables with exact
+matches and passes the three room visual comparisons. The quiet
+2,900-program control with the restored roof averages 22.06 FPS
+and 61.36 ms p95. Table caching averages 21.62 FPS and 62.61 ms p95.
+The cache remains disabled. See
+`leaf-reuse-20261122/raw-map-cache-timing.json`.
+
+The retired GPU write scan audit checks 1,710,343 lookups against the
+full scan, with identical overlap decisions and 908,145,684 retired
+records eligible to skip. Three room captures pass the visual check.
+The same-host timing records 21.78 FPS and 64.01 ms p95 with the
+shortcut, and 22.44 FPS and 61.65 ms p95 with the full scan. The
+shortcut remains disabled. The control reaches the 33.33 ms budget
+on 153 of 2,100 intervals. See
+`leaf-reuse-20261122/pending-scan-timing.json`.
+
+#### Additional indoor model colors (Adreno 840)
+
+A single-frame GPU inventory records 174 depth draws and 34 indexed
+draws with missing color stages. Three missing draws exactly match the
+index bytes, base vertex and vertex stream bindings of earlier depth
+draws. Five original stages reproduce the live guest program bytes
+and all three recorded Vulkan states prewarm cleanly.
+
+The three original color draws change 739, 1,304 and 6 color samples
+at present 4199. The first two replace 2,043 zero samples. All three
+preserve the captured depth attachment bit for bit. The instrumented
+present still shows intermittent foliage lines. The 2,905-program
+bundle remains a diagnostic candidate until the scene comparisons
+are complete. See
+`leaf-reuse-20261122/room-colors-verified/findings.json`.
+
+The submitted-fence trial keeps the device-to-host memory barrier
+and uses a Vulkan fence for the same command buffers. Its first
+matched run improves from 21.21 to 22.11 FPS and from 65.47 to
+61.05 ms p95. Three room captures pass. The average of 2,400
+measured waits falls from 13.98 to 13.40 ms across the run.
+The reverse-order pair averages 22.23 FPS with queue idle and
+22.44 FPS with the fence. Across both pairs, the fence averages
+22.28 FPS with a 61.05 ms p95 and 264 of 4,200 intervals within
+33.33 ms. Queue idle averages 21.71 FPS with a 62.90 ms p95 and
+219 intervals within budget. See `leaf-reuse-20261122/sync-fence-timing.json`
+and `leaf-reuse-20261122/sync-fence-repeat-timing.json`.
+
+The same room inventory locates fourteen further indexed color pairs
+whose 24 missing stages match the original package keys and live
+program captures. The diagnostic checks the original index buffer for
+all fourteen pairs. The original color writes fill another 5,702
+zero samples across four pairs. Two small draws in a different pair
+also change depth with depth writes enabled. The captured other
+pairs execute on the same geometry without newly coloring zeros.
+
+One fragment needs texture-handle loads outside the entry block.
+A control-flow proof establishes those loads run on all paths. A
+second fragment retains its per-invocation indexing and uses one
+typed table for ordinary 2D and depth-comparison textures. Both
+translations validate, and all seventeen recorded Vulkan states
+prewarm cleanly. See
+`leaf-reuse-20261122/room-indexed-color-draws/findings.json`.
+The 2,929-program bundle is a diagnostic candidate. Its setup incurs
+one extra ordered shadow-buffer read per frame because a restored
+material uses a bound range over the 1 MiB CPU snapshot limit.
+
+Register 3 of the new draw uses a 5,767,200-byte shadow range. Its
+guarded coherent CPU snapshot matches all 24 ordered GPU copies at
+presents 3900–3923, totaling 138,412,800 bytes. The 8 MiB limit
+retains the existing checks for GPU writes, aliases and copied
+memory. It eliminates 2,457 size-related GPU fallbacks during the
+matched run. Exact repeated-word elimination retains all candidates
+when its bounded table fills.
+
+| 2,929-program room benchmark | Mean FPS | Mean frame time | p95 frame time | Within 33.33 ms |
+| --- | ---: | ---: | ---: | ---: |
+| 1 MiB CPU read limit | 11.60 | 86.21 ms | 129.90 ms | 0 of 2,100 |
+| 8 MiB CPU read limit | 19.41 | 51.52 ms | 66.56 ms | 40 of 2,100 |
+| 8 MiB and exact repeated-word elimination | 21.36 | 46.81 ms | 64.10 ms | 69 of 2,100 |
+
+All three arms keep the same host, bundle, cache and input route.
+The last arm reduces cumulative expression evaluations from about
+225 million to 15.85 million in the observed windows. Its two audit
+screenshots have no newly aligned dark streaks. Whole-route and
+outdoor visual coverage remain open. See
+`leaf-reuse-20261122/wide-shadow-timing.json`.
+
+Seven normal gameplay captures with the 2,929-program bundle,
+the wider exact snapshots and the submitted-fence option pass the
+room comparison. They cover the initial room, camera turn and walk.
+At least 76 more 854×480 draw combinations appear with missing
+stages in the room inventory. See
+`leaf-reuse-20261122/indexed-room-normal-combined/scene-coverage.json`.
+
+#### First outdoor route and memory census (Adreno 840)
+
+Input from a cloned Link save opens the exit and reaches the Kokiri
+Forest flyover and outdoor dialogue. The flyover shows stretched
+triangles and the later dialogue image is very dark. The exterior
+inventory reports 155 distinct missing draw combinations at 854×480
+and 57 at 427×240. The three diagnostic runs stop cleanly at the
+512 MiB available-memory guard. A smaller 1,024 MiB image-cache
+target still stops during the transition. The deferred-pool and
+file-backing trial continues through the dialogue.
+
+The Vulkan census reports over 5 GiB of imported game memory pools.
+The raw guest-address table materializes every GPU-accessible pool
+so an indirect shader access can reach its original address. That
+path accounts for most of the explicit allocation bytes at the
+outdoor load. The image budget accounts for resident images
+separately. See `leaf-reuse-20261122/exterior-route-findings.json`
+and `leaf-reuse-20261122/exterior-route-comparison.png`.
+The cutscene timing is diagnostic and does not establish outdoor
+gameplay throughput.
+
+#### Indexed texture lookup and exterior translations (Adreno 840)
+
+Four compact fragment pools keep their existing descriptor slots
+and use a bounded hash lookup for the per-invocation handle. The
+host-side test agrees with the ordered lookup on 6,081,500 queries.
+All four recorded Vulkan states prewarm successfully, and five
+matched room views pass the visual comparison. Quiet timing on the
+same host and seed cache measures 21.29 FPS and 63.02 ms p95 with
+the hash lookup, versus 21.10 FPS and 64.48 ms p95 with the ordered
+lookup. This pair includes 2,100 frame intervals per arm. See
+`leaf-reuse-20261122/indexed-hashed-shadow-timing.json`.
+
+The exterior capture identifies 189 missing stages from the original
+packages at gameplay and reduced-resolution targets. Seventy-one
+match a complete live shader capture byte for byte. All 189
+translated modules pass SPIR-V validation. The final fourteen
+shaders use compact pools with typed ordinary 2D, depth-comparison
+and layered texture views. The array path uses a separate
+sampled-image binding at the same compact slot index. The renderer's
+scalar evaluator matches the original packed texture and sampler
+handles on 639,444 test evaluations. These are translation and
+reflection checks. The new outdoor frames still require verification.
+
+#### Outdoor indirect mesh diagnosis (Adreno 840)
+
+The flyover's stretched canopy persists after more than 3,600
+retired command-pool replacements. Temporarily omitting all mesh
+draws removes the stretches and legitimate foreground detail.
+Omitting only indirect mesh draws clears the canopy while retaining
+direct meshes and the foreground. These omission runs are
+diagnostic controls. See
+`leaf-reuse-20261122/outdoor-direct-retained-4500.png`.
+
+At present 4499 the ordered GPU audit checks 33 complete indirect
+records. All converted group counts and the shader's argument
+snapshots match their original guest words. The same flyover
+capture still shows stretched geometry. The audit results are in
+`leaf-reuse-20261122/exterior-material-mesh-arg-audit/scene-coverage.json`.
+
+The program-registration capture recovered the original task stage
+`99280b7b8aae78df` for the two previously rejected foliage draws.
+Its Vulkan translation uses one member of the eight-byte push
+constant range. Declaring the unused count member at offset four
+makes the indirect shader variant valid without changing the
+original function instructions. Both recorded pipelines compile in
+isolation with Vulkan validation and run with the warmed cache.
+
+Across 600 matched presents ending at 4,800, both arms receive
+20,999 indirect draw calls. The restoration changes 1,200 rejected
+calls into GPU draws. The median frame time in the final three
+300-present windows is 114–121 ms with the restored task and
+47–55 ms in the control. The cloned save, controller inputs, host
+and starting cache match. The restored task remains a diagnostic
+candidate. See `leaf-reuse-20261122/native-foliage-task-comparison.json`.
+
+Eight additional depth-mesh families record into dedicated Vulkan
+primary command buffers while keeping the original geometry,
+arguments and materials. The stretched canopy clears at presents
+4,500 and 4,700, and the original foreground leaves remain visible.
+The trace reports 3,840 selected, issued and isolated draws through
+present 4,700, with zero misses. The run later reaches the memory
+guard. Scene coverage beyond the flyover and the cost of using
+dedicated command buffers throughout gameplay remain open. See
+`leaf-reuse-20261122/outdoor-dedicated-depth-comparison.png`.
+
+#### Reuse exact texture lookup inputs
+
+The indexed-material path now has a private candidate that collects
+the distinct 32-bit input words once per bound storage range and
+reuses their order across the draw's texture expressions. It includes
+the robust zero value and falls back to the existing scan when the
+bounded collection cannot represent the full set. All five matched
+room captures pass, with a median aligned RGB error of one level and
+zero new aligned linear streak pixels.
+
+| 2,929-program room benchmark | Mean FPS | Mean frame time | p95 frame time | Within 33.33 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Original per-expression scan | 21.37 | 46.80 ms | 62.51 ms | 81 of 2,100 |
+| Shared input scan | 23.55 | 42.46 ms | 58.14 ms | 131 of 2,100 |
+
+The same host, bundle, starting cache, cloned save and controller
+inputs are used in both arms. The stationary window improves from
+21.29 to 23.90 FPS. The camera-and-walk window measures 20.88 FPS in
+the control and 20.85 FPS with sharing. See
+`leaf-reuse-20261122/indexed-share-words-timing.json` and
+`leaf-reuse-20261122/indexed-share-words-visual.json`.
+
+The vectorized repeated-word scan matches the reference on
+32.9 million words and passes all five room captures. On the
+capture-free route it falls to 22.02 FPS from the 23.75 FPS
+control, with 61.72 ms versus 59.27 ms at p95. The turn and
+walk measure 18.32 versus 21.37 FPS. The room build keeps the
+scalar scan and the verified sharing of lookup inputs.
+See `leaf-reuse-20261122/indexed-shared-vector-timing.json`.
+
+#### Room profiling and outdoor image memory
+
+The shared-lookup room build records four replay CPU sampling windows
+and Vulkan timestamps for the active passes. The 128×128 model passes
+beginning with mesh `65d281ec666939bc` total 9.67–9.99 ms of queried
+GPU time per frame across three 600-present windows. The CPU sampler
+repeatedly finds the legacy render-condition report lookup scanning
+its 4,096-entry table. The profile is in
+`leaf-reuse-20261122/indexed-room-replay-cpu-profile/profile.json`.
+
+A separate sparse draw trace records 3,140 issued 128×128
+draws across twenty program combinations. The mesh that starts
+the costly passes appears in 61 sampled draws. Four ordinary
+fragment programs cover 2,113 draws. In-pass timestamp pairs
+cluster around 0.35–0.42 microseconds across these programs
+and do not account for the whole-pass GPU cost. The trace
+supports a draw count by program and leaves per-program GPU
+cost open. See
+`leaf-reuse-20261122/indexed-room-targeted-draw-profile/findings.json`.
+
+The trial builds smaller bodies for those four fragment
+programs and preserves their shader interfaces. All six
+recorded pipeline states validate and the five room captures
+pass. Capture-free timing measures 23.84 FPS for the candidate
+and 23.69 FPS for the control across 2,100 intervals each.
+Their p95 times are 57.20 and 57.45 ms. A single comparison at
+this scale leaves a repeatable gain unverified. See
+`leaf-reuse-20261122/indexed-frequent-fragment-ssa-timing.json`.
+
+The single-scan counter trial reuses the result of the first
+legacy address lookup when GPU occlusion queries are off.
+All 655,360 portable condition checks agree with the reference,
+and all five matched captures pass. The first capture-free
+pair measures 24.21 versus 23.62 FPS overall and 22.10 versus
+21.41 FPS during the turn and walk. Overall p95 is 57.31
+versus 57.03 ms. The candidate meets 33.33 ms on 186 of 2,100
+intervals versus 111 in the control. See
+`leaf-reuse-20261122/indexed-counter-single-scan-timing.json`.
+
+A private image allocator places small optimal-tiling images in
+contiguous 4 KiB ranges of shared Vulkan memory. Its portable
+allocation test matches the reference across 250,000 operations.
+The outdoor trial reaches present 4,320 with the 2,997-program bundle.
+At its final census the shared blocks reserve 432.00 MiB and occupy
+419.68 MiB. The initial allocator build stalled at startup and the
+rerun uses the corrected lock order. The corrected build still reaches
+the memory guard before the flyover.
+
+The recipe-only run records 37 Vulkan pipeline states covering
+38 of the 68 selected outdoor shader keys. All 37 compile in
+isolated batches with Vulkan validation. The warmed gameplay
+run reaches present 4,320 and stops at the memory guard, too.
+The final allocation census records 5,323.05 MiB in imported guest
+pools and 6.38 MiB of unused space in the shared image blocks.
+Outdoor texture and gameplay validation remain open. See
+`leaf-reuse-20261122/outdoor-late-prewarm/ready.json` and
+`leaf-reuse-20261122/exterior-material-clean-window-late-warmed/scene-coverage.json`.
+
+The three recorded model fragments read the same twelve of twenty
+vertex varying components. Packing these into three vectors preserves
+all live components and passes the five room image comparisons.
+The quiet run averages 23.62 FPS with packing and 23.74 FPS with
+the original interface. Its p95 rises from 57.30 to 58.56 ms. The
+camera-and-walk window falls from 21.06 to 20.35 FPS. The packed
+interface remains an experiment. See
+`leaf-reuse-20261122/indexed-packed-model-probe-timing.json`.
+
+The replacement render-condition report lookup preserves every
+observed membership result in 1,310,720 live comparisons. It
+also matches the portable saturated-table test. One of the five
+captured room views exceeds the streak threshold by 20 pixels,
+then the clean repeat exceeds the threshold at presents 4,200 and
+4,300. This copy of the trial uses the existing membership receipt
+and disables the extra comparisons during gameplay. Both trials
+stop before quiet timing. See
+`leaf-reuse-20261122/indexed-counter-map-visual.json` and
+`leaf-reuse-20261122/indexed-counter-map-visual-clean.json`.
+
+A separate model task payload candidate proves that the producer
+and six mesh consumers access only the first 68 unsigned words.
+The trial declares 272 bytes instead of 4 KiB and preserves the
+original function instructions. Vulkan validation prewarms all
+eleven recorded states and all five normal room comparisons pass.
+The quiet route measures 23.71 FPS with the smaller allocation and
+23.86 FPS with the original declaration. Movement averages 20.14
+and 22.19 FPS respectively. See
+`leaf-reuse-20261122/indexed-model-task-payload-timing.json`.
+
+#### Later forest staging (Adreno 840)
+
+A 1,280 MiB lossless image-cache target still reaches the memory
+guard before present 4,500 with all 68 selected outdoor stages.
+Residency is still about 1,481 MiB at the last save because the
+age and transfer limits delay eviction.
+
+A second bundle adds 54 original stages first used deeper in
+the route, including their paired stages. It contains 2,983
+programs. All 54 appear in 45 recorded live pipeline states.
+The cloned save now reaches the flyover and the dialogue, with
+nine captures through present 5,900. The canopy remains clear
+at 4,500, 4,700 and 5,000 and the foreground leaves still draw.
+Link and the fairy are visible in the outdoor close-ups.
+Large black surfaces remain around them.
+
+The dedicated depth trace records 16,440 issued draws with
+zero missed selections through present 6,167. The run stops
+cleanly at the memory guard before the later walk capture.
+The diagnostic window ending at 6,000 has a 32.84 ms median
+and 46.28 ms p95. Continued outdoor gameplay and a quiet outdoor
+benchmark remain open. See `leaf-reuse-20261122/forest-late-route.png`
+and `leaf-reuse-20261122/exterior-material-clean-window-late4500/scene-coverage.json`.
+
+The room lookup also tested reusing the ordered handle list after a
+whole-buffer byte comparison. The 5,767,200-byte input stayed equal
+in 1,799 logged reuses, and all five room image comparisons pass.
+Across 2,100 intervals per arm, the quiet video-frame rate averages
+22.77 FPS with the cache and 23.52 FPS with the existing shared
+lookup. The p95 rises from 58.46 to 59.09 ms. Copying the snapshot
+and then comparing it leaves the whole-buffer cache slower on this
+route. See `leaf-reuse-20261122/indexed-exact-cache-visual.json` and
+`leaf-reuse-20261122/indexed-exact-cache-timing.json`.
+
+A one-frame pixel trace at present 5,654 records 225 draw
+events at eight points. Three points that remain nearly black
+in the following screenshot receive D32 depth from terrain
+vertex shader `ab00a7150d4383ac`. The main color target stays
+zero at those points through the depth-equal color passes.
+A later overlay is the first to write color there and contributes
+less than 0.002 in each linear RGB channel.
+
+Four indexed color fragments skipped in that frame have now
+been matched byte-for-byte to the game package and their live
+captures. Their Vulkan modules pass offline validation. A separate
+2,987-program bundle adds just those four fragments to test
+whether their restored draws fill the affected surfaces. The
+one-frame trace introduces GPU waits and gives no timing result.
+See `leaf-reuse-20261122/exterior-material-clean-window-late4500-pixel/pixel-history.tsv`.
+
+The separate 2,995-program extension records all twelve added
+stages across ten prospective pipeline states. All ten pass
+Vulkan validation in isolated preparation. The warmed normal
+run creates two states using the added stages and reaches
+present 4,584. Its fourth and final screenshot is at 4,500.
+The tablet reports 503.87 MiB available at the memory guard.
+The later dialogue remains unverified for this bundle. See
+`leaf-reuse-20261122/outdoor-dialogue-prewarm/ready.json` and
+`leaf-reuse-20261122/exterior-material-clean-window-dialogue-warmed/scene-coverage.json`.
+
+The four-fragment trial records all four stages in nine
+prospective states, all of which pass isolated Vulkan validation.
+Eight states using the added fragments are created in the warmed
+normal run. Its last isolation record is at present 4,527 and the
+memory guard samples 486.71 MiB available. The later dark surfaces
+remain unverified. See `leaf-reuse-20261122/outdoor-ground-prewarm/ready.json`
+and `leaf-reuse-20261122/exterior-material-clean-window-ground-warmed/scene-coverage.json`.
+
+The format-listed color attachment trial creates fifteen
+logged targets without substituting any requested view format.
+Four of five matched room views pass. At present 4,300 the
+trial adds 94 aligned dark-line pixels, above the threshold of
+64. The two ordinary-format runs with the same effective
+inputs add zero at that frame. The trial stops at the visual
+comparison and supplies no quiet gameplay FPS result. See
+`leaf-reuse-20261122/indexed-ubwc-color-visual.json`.
+
+#### Forest ground restored on the private memory-budget trial
+
+A derived host reports and enforces an 11.5 GiB guest application
+pool through the normal SVC allocation and query paths. The guest
+opens 512 MiB less heap than in the earlier 12 GiB diagnostic.
+The run logs no refused physical mappings. The Android memory
+guard remains at 512 MiB.
+
+The 2,987-program bundle creates all nine recorded states for
+the four restored fragments. It captures seven views through
+present 6,200 and completes through 6,600, after applying all
+ten input steps. The minimum available Android memory is
+541.97 MiB. At present 5,655 textured ground and stepping stones
+cover the large black areas in the earlier capture. Only two
+of 24,614 pixels across four checked regions stay near black
+in the new image, compared with 24,415 in the earlier image.
+The camera pose varies and this first comparison uses a different
+host and pipeline seed. The earlier bundle also ran with the
+same 11.5 GiB budget, host and seed. It reached the memory guard
+at present 5,246, after the three flyover captures. The
+matched run supplies no dialogue image for comparison.
+
+The diagnostic frame-time window ending at 6,000 records a
+33.64 ms median and 45.30 ms p95. The window ending at 6,600
+records a 100.56 ms median and 139.31 ms p95. The input log
+confirms the walk command was applied, with its resulting
+player position still to be verified in a screenshot.
+See `leaf-reuse-20261122/exterior-material-clean-window-ground-guest-11776/scene-coverage.json`.
+
+The direct coherent snapshot trial compares the same 5,767,200-byte
+range in place. Its ordered bytes and handle list match in all
+24 live audits. The copy-avoidance counter reaches 2,100 hits and
+12,111,120,000 bytes. The capture at present 4,199 has 156 new
+aligned dark-line pixels and fails visual acceptance. The
+trial ends before quiet timing. See
+`leaf-reuse-20261122/indexed-direct-cache-visual.json`.
+
+A separate mesh replay trials scalar component stores for the
+three indices of each triangle. Both original controls execute
+successfully with identical 854×480 depth output in direct and
+indirect mode. Both scalar variants exit 139 before submitting
+the draw, although the SPIR-V passes offline validation.
+See `leaf-reuse-20261122/outdoor-index-scalar-proof/failure-receipt.json`.
+
+The combined 2,999-program forest bundle preserves the four ground
+fragments and adds the twelve separately validated stages. On the
+11.25 GiB guest budget it reaches the memory guard after three
+flyover captures. Thirteen of the sixteen added stages appear
+in sixteen successful normal-play pipeline states. The 2,987-program
+run remains the verified route for the restored stone path.
+
+The four-shader isolation trial uses the same host, bundle,
+pipeline seed and inputs as the eight-shader restoration run.
+It keeps the four most frequent selected foliage draws and the
+existing indoor foliage split. At present 4,500 a portion of the
+canopy gains 50,866 nearly black pixels out of 54,000 measured.
+The same region has zero in the eight-shader capture. Both
+runs issue all selected draws, and the four-shader trial also
+retains the restored path in the dialogue. Keep all eight
+selected foliage shaders in the current forest build. See
+`leaf-reuse-20261122/forest-ground-isolation-compare.json`.
+
+During the forest flyover, the trace logs 213 image saves
+between the timing reports at 4,500 and 4,800. The median save
+takes 34.79 ms. Between 6,300 and 6,600 it logs 138 saves with
+a 50.81 ms median. Each ordinary save waits for its copy on
+the graphics queue. The timings include queued GPU work, so
+adding them does not give a separable frame-time saving.
+
+The command-buffer continuation trial starts each selected
+foliage draw in a fresh primary as before. It then appends
+regular work to that primary after ending the foliage pass.
+Eighty-seven recorder and submission checks pass. All 9,000
+selected draws issue, but visible streaks return in the three
+flyover captures. The trial reaches the memory guard at 507.61
+MiB after present 5,275. The image comparison uses the same
+material bundle, seed and inputs and the earlier separate
+renderer build as reference. Keep the complete isolation in
+the verified forest build. See
+`leaf-reuse-20261122/forest-suffix-preview.png`.
+
+The capture-free benchmark on the restored 2,987-program route
+averages 9.91 FPS across 600 flyover intervals and 26.15 FPS
+across 500 dialogue intervals. Their p95 frame times are 165.91
+and 59.23 ms, respectively. The dialogue meets the 33.33 ms
+budget on 184 of 500 intervals. The run exits cleanly at the
+memory guard with 486.79 MiB available before it completes the
+post-walk window. See
+`leaf-reuse-20261122/timing-outdoor-forest-ground-current/findings.json`.
+
+The first asynchronous image-save audit matches more than
+1.74 billion source bytes before detecting a difference and
+aborting. A restore reads file bytes into the shared staging
+buffer before the transfer helper collects the pending save.
+The portable ordering test reproduces that overwrite in 128
+cases. Collecting the pending copy before any restore reads
+preserves the exact save and restore data in each tested case.
+The corrected renderer completes the flyover audit through
+present 5,100. It records 585 published saves matching
+1,787,272,676 source bytes and 55 canceled saves. The three
+flyover captures preserve the canopy. This establishes image
+copy correctness on the audited route. Capture-free performance
+requires a separate comparison. See
+`leaf-reuse-20261122/exterior-material-clean-window-ground-guest-asyncorderedaudit11776/scene-coverage.json`.
+
+The matched capture-free runs use one corrected renderer,
+one bundle, one starting cache and the same cloned save and
+inputs. Both complete through present 6,600 and apply all ten
+input steps. Available memory bottoms out at 547.98 MiB
+with synchronous saves and 719.43 MiB with asynchronous saves.
+
+| Forest window | Synchronous FPS / p95 | Asynchronous FPS / p95 |
+| --- | ---: | ---: |
+| Flyover, 600 intervals | 9.78 / 166.52 ms | 11.64 / 138.15 ms |
+| Dialogue, 500 intervals | 26.98 / 57.66 ms | 29.14 / 47.05 ms |
+| After the walk input, 300 intervals | 8.71 / 143.30 ms | 10.17 / 117.00 ms |
+
+During the dialogue, 250 of 500 asynchronous intervals meet
+the 33.33 ms target. The first three flyover captures pass
+inspection with auditing enabled and disabled. The capture run
+without auditing reaches the memory guard before dialogue and
+has no post-walk images. See
+`leaf-reuse-20261122/forest-ground-async-timing.json` and
+`leaf-reuse-20261122/forest-ordered-async-functional.png`.
+
+With the same restored bundle and asynchronous saves, an
+11.25 GiB guest application pool completes the screenshot run
+through present 6,600. It opens 256 MiB less guest heap than
+the prior 11.5 GiB run, with no logged mapping refusals and
+529.09 MiB minimum available Android memory. All ten input
+steps apply. The seven captures preserve Link and the textured
+path in the dialogue and show the HUD after control returns.
+The player and much of the foreground are very dark in the
+later images, so the route still needs material investigation.
+These images use the smaller guest pool. The matched speed
+comparison above uses 11.5 GiB. See
+`leaf-reuse-20261122/forest-post-walk-11520.png`.
+
+A separate 11 GiB diagnostic reaches present 6,600 and
+records 1,024 events at eight positions on present 6,499.
+The main 854×480 color target returns zero in all 6,760
+valid samples. The first depth attachment records 24 distinct
+D32 values. The later depth-equal draws use another attachment,
+which returns 1.0 in every valid sample. The trace records 108
+skipped color commands across 26 shader combinations in that
+later phase. The trace reaches its event limit. A separate
+attachment and transfer trace will identify how the later
+depth image gets its contents. See
+`leaf-reuse-20261122/forest-post-walk-depth-11264.json`.
+
+The earlier dialogue history preserves all eight D32 words
+across its attachment change. The later gameplay history
+preserves zero of eight. A separate dialogue run records the
+normal sequence without per-draw readbacks. The new D32
+attachment is cleared to 1.0, then receives an explicit
+854×480 image copy from the depth prepass. The two images
+occupy different ranges in the same guest pool. See
+`leaf-reuse-20261122/forest-dialogue-depth-5654.json` and
+`leaf-reuse-20261122/exterior-material-clean-window-ground-guest-asyncordereddepthdialogue11264/depth-path.json`.
+
+The normal gameplay trace at present 6,499 also records a
+full 854×480 D32 copy from the working depth prepass into a
+separate attachment. After that copy, three explicit depth
+clear operations set the destination back to 1.0. The final
+clear comes immediately before the depth-equal pass on the
+main color target. The dialogue trace records zero clears of
+its copy destination after the transfer. The diagnostic reaches
+present 6,600 at a 10.5 GiB guest pool and keeps the 512 MiB
+Android guard. See
+`leaf-reuse-20261122/exterior-material-clean-window-ground-guest-asyncordereddepth10752/depth-path.json`.
+
+The same uninstrumented draw sequence identifies 108 missing
+stage keys at 854×480. The earlier translation library contains
+76. The remaining 32 reproduce their original program identities
+from the shipped packages or verified runtime captures, and all
+32 translated modules pass Vulkan 1.2 SPIR-V validation. Separate
+bundles add seven programs for ten missed depth-prepass draws,
+or 60 programs for 49 logged depth-equal draws on the primary
+HDR target. Each bundle preserves the existing 2,987 stages.
+Pipeline validation and gameplay image comparisons are pending.
+See
+`leaf-reuse-20261122/reproduction/shadow-snapshot/forest-gameplay-materials/translation-proof.json`.
+
+A second trace reaches present 6,600 at a 10 GiB guest pool.
+Each of the destination's four full depth clears, including
+the initial clear before the copy, runs under the same
+render-if-not-equal condition. The renderer reads known counter
+words 1 and 0 for each clear. This identifies the predicate
+behind the clears and leaves open where its values came from
+in GPU command order. See
+`leaf-reuse-20261122/forest-gameplay-conditions.json`.
+
+The expandable report table keeps the latest pending report
+for each address in the current submission. An extracted
+test of the Android predicate code reproduces the stale 1
+once 256 earlier reports fill the original table. The
+expandable table retains the timestamp across all 1,025
+tested report loads. The underlying map passes 524,672
+ordered insert, replace, lookup and reset checks under
+address and undefined-behavior sanitizers.
+
+The first tablet run with the expandable table reaches
+present 6,600 with a 10 GiB guest pool, 1,024 MiB image budget
+and 605.75 MiB minimum available Android memory. It executes
+the first depth clear and records the full D32 copy. An
+earlier TIMESTAMP_TOP report in the same submission gives
+the remaining predicates 0/0. All three later clears are
+skipped and the main color pass loads the copied depth.
+The frame shows Link, the pattern on his cap, grass and
+the patterned platform. Several surrounding surfaces remain
+black. The image uses a smaller image budget than the earlier
+trace, so the same-configuration control is needed to isolate
+the live change. See
+`leaf-reuse-20261122/forest-pending-map-first-trace.json` and
+`leaf-reuse-20261122/forest-pending-map-first-comparison.png`.
+
+The matched tablet control confirms the table overflow. Both
+runs reach present 6,600 with identical renderer binary,
+material bundle, starting cache, memory budgets, save and
+input sequence. The 256-entry table drops four timestamp
+reports at the affected predicate address in one submission.
+It clears the copied depth image three more times. The
+expandable table retains those reports and skips all three
+later clears. The control image shows the dark foreground
+again. The corrected image shows Link and his cap pattern.
+The two captures have small camera differences. See
+`leaf-reuse-20261122/forest-pending-map-matched.json` and
+`leaf-reuse-20261122/forest-pending-map-matched.png`.
+
+The corrected frame also narrows the next material tests.
+Three original programs cover three missed depth prepass
+draws. A separate bundle adds 34 programs for 26 missed
+draws in the main depth-equal color pass. These two narrower
+bundles use the corrected frame's actual attachment sequence.
+They still require driver and gameplay validation.
+
+The paired single-frame diagnostics record a late window
+p50 of 97.06 ms with the original table and 78.19 ms with
+the expandable table. Their p95 values are 112.61 and
+87.02 ms. These runs include tracing and one capture.
+
+The capture-free run with the corrected table completes the
+route. It averages 11.95 FPS across the 600 flyover intervals,
+28.54 across 500 dialogue intervals and 12.43 across 300
+intervals after the walk input. Their p95 frame times are
+126.49, 50.72 and 90.57 ms. The original-table control
+completes the first two windows at 11.47 and 29.32 FPS,
+then hits the 512 MiB Android guard before it completes the
+late window. The corrected route still exceeds the 33.33 ms
+budget in all 300 late intervals. See
+`leaf-reuse-20261122/forest-ground-pending-timing.json`.
+
+The 34-stage color bundle records 41 prospective pipeline
+states across all 34 selected stages. All 41 compile on the
+tablet under Vulkan validation. With the stages enabled in
+the game, the first run stops at the Android memory guard
+with 452.97 MiB available before the late screenshot. It
+records no pipeline creation errors. See
+`leaf-reuse-20261122/outdoor-gameplay-ordered-color-prewarm/ready.json`
+and
+`leaf-reuse-20261122/exterior-material-clean-window-ground-guest-asyncordereddepthpendingcolorvisual10240/scene-coverage.json`.
+
+With the faster report lookup and a 9.75 GiB guest pool,
+the full color bundle completes the route to present 6,600.
+The Android memory guard stays at 512 MiB, with a sampled
+minimum of 536.14 MiB and no guest mapping refusals. All
+34 stages appear in 41 successful pipeline states. The
+present 6,500 capture shows restored floorboards, railings,
+and the wood around Link. A few distant surfaces remain
+visibly washed out. The comparison uses the same save and
+inputs, with different shader sets, pipeline caches, guest
+pool limits, and camera pose. The last walking window
+reports 125.45 ms median and 148.51 ms p95 frame time in
+this diagnostic run. See
+`leaf-reuse-20261122/forest-full-color-headroom.png` and
+`leaf-reuse-20261122/forest-full-color-headroom.json`.
+
+The later capture-free run with all 3,021 stages and a
+9.5 GiB guest pool averages 21.52 FPS on the indoor
+approach, 10.19 FPS at the transition, 12.56 FPS through
+the flyover, and 29.45 FPS during dialogue. The flyover
+p95 is 123.78 ms, and none of its 600 intervals meet the
+33.33 ms budget. Dialogue p95 is 48.66 ms, with 279 of
+500 intervals within budget. The Android memory guard
+ends the run at 506.99 MiB before the measured walking
+window. See
+`leaf-reuse-20261122/timing-outdoor-forest-ground-color-headroom-9728/findings.json`.
+The diagnostic route retains its earlier intro-movie
+compute skip list. The skipped-dispatch total is stable
+from present 3,600 through 6,600 in the completed
+foreground capture, which bounds those skips to the
+startup portion of this route.
+
+Two additional bundles isolate the missing programs on the
+128×128 target and the 427×240 / 1920×1080 targets. They add
+14 and four programs respectively. Fourteen previously
+untranslated programs reproduce their original package or
+capture identities and pass SPIR-V validation. Gameplay
+validation for both groups remains open.
+
+The later 3,021-stage capture identifies six missing
+program combinations on the 427×240 and 1920×1080
+targets. Eight available original stages cover them.
+A 9.5 GiB guest-pool trial records all six pipeline
+states through present 6,600, with a sampled Android
+memory minimum of 524.56 MiB and no guest mapping refusals.
+All six states compile with the Vulkan validation layer
+active and zero reported errors. A 3,029-stage gameplay run
+with a process-local allocator then uses all eight added
+stages across six normal pipelines and captures the dialogue.
+The Android memory guard stops it after present 6,336 at
+480.69 MiB, before the final walking capture. Whether the
+allocator improves memory headroom remains unverified.
+See `leaf-reuse-20261122/outdoor-gameplay-restored-final-prewarm/ready.json`
+and `leaf-reuse-20261122/exterior-material-clean-window-ground-guest-asyncordereddepthpendinghistoryrestoredfinalvisual9728-mimalloc/scene-coverage.json`.
+
+With the same allocator and three in-flight submissions,
+the 3,029-stage build reaches present 6,600 with all eight
+added stages across six normal pipelines, no pipeline or
+guest mapping errors, and a sampled Android minimum of
+726.90 MiB. Present 6,500 shows the patterned cap from
+behind, timber flooring, and railings. The distant scene
+still appears overexposed. The last 300 presents measure
+122.23 ms p50 and 141.20 ms p95 in this capture run. The
+comparison uses the same save and command sequence, with
+different poses and settings. See
+`leaf-reuse-20261122/forest-restored-final-comparison.json`
+and its paired image.
+
+The capture-free run for this 3,029-stage build and
+three-slot configuration also completes through present
+6,600. It averages 9.73 FPS on the flyover, 18.34 FPS
+during dialogue, and 8.44 FPS in the late walking window.
+The p95 frame times are 139.49, 80.77, and 138.99 ms.
+Zero of 600 flyover frames and zero of 300 walking
+frames meet the 33.33 ms budget. See
+`leaf-reuse-20261122/timing-outdoor-forest-ground-final-headroom-9728-slots3/findings.json`.
+
+A six-slot control keeps the same host, shader bundle,
+allocator, starting cache, save, and inputs. The flyover
+averages 12.72 FPS at 115.55 ms p95, and the indoor
+approach averages 21.25 FPS at 66.23 ms p95. Zero of 600
+flyover intervals meet 33.33 ms in either run. The
+six-slot run reaches the memory guard at 494.90 MiB after
+the complete flyover window. The three-slot run completes
+the walk with a 938.07 MiB sampled minimum. See
+`leaf-reuse-20261122/forest-display-submission-slots-timing.json`.
+
+Four slots retain 12.59 FPS on the flyover and reach
+29.36 FPS during dialogue. The p95 values are 118.61
+and 48.80 ms. This run reaches farther than the six-slot
+run and still crosses the memory guard at 493.23 MiB
+before a complete walking window.
+
+The same capture records 33 remaining program combinations
+on the 128×128 target and 55 on the 854×480 target. The
+prepared bundles cover those combinations with 38 and 68
+original stages respectively. The 38 include 24 new
+translations matched against the package or runtime capture.
+The groups retain all 3,021 earlier stages and pass SPIR-V
+validation. Two small-target recipe runs recorded 46
+distinct pipeline states for 27 of the 33 combinations,
+using 32 of the 38 stages. Both stopped at the memory
+guard during startup. All 46 states subsequently compile
+with Vulkan validation active and no errors. The warmed
+gameplay run uses 28 of the added stages in 44 pipelines
+before another memory spike near present 3,500. The
+diagnostic runner checks the same 512 MiB guard on the
+tablet every 250 ms, in addition to checking it from the
+host.
+
+An isolation trial adds only fragment `89b5b90d99c93d09`
+to the 3,021-stage bundle. Both of its recorded pipeline
+states execute, and the run reaches present 3,900 with
+1,509.77 MiB available at its lowest sample. The other 37
+stages together reach the memory guard near present 3,527
+with 27 added stages in 42 normal pipelines. The startup
+spike persists with that fragment absent. See the
+`restoredsmallprobeonly` and `restoredsmallprobewithout`
+receipts in `leaf-reuse-20261122/shadow-snapshot-CHECKPOINT.json`.
+
+A smaller increment keeps the verified 3,029-stage walk
+bundle and adds 14 original stages. Normal gameplay uses
+five of those stages across six successful pipelines, plus
+all eight previously verified display stages. All six
+pipeline combinations disappear from the previous
+128×128 missing-draw list and have successful pipeline
+records. The walk reaches present 6,600 with a sampled
+minimum of 567.87 MiB. See
+`leaf-reuse-20261122/forest-restored-small-increment-comparison.json`.
+
+The completed 3,043-stage walk records 21 remaining
+combinations on the 854×480 scene target. All 31
+required original stages appear in 30 recorded pipeline
+states. All 30 validate on the tablet and all 31 stages
+enter successful pipelines in normal replay. That run
+reaches the memory guard near present 4,096, before the
+first flyover image. A smaller candidate covers 15 of the
+21 combinations without adding any new typed texture-pool
+stages. See `leaf-reuse-20261122/outdoor-gameplay-restored-walk-main-prewarm/ready.json`.
+
+That 3,068-stage candidate reaches present 6,600 with
+all 25 added stages across 23 successful pipelines. It
+retains the five previously verified small-target stages
+and all eight display stages. Fifteen previous 854×480
+failures have successful pipeline receipts. Nine missing
+combinations remain in this capture, including three that
+did not appear in the prior capture. The patterned cap
+and foreground remain visible, and the distant scene still
+appears overexposed. The run samples at least 779.65 MiB
+available and records 121.50 ms p50 and 146.44 ms p95
+in the last 300 presents with diagnostics active. See
+`leaf-reuse-20261122/forest-walk-main-ordinary-comparison.json`.
+
+The capture-free 3,068-stage run with three slots completes
+the same route with a 615.05 MiB sampled minimum. It averages
+9.25 FPS on the flyover, 14.69 FPS in dialogue, and 8.13 FPS
+in the late walk. The p95 values are 148.72, 101.52 and
+148.27 ms respectively. Zero of the 600 flyover intervals
+and 300 walking intervals meet the 33.33 ms budget. See
+`leaf-reuse-20261122/timing-outdoor-forest-ground-walk-main-9728-slots3/findings.json`.
+
+The same 3,068-stage build with four slots averages
+11.82 FPS on the flyover and 28.09 FPS in dialogue, with
+p95 frame times of 127.39 and 52.59 ms. It records zero
+of 600 flyover intervals and 257 of 500 dialogue intervals
+within 33.33 ms. The allocator, host, starting cache,
+save, and inputs match. The four-slot run reaches the
+memory guard at 510.87 MiB with no complete late walking
+window. See
+`leaf-reuse-20261122/timing-outdoor-forest-ground-walk-main-9728-slots4/findings.json`.
+
+The four-slot pipeline-retirement trial releases 246
+idle graphics pipelines by present 4,560. The run still
+reaches the memory guard near present 4,594 at 511.29 MiB.
+It captures the flyover and exits cleanly. The trial shows
+that retirement ran, with no verified improvement in
+walkthrough headroom. See `forest_walk_main_four_slot_retirement`
+in `leaf-reuse-20261122/shadow-snapshot-CHECKPOINT.json`.
+
+The same walkthrough logs one missing vertex and fragment
+pair on a draw whose recorded color and depth formats are
+109 and 124. Both original package records match the live
+keys. The fragment also matches its runtime-captured code
+and control bytes. Both translations pass SPIR-V validation
+and are ready for a device check. The draw's reported
+dimensions are zero, so its actual target is still open.
+
+One separate 128×128 draw matched the original tessellated
+mesh `ca5e29acf2872384` and fragment `d2e3a471b2a33958`.
+The fragment's 2D and 2D array texture pools translate
+through the typed descriptor path. The tablet rejects the
+mesh's 40,960-byte output allocation against its 32,768-byte
+limit. Packing all 19 fragment-consumed values into five
+vectors reduces the allocation to 24,576 bytes and retains
+the original mesh position and index stores. Its recorded
+state passes Vulkan validation and executes in normal
+gameplay. Both runs reach present 4,200. Three matched
+room views have median RGB-channel error one. Thin dark
+lines vary across the pairs, including 82 newly dark line
+pixels at present 3,900, so visual parity remains open.
+See `leaf-reuse-20261122/forest-tessellated-model-comparison.json`
+and `leaf-reuse-20261122/reproduction/shadow-snapshot/forest-tessellated-model/ready.json`.
+
+The color bundle's replay profile collects 30,045 CPU
+instruction samples. The fixed historical occlusion-address
+lookup accounts for 5,679 of them. This is separate from the
+expandable table for reports in the current submission.
+A hash lookup retains the original table's first 4,096
+accepted addresses and matches 4,800,512 audited lookups
+through present 6,600. The audited image retains Link and
+his cap pattern, and the main color pass still loads the
+copied depth. See
+`leaf-reuse-20261122/exterior-material-clean-window-ground-guest-asyncordereddepthpendingprofilecolor10240/cpu-replay-samples.json`
+and `leaf-reuse-20261122/forest-history-audit.png`.
+
+A capture-free comparison keeps both arms on the same host
+binary, materials, pipeline cache, save, and input sequence.
+The timestamp correction is active in both arms.
+
+| Route segment | Original lookup FPS / p95 | Hash lookup FPS / p95 |
+| --- | ---: | ---: |
+| Indoor approach | 22.03 / 66.10 ms | 24.56 / 55.86 ms |
+| Forest transition | 10.73 / 115.86 ms | 14.72 / 84.49 ms |
+| Flyover | 12.30 / 120.69 ms | 16.14 / 87.11 ms |
+| Dialogue | 29.60 / 46.58 ms | 29.63 / 46.85 ms |
+| Walking | 13.78 / 107.49 ms | Memory guard |
+
+The hash lookup reduces mean flyover frame time by 19.37 ms
+in this pair. It reaches the memory guard before the walking
+window, leaving that segment without a matched measurement.
+Raw intervals and inputs are indexed in
+`leaf-reuse-20261122/forest-ground-history-timing.json`.
+The standalone and combined report-map patches both pass
+`git apply --check` on the working renderer. See
+`leaf-reuse-20261122/reproduction/shadow-snapshot/gameplay-counter-history/historical-report-integration.json`.
+
+The added color stages account for 121,777 profiled stage
+appearances across the transition and flyover. Two pixel
+programs account for 63,773 of those appearances. The
+narrower color bundle isolates those two for separate study
+and adds 32 original stages covering the other 24 of the
+26 traced draws. The counts measure stage use. The GPU cost
+of each stage still requires a controlled comparison.
+
+The early-depth trial adds only the SPIR-V
+`EarlyFragmentTests` mode to the two frequently used
+pixel stages. Seven recorded pipeline states use single
+sampling, read-only D32 depth equality, and no stencil.
+All seven validate on the tablet. The three normal
+flyover screenshots show zero new dark lines in the
+aligned regions, with median RGB-channel error of one.
+On the matched capture-free flyover, the original
+shaders average 12.32 FPS and 121.94 ms p95. Early depth
+testing averages 12.58 FPS and 120.61 ms p95, saving
+1.66 ms per frame on average. Both runs record zero of
+600 intervals within the 33.33 ms budget. See
+`leaf-reuse-20261122/forest-early-fragment-comparison.png`
+and `leaf-reuse-20261122/forest-restored-early-timing-image896.json`.
+
+An expanded trial applies the same single execution mode
+to 13 fragments that meet the recorded state and shader
+checks. All 25 matching pipeline states validate and run
+in normal gameplay. Paired flyover captures at 4,500,
+4,700 and 5,000 show zero new dark lines in 23, 12 and
+nine aligned tiles, with median channel errors of one,
+one and zero. See
+`leaf-reuse-20261122/forest-expanded-early-comparison.json`.
+
+The capture-free pair averages 12.25 FPS with the expanded
+set and 12.44 FPS with the original shaders. The p95 is
+125.36 versus 122.94 ms. The expanded set remains
+experimental. See
+`leaf-reuse-20261122/forest-restored-expanded-early-timing-image896.json`.
+
+#### Host waits with the restored forest materials
+
+The 3,021-stage profile attributes nearly all synchronous
+host-fence time to the publication point for the foliage
+compute's GPU writes. During presents 4,500–4,799 it records
+one such wait per frame, averaging 22.21 ms. The duration
+includes earlier work on the same GPU queue. Sparse GPU
+timestamps show about 28.88 ms of 854×480 graphics work per
+sampled frame in the flyover report. The sampled executions
+of foliage culling shader `5a2e37058f21c8a5` itself averaged
+0.12 ms. The replay's shadow texture word collection
+accounts for 2,251 of 22,121 CPU instruction samples.
+The Android memory guard stops the profile before the
+final walking window. See
+`leaf-reuse-20261122/exterior-material-clean-window-ground-guest-asyncordereddepthpendinghistorywaitcolor9984/wait-breakdown.json`
+and the adjoining CPU and GPU sample reports.
+
+The outdoor texture-input reuse trial keeps the existing
+indoor code path through present 4,369. It matches 24
+direct byte and ordered-list checks. By present 6,559 it
+logs 2,700 reuses and 15.57 GB of intermediate copies
+avoided, and it reaches present 6,600 with five captures.
+The control reaches the memory guard after the first two
+captures. In the matching flyover view at 4,500, 25
+aligned tiles have median channel error one and zero new
+dark line pixels. Later views still need a matching
+control. See `leaf-reuse-20261122/forest-direct-exterior-comparison.json`.
+
+In the capture-free comparison, reuse averages 11.61 FPS
+on the flyover against 12.40 FPS for the original path.
+The p95 rises from 122.81 to 127.01 ms. Each arm records
+zero of 600 intervals within 33.33 ms. Reuse reaches the
+late walking window at 8.26 FPS, where the control reaches
+the memory guard before a complete comparison window.
+The trial stays experimental. See
+`leaf-reuse-20261122/forest-restored-direct-exterior-timing-image896.json`.
+
+#### Foliage draw recorded in a secondary command buffer
+
+At present 4,199, a captured leaf draw writes 42,258 depth
+pixels when recorded inline in the affected primary. Its
+depth image differs from the clean primary at 45,212 pixels.
+An inherited secondary executed from that same affected
+primary writes the clean 28,224 pixels and matches all
+409,920 `D32` words. A fresh primary executing the
+secondary produces the same depth image. Recording the
+original inline draw again still produces the original
+corruption. See
+`leaf-reuse-20261122/leaf-secondary-captured-draw/secondary-findings.json`.
+
+The tablet advertises `VK_KHR_maintenance7`. A private
+runtime build enables its mixed inline and secondary feature
+for the observed 854×480 depth pass. The first flyover run
+records 4,890 selected draws in secondaries through the
+last printed receipt. Thirty selected draws use the
+dedicated-primary path outside the mixed pass.
+Three screenshots complete with zero missed draws. The
+Android validation layer was unavailable in that run.
+The same-host visual control completes to present 6,600.
+The mixed run reaches the memory guard at 449.05 MiB after
+the 4,200 and 4,500 screenshots. The first pair has a
+median channel error of zero across 37 aligned tiles, with
+50 new dark line pixels. The flyover pair has a median
+channel error of one and zero new dark line pixels across
+20 aligned tiles. The indoor line difference leaves the
+full-route mixed variant unverified. An exterior-only
+variant retains dedicated recording before present 4,370.
+See `leaf-reuse-20261122/forest-mixed-secondary.json`.
+
+#### Forest replay memory census
+
+The 3,068-stage route with four submission slots and the
+same 64,201,599-byte Vulkan seed reaches present 4,324 in
+the memory census. The guard stops it at 509.50 MiB.
+Android reports 443 MiB of GPU memory for the replay at
+present 3,273 and 8,149 MiB at present 3,606. Process PSS
+over those samples changes from 2,852 to 2,885 MiB.
+
+The replay builds its first raw address table for 3,750
+GPU-accessible guest-pool ranges. The table construction
+calls `pool_use_locked` for each range to get its Vulkan
+device address. This materializes lazy pools as imported
+zero-copy buffers even if a particular shader never accesses
+their bytes. The subsequent census records 4,899 MiB of
+pool buffers against 253 MiB of dedicated and suballocated
+images, out of 5,208 MiB of explicit Vulkan memory.
+After present 4,200 the census records 5,323 MiB of pool
+buffers and 1,788 MiB of image memory. The latter includes
+496 MiB reserved for image slabs, 334 MiB occupied.
+The Vulkan and Android graphics totals overlap. Attribution
+of the remaining difference requires driver accounting.
+
+The first census attempt accidentally put the seed at the
+pipeline recipe filename. It loaded zero bytes of Vulkan
+cache and stopped near present 3,565. The warm census
+verified the intended seed in the renderer's startup log.
+Its extra logging and memory sampling can change pacing
+and guard timing. See
+`renderer-headroom-20261122/four-warm-census/findings.json`.
+
+A capture-free replay lowers the image budget from 1,024
+to 896 MiB. It keeps four slots, the same executable,
+3,068 shader stages, Vulkan seed, application pool and
+scripted inputs. It plays all ten inputs and passes present
+6,600 before a graceful exit. The lowest observed Android
+MemAvailable is 583.21 MiB. The budget sets the target for
+lossless eviction of eligible inactive images. Images still
+in use can keep residency above it.
+
+The flyover averages 17.08 FPS with a 74.91 ms p95, the
+dialogue averages 29.71 FPS with a 47.76 ms p95, and the
+late walk averages 13.13 FPS with an 86.42 ms p95. Zero of
+600 flyover intervals and zero of 300 walking intervals
+meet 33.33 ms. The 1,024 MiB four-slot archive ends before
+a complete walking sample. It averages 11.82 FPS through
+the flyover and 28.09 during dialogue. The new replay
+starts at 30.9 degrees C, versus 32.9 in the older run,
+and the game records different cumulative draw counts.
+Repeat the capture-free pair to isolate the timing effect
+of the budget. See
+`renderer-headroom-20261122/four-budget896/findings.json`.
+
+The keyed GPU profile with three slots reaches present
+6,250 before the Android guard at 491.39 MiB. In the
+600-present window ending at 4,800, the 24 reported pass
+identities account for 16.25 ms per present at 854×480 and
+5.18 ms at 128×128. The 854×480 passes whose first shaders
+are `02f3286e93dfbe3b` and `774e502511a61a9c` account for
+8.42 ms per present within that report. The top-24 reports
+give partial totals. The timer samples one CPU thread and
+the trace ends before the late-walk window. See
+`renderer-headroom-20261122/three-pass-color-profile/findings.json`.
+
+The exterior-only secondary command buffer trial runs the
+same 3,068 stages at four slots and the 896 MiB image budget.
+Its last reported counter shows 1,309 foliage draws recorded
+in secondaries with zero misses across the selected draws.
+The present 4,500 image has median channel error one and
+zero new dark line pixels in 30 trusted tiles against
+the earlier original-path capture. Those captures use
+different slot settings and different poses. The guard
+stops the variant after present 4,519 at 446.75 MiB, before
+it produces a complete flyover timing sample. Keep the
+dedicated primary recording for this route. See
+`renderer-headroom-20261122/four-mixed-exterior-visual/comparison.json`.
+
+The color capture completes through present 6,600 using two
+slots, a 9,472 MiB guest application pool, and a 640 MiB
+image-cache target. It records 42 intermediate 854×480
+images at present 6,499 and the final viewport at 6,500.
+Android MemAvailable stays at or above 854.64 MiB in the
+samples. These settings are for diagnostics.
+
+Intermediate capture 40 shows the HDR scene with a finite
+maximum of 8.75. Capture 41 bounds that target's values to
+0–1 and lifts the shadows across the scene. The final
+viewport lifts them further. In the same normalized
+distant-path region, median PPM luma is 134 in capture 40,
+179 in capture 41, and 217 in the final viewport. The HDR
+PPM writer clamps the source values for inspection. The
+visual change locates the washed-out appearance before
+the final present, during the late scene-color passes.
+The shader or input responsible for the excessive
+brightening still needs verification. See
+`renderer-headroom-20261122/two-9472-alternate-color/scene-color-comparison.png`
+and `renderer-headroom-20261122/two-9472-alternate-color/pass-color.json`.
+
+The two recovered stages pass SPIR-V validation. The
+3,070-stage alternate bundle preserves the existing 3,068
+entries byte for byte. Both stages are absent from successful
+pipeline records in the completed color capture. The
+previous 0×0 missing-draw entry does not recur in this
+run, which uses a different guest pool and slot count.
+The completed capture has 27 missing combinations on
+128×128 targets and two on 854×480 targets. Confirm the
+alternate pair on a replay that exercises its target. See
+`renderer-headroom-20261122/two-9472-alternate-color/coverage.json`.
+
+The late CPU and GPU profile completes at the same
+two-slot diagnostic settings. The top 24 keyed passes
+reported over the 600 presents ending at 6,600 account for
+14.41 ms per present on 854×480 targets and 10.86 ms on
+128×128 targets. The largest family opens with
+`566c7e0c6e8c5dc5` and `e0eb0a0126fac432`, accounting for
+6.90 ms per present in that report. A late replay-thread
+sample attributes 899 of 5,475 samples to
+`shadow_collect_words`. The timestamp sums cover the
+reported pass identities and the CPU samples cover one
+thread. Both are diagnostic measurements.
+
+The shader trace at the prior color pass's ordinal lands
+on a 240×135 attachment at a later present. The pass
+ordinal varies with the draw stream. Match the target
+image and the ordered shader sequence to identify the
+854×480 color operation. See
+`renderer-headroom-20261122/two-9472-late-profile/late-profile-summary.json`.
+
+#### Live raw address footprint
+
+Warm pipeline tracing places the first full address
+table bind immediately before compute shader
+`3a26262eee1427c9` runs with 169 workgroups. The
+diagnostic instruments each translated 32-bit physical
+load, store, and atomic to mark the selected table
+entry. Vulkan readback confirms that the table's
+bounds, address deltas and existing flags are unchanged.
+
+The opening dispatch at present 3,500 reads seven of
+3,749 advertised ranges, covering 24.55 of 4,898.04 MiB
+of addressable pool storage. The later foliage compute
+`5a2e37058f21c8a5` touches 13 of 4,535 advertised ranges
+at present 4,500, covering 24.71 of 5,323.05 MiB. Seven
+ranges are read and six receive stores and atomics.
+A second capture at present 4,420 observes the same
+range counts and sizes. All 26 raw compute modules
+seen in the opening route pass static validation with
+the marker transform. Two have live address audits.
+See `raw-address-footprint-20261122/CHECKPOINT.json`.
+
+The opening shader has 51 raw helper call sites. A
+conservative dependency walk finds that 27 can use
+values from an earlier raw load as address inputs.
+The runtime must establish that the corresponding
+pointer chains stay in scope before it can omit backing
+for other ranges.
+
+The isolated compute replay guard now checks
+`OpAtomicIAdd` and `OpAtomicUMax` alongside 32-bit
+physical loads and stores. It retains each atomic's
+scope, memory semantics and return value. On Adreno
+840, a fixture updates the final aligned word of a
+captured buffer and returns both original values with
+zero byte differences. The uncaptured and misaligned
+fixtures each report two faults and exit with code 6.
+Both live foliage modules also validate with the
+guard applied.
+
+Two live attempts to save all backing pools for a
+compact replay reach the capture tool's bounded-pool
+limit before writing a complete fixture. The capture
+collects whole pools from the compute bindings in
+addition to the requested observed ranges. A bounded
+capture of the used slices, preserving descriptor
+aliases, is needed for the byte-for-byte game replay.
+The normal renderer still uses the full table. This
+work measures addresses and checks replay behavior.
+
+#### Bounded foliage capture and replay
+
+Version 3 of the compute capture rounds requested
+buffer slices to descriptor alignment, merges them
+within each backing pool, and records the descriptor
+aliases against the merged slices. The isolated replay
+splits the original raw address ranges at slice
+boundaries. Omitted portions remain addressable in the
+guest lookup and map outside the replay buffers, so an
+unexpected physical access reaches the guard.
+
+The opening foliage dispatch at present 3,501 uses
+169 workgroups. Its capture needs 13 slices totaling
+24.71 MiB, including eight descriptor aliases. The
+original shader replays against these slices on the
+tablet with zero byte differences. The address-marking
+variant reproduces the exact seven raw-read ranges.
+Removing one of those ranges produces 23,040 guard
+faults and exit 6. The live opening dispatch changes
+no ordinary storage bytes. A separate synthetic
+fixture verifies a write through a raw atomic and a
+descriptor that shares its backing, with zero byte
+differences across both output slices.
+
+The raw address layout kept the same relative offsets
+and sizes in both opening captures while its table
+indices changed. The capture uses a unique layout
+match with a size check for each range. The sliced
+replay is a diagnostic and does not change live
+allocation or frame timing. See
+`bounded-foliage-replay-20261122/CHECKPOINT.json`.
+
+The movement dispatch at present 4,500 captures 20
+slices totaling 24.89 MiB and nine descriptor aliases.
+Both independent guarded replays complete with zero
+address faults. Their exact byte order differs in ten
+atomic append queues. Comparing each queue separately
+reproduces all 5,466 records across 11 queues, including
+the full 48-byte instance records and their
+multiplicities. All other output bytes match. A
+one-byte mutation inside an instance record fails the
+comparison.
+
+A uniform-only slice changed between the live pre- and
+post-dispatch readbacks. Its two aliases are uniform
+descriptors, the physical-access audit reports no use
+of that range, and both replays preserve its exact
+input bytes. Version 3 now records these slices as
+inputs and checks the replay against their pre-dispatch
+bytes. Slices selected for raw access or shared with a
+storage descriptor retain output checks.
+
+#### Discovering foliage backing on replay
+
+Starting with descriptor aliases alone, the opening
+capture reports two waves of missing reads before
+reaching byte-exact output with 24.71 MiB of backing.
+The movement capture reports three waves, including
+six write and atomic ranges, before reaching 24.89 MiB.
+Faulting attempts publish no output, and each retry
+starts from the original inputs. The movement result
+matches all 5,466 records across 11 queues.
+
+The seven opening read ranges have a unique match by
+relative offset and size in the movement capture's
+full address table. Seeding that match reduces the
+movement discovery from four dispatches to two. The
+first dispatch reports the six write ranges and the
+second completes without address faults. An independent
+replay with row marking removed verifies the result.
+See `guarded-backing-retry-20261122/CHECKPOINT.json`.
+
+In two warmed opening runs, marking only missing rows
+using an immutable flag takes 0.216–0.221 ms of GPU time
+per dispatch. Marking every accessed row takes
+0.411–0.416 ms. The guard without row marking takes
+0.159–0.161 ms. These timings cover one isolated
+dispatch and its completion barrier. Live use would
+require isolating writable outputs through validation
+and handling the other raw-memory programs on the route.
+
+#### GPU publication of staged foliage writes
+
+The movement replay stages ten writable ranges totaling
+316 KiB. The other captured pools remain shared for
+reads. The GPU uses a sticky fault flag to decide
+whether to copy the staged bytes into the canonical
+buffers. A later command reads those destinations in
+the same submission.
+
+With one raw-write range withheld, the dispatch reports
+316 faults and changes six private ranges. The consumer
+sees the original bytes in all canonical destinations.
+With the range restored, retry from the same canonical
+buffers matches all 5,466 records across the 11 queues.
+The Android hardware-buffer test also suppresses
+publication when a write permission is revoked. A
+write to an actual shared read-only range rejects the
+whole dispatch and emits no result files.
+
+Over 45 warmed samples per allocation path, median
+staging takes about 0.028 ms and GPU publication takes
+about 0.012 ms. The guarded shader takes about 0.56 ms.
+The capture includes buffer descriptors only. These
+measurements cover the isolated dispatch without host
+waits or downstream rendering. See
+`foliage-gpu-publication-20261122/CHECKPOINT.json`.
+
+#### Live raw-memory costs on the saved route
+
+The instrumented benchmark build reaches present 6,616
+with the original shader bundle and saved route. It
+records 67,913 raw compute dispatches across 26 shader
+keys. The two keys with bounded replays account for
+3,015 dispatches. Raw descriptors also occur in vertex,
+fragment and mesh stages. Reducing residency across the
+route therefore requires broader coverage.
+
+The movement key `5a2e37058f21c8a5` triggers 3,002 of
+3,021 raw-write synchronization calls. Every measured
+raw-write synchronization has a coherent map. In the
+300 late-walk frames, this key triggers one host wait
+per frame averaging 23.41 ms. The wait includes queued
+GPU work. Measuring the overlap requires tracking when
+the next CPU consumer reads the output. Late-walk map
+generation stays the same across 599 of 600 address
+table rebuilds, which average 1.18 ms per frame in total.
+
+The replay probe can now reuse sampled image inputs
+across attempts. A tablet fixture with a real sampled
+image verifies rejection and byte-exact publication on
+retry. The other two raw-write shader keys on the route,
+`9bdbca01d3ee6022` and `a039399e6336de1b`, use sampled
+images and pass static guard validation. Their gameplay
+dispatches still need live captures.
+`live-raw-profile-20261122/CHECKPOINT.json` records the
+route, profiler timings and fixture results.
+
+#### Moving the live foliage wait past its barrier
+
+The movement dispatch records a GPU barrier followed by
+a program bind on every observed flyover frame. The bind
+can access guest memory during shader key resolution.
+The private trial moves the existing wait past the barrier
+and completes it before that bind.
+
+The matched three-slot, 768 MiB image-budget runs record
+600 movement waits each. The candidate logs 532 explicit
+deferrals in the flyover before its buffered trace ends.
+Across 589 timed flyover presents, the control averages
+8.71 FPS and the candidate averages 8.70 FPS. The two
+paired scenes retain the same main composition, with
+different moving leaves and mean absolute RGB-channel
+errors of 2.40 and 2.50. The control crosses the unchanged
+memory guard after the flyover. The original wait remains
+in use. See `foliage-wait-boundary-20261123/CHECKPOINT.json`.
+
+#### Late-walk scene cost and shadow texture scan
+
+A fresh capture-free run with four frames in flight and
+an 896 MiB image budget averages 10.68 FPS over presents
+6,300–6,599. The 95th percentile frame time is 115.20 ms.
+The earlier 13.13 FPS result did not repeat with the same
+host, shader bundle, cache seed and input sequence. Both
+four-slot profiling trials reached the memory guard
+before the late walk.
+
+With two frames in flight and a 640 MiB image budget,
+recorded GPU pass and compute intervals total 47.12 ms
+per frame. The 854×480 graphics passes account for
+22.12 ms, including 8.79 ms in the largest pass family,
+identified by vertex shader `02f3286e93dfbe3b` and
+fragment shader `774e502511a61a9c`. Shadow texture word
+collection accounts for 863 of 7,238 replay-thread CPU
+samples in the control profile.
+
+The first SIMD trial falls back to the original scan on
+all 2,000 logged calls. The streaming trial skips adjacent
+repeats in place and handles all 2,000 logged calls, with
+48 exact ordered-output checks on the device after the
+timing window. The matched profiled run averages 8.14 FPS
+against 7.92 FPS for the original scan. The 95th percentile
+frame time drops from 157.13 to 151.67 ms. Two paired
+screenshots retain the visible scene and show animation
+differences. The trial remains separate from the default
+renderer. See `late-scene-cost-20261123/CHECKPOINT.json`.

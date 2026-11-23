@@ -9,7 +9,11 @@ from pathlib import Path
 
 repo = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(repo/'nxnative/dm/android/tools'))
-import nvn2_mesh, shader_vk, dmsv_workgroup   # noqa: E402
+import nvn2_mesh  # noqa: E402
+import shader_vk  # noqa: E402
+import dmsv_workgroup  # noqa: E402
+import texture_expr  # noqa: E402
+import shadow_pool  # noqa: E402
 
 def build_runtime(out, ndk, game):
     """Link the fixture with the same compiled objects as the Android host."""
@@ -21,7 +25,7 @@ def build_runtime(out, ndk, game):
     includes += ['-I'+str(out/'gen'/game)]
     obj = out/'replay.o'
     subprocess.run([str(compiler), '--target=aarch64-linux-android31', '-O1', '-g', '-DDM_ANDROID=1', '-fno-strict-aliasing', '-Wall', '-Werror'] + includes + ['-c', str(repo/'probes/vknvn2_replay.c'), '-o', str(obj)], check=True)
-    subprocess.run([str(compiler), '--target=aarch64-linux-android31', '-fuse-ld=lld', '-Wl,-z,max-page-size=16384', '-Wl,--wrap=main,--wrap=prog_key', '-pie', '-o', str(out/'vknvn2_replay'), str(obj)] + [str(o) for o in sorted((out/'obj').glob('*.o'))] + ['-landroid','-llog','-lvulkan','-laaudio','-lnativewindow','-lmediandk','-lm','-ldl'], check=True)
+    subprocess.run([str(compiler), '--target=aarch64-linux-android31', '-fuse-ld=lld', '-Wl,-z,max-page-size=16384', '-Wl,--wrap=main,--wrap=prog_key,--wrap=prog_stage', '-pie', '-o', str(out/'vknvn2_replay'), str(obj)] + [str(o) for o in sorted((out/'obj').glob('*.o'))] + ['-landroid','-llog','-lvulkan','-laaudio','-lnativewindow','-lmediandk','-lm','-ldl'], check=True)
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
@@ -128,6 +132,25 @@ def main():
     path=out/'padded-producer-final.spv';path.write_bytes(padded)
     subprocess.run(['spirv-val','--target-env','vulkan1.2',str(path)],check=True,capture_output=True)
     add(21,0,padded);add(22,1,fragment)
+    # Seven vec4 attributes plus Position occupy exactly 32 KiB when the
+    # implementation pads vertices to 256. Primitive indices are exempt from
+    # the output-memory budget; an eighth attribute exceeds it on Adreno.
+    for locations, mesh_key, pixel_key in ((7,55,57),(8,56,58)):
+        declarations=''.join(f'layout(location={i})out vec4 value{i}[];\n' for i in range(locations))
+        assignments=''.join(f'value{i}[v]=vec4({i+1}.0);' for i in range(locations))
+        source=('#version 460\n#extension GL_EXT_mesh_shader : require\nlayout(local_size_x=32)in;'
+                'layout(triangles,max_vertices=96,max_primitives=32)out;\n'+declarations+
+                'void main(){SetMeshOutputsEXT(3,1);uint v=gl_LocalInvocationIndex;if(v<3){'
+                'vec2 p[3]=vec2[3](vec2(-.75,-.75),vec2(.75,-.75),vec2(0,.75));'
+                'gl_MeshVerticesEXT[v].gl_Position=vec4(p[v],0,1);'+assignments+
+                '}if(v==0)gl_PrimitiveTriangleIndicesEXT[0]=uvec3(0,1,2);}')
+        info=dict(metadata['direct'],max_vertices=96,max_primitives=32,
+                  vertex_lines=list(range(28,32+locations*4)),primitive_lines=[])
+        add(mesh_key,7,compile_glsl(f'output-limit-{locations}','mesh',source),info)
+        declarations=''.join(f'layout(location={i})in vec4 value{i};\n' for i in range(locations))
+        condition='&&'.join(f'all(equal(value{i},vec4({i+1}.0)))' for i in range(locations))
+        source='#version 450\n'+declarations+'layout(location=0)out vec4 color;void main(){color=('+condition+')?vec4(0,1,0,1):vec4(1,0,0,1);}'
+        add(pixel_key,1,compile_glsl(f'output-limit-consumer-{locations}','frag',source))
     vertex='#version 450\nvoid main(){vec2 p[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));gl_Position=vec4(p[gl_VertexIndex],0,1);}'
     add(23,0,compile_glsl('implicit-atlas-vertex','vert',vertex))
     source=(repo/'probes/shaders/implicit-atlas.frag').read_text()
@@ -214,6 +237,99 @@ def main():
     binds,local,_=shader_vk.spirv_bindings(binary)
     classified=[shader_vk.classify('cs',b,resources) for b in binds]
     entries.append((36,5,binary,shader_vk.refl_bin(classified,b'',local),shader_vk.DMSV_WIDE_GMEM_MAP))
+    source='''#version 450
+layout(binding=0,std140)uniform fp_c3{uvec4 data;}cb;
+layout(binding=1,std430)readonly buffer fp_s0{uint words[];}sb;
+layout(binding=2)uniform texture2D fp_t2d_cb0_40000000[1048576];
+layout(binding=3)uniform sampler fp_s_cb0_40000000[4096];
+layout(location=0)out vec4 color;
+void main(){uint h=sb.words[cb.data.x];color=texture(sampler2D(fp_t2d_cb0_40000000[h&1048575u],fp_s_cb0_40000000[h>>20u]),vec2(.5));}
+'''
+    for stage,key,extension,base in [('ps',80,'frag',0x510),('vs',83,'vert',0x110)]:
+        text=source
+        if stage=='vs':
+            text=text.replace('fp_', 'vp_').replace('color=texture(', 'vec2 p[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));gl_Position=vec4(p[gl_VertexIndex],0,1);color=textureLod(').replace('vec2(.5));','vec2(.5),0.0);')
+        binary=compile_glsl('texture-expression-'+stage,extension,text)
+        res={'sbufs':[{'binding':1,'cb_slot':0,'cb_offset':base//4,'flags':1}]}
+        resources={b['binding']:shader_vk.classify(stage,b,res)for b in shader_vk.spirv_bindings(binary)[0]}
+        binary,recipes=texture_expr.lower(binary,resources)
+        blob=b''
+        offsets={}
+        for name,program in recipes.items():
+            offsets[name]=[len(blob),len(program)]
+            blob+=program
+        res['texture_expressions']=offsets
+        binary,atlas=shader_vk.compile_atlas(binary,stage,out/('texture-expression-'+stage+'.atlas.spv'))
+        binds,local,io=shader_vk.spirv_bindings(binary)
+        classified=[shader_vk.classify(stage,b,res)for b in binds]
+        for b in classified:
+            if b['binding'] in atlas:
+                b['atlas']=True
+        entries.append((key,1 if stage=='ps' else 0,binary,shader_vk.refl_bin(classified,b'',io[3] if stage=='ps' else io[1])+blob,texture_expr.ENTRY_FLAG|(4 if stage=='ps' else 0)))
+    source='''#version 450
+layout(binding=0,std430)buffer vp_s0{uint words[];}sb;
+void main(){if(gl_VertexIndex==0)sb.words[0]=(1u<<20)|18u;vec2 p[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));gl_Position=vec4(p[gl_VertexIndex],0,1);}
+'''
+    binary=compile_glsl('texture-expression-writer','vert',source)
+    res={'sbufs':[{'binding':0,'cb_slot':0,'cb_offset':0x110//4,'flags':3}]}
+    binds,local,io=shader_vk.spirv_bindings(binary)
+    classified=[shader_vk.classify('vs',b,res)for b in binds]
+    entries.append((81,0,binary,shader_vk.refl_bin(classified,b'',io[1]),0))
+    negative=[dict(b,rw=False)for b in classified] # deliberately false producer metadata, sensitive negative only
+    entries.append((82,0,binary,shader_vk.refl_bin(negative,b'',io[1]),0))
+    # Original-shader pixel history and encoded-block attachment proofs.
+    for key,z,color in [(84,.25,'0,1,0,1'),(85,.75,'1,0,0,1')]:
+        source='#version 450\nlayout(location=0)out vec4 value;void main(){vec2 p[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));gl_Position=vec4(p[gl_VertexIndex],'+str(z)+',1);value=vec4('+color+');}'
+        add(key,0,compile_glsl('pixel-history-'+str(key),'vert',source))
+    for key,channels in [(86,'v,0,0,0'),(88,'v,0,v+64,0')]:
+        source='#version 450\nlayout(location=0)out uvec4 result;void main(){uint v=32u+uint(gl_FragCoord.x)+8u*uint(gl_FragCoord.y);result=uvec4('+channels+');}'
+        add(key,1,compile_glsl('block-encoder-'+str(key),'frag',source))
+    source='#version 450\nlayout(binding=0)uniform sampler2D fp_t2d_tcb_8;layout(location=0)out vec4 result;void main(){result=texelFetch(fp_t2d_tcb_8,ivec2(gl_FragCoord.xy),0);}'
+    binary=compile_glsl('block-sampler','frag',source)
+    bindings,_,io=shader_vk.spirv_bindings(binary)
+    classified=[shader_vk.classify('ps',b,{})for b in bindings]
+    if any(b['kind']=='?'for b in classified):
+        raise ValueError(classified)
+    entries.append((87,1,binary,shader_vk.refl_bin(classified,b'',io[3]),0))
+    for key,arrayed in [(89,False),(90,True),(92,False)]:
+        declarations='layout(location=0)out vec4 values[16];'if arrayed else ''.join(f'layout(location={i})out vec4 value{i};'for i in range(16)if key==92 or i not in (9,11,13))
+        assignments='for(int i=0;i<16;i++)values[i]=vec4(0,1,0,1);'if arrayed else ''.join(f'value{i}=vec4(0,1,0,1);'for i in range(16)if key==92 or i not in (9,11,13))
+        source='#version 450\n'+declarations+'void main(){vec2 p[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));gl_Position=vec4(p[gl_VertexIndex],0,1);'+assignments+'}'
+        add(key,0,compile_glsl('array-interface-'+str(key),'vert',source))
+    source='#version 450\nlayout(location=0)in vec4 values[16];layout(location=0)out vec4 result;void main(){result=vec4(values[0].rgb,values[15].a);}'
+    add(91,1,compile_glsl('array-interface-consumer','frag',source))
+    # A real graphics producer of an indirect command. The next mesh draw
+    # must observe its GPU-written count, including when no explicit barrier
+    # separates the draws in the authored stream.
+    source = '''#version 450
+layout(binding=0,std430)buffer vp_s0 {uint words[];} result;
+void main(){if(gl_VertexIndex==0)result.words[0]=1u;gl_Position=vec4(0,0,0,1);}
+'''
+    binary = compile_glsl('mesh-batch-writer', 'vert', source)
+    classified = [shader_vk.classify('vs', b, {'sbufs':[{'binding':0,'cb_slot':0,'cb_offset':0x110//4,'flags':3}]})
+                  for b in shader_vk.spirv_bindings(binary)[0]]
+    entries.append((92,0,binary,shader_vk.refl_bin(classified,b'',shader_vk.spirv_bindings(binary)[2][1]),0))
+    # Per-fragment shadow selection remains on the GPU; replay compacts the
+    # complete set of possible read-only storage words for each draw.
+    source = '''#version 460
+layout(binding=0,std140)uniform fp_c3{uvec4 data;}cb;
+layout(binding=1,std430)readonly buffer fp_s0{uint words[];}sb;
+layout(binding=2)uniform texture2D fp_t2ds_cb0_40000000[1048576];
+layout(binding=3)uniform samplerShadow fp_s_cb0_40000000[4096];
+layout(location=0)out vec4 color;
+void main(){uint h=sb.words[cb.data.x+(uint(gl_FragCoord.x)&1u)];float v=textureLod(sampler2DShadow(fp_t2ds_cb0_40000000[h&1048575u],fp_s_cb0_40000000[h>>20u]),vec3(.5,.5,.5),0.0);color=vec4(v,1.0-v,0,1);}
+'''
+    for key in (93,94):
+        text=source if key==93 else source.replace('float v=', 'h|=0x00100011u;float v=')
+        binary=compile_glsl('shadow-pool-'+str(key),'frag',text)
+        binary,recipes=shadow_pool.lower(binary,{0:{'kind':'cbuf','reg':0},1:{'kind':'sbuf','reg':0,'rw':False}},out/('shadow-pool-'+str(key)))
+        blob=recipes['dm_shadow_map']
+        res={'texture_expressions':{'dm_shadow_map':[0,len(blob)]},
+             'sbufs':[{'binding':1,'cb_slot':0,'cb_offset':0x510//4,'flags':1}]}
+        bindings,_,io=shader_vk.spirv_bindings(binary)
+        classified=[shader_vk.classify('ps',b,res)for b in bindings]
+        if any(b['kind']=='?'for b in classified):raise ValueError(classified)
+        entries.append((key,1,binary,shader_vk.refl_bin(classified,b'',io[3])+blob,texture_expr.ENTRY_FLAG|shadow_pool.ENTRY_FLAG))
     entries.sort()
     offset = 12+32*len(entries); table, blobs = [], []
     for key, stage, binary, refl, flag in entries:

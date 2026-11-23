@@ -218,10 +218,15 @@ static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f) {
     VkFormatProperties compatible = {0};
     // A packed RGB9E5 image can expose its words through an explicit R32UI
     // view, even when the GPU cannot bind the sampled format for storage.
-    VkFormat alternate = f->vk == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 ? VK_FORMAT_R32_UINT : srgb_twin(f->vk);
+    // A native compressed image may be written as uncompressed texel blocks.
+    // EXTENDED_USAGE permits attachment usage supplied by that size-compatible
+    // view even though the compressed sampling format cannot be attached.
+    VkFormat alternate = f->compressed ? (f->bpb == 8 ? VK_FORMAT_R16G16B16A16_UINT : VK_FORMAT_R32G32B32A32_UINT) :
+        f->vk == VK_FORMAT_E5B9G9R9_UFLOAT_PACK32 ? VK_FORMAT_R32_UINT : srgb_twin(f->vk);
     if (alternate) vkGetPhysicalDeviceFormatProperties(V.pd, alternate, &compatible);
     VkImageUsageFlags u = vk_texture_image_usage(fp.optimalTilingFeatures, compatible.optimalTilingFeatures,
                                                 !f->compressed && im->aspect == VK_IMAGE_ASPECT_COLOR_BIT && im->samples == 1);
+    if (f->compressed && (compatible.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)) u |= VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     int extended_storage = (u & VK_IMAGE_USAGE_STORAGE_BIT) && !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL,
         VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT | (d->target == 8 || d->target == 9 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0) |
@@ -769,7 +774,14 @@ VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, 
                                      swz.b = apply(swz_comp(vw->swz[2]), &o, VK_COMPONENT_SWIZZLE_B); swz.a = apply(swz_comp(vw->swz[3]), &o, VK_COMPONENT_SWIZZLE_A); }
     } else swz = (VkComponentMapping){0};
     VkFormat fmt = f->vk;
-    if ((im->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT) || f->compressed != vk_fmt(im->nvn_format)->compressed) fmt = im->fmt;   // depth views and block-size changes keep the image's format
+    const vkfmt_t *base = vk_fmt(im->nvn_format);
+    int block_view = base->compressed && !f->compressed && !f->depth && !f->stencil && f->bpb == base->bpb &&
+        (im->cflags & VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT);
+    if (block_view && (nlv != 1 || nly != 1)) {
+        VKRED_ONCE(86, "uncompressed block view requires one mip and one layer (requested %u, %u)", nlv, nly);
+        return VK_NULL_HANDLE;
+    }
+    if ((im->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT) || (f->compressed != base->compressed && !block_view)) fmt = im->fmt;
     // DM_VK_TEXLOG: a compressed image sampled through a view of another compressed format (Vulkan allows it with BLOCK_TEXEL_VIEW_COMPATIBLE).
     // The GPU then decodes the stored blocks as that format: every 4x4 block becomes a colour of its own, which is what a confetti surface looks like
     if (!as_attachment && f->compressed && (VkFormat)f->vk != im->fmt && texlog_left()) {
@@ -792,7 +804,14 @@ VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, 
         }
         uci.usage = VK_IMAGE_USAGE_STORAGE_BIT;
     }
-    else if (as_attachment) uci.usage = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0) | (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0);
+    else if (as_attachment) {
+        uci.usage = (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT ? VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT : 0) | (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : 0);
+        if (!uci.usage || (uci.usage & im->usage) != uci.usage) {
+            pthread_mutex_unlock(&g_view_mu);
+            VKRED_ONCE(87, "unsupported attachment view: image format %d, view %d, requested NVN format %#x", im->fmt, fmt, vw && vw->set_format ? vw->format : t->d.format);
+            return VK_NULL_HANDLE;
+        }
+    }
     else if ((t->d.flags & NVN_TEXTURE_FLAGS_IMAGE) && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT)) uci.usage |= VK_IMAGE_USAGE_STORAGE_BIT;
     VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, &uci, 0, im->img, type, fmt, swz, {aspect, lv0, nlv, ly0, nly}};
     VkImageView view; VkResult r = vkCreateImageView(V.dev, &ci, NULL, &view);
@@ -861,6 +880,20 @@ int vk_tex_view_description(vkimg_t *im, VkImageView view, VkImageViewCreateInfo
         found = 1; break;
     }
     pthread_mutex_unlock(&g_view_mu); return found;
+}
+// Metadata only: no views or images are created for this bounded diagnostic.
+void vk_registry_dump(const char *directory) {
+    char path[1152];snprintf(path,sizeof path,"%s/textures.tsv",directory);FILE *f=fopen(path,"w");
+    if(f){fprintf(f,"# id serial target format flags width height depth levels samples pool offset bytes\n");
+        pthread_mutex_lock(&g_rmu);int count=g_ntreg;pthread_mutex_unlock(&g_rmu);if(count>1048576)count=1048576;
+        for(int id=1;id<count;id++){const tex_t *t;const view_t *v;if(!vk_tex_by_id(id,&v,&t) || !t)continue;
+            fprintf(f,"%d\t%llu\t%u\t%#x\t%#x\t%u\t%u\t%u\t%u\t%u\t%p\t%lld\t%llu\n",id,(unsigned long long)t->serial,t->d.target,t->d.format,t->d.flags,t->d.width,t->d.height,t->d.depth,t->d.levels,t->d.samples,(const void*)t->pool,(long long)t->off,(unsigned long long)t->L.size);}
+        fclose(f);}
+    snprintf(path,sizeof path,"%s/samplers.tsv",directory);f=fopen(path,"w");if(!f)return;
+    fprintf(f,"# id min mag wrapS wrapT bias lodMin lodMax anisotropy compare reduction\n");
+    pthread_mutex_lock(&g_rmu);for(int id=1;id<g_nsreg && id<4096;id++)if(g_sreg_ok[id]){samp_par *p=&g_sreg[id];
+        fprintf(f,"%d\t%u\t%u\t%u\t%u\t%g\t%g\t%g\t%g\t%u\t%u\n",id,p->minf,p->magf,p->ws,p->wt,p->lod_bias,p->lod_min,p->lod_max,p->aniso,p->cmp_mode,p->reduction);}
+    pthread_mutex_unlock(&g_rmu);fclose(f);
 }
 static VkSamplerAddressMode wrap(int w) {
     switch (w) { case 1: return VK_SAMPLER_ADDRESS_MODE_REPEAT; case 6: return VK_SAMPLER_ADDRESS_MODE_MIRRORED_REPEAT; case 2: case 3: return VK_SAMPLER_ADDRESS_MODE_MIRROR_CLAMP_TO_EDGE;

@@ -13,6 +13,28 @@ ROOT = Path(__file__).resolve().parents[4]
 @unittest.skipUnless(os.environ.get('DMSH_TEST_XLATE') and shutil.which('glslangValidator') and shutil.which('spirv-val'),
                      'set DMSH_TEST_XLATE and install glslangValidator/spirv-val')
 class Warp32(unittest.TestCase):
+    def test_subgroup_operations_keep_participating_lanes(self):
+        sys_path = str(ROOT / 'probes')
+        import sys
+        sys.path.insert(0, sys_path)
+        try:
+            from make_subgroup_participation_proof import build
+            with tempfile.TemporaryDirectory(prefix='subgroup-participation-') as directory:
+                out = Path(directory)
+                self.assertEqual(build(out, Path(os.environ['DMSH_TEST_XLATE']).resolve()), 6)
+                for name in ('ballot', 'redux'):
+                    source = (out / (name + '-optimized.comp')).read_text()
+                    # Every lane computes the collective before only lane zero
+                    # consumes it. Both fixtures fail on the old translator on
+                    # Adreno; SPIR-V validation alone accepts the wrong program.
+                    main = source.split('void main()', 1)[1]
+                    consumer = main.index('    if (')
+                    self.assertIn('subgroupBallot(', main[:consumer])
+                    self.assertNotIn('subgroupBallot(', main[consumer:])
+                    self.assertNotIn('subgroupShuffle(', main[consumer:])
+        finally:
+            sys.path.remove(sys_path)
+
     def test_translated_operations_and_safe_negative_controls(self):
         spec = importlib.util.spec_from_file_location('warp32_proof', ROOT / 'probes/make_warp32_proof.py')
         assert spec and spec.loader

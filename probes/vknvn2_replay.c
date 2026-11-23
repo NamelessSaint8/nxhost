@@ -13,17 +13,22 @@ int __wrap_prog_key(const prog_t *p, unsigned st, uint8_t key[8]) {
     for (unsigned i = 0; i < 8; i++) key[i] = p->sd[st].data >> (56 - 8 * i);
     return 1;
 }
+int __wrap_prog_stage(const prog_t *p, unsigned st) {
+    return st < p->nstage && p->sd[st].data == 999 ? 1 : -1;
+}
 static void test_case(unsigned mode) {
     static const char *names[] = {"direct", "task", "empty", "zero-count", "bad-task-ubo", "bad-mesh-ssbo", "per-primitive", "vertex-after-mesh", "oversize-groups", "padded-inputs",
-        "indirect-live", "indirect-empty", "indirect-unknown-record", "indirect-readback-only"};
+        "indirect-live", "indirect-empty", "indirect-unknown-record", "indirect-readback-only", "mesh-output-boundary", "mesh-output-over-limit",
+        "native-indirect-first", "native-indirect-empty", "native-indirect-wrong-first", "native-indirect-eight-byte-range",
+        "native-indirect-over-limit", "native-indirect-first-wrap", "native-indirect-task-first", "native-indirect-incompatible-task"};
     uint8_t *memory = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (memory == MAP_FAILED) abort();
     mtl_pool_add(memory, 65536);
     prog_t program = {.serial = 200 + mode};
-    int task = mode == 1 || mode == 2 || mode == 4 || mode == 5;
-    int primitive = mode == 6 || mode >= 10;
-    program.sd[program.nstage++].data = mode == 9 ? 21 : mode == 7 ? 9 : primitive ? 7 : task ? 3 : 4;
-    program.sd[program.nstage++].data = mode == 9 ? 22 : mode == 7 ? 10 : primitive ? 8 : task ? 6 : 5;
+    int task = mode == 1 || mode == 2 || mode == 4 || mode == 5 || mode == 22 || mode == 23;
+    int primitive = mode == 6 || (mode >= 10 && mode <= 13);
+    program.sd[program.nstage++].data = mode >= 14 && mode <= 15 ? 55 + mode - 14 : mode == 9 ? 21 : mode == 7 ? 9 : primitive ? 7 : task && mode!=23 ? 3 : 4;
+    program.sd[program.nstage++].data = mode >= 14 && mode <= 15 ? 57 + mode - 14 : mode == 9 ? 22 : mode == 7 ? 10 : primitive ? 8 : task && mode!=23 ? 6 : 5;
     if (task) program.sd[program.nstage++].data = mode == 2 ? 2 : 1;
     tex_t target = {.magic = MAGIC('T','E','X',0), .serial = 300 + mode};
     target.d.width = target.d.height = 32; target.d.depth = target.d.samples = target.d.levels = 1;
@@ -39,10 +44,20 @@ static void test_case(unsigned mode) {
     for (unsigned stage = 6; stage <= 7; stage++) {
         uint32_t *cb = (uint32_t *)(memory + 4096 + stage * 512), *sb = cb + 64;
         cb[0] = stage - (mode == 4 && stage == 6); sb[0] = stage + 10 - (mode == 5 && stage == 7);
+        uint64_t capture_pointer=(uint64_t)(memory+32768);memcpy(sb+2,&capture_pointer,8);
         p_bind_buf uniform = {.stage = stage, .index = 0, .addr = (uint64_t)cb, .size = 64}; EMIT(OP_BIND_UBO, uniform);
         p_bind_buf storage = {.stage = stage, .index = 0, .addr = (uint64_t)sb, .size = 64}; EMIT(OP_BIND_SSBO, storage);
     }
-    if (mode >= 10) {
+    if (mode >= 16) {
+        uint64_t address = (uint64_t)(memory + (mode == 19 ? 65528 : 16384));
+        p_clear_buf args = {.addr = address, .size = 8}; EMIT(OP_CLEAR_BUF, args);
+        if (mode != 17) {
+            p_clear_buf count = {.addr = address, .size = 4, .value = mode==20?UINT32_MAX:mode==21?2:1}; EMIT(OP_CLEAR_BUF, count);
+        }
+        p_clear_buf first = {.addr = address + 4, .size = 4, .value = mode==21?UINT32_MAX:mode == 18 ? 0x3f000000u : 0x3f800000u}; EMIT(OP_CLEAR_BUF, first);
+        p_draw_mesh_indirect draw = {.args = address}; EMIT(OP_DRAW_MESH_INDIRECT, draw);
+    }
+    else if (mode >= 10 && mode <= 13) {
         uint64_t address = (uint64_t)(memory + 16384);
         p_clear_buf args = {.addr = address, .size = 16};
         EMIT(OP_CLEAR_BUF, args);
@@ -66,8 +81,8 @@ static void test_case(unsigned mode) {
     uint8_t pixels[4096]; NVNcopyRegion region = {.width = 32, .height = 32, .depth = 1};
     mtl_read_texels(&target, 0, 0, &region, pixels, 128, 4096);
     const uint8_t *center = pixels + (16 * 32 + 16) * 4;
-    unsigned empty = mode == 2 || mode == 3 || mode == 4 || mode == 8 || mode >= 11;
-    unsigned red = mode == 5;
+    unsigned empty = mode == 2 || mode == 3 || mode == 4 || mode == 8 || (mode >= 11 && mode <= 13) || mode == 15 || mode == 17 || mode==20 || mode==21 || mode==23;
+    unsigned red = mode == 5 || mode == 18;
     uint8_t expected[4]={red?255:0,empty||red?0:255,empty?255:0,255};
     for(unsigned i=0;i<4;i++)if(!(proof_write_mask>>i&1))expected[i]=(uint8_t)(clear.rgba[i]*255);
     int ok=!memcmp(center,expected,4);
@@ -93,6 +108,15 @@ static void test_case(unsigned mode) {
 #include "vknvn2_timestamps.inc"
 #include "vknvn2_sparse_depth.inc"
 #include "vknvn2_indirect.inc"
+#include "vknvn2_missing_stage.inc"
+#include "vknvn2_mesh_bench.inc"
+#include "vknvn2_mesh_batch.inc"
+#include "vknvn2_occlusion.inc"
+#include "vknvn2_shadow_pool.inc"
+#include "vknvn2_texture_expr.inc"
+#include "vknvn2_pixel_history.inc"
+#include "vknvn2_block_view.inc"
+#include "vknvn2_interface_array.inc"
 #include "vknvn2_uncompressed.inc"
 #include "vknvn2_explicit.inc"
 static int watch_work_tests(void){
@@ -115,7 +139,38 @@ int __wrap_main(int argc, char **argv) {
     if(!getenv("DM_PROBE_CACHE")){setenv("DM_VK_NOPREWARM", "1", 1);setenv("DM_VK_NOPCACHE", "1", 1);}
     if(argc==3 && (!strncmp(argv[2],"--atlas",7) || !strcmp(argv[2],"--explicit-lod") || !strcmp(argv[2],"--uncompressed-atlas") || !strcmp(argv[2],"--sparse-depth") || !strcmp(argv[2],"--measure") || !strcmp(argv[2],"--implicit-atlas") || !strcmp(argv[2],"--offset-atlas")))setenv("DM_VK_ATLAS","1",1);
     if(argc==3 && (!strcmp(argv[2],"--copy-pages") || !strcmp(argv[2],"--ownership-checks")))setenv("DM_VK_ATLAS","1",1);
+    if(argc==3 && !strcmp(argv[2],"--pixel-history")){setenv("DM_VK_PIXEL_HISTORY","8x8:4,4#0",1);if(!getenv("DM_ROOT"))setenv("DM_ROOT",".",1);}
     mtl_init();
+    if(argc==3 && !strcmp(argv[2],"--shadow-pools")){shadow_pool_tests();printf("Shadow pools: %u checks, %u failed\n",checks,failed);return failed!=0;}
+    if(argc==3 && !strcmp(argv[2],"--occlusion")){occlusion_tests();printf("Occlusion: %u checks, %u failed\n",checks,failed);return failed!=0;}
+    if(argc==3 && !strcmp(argv[2],"--mesh-batches")){mesh_batch_tests();printf("Mesh batches: %u checks, %u failed\n",checks,failed);return failed!=0;}
+    if(argc==3 && !strcmp(argv[2],"--interface-arrays")){interface_array_tests();printf("Interface arrays: %u checks, %u failed\n",checks,failed);return failed!=0;}
+    if(argc==3 && !strcmp(argv[2],"--block-views")){block_view_tests();printf("Block views: %u checks, %u failed\n",checks,failed);return failed!=0;}
+    if(argc==3 && !strcmp(argv[2],"--pixel-history")){pixel_history_tests();printf("Pixel history: %u checks, %u failed\n",checks,failed);return failed!=0;}
+    if(argc==3 && !strcmp(argv[2],"--texture-expressions")){texture_expression_tests();printf("Texture expressions: %u checks, %u failed\n",checks,failed);return failed!=0;}
+    if(argc==3 && !strcmp(argv[2],"--mesh-indirect-bench")){
+        mesh_indirect_benchmark();printf("Mesh indirect benchmark: %u checks, %u failed\n",checks,failed);return failed!=0;
+    }
+    if (argc == 3 && !strcmp(argv[2], "--missing-fragment")) {
+        missing_stage_tests();
+        printf("Missing fragment: %u checks, %u failed\n", checks, failed);
+        return failed != 0;
+    }
+    if (argc == 3 && !strcmp(argv[2], "--mesh-indirect-native")) {
+        unsetenv("DM_VK_TRACE_MESH_INDIRECT");
+        unsetenv("DM_VK_REPLAY_MESH_INDIRECT");
+        unsetenv("DM_VK_MESH_ISOLATE");
+        for (unsigned i = 16; i <= 23; i++) test_case(i);
+        extern void vk_mesh_indirect_report(void);
+        vk_mesh_indirect_report();
+        printf("Native indirect mesh: %u checks, %u failed\n", checks, failed);
+        return failed != 0;
+    }
+    if (argc == 3 && !strcmp(argv[2], "--mesh-output-limit")) {
+        test_case(14); test_case(15);
+        printf("Mesh output limits: %u checks, %u failed\n", checks, failed);
+        return failed != 0;
+    }
     if (argc == 3 && !strcmp(argv[2], "--mesh-indirect-record")) {
         setenv("DM_VK_TRACE_MESH_INDIRECT", "7", 1);
         setenv("DM_VK_REPLAY_MESH_INDIRECT", "1", 1);

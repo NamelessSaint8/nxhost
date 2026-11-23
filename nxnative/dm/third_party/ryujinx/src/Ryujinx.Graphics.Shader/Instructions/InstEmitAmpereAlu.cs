@@ -28,6 +28,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
             alu(0x008, InstName.Sel, AFsel);
             alu(0x108, InstName.Mufu, AMufu);
             alu(0x105, InstName.F2i, AF2i);
+            x(0x243, InstName.F2i, AF2ip, N);
             alu(0x106, InstName.I2f, AI2f);
             alu(0x111, InstName.F2i, AF2i64);
             alu(0x112, InstName.I2f, AI2f64);
@@ -266,6 +267,30 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 Operand r = Register(x.Rd, RegisterType.Gpr);
                 context.Copy(r, signed ? context.IClampS32(r, Const(-128), Const(127)) : context.IClampU32(r, Const(0), Const(255)));
             }
+        }
+
+        // F2IP.U8.F32.{RN,TRUNC}.NTZ Rd, RZ, Rb, RZ. NVIDIA ptxas
+        // lowers cvt.{rni,rzi}.sat.u8.f32 to this form. Other packing operands
+        // and modifiers need independent evidence before they can be accepted.
+        public static void AF2ip(EmitterContext context)
+        {
+            AmpereOp x = new(context.CurrOp);
+            int mode = x.Bits(78, 80);
+
+            if (x.Ra != RegisterConsts.RegisterZeroIndex || x.Rc != RegisterConsts.RegisterZeroIndex ||
+                x.Bits(40, 64) != 0 || x.Bits(72, 78) != 4 || x.Bits(80, 105) != 0 ||
+                mode is not 0 and not 3)
+            {
+                throw AFail(context, "unverified F2IP packing operands or modifiers");
+            }
+
+            Operand value = x.Rb == RegisterConsts.RegisterZeroIndex ? ConstF(0) : Register(x.Rb, RegisterType.Gpr);
+            // NTZ maps NaN to zero. Clamp in floating point before conversion:
+            // converting infinity or an out-of-range float directly is undefined.
+            value = context.ConditionalSelect(context.IsNan(value), ConstF(0), value);
+            value = mode == 0 ? context.FPRound(value) : context.FPTruncate(value);
+            value = context.FPMinimum(context.FPMaximum(value, ConstF(0)), ConstF(255));
+            ASet(context, x, context.FP32ConvertToU32(value));
         }
 
         // I2F: source signed (74) and size (84..86), destination size (75..77), byte / half select of a narrow source (60..62)

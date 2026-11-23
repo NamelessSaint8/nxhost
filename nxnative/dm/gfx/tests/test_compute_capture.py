@@ -63,9 +63,60 @@ class RawGuard(unittest.TestCase):
             self.assertEqual(gmem_cache_spv.cache_lookup(binary,9),(binary,0))
             self.assertEqual(gmem_cache_spv.cache_lookup(binary,0,require_mixed=True),(binary,0))
 
-    def test_physical_atomic_is_rejected_instead_of_partly_guarded(self):
+    def test_readonly_lookup_cache_accepts_wide_fragment_stage(self):
+        import gmem_cache_spv
+        import make_lookup_cache_proof
         with tempfile.TemporaryDirectory() as directory:
-            binary = self.compile(Path(directory), 'atomicAdd(word.value,1u);')
+            folder=Path(directory)
+            make_lookup_cache_proof.build(folder,13)
+            source=(folder/'proof.comp').read_text().replace(
+                'layout(local_size_x=32) in;', 'layout(origin_upper_left) in vec4 gl_FragCoord;').replace(
+                'uint lane=gl_LocalInvocationIndex;', 'uint lane=uint(gl_FragCoord.x)&31u;')
+            path=folder/'proof.frag';path.write_text(source)
+            target=folder/'fragment.spv'
+            subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',str(path),'-o',str(target)],
+                           check=True,capture_output=True)
+            original=target.read_bytes()
+            cached,count=gmem_cache_spv.cache_lookup(original,0,map_log2=13)
+            self.assertEqual(count,1)
+            target.write_bytes(cached)
+            subprocess.run(['spirv-val','--target-env','vulkan1.2',str(target)],check=True,capture_output=True)
+            self.assertEqual(gmem_cache_spv.cache_lookup(original,0,require_mixed=True,map_log2=13),(original,0))
+
+    def test_supported_physical_atomics_keep_their_return_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            binary = self.compile(folder, 'uint prior=atomicAdd(word.value,1u);'
+                                  'uint previous=atomicMax(word.value,7u);'
+                                  'data.address=uint64_t(prior+previous);')
+            guarded, sites = raw_memory_guard.guard(binary)
+            self.assertEqual(sites, 2)
+            target = folder / 'guarded.spv'
+            target.write_bytes(guarded)
+            subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(target)], check=True)
+            module = raw_memory_guard.spv.Module(guarded)
+            operations = [x for x in module.ins if x[0] & 65535 in (234, 239)]
+            results = {x[2] for x in operations}
+            merged = {value for x in module.ins if x[0] & 65535 == 245 for value in x[3::2]}
+            self.assertEqual(len(results & merged), 2)  # result from the valid branch
+
+    def test_transaction_guard_exposes_writable_mask_and_sticky_fault(self):
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            binary = self.compile(folder, 'uint old=atomicAdd(word.value,1u);'
+                                  'word.value=old+word.value;')
+            guarded, sites = raw_memory_guard.guard(binary, 32, restrict_writes=True)
+            self.assertEqual(sites, 3)
+            self.assertIn(raw_memory_guard.WRITE_MARKER.encode(), guarded)
+            target = folder / 'transaction.spv'
+            target.write_bytes(guarded)
+            subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(target)], check=True)
+            module = raw_memory_guard.spv.Module(guarded)
+            self.assertEqual(sum(ins[0] & 65535 == 241 for ins in module.ins), 3)
+
+    def test_unsupported_physical_atomic_is_rejected_instead_of_partly_guarded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            binary = self.compile(Path(directory), 'atomicExchange(word.value,1u);')
             with self.assertRaisesRegex(ValueError, 'physical atomic/copy'):
                 raw_memory_guard.guard(binary)
 
@@ -79,10 +130,16 @@ class RawGuard(unittest.TestCase):
     def test_guard_range_count_and_unrecognized_ablations_reject(self):
         import isolate_raw_store
         with tempfile.TemporaryDirectory() as directory:
-            binary = self.compile(Path(directory), 'word.value=word.value+17u;')
-            for ranges in (0,17):
-                with self.assertRaisesRegex(ValueError, '1..16'):
+            folder = Path(directory)
+            binary = self.compile(folder, 'word.value=word.value+17u;')
+            for ranges in (0,33):
+                with self.assertRaisesRegex(ValueError, '1..32'):
                     raw_memory_guard.guard(binary,ranges)
+            guarded, sites = raw_memory_guard.guard(binary, 32)
+            self.assertEqual(sites, 2)
+            target = folder / 'bounded-slices.spv'
+            target.write_bytes(guarded)
+            subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(target)], check=True)
             self.assertEqual(isolate_raw_store.isolate(binary)[0],binary)
             with self.assertRaises(ValueError):isolate_raw_store.isolate(binary,map_entry=1)
             with self.assertRaises(ValueError):isolate_raw_store.isolate(binary,log_binding=0)

@@ -112,6 +112,8 @@ enum { I_CoreMask=0, I_PriorityMask=1, I_AliasAddr=2, I_AliasSize=3, I_HeapAddr=
        I_ThreadTickCount=25, I_IsSvcPermitted=26, I_IoRegionHint=27, I_AliasExtraSize=28,
        I_RemoteAddr=29, I_RemoteSize=30, I_RemoteUsage0=31, I_RemoteUsage1=32, I_PageSize=33 };
 
+#include "hle_mem_info_metrics.inc"
+
 static uint8_t g_seen[256];
 
 // Stack destinations and their borrowed sources. Physical alias commits live in
@@ -950,12 +952,17 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         case I_HeapAddr:  v = (uint64_t)g_heap;  break;   case I_HeapSize:  v = g_heap_cap;  break;
         case I_AslrAddr:  v = (uint64_t)g_as;    break;   case I_AslrSize:  v = g_reserve;   break;
         case I_StackAddr: v = (uint64_t)g_stack; break;   case I_StackSize: v = g_stack_cap; break;
-        case I_TotalMem: case I_TotalNonSys: v = APP_POOL; break;
-        case I_UsedMem:  case I_UsedNonSys:  pthread_mutex_lock(&g_map_lock);
-                                             v = g_heap_cur + DM_GAME_MEM_USED + big_bss_bytes();   // profile mem_used, 64 MB unless the game needs more (see mem_used in dm/games/README.md)
-                                             // with mem_map_limit, the pages mapped in the alias region count too, as on Horizon (the limit in MapPhysicalMemory is the pool less this)
-                                             if (DM_GAME_MEM_MAP_LIMIT) v += (uint64_t)atomic_load(&g_alias_mapped);
-                                             pthread_mutex_unlock(&g_map_lock); break;
+        case I_TotalMem: case I_TotalNonSys: v = APP_POOL; mem_info_metric((unsigned)id,v,0,0,0); break;
+        case I_UsedMem: case I_UsedNonSys: {
+            pthread_mutex_lock(&g_map_lock);
+            uint64_t heap=atomic_load(&g_heap_cur),mapped=(uint64_t)atomic_load(&g_alias_mapped);
+            uint64_t base=DM_GAME_MEM_USED+big_bss_bytes();
+            v=heap+base;   // profile mem_used, 64 MB unless the game needs more
+            // mem_map_limit also charges alias mappings, as on Horizon.
+            if(DM_GAME_MEM_MAP_LIMIT)v+=mapped;
+            pthread_mutex_unlock(&g_map_lock);
+            mem_info_metric((unsigned)id,v,heap,mapped,base);break;
+        }
         // the system resource the NPDM declares (profile sys_resource; 32 MB without the key). The SDK's IsVirtualAddressMemoryEnabled is "total != 0": Big Brain Academy's nninitStartup
         // asks StandardAllocator for 60 GB of virtual address memory when it is, and sets a heap only when it is not (its NPDM declares none)
         case I_SysResTotal: v = DM_GAME_SYS_RESOURCE; break; case I_SysResUsed: v = DM_GAME_SYS_RESOURCE ? 0x400000 : 0; break;

@@ -1,0 +1,30 @@
+// NVIDIA ptxas -arch=sm_86 f2ip_reference.ptx -o f2ip_reference.cubin
+// nvdisasm -c -hex f2ip_reference.cubin
+// Each entry lowers to F2IP.U8.F32[.TRUNC].NTZ Rd,RZ,<source>,RZ.
+.version 8.8
+.target sm_86
+.address_size 64
+
+.visible .entry byte_trunc(.param .u64 dst, .param .u64 src) {
+    .reg .b64 %p, %s;
+    .reg .f32 %f;
+    .reg .b32 %r;
+    ld.param.u64 %p, [dst];
+    ld.param.u64 %s, [src];
+    ld.global.f32 %f, [%s];
+    cvt.rzi.sat.u8.f32 %r, %f;
+    st.global.u32 [%p], %r;
+    ret;
+}
+
+.visible .entry byte_nearest(.param .u64 dst, .param .u64 src) {
+    .reg .b64 %p, %s;
+    .reg .f32 %f;
+    .reg .b32 %r;
+    ld.param.u64 %p, [dst];
+    ld.param.u64 %s, [src];
+    ld.global.f32 %f, [%s];
+    cvt.rni.sat.u8.f32 %r, %f;
+    st.global.u32 [%p], %r;
+    ret;
+}

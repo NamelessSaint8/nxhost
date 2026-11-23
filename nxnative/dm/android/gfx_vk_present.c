@@ -784,6 +784,10 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
         VKLOG("pipeline cache creation feedback: confirmed application hits %llu, unconfirmed %llu (cumulative successful creations)",
               (unsigned long long)cache_hits, (unsigned long long)cache_unconfirmed);
         void vk_pass_report(void); vk_pass_report();
+        void vk_mesh_indirect_report(void);vk_mesh_indirect_report();
+        void vk_counter_metrics_report(void);vk_counter_metrics_report();
+        vk_occ_report();
+        void vk_texture_expr_report(void);vk_texture_expr_report();
         pe = g_vkst.ns_exec; pd = g_vkst.ns_desc; pp = g_vkst.ns_pipe; ps = g_ns_submit; pb = g_ubd_bytes; pdr = g_vkst.draws; pg = g_gpu_ns; pkn = g_pkg_n; pkb = g_pkg_bytes; pkt = g_pkg_ns; psb = g_ns_set_build; psh = g_ns_set_hash; psn = g_ns_set_new; psm = g_set_memo; psa = g_set_memo_atlas;
     }
     if (!im) { no_img++; return present_enqueue(NULL, NULL, n, period); }

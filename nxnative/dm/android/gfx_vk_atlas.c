@@ -66,7 +66,9 @@ static void retire(va_context *c) {
         if(r->fence<=vk_fence_done())resource_free(r);else{r->next=g_retired;g_retired=r;}}
     c->views=NULL;c->image=VK_NULL_HANDLE;c->memory=VK_NULL_HANDLE;c->allocated=0;c->binding.epoch=0;__atomic_add_fetch(&g_atlas_gen,1,__ATOMIC_RELEASE);
 }
-int vk_atlas_enabled(void) { static int enabled=-1;int value=__atomic_load_n(&enabled,__ATOMIC_ACQUIRE);if(value<0){const char *p=getenv("DM_VK_ATLAS");value=p && atoi(p);__atomic_store_n(&enabled,value,__ATOMIC_RELEASE);}return value; }
+static int g_atlas_required;
+void vk_atlas_require(void){const char *p=getenv("DM_VK_ATLAS");if(p && !atoi(p))die("[RED] checked texture expression sampling requires the atlas ABI");__atomic_store_n(&g_atlas_required,1,__ATOMIC_RELEASE);}
+int vk_atlas_enabled(void) { if(__atomic_load_n(&g_atlas_required,__ATOMIC_ACQUIRE))return 1;static int enabled=-1;int value=__atomic_load_n(&enabled,__ATOMIC_ACQUIRE);if(value<0){const char *p=getenv("DM_VK_ATLAS");value=p && atoi(p);__atomic_store_n(&enabled,value,__ATOMIC_RELEASE);}return value; }
 static int check_cache_enabled(void) {
     static int enabled=-1;int value=__atomic_load_n(&enabled,__ATOMIC_ACQUIRE);
     if(value<0){const char *p=getenv("DM_VK_ATLAS_CHECK_CACHE");value=!p || atoi(p);__atomic_store_n(&enabled,value,__ATOMIC_RELEASE);}return value;

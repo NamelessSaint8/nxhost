@@ -41,7 +41,7 @@ static void observed_pipelines(const char *path) {
             VkPipelineShaderStageCreateInfo stages[3];memset(stages,0,sizeof stages);unsigned n=0;
             if(task)stages[n++]=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_TASK_BIT_EXT,.module=task->mod,.pName="main"};
             stages[n++]=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_MESH_BIT_EXT,.module=mesh->mod,.pName="main"};
-            stages[n++]=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_FRAGMENT_BIT,.module=vk_shader_module(pixel,0,0,0,0,mesh->mesh.primitive_mask,num==1,num==2),.pName="main"};
+            stages[n++]=(VkPipelineShaderStageCreateInfo){.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,.stage=VK_SHADER_STAGE_FRAGMENT_BIT,.module=vk_shader_module(pixel,0,0,0,0,mesh->mesh.primitive_mask,num==1,num==2,0),.pName="main"};
             if(!stages[n-1].module)abort();
             VkGraphicsPipelineCreateInfo info={.sType=VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,.stageCount=n,.pStages=stages,.pViewportState=&vp,.pRasterizationState=&raster,.pMultisampleState=&samples,.pDepthStencilState=&ds,.pColorBlendState=&blend,.layout=layout,.renderPass=pass};
             struct timespec before,after;clock_gettime(CLOCK_MONOTONIC,&before);VkPipeline pipeline=VK_NULL_HANDLE;VkResult result=vkCreateGraphicsPipelines(V.dev,VK_NULL_HANDLE,1,&info,NULL,&pipeline);clock_gettime(CLOCK_MONOTONIC,&after);

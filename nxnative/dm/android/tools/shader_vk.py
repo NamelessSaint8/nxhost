@@ -18,6 +18,8 @@ import dmsh_chain, dmsh_ampere   # noqa: E402  (DM_GAME picks the profile; dmsh_
 import dmsv_pad   # noqa: E402  (the SPIR-V side of dmsh_build.py vs_pad: outputs a pixel stage reads that its vertex stage does not write)
 import dmsh_nvn2_mesh, nvn2_mesh   # noqa: E402
 import atlas_glsl   # noqa: E402
+import texture_expr   # noqa: E402
+import shadow_pool   # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('pkg'); ap.add_argument('out')
@@ -198,7 +200,7 @@ def spirv_bindings(spv):
         name = names.get(vid, '')
         # spirv-cross names the block cp_c0 and its instance cp_c0_1. The
         # translator's ABI name belongs to the block after GLSL compilation.
-        if dt in ('ubo', 'ssbo') and re.fullmatch(r'[a-z]+_[cs]\d+|support_buffer', names.get(tid, '')): name = names[tid]
+        if dt in ('ubo', 'ssbo') and re.fullmatch(r'[a-z]+_[cs]\d+|support_buffer|dm_shadow_map', names.get(tid, '')): name = names[tid]
         out.append({'name': name, 'set': d.get(DEC_SET, 0), 'binding': d[DEC_BINDING], 'type': dt, 'count': count,
                     'dim': img[1] if img else None, 'arrayed': img[3] if img else 0, 'ms': img[4] if img else 0, 'fmt': img[5] if img else 0})
     local = None
@@ -230,6 +232,14 @@ TEX_BASE, IMG_BASE, IMG_SLOTS, SEPTEX_BASE, SEPTEX_SLOT0, SAMP_BASE = 0x20, 0x12
 SSBO = {'vs': 0x110, 'cs': 0x310, 'ps': 0x510, 'ts': 0x670, 'ms': 0x770}
 def classify(stage, b, res):
     nm = b['name']; e = dict(b)
+    if nm in res.get('texture_expressions', {}):
+        offset, length = res['texture_expressions'][nm]
+        e.update(kind='shadow_map' if nm == 'dm_shadow_map' else 'tex_expr', off=offset, expression_length=length)
+        if e['kind'] == 'tex_expr': e['samp_tex'] = True
+        return e
+    if nm in ('dm_shadow_images', 'dm_shadow_samplers'):
+        e.update(kind='shadow_images' if nm.endswith('images') else 'shadow_samplers')
+        return e
     if re.fullmatch(r'dm_atlas_\d+', nm): e.update(kind='atlas_meta', off=int(nm.rsplit('_',1)[1])); return e
     m = re.fullmatch(r'[a-z]+_c(\d+)', nm)
     if m:
@@ -286,7 +296,8 @@ def classify(stage, b, res):
 # binding: u8 kind, u8 desc (descriptor type), u8 dim (SPIR-V Dim, 0xff none), u8 flags (1 arrayed, 2 multisampled, 4 written), u16 binding, u16 count,
 #          i16 reg, u8 samp (sampler source), u8 fmt (SPIR-V image format), i32 off, i32 samp_arg
 KIND = {'support': 0, 'cbuf': 1, 'c1': 2, 'drvcb': 3, 'sbuf': 4, 'ubo_ptr': 5, 'sbuf_ubo': 6, 'tex': 7, 'tbuf': 8, 'img': 9, 'img_tbuf': 10, 'tex_c2a': 11,
-        'tex_ubo': 12, 'tbuf_ubo': 13, 'img_ubo': 14, 'atlas_meta': 15, 'gmem_map': 17, 'gmem_log': 18, '?': 255}
+        'tex_ubo': 12, 'tbuf_ubo': 13, 'img_ubo': 14, 'atlas_meta': 15, 'gmem_map': 17, 'gmem_log': 18, 'tex_expr': 19,
+        'shadow_map': 20, 'shadow_images': 21, 'shadow_samplers': 22, '?': 255}
 DESC = {'ubo': 0, 'ssbo': 1, 'sampled': 2, 'storage': 3, 'tbuf': 4, 'storage_tbuf': 5, 'image': 6, 'sampler': 7, '?': 255}
 SAMP_NONE, SAMP_TEX, SAMP_SLOT, SAMP_ID, SAMP_UBO = 0, 1, 2, 3, 4
 kinds_all = collections.Counter()
@@ -302,6 +313,7 @@ def refl_bin(binds, c1, local):
         elif e.get('samp') is not None: samp, sarg = SAMP_SLOT, e['samp']
         elif e.get('samp_id') is not None: samp, sarg = SAMP_ID, e['samp_id']
         elif e.get('samp_ubo'): samp, sarg = SAMP_UBO, e['samp_ubo'][0] | e['samp_ubo'][1] << 8
+        if e['kind'] in ('tex_expr', 'shadow_map'): sarg = e['expression_length']
         flags = (1 if e.get('arrayed') else 0) | (2 if e.get('ms') else 0) | (4 if e.get('rw') else 0) | (8 if e.get('fetch1d') else 0) | (16 if e.get('atlas') else 0)
         out.append(struct.pack('<BBBBHHhBBii', kind, DESC.get(e['type'], 255), 0xff if e.get('dim') is None else e['dim'], flags, e['binding'], e['count'],
                                reg, samp, e.get('fmt') or 0, off, sarg))
@@ -437,6 +449,28 @@ def main():
         new, plus, skip = dmsv_pad.pad(spvs[k], [spvs[p] for p in pairs[k] if p in spvs])
         if plus: spvs[k] = new; padded += 1; added += len(plus); skipped += len(skip)
     if padded: print(f'padded {padded} vertex shaders with {added} outputs their pixel stages read ({skipped} locations of a type not padded)', flush=True)
+    expression_blobs, expression_offsets = {}, {}
+    for k in list(spvs):
+        res_path=Path(w)/(k+'.res.json')
+        res=json.loads(res_path.read_text()) if res_path.exists() else {}
+        resources={b['binding']:classify(stages[k],b,res) for b in spirv_bindings(spvs[k])[0]}
+        try:
+            writable=any(x['flags']&2 for x in res.get('sbufs',[]))
+            try:
+                lowered,recipes=texture_expr.lower(spvs[k],resources,writable)
+            except ValueError:
+                if stages[k] != 'ps': raise
+                lowered,recipes=shadow_pool.lower(spvs[k],resources,Path(w)/(k+'.shadow'),writable)
+        except (ValueError,subprocess.CalledProcessError) as error:
+            fails['uniform texture expression: '+str(error)]+=1
+            print(f'[RED] {k}: texture handle extraction rejected ({error})',flush=True)
+            del spvs[k];continue
+        if recipes:
+            spvs[k]=lowered;blob=b'';offsets={}
+            for name,program in recipes.items():offsets[name]=[len(blob),len(program)];blob+=program
+            expression_blobs[k]=blob;expression_offsets[k]=offsets
+            checked=Path(w)/(k+'.expressions.spv');checked.write_bytes(lowered)
+            subprocess.run(['spirv-val','--target-env','vulkan1.2',str(checked)],check=True,capture_output=True)
     if a.virtual_atlas:
         for k in list(spvs):
             if 'nvn2_mesh' not in jobs[k] and any(b['type']=='sampled' and b['dim']==1 for b in spirv_bindings(spvs[k])[0]):
@@ -445,6 +479,7 @@ def main():
         if k not in spvs: continue
         spv = formatless_image_capabilities(spvs[k])[0]; res_p = os.path.join(w, k + '.res.json')
         res = json.load(open(res_p)) if os.path.exists(res_p) else {}
+        res['texture_expressions']=expression_offsets.get(k,{})
         binds, local, io = spirv_bindings(spv)
         st = stages[k]
         cl = [classify(st, b, res) for b in binds]
@@ -471,8 +506,10 @@ def main():
         trailer = nvn2_mesh.reflection(info, spv) if info else b''
         flags = int(bool(info)) | (2 if jobs[k].get('arch') == 'sm86' else 0) | (4 if st == 'ps' and virtual_bindings.get(k) else 0)
         if wide_gmem: flags |= DMSV_WIDE_GMEM_MAP
+        if k in expression_blobs: flags |= texture_expr.ENTRY_FLAG
+        if any(e['kind']=='shadow_map' for e in cl): flags |= shadow_pool.ENTRY_FLAG
         try:
-            refl = refl_bin(cl, c1s[k], hdr3) + trailer
+            refl = refl_bin(cl, c1s[k], hdr3) + trailer + expression_blobs.get(k,b'')
         except struct.error as e:
             fails[f'reflection does not fit the bundle ABI: {e}'] += 1
             print(f'[RED] {k}: reflection does not fit the bundle ABI ({e})', flush=True)

@@ -9,10 +9,13 @@ from cache_raw_lookup import cache_lookup
 from raw_memory_guard import guard
 
 
-def build(out):
+def build(out, map_log2=12):
+    if map_log2 not in (12, 13):
+        raise ValueError('only 4,096- and 8,192-entry maps are supported')
+    entries=1<<map_log2
     out.mkdir(parents=True,exist_ok=True)
     steps=[]
-    for step in (1<<i for i in reversed(range(12))):
+    for step in (1<<i for i in reversed(range(map_log2))):
         steps.append(f'''{{int candidate=index+{step};int entry=candidate*8;
 uint sl=map.words[entry],sh=map.words[entry+1];
 uint below=uint(sh<hi)|(uint(sh==hi)&uint(sl<=lo));index=below!=0u?candidate:index;}}''')
@@ -39,7 +42,7 @@ result.values[lane]=(a+b)^c^edge^missing;}
 '''
     (out/'proof.comp').write_text(source)
     subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',str(out/'proof.comp'),'-o',str(out/'baseline.spv')],check=True,capture_output=True)
-    baseline=(out/'baseline.spv').read_bytes();cached,count=cache_lookup(baseline)
+    baseline=(out/'baseline.spv').read_bytes();cached,count=cache_lookup(baseline,map_log2=map_log2)
     (out/'cached.spv').write_bytes(cached)
     for name,binary in [('baseline',baseline),('cached',cached)]:
         guarded,_=guard(binary,2);path=out/f'{name}.guard.spv';path.write_bytes(guarded)
@@ -49,11 +52,11 @@ result.values[lane]=(a+b)^c^edge^missing;}
     struct.pack_into('<32I',pool0,1024,*a);struct.pack_into('<32I',pool1,512,*c)
     after=bytearray(pool0)
     struct.pack_into('<32I',after,256,*[((a[i]+a[(i+1)%32])&0xffffffff)^c[i] for i in range(32)])
-    table=bytearray(4096*32)
-    for i in range(1,4096):struct.pack_into('<Q',table,i*32,0xffffffffffffffff)
+    table=bytearray(entries*32)
+    for i in range(1,entries):struct.pack_into('<Q',table,i*32,0xffffffffffffffff)
     for i,guest in enumerate((1<<32,2<<32),1):struct.pack_into('<4Q',table,i*32,guest,guest+4096,0,0)
     base=out/'proof'
-    base.with_suffix('.tsv').write_text('capture 2\ndispatch 0000000000000001 1 1 1\nglobal_memory 0 map\nbuffer 0 7 131072\nbuffer 1 7 128\npool 0 4294967296 4096\npool 1 8589934592 4096\nalias 1 0 256\n')
+    base.with_suffix('.tsv').write_text(f'capture 2\ndispatch 0000000000000001 1 1 1\nglobal_memory 0 map\nbuffer 0 7 {len(table)}\nbuffer 1 7 128\npool 0 4294967296 4096\npool 1 8589934592 4096\nalias 1 0 256\n')
     for suffix,data in [('b0.before',table),('b1.before',pool0[256:384]),('p0.before',pool0),('p0.after',after),('p1.before',pool1),('p1.after',pool1)]:
         Path(str(base)+'.'+suffix+'.bin').write_bytes(data)
     print(f'{count} cached helper; two pools, repeated hits, misses, end boundary, null and canaries -> {out}')
@@ -61,4 +64,5 @@ result.values[lane]=(a+b)^c^edge^missing;}
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('out',type=Path)
-    build(parser.parse_args().out)
+    parser.add_argument('--map-log2',type=int,choices=(12,13),default=12)
+    args=parser.parse_args();build(args.out,args.map_log2)

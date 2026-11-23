@@ -1,0 +1,20 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+layout(local_size_x=1) in;
+layout(buffer_reference,buffer_reference_align=4,std430) readonly buffer NvArgs { uint count; uint first; };
+layout(buffer_reference,buffer_reference_align=4,std430) writeonly buffer Converted { uint words[]; };
+layout(push_constant) uniform Convert { uvec2 source; uvec2 destination; uint limit; } pc;
+void main() {
+    NvArgs input_args=NvArgs(pc.source);
+    Converted output_args=Converted(pc.destination);
+    uint original_count=input_args.count,count=original_count,first=input_args.first;
+    // Match the direct wrapper's rejection of unsupported counts/range wrap.
+    if(count>pc.limit || (count!=0u && first>0xffffffffu-(count-1u)))count=0u;
+    output_args.words[0]=count;
+    output_args.words[1]=1u;
+    output_args.words[2]=1u;
+    // Immutable NV arguments consumed by the task/mesh shader variant.
+    output_args.words[3]=original_count;
+    output_args.words[4]=first;
+}

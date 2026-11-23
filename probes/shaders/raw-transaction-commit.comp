@@ -1,0 +1,51 @@
+#version 460
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+layout(constant_id = 0) const bool publish = false;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Source {
+    uint words[];
+};
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer Destination {
+    uint words[];
+};
+struct CopyRange {
+    Source source;
+    Destination destination;
+    uint words;
+    uint end_tile;
+};
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer RangeList {
+    CopyRange ranges[];
+};
+layout(push_constant, std430) uniform Job {
+    Source guard;
+    Destination indirect;
+    RangeList list;
+    uint tiles;
+} job;
+
+void main()
+{
+    if (!publish) {
+        if (gl_LocalInvocationIndex == 0) {
+            // The sticky fault word cannot wrap to zero like a counter can.
+            job.indirect.words[0] = job.guard.words[2] == 0 ? job.tiles : 0;
+            job.indirect.words[1] = 1;
+            job.indirect.words[2] = 1;
+        }
+        return;
+    }
+
+    uint tile = gl_WorkGroupID.x;
+    uint range = 0;
+    uint start_tile = 0;
+    while (tile >= job.list.ranges[range].end_tile)
+        start_tile = job.list.ranges[range++].end_tile;
+    CopyRange copy = job.list.ranges[range];
+    uint first = (tile - start_tile) * 1024 + gl_LocalInvocationIndex;
+    uint end = min(first + 1024, copy.words);
+    for (uint word = first; word < end; word += gl_WorkGroupSize.x)
+        copy.destination.words[word] = copy.source.words[word];
+}

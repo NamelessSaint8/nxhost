@@ -34,6 +34,9 @@ static module_t test_modules[2];
 module_t *g_mod = test_modules;
 int g_nmod;
 struct dm_flags g_flag;
+// Link the dispatcher's unused IPC branch; memory tests must not enter it.
+pthread_key_t g_keytlr;
+uint32_t dm_sf_new(const char *name) { (void)name;assert(0 && "memory fixture does not issue service IPC");return 0; }
 void hlecount_svc(int num) { (void)num; }
 int svc_thread(int num, uint64_t *regs) { (void)num; (void)regs; return 0; }
 void dm_backtrace(uint64_t fp) { (void)fp; }
@@ -542,6 +545,20 @@ static void guest_helper(void) {
 }
 static void *init_worker(void *arg) { *(uint64_t *)arg = info(I_AliasAddr); return NULL; }
 int main(int argc, char **argv) {
+    if(argc==2 && !strcmp(argv[1],"--info-probe")) {
+        // Exercise GetInfo independently of the full allocator suite's
+        // sub-native-page protection cases. Use real, native-aligned backing.
+        mem_init();size_t pg=(size_t)memory_getpagesize();
+        assert(info(I_TotalMem)==DM_GAME_APP_POOL && info(I_TotalNonSys)==DM_GAME_APP_POOL);
+        assert(info(I_UsedMem)==DM_GAME_MEM_USED);
+        assert(!resize(2*pg));assert(!pages(1,(uintptr_t)g_alias,pg));
+        uint64_t used=DM_GAME_MEM_USED+2*pg+(DM_GAME_MEM_MAP_LIMIT?pg:0);
+        assert(info(I_UsedMem)==used && info(I_UsedNonSys)==used);
+        assert(!pages(0,(uintptr_t)g_alias,pg));assert(!resize(0));
+        assert(info(I_UsedMem)==DM_GAME_MEM_USED && info(I_UsedNonSys)==DM_GAME_MEM_USED);
+        printf("memory GetInfo probe passed (map limit=%d, host page=%d)\n",DM_GAME_MEM_MAP_LIMIT,memory_getpagesize());
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--heap-probe")) {
         mem_init();
         assert(resize(g_heap_cap + 0x200000) == OOM);

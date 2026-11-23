@@ -1,7 +1,7 @@
 # Translation chain tool fingerprints (written by tool_lock.py --update-lock; regenerate after changing tools and commit it)
-dmsh_xlate.dll	17b1eb67db3d6848
-Ryujinx.Graphics.Shader.dll	39212812d0dc442b
-Ryujinx.Common.dll	e7c619fcfc89c0a4
+dmsh_xlate.dll	93b48bdad975f090
+Ryujinx.Graphics.Shader.dll	80d2f7ac4a6e980c
+Ryujinx.Common.dll	9fadc94f4c366911
 xlate_source	17872aa87992f51f
 spirv-cross	e37945d8e441d34d
 metal_macosx	Apple metal version 32023.922 (metalfe-32023.922.4)

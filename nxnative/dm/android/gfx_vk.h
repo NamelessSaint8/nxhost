@@ -38,10 +38,10 @@
     X(vkCreateShaderModule) X(vkDestroyShaderModule) X(vkCreateDescriptorSetLayout) X(vkCreatePipelineLayout) X(vkCreateGraphicsPipelines) X(vkDestroyPipeline) X(vkCreateComputePipelines) X(vkCreatePipelineCache) \
     X(vkGetPipelineCacheData) X(vkCreateDescriptorPool) X(vkResetDescriptorPool) X(vkAllocateDescriptorSets) X(vkUpdateDescriptorSets) \
     X(vkCreateBufferView) X(vkDestroyBufferView) X(vkGetAndroidHardwareBufferPropertiesANDROID) \
-    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults) \
+    X(vkCreateQueryPool) X(vkCmdResetQueryPool) X(vkCmdWriteTimestamp) X(vkGetQueryPoolResults) X(vkCmdBeginQuery) X(vkCmdEndQuery) \
     X(vkCreateSwapchainKHR) X(vkDestroySwapchainKHR) X(vkGetSwapchainImagesKHR) X(vkAcquireNextImageKHR) X(vkQueuePresentKHR) \
     X(vkCmdBindTransformFeedbackBuffersEXT) X(vkCmdBeginTransformFeedbackEXT) X(vkCmdEndTransformFeedbackEXT) \
-    X(vkGetRefreshCycleDurationGOOGLE) X(vkGetPastPresentationTimingGOOGLE) X(vkCmdDrawMeshTasksEXT)
+    X(vkGetRefreshCycleDurationGOOGLE) X(vkGetPastPresentationTimingGOOGLE) X(vkCmdDrawMeshTasksEXT) X(vkCmdDrawMeshTasksIndirectEXT)
 #define VK_DECL(f) extern PFN_##f f;
 VK_FNS(VK_DECL) VK_DEV_FNS(VK_DECL)
 
@@ -53,7 +53,7 @@ typedef struct {
     int has_bc, has_astc, has_gs, has_depth_clip_ctl, has_custom_border, has_robust2, has_xfb, has_imageless, has_dtiming, has_dynrender, has_gpl, has_cache_feedback;
     float max_aniso;
     int has_task, has_mesh;
-    int has_indirect_count, has_bda;
+    int has_indirect_count, has_bda, has_precise_occ, has_shadow_pool;
     VkPhysicalDeviceMeshShaderPropertiesEXT mesh;
 } vkdev_t;
 extern vkdev_t V;
@@ -65,6 +65,8 @@ typedef struct { uint64_t lo, hi; VkBuffer buf; VkDeviceMemory mem; void *ahb; i
 VkBuffer vk_pool_buffer(vkpool_t *pool);
 void vk_pool_add_flags(const void *memory, uint64_t size, int flags);
 vkpool_t *vk_pool_of(uint64_t addr, uint64_t len);   // the pool containing [addr, addr+len), NULL if none
+int vk_pool_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n);   // a CPU read of [a, a+n) sees what the GPU would read now (gfx_vk_core.c)
+int vk_ubd_plain(uint64_t a, uint64_t n);   // vk_ubd_read of [a, a+n) would be memory unchanged (no deferred or in-flight update over it)
 vkpool_t *vk_pool_of_buffer(VkBuffer buffer); // diagnostics: registered pool backing this exact buffer, NULL for scratch
 int vk_buf_at(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off);   // GPU buffer + offset of a pool address range
 // Pools that could not be made zero-copy keep a GPU copy refreshed before each submission (vk_pools_sync, called from mtl_sub_commit)
@@ -79,6 +81,15 @@ int vk_gmem_coherent(void); // current immutable map contains no copied destinat
 typedef struct vksub vksub_t;
 VkCommandBuffer vk_cmd(void);          // the current submission's main command buffer (recording)
 void vk_cmd_sync_host(void);           // submit pending work, wait, and resume recording without publishing NVN completion
+int vk_occ_enabled(void);
+void vk_occ_reset(void);
+void vk_occ_unknown(void);             // required guest draw work was omitted
+uint32_t vk_occ_begin(VkCommandBuffer cb); // scope only actual NVN graphics commands
+void vk_occ_end(VkCommandBuffer cb,uint32_t query);
+void vk_occ_end_mesh(VkCommandBuffer cb,uint32_t query,VkBuffer args,VkDeviceSize offset,uint32_t limit);
+int vk_occ_counter_value(uint64_t addr,uint64_t *value); // -1 untracked, 0 unknown, 1 known
+int vk_occ_counter_tracked(uint64_t addr);
+void vk_occ_report(void);
 void vk_compute_ts(int end, uint64_t key, uint32_t x, uint32_t y, uint32_t z); // DM_VK_PASS_TIMES includes compute steps
 int vk_sub_open(void);                 // a submission is being recorded
 VkCommandBuffer vk_upload_cmd(void);   // the current submission's upload command buffer (runs before the main one)
@@ -161,6 +172,7 @@ vkimg_t *vk_tex_by_id(int tid, const view_t **view_out, const tex_t **tex_out); 
 VkSampler vk_samp_by_id(int sid);
 int vk_samp_parameters(VkSampler sampler, samp_par *out);
 int vk_atlas_enabled(void);
+void vk_atlas_require(void); // a checked texture-expression binding needs atlas-aware sparse sampling
 int vk_atlas_candidate(const tex_t *t);
 int vk_atlas_descriptor(const tex_t *t, const view_t *v, VkSampler sampler, VkDescriptorImageInfo *image, VkDescriptorBufferInfo *metadata,int directional);
 void vk_atlas_drop_pool(const void *pool);
@@ -176,22 +188,24 @@ void vk_img_barrier_all(VkCommandBuffer cb);   // version 1: one global memory b
 void vk_tex_prepare(VkCommandBuffer cb, vkimg_t *im);   // first use: transition from UNDEFINED to GENERAL (and upload a packaged texture)
 
 // ---- shaders (gfx_vk_shader.c) ----
-enum { RK_SUPPORT, RK_CBUF, RK_C1, RK_DRV, RK_SBUF, RK_UBO_PTR, RK_SBUF_UBO, RK_TEX, RK_TBUF, RK_IMG, RK_IMG_TBUF, RK_TEX_C2A, RK_TEX_UBO, RK_TBUF_UBO, RK_IMG_UBO, RK_ATLAS, RK_WORKGROUP, RK_GMEM_MAP, RK_GMEM_LOG, RK_UNKNOWN = 255 };
+enum { RK_SUPPORT, RK_CBUF, RK_C1, RK_DRV, RK_SBUF, RK_UBO_PTR, RK_SBUF_UBO, RK_TEX, RK_TBUF, RK_IMG, RK_IMG_TBUF, RK_TEX_C2A, RK_TEX_UBO, RK_TBUF_UBO, RK_IMG_UBO, RK_ATLAS, RK_WORKGROUP, RK_GMEM_MAP, RK_GMEM_LOG, RK_TEX_EXPR, RK_SHADOW_MAP, RK_SHADOW_IMAGES, RK_SHADOW_SAMPLERS, RK_UNKNOWN = 255 };
 enum { RD_UBO, RD_SSBO, RD_SAMPLED, RD_STORAGE, RD_TBUF, RD_STORAGE_TBUF, RD_IMAGE, RD_SAMPLER };
 enum { RS_NONE, RS_TEX, RS_SLOT, RS_ID, RS_UBO };
 typedef struct __attribute__((packed)) { uint8_t kind, desc, dim, flags; uint16_t binding, count; int16_t reg; uint8_t samp, fmt; int32_t off, samp_arg; } dmsv_bind;
 _Static_assert(sizeof(dmsv_bind) == 20, "dmsv_bind");
-// DMSV entry.pad bits: 0 native trailer, 1 NVN2 ABI, 2 fragment atlas metadata v2, 3 workgroup spill ABI.
+// DMSV entry.pad bits: 0 native trailer, 1 NVN2 ABI, 2 fragment atlas metadata v2, 3 workgroup spill ABI, 5 EXP1 handle expressions.
 // The native trailer follows bindings + c1 when bit0 is set.
 typedef struct { uint32_t version, threads, payload_bytes, shared_bytes, vertices, primitives, primitive_mask, vertex_mask, task_input; } dmsv_mesh;
 _Static_assert(sizeof(dmsv_mesh) == 36, "dmsv_mesh");
-typedef struct { uint64_t um, im; uint32_t xo; int fd; VkShaderModule mod; uint32_t pm, ou, oi; } vkshader_variant;
+typedef struct { uint64_t um, im; uint32_t xo; int fd; VkShaderModule mod; uint32_t pm, ou, oi, mi; } vkshader_variant;
 typedef struct vkshader {
     uint64_t key; int stage,nvn2; uint32_t workgroup_spill; // bytes per group; zero for native shared memory
     VkShaderModule mod;
     VkDescriptorSetLayout dsl; int set;   // the set this stage's bindings were moved to (vertex 0, fragment 1, geometry 2, compute/task 0, mesh 2)
     int nbind; const dmsv_bind *b;
     const uint8_t *c1; uint32_t c1_len; VkBuffer c1_buf; VkDeviceSize c1_off;
+    const uint8_t *expressions; uint32_t expression_bytes; // EXP1 tapes after c1/native trailer, entry.pad bit5
+    const uint8_t *shadow_map; uint32_t shadow_bytes; // PSH1 range-enumeration recipes, entry.pad bit6
     uint32_t local[3];
     dmsv_mesh mesh;
     uint8_t dyn[96]; int ndyn;          // bindings of uniform buffers bound with a dynamic offset (gfx_vk_exec.c stage_set), and their count
@@ -208,7 +222,7 @@ typedef struct vkshader {
     unsigned gmem_entries;
 } vkshader_t;
 vkshader_t *vk_shader(uint64_t key, int stage);   // NULL when the bundle has no such shader
-VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint32_t pm, uint32_t ou, uint32_t oi);   // pm: per-primitive inputs; ou/oi: unsigned/signed attachment locations
+VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint32_t pm, uint32_t ou, uint32_t oi, int mi);   // mi: indirect mesh/task push block carries a device address
 VkShaderModule vk_shader_compute_module(vkshader_t *s,uint64_t um,uint64_t im,int coherent);
 void vk_shader_atlas_info(const vkshader_t *s,uint64_t active,VkSpecializationInfo *info,VkSpecializationMapEntry entries[64],uint32_t values[64]);
 void vk_prewarm_stats(uint64_t *processed,uint64_t *total);
@@ -219,6 +233,7 @@ VkBuffer vk_zero_buffer(void);
 
 // ---- replay (gfx_vk_exec.c) ----
 void vk_exec_reset(void);   // per submission
+void vk_pixel_history_finish(void); // bounded diagnostic; also flushable by synthetic replay
 void vk_end_pass(void);     // close an open render pass
 
 // ---- presentation (gfx_vk_present.c) ----
