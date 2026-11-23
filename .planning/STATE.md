@@ -5,10 +5,10 @@ current_phase: 12
 current_phase_name: One command that verifies a change
 status: planning
 stopped_at: Completed 11-03-PLAN.md
-last_updated: "2026-11-23T07:33:37.980Z"
+last_updated: "2026-11-23T16:36:05.369Z"
 last_activity: 2026-11-23
 last_activity_desc: Phase 13 closed in the roadmap; Phases 1, 2, 11 and 13 complete of 14
-state_head: 99378698514ecf193f9844f8dc2c4f9cc6dfcb7a
+state_head: 99907d6a5ec4ad08441124a2cda996f9bdb9db8c
 progress:
   total_phases: 14
   completed_phases: 4
@@ -31,7 +31,7 @@ See: .planning/PROJECT.md (updated 2026-10-31)
 Phase: 12 — One command that verifies a change
 Plan: Not started
 Status: Ready to plan
-Last activity: 2026-11-23 - Completed quick task 261123-1x3: OoT Android replay cost, async replay, shadow snapshot, clean benchmark host
+Last activity: 2026-11-23 - Completed quick task 261123-f8s: Inventory the private OoT host patches and port the general ones to the repo
 
 Progress: [██████████] 100% (every plan written so far is complete: 42 of 42; phases 1, 2, 11 and 13 of 14 closed)
 
@@ -241,6 +241,7 @@ None yet.
 | 261111-fxs | Cut Android Vulkan descriptor-collection CPU for atlas shaders (atlas set memo + per-submission env/format caches); code uncommitted | 2026-11-11 | 0dca94f1 | [261111-fxs-cut-android-vulkan-descriptor-collection](./quick/261111-fxs-cut-android-vulkan-descriptor-collection/) |
 | 261118-nit | Align Android buffer-texture copies to the format block size, fixing Persona 4 Golden's rainbow textures (verified on the Y700) | 2026-11-18 | this row's commit | [261118-nit-align-android-buffer-texture-copies-to-t](./quick/261118-nit-align-android-buffer-texture-copies-to-t/) |
 | 261123-1x3 | OoT Android: CPU shadow snapshot + memo + distinct words and typed shadow pool (repo host 2.5 -> 10.4 fps indoor), cheap diagnostics; CB_DRAWS/NVN_ASYNC no gain; code uncommitted | 2026-11-23 | 99378698 | [261123-1x3-oot-android-replay-cost-async-replay-sha](./quick/261123-1x3-oot-android-replay-cost-async-replay-sha/) |
+| 261123-f8s | OoT: private benchmark host's fixes in the core (isolated mesh draws, report maps, host-sync fence, image pages, async image retire, app pool, mem_map_limit); repo host matches private pictures and fps | 2026-11-23 | 99907d6a | [261123-f8s-inventory-the-private-oot-host-patches-a](./quick/261123-f8s-inventory-the-private-oot-host-patches-a/) |
 
 ## Deferred Items
 
