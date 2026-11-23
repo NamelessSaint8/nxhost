@@ -5786,3 +5786,38 @@ The outdoor isolation now applies from the start, not from present 4370; those m
 in the repo: the benchmark's `DM_VK_CSKIP` list (ten compute programs skipped since 2026-11-14) and its mimalloc preload. Evidence:
 `replay-cost-20261123/CHECKPOINT.json` in the game work folder.
 
+## Follow-up 2026-11-23: gameplay benchmark, GPU step costs, black bands in the forest
+
+Evidence: `gpu-bench-20261123/CHECKPOINT.json` in the game work folder (`bench.sh`: the app route, then a stick-and-camera roam
+over presents 6700-9000; `report.py`, `black.py`). Test app `test-20261123` on the TB323FU, six slots unless noted.
+
+- **The forest is GPU-bound at 12-14 fps.** The GPU timestamp span equals the frame time (67-83 ms); the replay thread uses about a
+  quarter of one prime core. Route segments repeat within 2% run to run; the roam's path differs, its whole-run fps by up to 8%.
+- **GPU time per roam frame** (`DM_VK_PASS_TIMES=1 DM_VK_PASS_KEYS=600`, 50-54 ms in timed steps of a 65-73 ms span):
+  854x480 passes 26-29 ms (37 passes; one full-screen draw `fed302d791a4ba43/0fb4823639295a2d` alone 10-12 ms), 128x128 passes
+  11 ms (2.7 passes of about 29 draws, 4.3 ms each), about 108 compute dispatches 10 ms, everything else about 3 ms.
+- **No gain beyond noise** from `DM_VK_ISOLATE_MESH` unset or `DM_VK_MESH_INDIRECT_BATCH=1` (both within 2%).
+- **Black bands and wedges** (the player's "black elongated triangles every second or two"): a frame shot every 12 presents of the
+  roam, counted as frames with 2% or more near-black, leaving out the presents that are dark in every run (6820, 7720, 7732,
+  7972, 8140, 8152: see the last point). A pass dump of one (present 7292) shows a sloped triangle written across the
+  band into the scene depth (0.77-0.98 over a scene at 0.98) by the pass that goes on after the isolated mesh draws, and no colour
+  there afterwards. That pass draws 48 foliage strips (indexed strips with restart, 16-bit indices; vertex shaders
+  `77911cd343997d74`, `2c6f87fe1ff4e3a6`, `fb4e8ec76e926560`, `ba8b45a066298f0e`; fragment `e55bcc53f003046a`, `18cd84a43a27b8b0`).
+
+  | Run | Frames with random bands |
+  |---|---|
+  | Profile settings, six slots | 9 of 192 |
+  | All twelve mesh shaders isolated | 8 of 166 |
+  | Leaf prepass mesh draw skipped | 14 of 192 |
+  | Eight forest mesh draws skipped | 10 of 144 |
+  | The four strip vertex shaders skipped | 0 of 192 |
+  | Five slots | 5 of 157 |
+  | Four slots | 12 of 147 |
+  | Three slots | 0 of 192 |
+
+  `android.tsv` now sets `DM_VK_INFLIGHT=3` (about 10% slower: roam 13.3 -> 11.6 fps, late walk 13.0 -> 11.6). What the strips read
+  that changes while the CPU is a frame ahead is open; a cure that keeps six slots would win that 10% back.
+  `DM_NVN_ACQ_NOW=1` is not one: the game stayed in its menus with it.
+- **Still wrong at three slots:** whole leaves drawn black at the same places in every run (presents 7720, 7972, 8140 of the
+  roam), leaf-shaped, not triangles. Not traced; each run logs 256 shaders missing from the bundle (the logger's limit) and skips
+  136-176 draws a frame for them, and one mesh draw a frame (`65a079a285d693a0`) is rejected.

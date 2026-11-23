@@ -16,10 +16,15 @@ env	DM_VK_ISOLATE_MESH=d98076e4148db34f/31939e82a58a9fbc,0c1ffecd02018fb0,25c4a7
 env	DM_APP_POOL_MIB=9728
 # What the forest-route benchmark runs with (2026-11-23): shadow-handle draws through the compact pool, lazily imported and
 # file-backed CPU pools, the shader compiler's memory released, a 768 MiB GPU image cache, and the replay on the prime cores.
-# Submission slots stay at the default 6 (OoT submits 6 times a frame). Ten compute programs stay skipped: their raw-store
+# Ten compute programs stay skipped: their raw-store
 # shaders' first dispatch materializes every guest pool as an AHardwareBuffer (4.8 GB in the menus instead of at the gameplay load),
 # and without the list the first APK stalled at the gameplay load with 0.4-0.75 GB free (TB323FU, 2026-11-23). No picture change seen
 env	DM_VK_CSKIP=4f41ccf24f163e0d,a8b4fb48fee0ccf8,ba079f68ae288dba,5a7d69b067a7f011,e6be82d835fbe4d3,0a56002cdc7e1fce,7f7ff0f36b54d90f,e2eebd7ba18fe35f,d15370a382630d4e,9442573ee4ace011
+# Three submission slots, not the default six (OoT submits 6 times a frame, so six let the CPU lead the GPU by a whole frame): with
+# 4, 5 or 6 the forest's foliage strips (indexed strips with restart, e.g. vertex shader 77911cd343997d74) wrote long false triangles
+# into the scene depth in some frames, black bands and wedges on screen: 9-14 of 192 sampled roam frames at six slots, 12 of 147 at
+# four, 0 of 192 at three (TB323FU, 2026-11-23, gpu-bench-20261123). Costs about 10% (roam 13.3 -> 11.6 fps)
+env	DM_VK_INFLIGHT=3
 env	DM_VK_SHADOW_POOL=1
 env	DM_VK_LAZY_POOLS=1
 env	DM_VK_CPU_BACKING=file
