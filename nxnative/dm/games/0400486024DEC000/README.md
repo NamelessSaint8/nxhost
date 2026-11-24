@@ -5821,3 +5821,33 @@ over presents 6700-9000; `report.py`, `black.py`). Test app `test-20261123` on t
 - **Still wrong at three slots:** whole leaves drawn black at the same places in every run (presents 7720, 7972, 8140 of the
   roam), leaf-shaped, not triangles. Not traced; each run logs 256 shaders missing from the bundle (the logger's limit) and skips
   136-176 draws a frame for them, and one mesh draw a frame (`65a079a285d693a0`) is rejected.
+
+## Follow-up 2026-11-23: why six slots draw the black bands
+
+Looking for a cure that keeps six slots (quick task 261123-oum). None found; three slots stay. Evidence in the same
+`gpu-bench-20261123/CHECKPOINT.json`.
+
+- **The strips are terrain patches.** A static grid (8-byte vertices, two index sets of 2,814 and 702 with restart) whose vertex
+  shader places each patch from per-draw constants and lifts it by a 260x260 R32F height texture. Index data, vertex data and the
+  height textures did not change over 84 logged frames (`DM_VK_UBO_LOG`).
+- **The game rewrites what queued draws read.** `DM_VK_X_RACEWATCH=1` (new) hashes each range a draw reads in place at replay, at
+  the commit and when the GPU has finished: at six slots 20,574 of 1,119,301 constant ranges and 3,105 of 177,575 storage ranges
+  changed, 18,935 and 3,055 of them while the submit call was still being replayed; no vertex stream or index data changed.
+- **The game's own frame order.** `DM_NVN_SEQ`: each frame one thread submits the scene while another waits for the previous
+  frame's end-of-frame fence and then updates in place. With six slots the scene of frame N is replayed and queued while the GPU
+  is still on frame N-1, so the update lands between passes of frame N; a terrain patch's depth pre-pass and colour pass then
+  disagree about its placement, and the depth stays without colour. With three slots the scene submit waits for all of frame N-1.
+- **Tried at six slots, bands still there:**
+
+  | Run | Frames with random bands |
+  |---|---|
+  | `DM_VK_UBO_SNAP=1`, constant buffers copied at replay (slow first version, 10% fewer fps) | 6 and 3 of 192 |
+  | `DM_VK_UBO_SNAP=1`, constant and read-only storage buffers, cheap (fps as without) | 15 of 192 |
+  | `DM_VK_B2T_SNAP=1` | 12 of 192 |
+  | No image budget (memory guard at present 7774) | 2 of 93 |
+  | Validation layer to present 6916 | no lifetime or synchronization message |
+
+  The first snapshot build's lower counts came with its slower replay, not from the copies: the cheap build has the full rate.
+  `DM_NVN_ACQ_NOW=1` left the game in its menus.
+- **Open:** a pipeline that replays a whole frame from copies before the game's update thread is let go would keep six slots'
+  overlap; it needs more than six slots and the copies above. Until then three slots are the game's own order, at about 10%.

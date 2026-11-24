@@ -210,6 +210,7 @@ enum { MESH_ISOLATE_OFF, MESH_ISOLATE_CAPTURE, MESH_ISOLATE_DRAW, MESH_ISOLATE_D
 static int g_mesh_isolate;
 // Per-draw diagnostics read their switches here, once a submission, not with getenv on every draw: OoT's late walk spent ~3% of its replay in those lookups.
 static int g_x_draw_debug, g_x_recipe_keys;
+static int g_x_racewatch;   // DM_VK_X_RACEWATCH (gfx_vk_racewatch.inc)
 static void x_read(void) { const char *c = getenv("DM_VK_CB_DRAWS"); g_x_cbdraws = c ? atoi(c) : 128; g_sub_pass = 0;
     g_x_draw_debug = getenv("DM_VK_MISSING_DRAWS") || getenv("DM_VK_CAPTURE_MISSING") || getenv("DM_VK_CAPTURE_DRAW");
     { const char *r = getenv("DM_VK_PIPELINE_RECIPE_KEYS"); g_x_recipe_keys = r && *r; }
@@ -239,6 +240,8 @@ static void x_read(void) { const char *c = getenv("DM_VK_CB_DRAWS"); g_x_cbdraws
     g_lrz_touch = !((e = getenv("DM_VK_LRZ_TOUCH")) && !atoi(e)); g_fdz = !((e = getenv("DM_VK_FDZ")) && !atoi(e)); g_xfb_on = !((e = getenv("DM_VK_XFB")) && !atoi(e));
     g_psplit = (e = getenv("DM_VK_PASS_SPLIT")) ? atoi(e) : 0; g_setsplit = (e = getenv("DM_VK_SETSPLIT")) && atoi(e); g_psplit_depth = (e = getenv("DM_VK_PASS_SPLIT_DEPTH")) && atoi(e);
     g_x_rdkeep = (e = getenv("DM_VK_X_RDKEEP")) && atoi(e); g_x_nosetmemo = (e = getenv("DM_VK_X_NOSETMEMO")) && atoi(e); g_x_setverify = (e = getenv("DM_VK_X_SETVERIFY")) && atoi(e);
+    { extern int g_ubo_snap; g_ubo_snap = (e = getenv("DM_VK_UBO_SNAP")) && atoi(e); }   // constant buffers as they are at the submit (gfx_vk_core.c vk_ubd_shadow)
+    g_x_racewatch = (e = getenv("DM_VK_X_RACEWATCH")) && atoi(e);
     { uint64_t key = (e = getenv("DM_VK_X_SETVERIFY_SHADER")) ? strtoull(e, NULL, 16) : 0;
       if (key != g_x_setverify_shader) { g_x_setverify_target_checks = 0; if (key) VKLOG("set memo targeted verify: shader %016llx", (unsigned long long)key); }
       g_x_setverify_shader = key; }
@@ -1198,6 +1201,7 @@ static void drv_shared(int st, int bank, VkBuffer *buf, VkDeviceSize *off) {   /
     }
     g_drvc[k].h = h; g_drvc[k].epoch = g_set_epoch; g_drvc[k].b = *buf; g_drvc[k].o = *off;
 }
+#include "gfx_vk_racewatch.inc"
 // a constant buffer binding's descriptor (stage_set, set_memo_get): its pool's buffer from the alignment boundary below it, or the shadow of the deferred updates over it
 static void cbuf_desc(int st, const vkshader_t *s, const dmsv_bind *b, VkDescriptorBufferInfo *bi) {
     const p_bind_buf *u = b->reg >= 0 && b->reg < 16 ? &S.ubo[st][b->reg] : NULL;
@@ -1207,6 +1211,7 @@ static void cbuf_desc(int st, const vkshader_t *s, const dmsv_bind *b, VkDescrip
     buf = vk_pool_buffer(p); off = u->addr - p->lo; if (off + n > p->hi - p->lo) n = p->hi - p->lo - off;
     ubo_log(s, st, b->reg, u->addr, n);
     if (vk_ubd_shadow(u->addr, n, &buf, &off)) { *bi = (VkDescriptorBufferInfo){buf, off, n}; return; }   // deferred updates in it: their shadow
+    rw_note(0, st, b->reg, u->addr, n);
     VkDeviceSize al = V.props.limits.minUniformBufferOffsetAlignment; if (off % al) VKRED_ONCE(40, "uniform buffer at an offset not aligned to %llu", (unsigned long long)al);
     *bi = (VkDescriptorBufferInfo){buf, off - off % al, n + off % al};
 }
@@ -1377,9 +1382,12 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs) {
             if (g_tracing) VKLOG("  buffer descriptor: stage %d binding %u kind %u reg %d guest %#llx size %llu", st, b->binding, b->kind, b->reg,
                                  (unsigned long long)a, (unsigned long long)n);
             if (p) { buf = vk_pool_buffer(p); off = a - p->lo; if (!n || off + n > p->hi - p->lo) n = p->hi - p->lo - off;
+                if (st != 5) rw_note(1, st, b->reg, a, n);
                 // bound from the 256-byte boundary below it, the boundary the translator offsets every access from (shader_vk.py SB_ALIGN; a multiple of any device's minimum alignment)
                 const VkDeviceSize al = SB_ALIGN; if (V.props.limits.minStorageBufferOffsetAlignment > al) VKRED_ONCE(41, "storage buffer alignment %llu above %llu", (unsigned long long)V.props.limits.minStorageBufferOffsetAlignment, (unsigned long long)al);
                 bi[nw] = (VkDescriptorBufferInfo){buf, off - off % al, n + off % al};
+                if (st != 5 && !(b->flags & 4)) { int vk_mem_snap(uint64_t a, uint64_t n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off); VkBuffer sb; VkDeviceSize so;   // DM_VK_UBO_SNAP: read-only in a graphics stage
+                    if (vk_mem_snap(a - off % al, n + off % al, al, &sb, &so)) bi[nw] = (VkDescriptorBufferInfo){sb, so, n + off % al}; }
                 if (st == 5 && (g_mesh_trace_writers || g_mesh_trace_binding_key) && b->kind != RK_UBO_PTR)
                     mesh_trace_binding(s, b, a, n, buf, off);
                 if ((st == 5 || (b->flags&4)) && b->kind != RK_UBO_PTR) { void vk_gpu_wrote(uint64_t a, uint64_t n); vk_gpu_wrote(a, n); }   // include graphics stages whose reflection declares storage writes
@@ -1756,6 +1764,7 @@ static int prepare_draw_impl(int prim, int indexed, int mesh) {
         uint32_t b = k.bind[i].binding; VkBuffer buf; VkDeviceSize off;
         if (b == 16) { buf = vk_zero_buffer(); off = 0; }
         else if (!vk_buf_at(S.vbuf[b].address, 1, &buf, &off)) { vk_occ_unknown();buf = vk_zero_buffer(); off = 0; VKRED_ONCE(51, "vertex buffer outside the memory pools"); }
+        if (b < 16) rw_note(2, 0, (int)b, S.vbuf[b].address, S.vbuf[b].size);
         if (g_var_now == 5) { buf = vk_zero_buffer(); off = 0; }
         if (!(dbg_draw() & 2) && b < 17) { int fresh = bc_fresh(); if (fresh || g_bc.vb[b] != buf || g_bc.vo[b] != off) { vkCmdBindVertexBuffers(cb, b, 1, &buf, &off); g_bc.vb[b] = buf; g_bc.vo[b] = off; } }
     }
@@ -2079,6 +2088,7 @@ static void draw_idx(const p_draw_idx *d,unsigned max_draws,unsigned stride) {
     uint32_t isz = d->itype == 0 ? 1 : d->itype == 1 ? 2 : 4;
     VkBuffer ib; VkDeviceSize io;
     if (!vk_buf_at(d->ibuf, 1, &ib, &io)) { vk_occ_unknown();VKRED_ONCE(56, "index buffer outside the memory pools"); return; }
+    rw_note(3, 0, d->itype, d->ibuf, (uint64_t)(uint32_t)d->count * isz);
     if (g_ubolog_key && S.sh[0] && S.sh[0]->key == g_ubolog_key && g_ubolog_n > 0) {   // DM_VK_UBO_LOG: the index data the draw reads (CPU view at replay)
         const uint8_t *ix = (const uint8_t *)(uintptr_t)d->ibuf; uint64_t h = 1469598103934665603ull; uint32_t mn = ~0u, mx = 0;
         for (uint32_t i = 0; i < (uint32_t)d->count; i++) { uint32_t v = isz == 1 ? ix[i] : isz == 2 ? ((const uint16_t *)ix)[i] : ((const uint32_t *)ix)[i]; h = (h ^ v) * 1099511628211ull; if (v < mn) mn = v; if (v > mx) mx = v; }

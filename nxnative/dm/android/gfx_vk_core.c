@@ -1191,7 +1191,11 @@ int vk_pool_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n) {
     pthread_rwlock_rdlock(&g_pool_mu);
     ok = p->zero_copy && !p->shadow && (p->flags & 7) != NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS && !(p->flags & (NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_PHYSICAL))
       && !__atomic_load_n(&p->linear_gpu_aliases, __ATOMIC_ACQUIRE) && a >= p->lo && end >= a && end <= p->hi;
-    for (int i = 0; ok && i < g_npool && g_pool[i]->lo < end; i++) if (g_pool[i] != p && a < g_pool[i]->hi) ok = 0;
+    // (no other pool over any of this one: then none over the range. Kept per pool until pools change: OoT has about 4,600 chunks, and DM_VK_UBO_SNAP asks per binding)
+    static _Thread_local struct { const vkpool_t *p; uint32_t gen; int alone; } one[256]; unsigned k = (unsigned)((uintptr_t)p >> 6) % 256; uint32_t gen = __atomic_load_n(&g_pool_gen, __ATOMIC_ACQUIRE);
+    if (ok && (one[k].p != p || one[k].gen != gen)) { int alone = 1; for (int i = 0; alone && i < g_npool && g_pool[i]->lo < p->hi; i++) if (g_pool[i] != p && p->lo < g_pool[i]->hi) alone = 0;
+        one[k].p = p; one[k].gen = gen; one[k].alone = alone; }
+    if (ok && !one[k].alone) for (int i = 0; ok && i < g_npool && g_pool[i]->lo < end; i++) if (g_pool[i] != p && a < g_pool[i]->hi) ok = 0;
     pthread_rwlock_unlock(&g_pool_mu);
     return ok && !vk_gpu_pending(a, n);
 }
@@ -1213,13 +1217,34 @@ int vk_ubd_plain(uint64_t a, uint64_t n) {
     return 1;
 }
 // a uniform binding [a, a + n) that deferred updates overlap: its shadow (0 when none overlaps). Shadows are kept per (address, size) until the next update.
+// DM_VK_UBO_SNAP=1 (live, an experiment): a binding no deferred update touches gets a shadow too, its memory as it is when the draw is replayed (inside the game's
+// submit call), when the CPU reads there what the GPU would (vk_pool_cpu_exact); the GPU otherwise reads a zero-copy pool when it gets to the draw. Ocarina of Time
+// rewrites per-object constant and instance memory in place while the submit call that draws from it is still being replayed (DM_VK_X_RACEWATCH: 18,935 of
+// 1,119,301 constant ranges, 3,055 of 177,575 storage ranges at six slots). The copies did NOT clear its forest's black bands (15 of 192 sampled frames with them,
+// 9-14 without): the depth pre-pass and the colour pass of a terrain patch are replayed some milliseconds apart and still get different placements. What clears
+// them is three submission slots (its android.tsv). Kept for a pipeline that replays a whole frame before the game's update thread wakes
+int g_ubo_snap;
 int vk_ubd_shadow(uint64_t a, uint64_t n, VkBuffer *buf, VkDeviceSize *off) {
-    if (!g_nubd || !vk_ubd_overlaps(a, n)) return 0;   // (a binding no deferred update touches reads memory on the GPU, after the in-flight copies: no shadow needed)
-    enum { NC = 64 }; static struct { uint64_t a, n, gen; VkBuffer b; VkDeviceSize o; } c[NC];
+    int upd = g_nubd && vk_ubd_overlaps(a, n);
+    if (!upd && !g_ubo_snap) return 0;   // (a binding no deferred update touches reads memory on the GPU, after the in-flight copies: no shadow needed)
+    enum { NC = 1024 }; static struct { uint64_t a, n, gen, sub; VkBuffer b; VkDeviceSize o; } c[NC];   // (sub: scratch lives for one submission, and the generation moves with updates alone)
     unsigned k = (unsigned)((a ^ n * 0x9E3779B97F4A7C15ull) >> 6) % NC;
-    extern int g_x_noshc; if (c[k].a == a && c[k].n == n && c[k].gen == g_ubd_gen && !g_x_noshc) { *buf = c[k].b; *off = c[k].o; return 1; }
+    extern int g_x_noshc; if (c[k].a == a && c[k].n == n && c[k].gen == g_ubd_gen && c[k].sub == g_fence && !g_x_noshc) { *buf = c[k].b; *off = c[k].o; return 1; }
+    if (!upd) { const vkpool_t *p = vk_pool_of(a, n); if (!p || !vk_pool_cpu_exact(p, a, n)) return 0; }   // memory the GPU wrote or will write: read on the GPU, as before
     uint8_t *d = vk_scratch(n, V.props.limits.minUniformBufferOffsetAlignment, buf, off); vk_ubd_read(a, n, d); g_ubd_bytes += n;
-    c[k].a = a; c[k].n = n; c[k].gen = g_ubd_gen; c[k].b = *buf; c[k].o = *off; g_ubd_shadows++;
+    c[k].a = a; c[k].n = n; c[k].gen = g_ubd_gen; c[k].sub = g_fence; c[k].b = *buf; c[k].o = *off; g_ubd_shadows++;
+    return 1;
+}
+// DM_VK_UBO_SNAP=1 for memory a graphics stage only reads through a storage buffer (gfx_vk_exec.c RK_SBUF): the same copy, made when the draw is replayed
+// (Ocarina of Time's instanced foliage reads its instances there, stage 0 registers 0, 10, 11). Up to SNAP_MAX bytes; 0: bind the pool as before
+int vk_mem_snap(uint64_t a, uint64_t n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
+    enum { NC = 1024, SNAP_MAX = 256 << 10 }; static struct { uint64_t a, n, sub; VkBuffer b; VkDeviceSize o; } c[NC];
+    if (!g_ubo_snap || !n || n > SNAP_MAX) return 0;
+    unsigned k = (unsigned)((a ^ n * 0x9E3779B97F4A7C15ull) >> 8) % NC;
+    if (c[k].a == a && c[k].n == n && c[k].sub == g_fence) { *buf = c[k].b; *off = c[k].o; return 1; }
+    const vkpool_t *p = vk_pool_of(a, n); if (!p || !vk_pool_cpu_exact(p, a, n)) return 0;
+    memcpy(vk_scratch(n, align, buf, off), (const void *)(uintptr_t)a, n); g_ubd_bytes += n;
+    c[k].a = a; c[k].n = n; c[k].sub = g_fence; c[k].b = *buf; c[k].o = *off;
     return 1;
 }
 void mtl_sub_index(const uint64_t *h, int n) { (void)h; (void)n; }
@@ -1246,6 +1271,7 @@ static void *completion_main(void *a) {
         while (!g_ch) pthread_cond_wait(&g_ccv, &g_cmu);
         cpend *c = g_ch; pthread_mutex_unlock(&g_cmu);
         wait_fence(c->fence);
+        { void vk_racewatch_done(uint64_t fence); vk_racewatch_done(c->fence); }
         if (g_shadow_pools && c->rslot >= 0) pools_copy_back(&g_slot[c->rslot]);
         if (g_tsq && c->slot >= 0) { uint64_t t[2]; if (vkGetQueryPoolResults(V.dev, g_tsq, 2 * (uint32_t)c->slot, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0])
             { uint64_t ns = (uint64_t)((double)(t[1] - t[0]) * V.props.limits.timestampPeriod); g_gpu_ns += ns; int k = (int)(c->frame % 64);
@@ -1321,6 +1347,7 @@ uint64_t mtl_sub_commit(void) {
     { extern uint32_t g_sub_ops[64]; memset(g_sub_ops, 0, sizeof g_sub_ops); }
     if (s->up_used) { vk_img_barrier_all(s->up); VKCHK(vkEndCommandBuffer(s->up)); }
     uint64_t f = ++g_fence;
+    { void vk_racewatch_commit(uint64_t fence); vk_racewatch_commit(f); }
     VkCommandBuffer cbs[1 + MAIN_CBS]; uint32_t ncb = 0; if (s->up_used) cbs[ncb++] = s->up; for (int i = s->nmain_sent; i < s->nmain_used; i++) cbs[ncb++] = s->ordered[i];
     VkTimelineSemaphoreSubmitInfo ts = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, NULL, 0, NULL, 1, &f};
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, &ts, 0, NULL, NULL, ncb, cbs, 1, &g_timeline};
