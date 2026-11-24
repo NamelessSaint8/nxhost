@@ -242,6 +242,7 @@ None yet.
 | 261118-nit | Align Android buffer-texture copies to the format block size, fixing Persona 4 Golden's rainbow textures (verified on the Y700) | 2026-11-18 | this row's commit | [261118-nit-align-android-buffer-texture-copies-to-t](./quick/261118-nit-align-android-buffer-texture-copies-to-t/) |
 | 261123-1x3 | OoT Android: CPU shadow snapshot + memo + distinct words and typed shadow pool (repo host 2.5 -> 10.4 fps indoor), cheap diagnostics; CB_DRAWS/NVN_ASYNC no gain; code uncommitted | 2026-11-23 | 99378698 | [261123-1x3-oot-android-replay-cost-async-replay-sha](./quick/261123-1x3-oot-android-replay-cost-async-replay-sha/) |
 | 261123-f8s | OoT: private benchmark host's fixes in the core (isolated mesh draws, report maps, host-sync fence, image pages, async image retire, app pool, mem_map_limit); repo host matches private pictures and fps | 2026-11-23 | 99907d6a | [261123-f8s-inventory-the-private-oot-host-patches-a](./quick/261123-f8s-inventory-the-private-oot-host-patches-a/) |
+| 261123-oum | OoT: counted memory rewritten under queued draws (DM_VK_X_RACEWATCH) and tried copies at replay (DM_VK_UBO_SNAP): the black bands stay at six slots, three slots remain the cure (0 of 192 frames, twice) | 2026-11-23 | bd51c18f | [261123-oum-oot-android-constant-buffer-snapshot-at-](./quick/261123-oum-oot-android-constant-buffer-snapshot-at-/) |
 
 ## Deferred Items
 
