@@ -85,6 +85,11 @@ static void t_npads(void) {
     dm_input_set(DM_BTN_X, 100, 0, 0, 0); dm_pad_set(DM_BTN_A, -200, 0, 0, 0);
     CHECK(buttons_of(0, STYLE_FULLKEY) == (DM_BTN_X | DM_BTN_A) && lx_of(0) == -200, "keyboard and player 1's controller are ORed, the stick deflected more wins");
     dm_input_set(0, 0, 0, 0, 0); dm_pad_set(0, 0, 0, 0, 0); buttons_of(0, STYLE_FULLKEY);
+    dm_input_set(DM_BTN_X, 100, 0, 0, 0);
+    dm_pad_set(DM_BTN_A, -200, 0, 0, 0);
+    dm_pad_clear();
+    CHECK(buttons_of(0, STYLE_FULLKEY) == DM_BTN_X && lx_of(0) == 100, "controller reset clears held axes and unread buttons while preserving touch and keyboard");
+    dm_input_set(0, 0, 0, 0, 0);
 
     // Two controllers: player 2 on No2 with its own input, the style event of No2 signalled
     static uint8_t ev1[0x40];

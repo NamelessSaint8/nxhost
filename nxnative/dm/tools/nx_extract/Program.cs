@@ -1,4 +1,4 @@
-// NSP extraction: nx_extract <prod.keys> <base NSP> <update NSP or -> <output dir> [base RomFS dir to compare against] [--manifest] [--romfs-image]
+// NSP extraction: nx_extract <prod.keys> <base NSP> <update NSP or -> <output dir> [base RomFS dir to compare against] [--app <title ID> [--program <program ID>]] [--manifest] [--romfs-image]
 // --romfs-image streams the merged RomFS directly to <output dir>/RomFS.img (the packing script's default); only ExeFS is expanded. Without it, legacy folder extraction remains available.
 // With a base RomFS dir in legacy mode, files whose content matches it become APFS clones (no new space).
 // --manifest: the RomFS is not written, only a list <output dir>/romfs_manifest.tsv (path, size, first 32 bytes), for surveying a new game (a large game's RomFS is well over 10 GB),
@@ -39,18 +39,38 @@ static class P {
         g_allow = Array.IndexOf(a, "--allow-damaged") >= 0; a = Array.FindAll(a, s => s != "--allow-damaged");
         // --app <title ID>: the application to read from a package that holds several (Super Mario Galaxy + Super Mario Galaxy 2 on one cartridge dump); build_ipa_from_nsp.py
         // always names the one it packs. Without it every Application content meta's NCAs are kept and the lowest Program NCA is the game
-        ulong? app = null; int ai = Array.IndexOf(a, "--app");
-        if (ai >= 0 && ai + 1 < a.Length) { app = Convert.ToUInt64(a[ai + 1], 16); var rest = new List<string>(a); rest.RemoveRange(ai, 2); a = rest.ToArray(); }
+        ulong? app = null, program = null;
+        foreach (string flag in new[] { "--app", "--program" }) {
+            int i = Array.IndexOf(a, flag);
+            if (i < 0) continue;
+            string value = i + 1 < a.Length ? a[i + 1] : "";
+            if (flag == "--app" && value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) value = value[2..];
+            if (i != Array.LastIndexOf(a, flag) || (flag == "--program" && value.Length != 16) ||
+                !ulong.TryParse(value, System.Globalization.NumberStyles.AllowHexSpecifier, null, out ulong id)) {
+                Console.Error.WriteLine($"{flag} expects one hexadecimal title ID ({(flag == "--program" ? "exactly 16 digits" : "up to 16 digits")})"); return 2;
+            }
+            if (flag == "--app") app = id; else program = id;
+            var rest = new List<string>(a); rest.RemoveRange(i, 2); a = rest.ToArray();
+        }
+        if (program.HasValue && (!app.HasValue || a.Length < 4 || a[1].StartsWith("--"))) {
+            Console.Error.WriteLine("--program requires --app <parent application ID> in extraction mode"); return 2;
+        }
         if (a.Length == 3 && a[1] == "--title") return Title(LoadKeys(a[0]), a[2]);
         if (a.Length == 3 && a[1] == "--contents") return Contents(LoadKeys(a[0]), a[2]);
-        if (a.Length < 4) { Console.Error.WriteLine("usage: nx_extract <prod.keys> <base.nsp> <update.nsp|-> <out dir> [base RomFS dir] [--app <title ID>] [--romfs-image|--manifest] [--allow-damaged]\n       nx_extract <prod.keys> --aoc <dlc.nsp> <out dir or image> [<DLC title ID>] [--romfs-image]\n       nx_extract <prod.keys> --title <nsp|nsz|xci|xcz>\n       nx_extract <prod.keys> --contents <nsp|nsz|xci|xcz>"); return 2; }
+        if (a.Length < 4) { Console.Error.WriteLine("usage: nx_extract <prod.keys> <base.nsp> <update.nsp|-> <out dir> [base RomFS dir] [--app <title ID> [--program <16-digit program ID>]] [--romfs-image|--manifest] [--allow-damaged]\n       nx_extract <prod.keys> --aoc <dlc.nsp> <out dir or image> [<DLC title ID>] [--romfs-image]\n       nx_extract <prod.keys> --title <nsp|nsz|xci|xcz>\n       nx_extract <prod.keys> --contents <nsp|nsz|xci|xcz>"); return 2; }
         KeySet ks = LoadKeys(a[0]);
         if (a[1] == "--aoc") return Aoc(ks, a[2], a[3], image, a.Length > 4 ? Convert.ToUInt64(a[4], 16) : null);
         // each by its own content meta: a merged package (base game + update + DLC in one NSP, a cartridge dump with its update) is given as both the base game and the update,
         // and the base game's Program NCA and the update's have the same title ID, so without the filter the update would be layered on itself or on the wrong base
-        var basePkg = OpenNsp(ks, a[1], ContentMetaType.Application, app); var updPkg = a[2] == "-" ? null : OpenNsp(ks, a[2], ContentMetaType.Patch, app | 0x800);
-        Nca baseProg = Pick(basePkg, NcaContentType.Program) ?? throw new Exception("no Program NCA in the base NSP");
-        Nca updProg = updPkg == null ? null : Pick(updPkg, NcaContentType.Program, baseProg.Header.TitleId) ?? throw new Exception("no Program NCA of the base game's program in the update NSP");
+        List<Nca> basePkg, updPkg;
+        try {
+            basePkg = OpenNsp(ks, a[1], ContentMetaType.Application, app, program.HasValue);
+            updPkg = a[2] == "-" ? null : OpenNsp(ks, a[2], ContentMetaType.Patch, app | 0x800, program.HasValue);
+        } catch (InvalidDataException e) { Console.Error.WriteLine(e.Message); return 2; }
+        Nca baseProg = Pick(basePkg, NcaContentType.Program, program);
+        if (baseProg == null) { Console.Error.WriteLine(program.HasValue ? $"application {app:x16} has no program {program:x16} in the base NSP" : "no Program NCA in the base NSP"); return 2; }
+        Nca updProg = updPkg == null ? null : Pick(updPkg, NcaContentType.Program, baseProg.Header.TitleId);
+        if (updPkg != null && updProg == null) { Console.Error.WriteLine($"no Program NCA for program {baseProg.Header.TitleId:x16} in the update NSP"); return 2; }
         Nca ctrl = Pick(updPkg ?? basePkg, NcaContentType.Control, baseProg.Header.TitleId);
         Console.WriteLine($"title {baseProg.Header.TitleId:x16}" + (updProg != null ? $", update {updProg.Header.TitleId:x16}" : ""));
         string outDir = a[3], cmpDir = a.Length > 4 ? a[4] : null;
@@ -169,7 +189,7 @@ static class P {
     // Open an NSP (PFS0) or the secure partition of an XCI, import the common tickets, list all NCAs. With a content meta type, only the NCAs that the package's content metas of
     // that type list (when it has one), and with a title ID only that title's: a cartridge dump with its update on it (1G+1U) or a merged NSP holds the update's NCAs beside the
     // base game's, its Program NCA under the same title ID; a cartridge with two games holds two Application content metas
-    static List<Nca> OpenNsp(KeySet ks, string path, ContentMetaType? only = null, ulong? id = null) {
+    static List<Nca> OpenNsp(KeySet ks, string path, ContentMetaType? only = null, ulong? id = null, bool requireListed = false) {
         IFileSystem pfs; var st0 = new LocalStorage(path, FileAccess.Read);
         byte[] magic = new byte[4]; st0.Read(0x100, magic).ThrowIfFailure();
         if (System.Text.Encoding.ASCII.GetString(magic) == "HEAD") {   // XCI: the card header's magic at 0x100
@@ -197,12 +217,15 @@ static class P {
             titles.Add(cnmt.TitleId);
             if (id == null || cnmt.TitleId == id) foreach (CnmtContentEntry c in cnmt.ContentEntries) listed.Add(Convert.ToHexString(c.NcaId).ToLowerInvariant());
         }
-        if (id != null && titles.Count > 0 && !titles.Contains(id.Value))
-            throw new Exception($"{Path.GetFileName(path)} has no {only} content meta of title {id:x16}; it has {string.Join(", ", titles.ConvertAll(t => t.ToString("x16")))}");
+        if (id != null && (requireListed || titles.Count > 0) && !titles.Contains(id.Value))
+            throw new InvalidDataException($"{Path.GetFileName(path)} has no {only} content meta of title {id:x16}" +
+                (titles.Count == 0 ? "" : $"; it has {string.Join(", ", titles.ConvertAll(t => t.ToString("x16")))}"));
+        if (requireListed && listed.Count == 0)
+            throw new InvalidDataException($"{only} content meta {id:x16} lists no content in {Path.GetFileName(path)}");
         if (listed.Count == 0) return ncas;
         var kept = new List<Nca>(); int other = 0;   // the meta NCAs list the others, not themselves
         for (int i = 0; i < ncas.Count; i++) if (listed.Contains(ids[i])) kept.Add(ncas[i]); else if (ncas[i].Header.ContentType != NcaContentType.Meta) other++;
-        if (!kept.Exists(n => n.Header.ContentType == NcaContentType.Program)) {   // file names that are not content IDs (renamed NCAs): nothing matches, so read every NCA as before
+        if (!requireListed && !kept.Exists(n => n.Header.ContentType == NcaContentType.Program)) {   // legacy mode accepts renamed files; an explicit program must belong to the selected content meta
             Console.WriteLine($"[RED] no NCA of {Path.GetFileName(path)} matches its {only} content meta by name (renamed NCA files?); reading all {ncas.Count}");
             return ncas;
         }

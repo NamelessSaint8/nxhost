@@ -37,10 +37,52 @@ void front_screen_match(int fps) { (void)fps; }
 static ANativeActivity *g_act;
 static pthread_mutex_t g_win_mu = PTHREAD_MUTEX_INITIALIZER;
 static ANativeWindow *g_win;
+static pthread_cond_t g_win_ready = PTHREAD_COND_INITIALIZER;
 ANativeWindow *dm_front_window(void) { pthread_mutex_lock(&g_win_mu); ANativeWindow *w = g_win; pthread_mutex_unlock(&g_win_mu); return w; }
+#ifdef DM_GUEST_VULKAN
+// Surface creation can precede onNativeWindowCreated. The callback owns g_win;
+// retain it under the same lock until the Vulkan surface takes its reference.
+ANativeWindow *dm_front_acquire_window(void) {
+    pthread_mutex_lock(&g_win_mu);
+    while (g_act && !g_win) pthread_cond_wait(&g_win_ready, &g_win_mu);
+    ANativeWindow *w = g_win;
+    if (w) ANativeWindow_acquire(w);
+    pthread_mutex_unlock(&g_win_mu);
+    return w;
+}
+#endif
+#ifdef DM_GUEST_VULKAN
+__attribute__((weak)) void dm_guest_overlay_window(ANativeWindow *window);
+__attribute__((weak)) void dm_guest_overlay_request(void);
+__attribute__((weak)) void dm_guest_vk_window_changed(ANativeWindow *window);
+static void guest_overlay_update(void) { if (dm_guest_overlay_request) dm_guest_overlay_request(); }
+static void guest_overlay_window(ANativeWindow *w) { if (dm_guest_overlay_window) dm_guest_overlay_window(w); }
+static void guest_vk_window(ANativeWindow *w) { if (dm_guest_vk_window_changed) dm_guest_vk_window_changed(w); }
+static void on_window_resized(ANativeActivity *a, ANativeWindow *w) { (void)a; guest_vk_window(w); guest_overlay_update(); }
+#else
+static inline void guest_overlay_update(void) {}
+static inline void guest_overlay_window(ANativeWindow *w) { (void)w; }
+static inline void guest_vk_window(ANativeWindow *w) { (void)w; }
+#endif
 __attribute__((weak)) void vk_window_lost(void) {}   // the backend lets go of the window's swapchain before the window goes
-static void on_window_created(ANativeActivity *a, ANativeWindow *w) { (void)a; pthread_mutex_lock(&g_win_mu); g_win = w; pthread_mutex_unlock(&g_win_mu); }
-static void on_window_destroyed(ANativeActivity *a, ANativeWindow *w) { (void)a; (void)w; pthread_mutex_lock(&g_win_mu); g_win = NULL; pthread_mutex_unlock(&g_win_mu); vk_window_lost(); }
+static void on_window_created(ANativeActivity *a, ANativeWindow *w) {
+    (void)a;
+    guest_vk_window(w);
+    pthread_mutex_lock(&g_win_mu);
+    g_win = w;
+    pthread_cond_broadcast(&g_win_ready);
+    pthread_mutex_unlock(&g_win_mu);
+    guest_overlay_window(w);
+}
+static void on_window_destroyed(ANativeActivity *a, ANativeWindow *w) {
+    (void)a; (void)w;
+    pthread_mutex_lock(&g_win_mu);
+    g_win = NULL;
+    pthread_mutex_unlock(&g_win_mu);
+    guest_vk_window(NULL);
+    guest_overlay_window(NULL);
+    vk_window_lost();
+}
 
 void dm_focus_set(int st); void dm_audio_suspend(int on); void guest_clock_freeze_for(int reason, int on); void dm_gfx_suspend(int on);
 // ---- settings (the pause menu's), kept in the files folder as KEY=VALUE lines ----
@@ -75,33 +117,44 @@ __attribute__((weak)) void dm_overlay_redraw(void) {}   // the backend presents 
 static _Atomic int g_running, g_bg, g_menu;
 static pthread_mutex_t g_hold_mu = PTHREAD_MUTEX_INITIALIZER; static int g_held;
 static _Atomic int g_tx_on;   // text entry open (front_text_input): the game is held as by the menu
+static void pad_reset(void);
 static void hold_sync(void) {
     pthread_mutex_lock(&g_hold_mu);
     int want = atomic_load(&g_bg) || atomic_load(&g_menu) || atomic_load(&g_tx_on);
     if (want != g_held) { g_held = want; if (want) { dm_movie_hold(1); dm_audio_suspend(1); guest_clock_freeze_for(1, 1); } else { guest_clock_freeze_for(1, 0); dm_audio_suspend(0); dm_movie_hold(0); } }
     pthread_mutex_unlock(&g_hold_mu);
 }
-static void go_background(void) { if (!atomic_load(&g_running) || atomic_exchange(&g_bg, 1)) return; dm_focus_set(3); hold_sync(); dm_gfx_suspend(1); }
+static void go_background(void) { if (!atomic_load(&g_running) || atomic_exchange(&g_bg, 1)) return; pad_reset(); dm_focus_set(3); hold_sync(); dm_gfx_suspend(1); }
 static void go_foreground(void) { if (!atomic_load(&g_running) || !atomic_exchange(&g_bg, 0)) return; dm_gfx_suspend(0); hold_sync(); dm_focus_set(2); }
 static void on_pause(ANativeActivity *a) { (void)a; go_background(); }
 static void on_resume(ANativeActivity *a) { (void)a; go_foreground(); }
 static void on_destroy(ANativeActivity *a) { (void)a; _exit(0); }   // one game per process
 
 // ---- input ----
-static AInputQueue *g_queue; static ALooper *g_ilooper;
-static uint64_t g_btn; static float g_ax[8]; static int g_pad_used;   // lx ly rx ry lt rt hatx haty
+static pthread_mutex_t g_queue_mu = PTHREAD_MUTEX_INITIALIZER;
+static AInputQueue *g_queue;
+static _Atomic(ALooper *) g_ilooper;
+enum { NO_PAD = INT32_MIN };
+typedef struct { int32_t id; int native, right_rxry; } android_pad;
+static pthread_mutex_t g_pad_mu = PTHREAD_MUTEX_INITIALIZER;
+static android_pad g_attached[16];
+static int g_attached_count;
+static int32_t g_pad_device = NO_PAD;
+static uint64_t g_btn;
+static float g_ax[8], g_menu_hat;   // lx ly rx ry lt rt hatx haty
 // Android reports the face buttons by the letter printed on them, so the same key code sits at a different place from one pad to another: an
 // Xbox-style pad (GameSir, 8BitDo in X-input) prints A at the bottom, a Switch Pro Controller prints A on the right. The Switch UI wants the
 // Nintendo positions, so the default swaps (the bottom button becomes B), and a pad whose own layout is already Nintendo must not be swapped:
 // Nintendo's vendor id (0x057E: Pro Controller, Joy-Con, the NSO pads) says so per device. DM_PAD_LAYOUT=native|swap forces either way, for a
 // pad that reports Nintendo hardware without Nintendo positions (an 8BitDo in Switch mode).
-static _Atomic int g_pad_native;
 static int pad_layout_env(void) { static _Atomic int v = -1; int x = atomic_load(&v); if (x < 0) { const char *e = getenv("DM_PAD_LAYOUT"); x = e && !strcmp(e, "native") ? 1 : e && !strcmp(e, "swap") ? 0 : -1; atomic_store(&v, x = (x < 0 ? -2 : x)); } return x == -2 ? -1 : x; }
-static uint64_t key_bit(int32_t k) {   // Nintendo layout by position: the bottom face button is B, the right one A (as the iOS front end maps)
-    int native = atomic_load(&g_pad_native);
+static int pad_native_for_device(int32_t id);
+static uint64_t key_bit(int32_t k, int32_t device) {   // Nintendo layout by position: bottom is B, right is A
     switch (k) {
-    case AKEYCODE_BUTTON_A: return native ? DM_BTN_A : DM_BTN_B; case AKEYCODE_BUTTON_B: return native ? DM_BTN_B : DM_BTN_A;
-    case AKEYCODE_BUTTON_X: return native ? DM_BTN_X : DM_BTN_Y; case AKEYCODE_BUTTON_Y: return native ? DM_BTN_Y : DM_BTN_X;
+    case AKEYCODE_BUTTON_A: return pad_native_for_device(device) ? DM_BTN_A : DM_BTN_B;
+    case AKEYCODE_BUTTON_B: return pad_native_for_device(device) ? DM_BTN_B : DM_BTN_A;
+    case AKEYCODE_BUTTON_X: return pad_native_for_device(device) ? DM_BTN_X : DM_BTN_Y;
+    case AKEYCODE_BUTTON_Y: return pad_native_for_device(device) ? DM_BTN_Y : DM_BTN_X;
     case AKEYCODE_BUTTON_L1: return DM_BTN_L; case AKEYCODE_BUTTON_R1: return DM_BTN_R; case AKEYCODE_BUTTON_L2: return DM_BTN_ZL; case AKEYCODE_BUTTON_R2: return DM_BTN_ZR;
     case AKEYCODE_BUTTON_THUMBL: return DM_BTN_LS; case AKEYCODE_BUTTON_THUMBR: return DM_BTN_RS; case AKEYCODE_BUTTON_START: return DM_BTN_PLUS; case AKEYCODE_BUTTON_SELECT: return DM_BTN_MINUS;
     case AKEYCODE_DPAD_UP: return DM_BTN_UP; case AKEYCODE_DPAD_DOWN: return DM_BTN_DOWN; case AKEYCODE_DPAD_LEFT: return DM_BTN_LEFT; case AKEYCODE_DPAD_RIGHT: return DM_BTN_RIGHT;
@@ -114,6 +167,26 @@ static void pad_publish(void) {
     if (g_ax[4] > 0.5f) b |= DM_BTN_ZL; if (g_ax[5] > 0.5f) b |= DM_BTN_ZR;
     if (g_ax[6] < -0.5f) b |= DM_BTN_LEFT; if (g_ax[6] > 0.5f) b |= DM_BTN_RIGHT; if (g_ax[7] < -0.5f) b |= DM_BTN_UP; if (g_ax[7] > 0.5f) b |= DM_BTN_DOWN;
     dm_pad_set(b, axis(g_ax[0]), -axis(g_ax[1]), axis(g_ax[2]), -axis(g_ax[3]));   // Android's y grows downward, the Switch's upward
+}
+static void pad_clear_locked(void) {
+    g_pad_device = NO_PAD;
+    g_btn = 0;
+    memset(g_ax, 0, sizeof g_ax);
+    g_menu_hat = 0;
+    dm_pad_clear();
+    dm_haptics_android_device(-1);
+}
+static void pad_reset(void) {
+    pthread_mutex_lock(&g_pad_mu);
+    pad_clear_locked();
+    pthread_mutex_unlock(&g_pad_mu);
+}
+static void pad_use_locked(int32_t device) {
+    if (device != g_pad_device) {
+        if (g_pad_device != NO_PAD) pad_clear_locked();
+        g_pad_device = device;
+        dm_haptics_android_device(device);
+    }
 }
 // ---- the on-screen gamepad (overlay_layout.h): a pointer that goes down on a control keeps it until it lifts; every other pointer is the game's touch screen ----
 static _Atomic int g_overlay = 1;   // shown until a physical controller is used, again at the next touch (when the player has it on)
@@ -136,12 +209,13 @@ int64_t dm_overlay_pressed(int ctl, uint64_t bit) {
 }
 static int g_dpi;   // the display's density (AConfiguration), 0 = unknown
 float dm_overlay_scale(void) {
-    static int last_h = -1; static float s = 1;
-    ANativeWindow *w = dm_front_window(); int h = w ? ANativeWindow_getHeight(w) : 0;
-    if (h != last_h) { last_h = h; s = 1;
-        if (h > 0 && g_dpi > 0 && g_dpi < 0xfffe) { float mm = 0.1f * (float)h / (float)g_dpi * 25.4f; s = OV_MIN_MM / mm; if (s < 1) s = 1; if (s > 1.45f) s = 1.45f; }   // (more and the face buttons touch on a 20:9 phone)
-        LOG("[overlay] window height %d px, density %d dpi: controls x%.2f", h, g_dpi, s); }
-    return s;
+    // The input and overlay threads both query this during rotation.
+    pthread_mutex_lock(&g_win_mu);
+    int h = g_win ? ANativeWindow_getHeight(g_win) : 0;
+    pthread_mutex_unlock(&g_win_mu);
+    if (h <= 0 || g_dpi <= 0 || g_dpi >= 0xfffe) return 1;
+    float mm = 0.1f * (float)h / (float)g_dpi * 25.4f;
+    return fminf(1.45f, fmaxf(1.0f, OV_MIN_MM / mm));
 }
 void dm_overlay_knob(int stick, float *dx, float *dy) { *dx = atomic_load(&g_knob[stick][0]) / 10000.0f; *dy = atomic_load(&g_knob[stick][1]) / 10000.0f; }
 static int g_ptr_ctl[32];   // pointer id → control index + 1 (0 = the touch screen)
@@ -174,6 +248,55 @@ static void menu_drag(const ov_ctl *m, float x, float y, float W, float H) {   /
 // when it is a gamepad or a joystick and not virtual (the tablet's own keys, touch screen and pen are neither). While one is attached nothing of the gamepad
 // is shown and every touch is the game's; its keys open the menu (Back, Mode, Menu: handle_event). When the last one goes, the gamepad comes back ----
 static int jx(JNIEnv *E) { if (!(*E)->ExceptionCheck(E)) return 0; (*E)->ExceptionClear(E); return 1; }
+static int pad_slot(const android_pad *pads, int count, int32_t id) {
+    for (int i = 0; i < count; i++) if (pads[i].id == id) return i;
+    return -1;
+}
+static int pad_has_axis(JNIEnv *e, jobject device, jmethodID range, int32_t axis_id) {
+    jobject axis_range = (*e)->CallObjectMethod(e, device, range, axis_id);
+    int present = !jx(e) && axis_range;
+    if (axis_range) (*e)->DeleteLocalRef(e, axis_range);
+    return present;
+}
+static android_pad pad_details(JNIEnv *e, jclass input, jobject device, int32_t id) {
+    jmethodID vendor_id = (*e)->GetMethodID(e, input, "getVendorId", "()I");
+    int vendor = !jx(e) && vendor_id ? (*e)->CallIntMethod(e, device, vendor_id) : 0;
+    if (jx(e)) vendor = 0;
+    jmethodID range = (*e)->GetMethodID(e, input, "getMotionRange", "(I)Landroid/view/InputDevice$MotionRange;");
+    int right_rxry = !jx(e) && range &&
+        !(pad_has_axis(e, device, range, AMOTION_EVENT_AXIS_Z) && pad_has_axis(e, device, range, AMOTION_EVENT_AXIS_RZ)) &&
+        pad_has_axis(e, device, range, AMOTION_EVENT_AXIS_RX) && pad_has_axis(e, device, range, AMOTION_EVENT_AXIS_RY);
+    return (android_pad){id, vendor == 0x057E, right_rxry};
+}
+static android_pad pad_info(int32_t id) {
+    android_pad info = {.id = id};
+    if (id < 0) return info;
+    pthread_mutex_lock(&g_pad_mu);
+    int slot = pad_slot(g_attached, g_attached_count, id);
+    if (slot >= 0) info = g_attached[slot];
+    pthread_mutex_unlock(&g_pad_mu);
+    if (slot >= 0 || !g_act) return info;
+
+    // Input can arrive before the DeviceIds poll sees a new controller.
+    JavaVM *vm = g_act->vm;
+    JNIEnv *e;
+    jint status = (*vm)->GetEnv(vm, (void **)&e, JNI_VERSION_1_6);
+    if (status != JNI_OK && (status != JNI_EDETACHED || (*vm)->AttachCurrentThread(vm, &e, NULL) != JNI_OK)) return info;
+    jclass input = (*e)->FindClass(e, "android/view/InputDevice");
+    if (!jx(e) && input) {
+        jmethodID get = (*e)->GetStaticMethodID(e, input, "getDevice", "(I)Landroid/view/InputDevice;");
+        jobject device = !jx(e) && get ? (*e)->CallStaticObjectMethod(e, input, get, id) : NULL;
+        if (!jx(e) && device) info = pad_details(e, input, device, id);
+        if (device) (*e)->DeleteLocalRef(e, device);
+        (*e)->DeleteLocalRef(e, input);
+    }
+    if (status == JNI_EDETACHED) (*vm)->DetachCurrentThread(vm);
+    return info;
+}
+static int pad_native_for_device(int32_t id) {
+    int forced = pad_layout_env();
+    return forced >= 0 ? forced : pad_info(id).native;
+}
 static void *pad_watch(void *a) {
     JavaVM *vm = a; JNIEnv *E; pthread_setname_np(pthread_self(), "padwatch");
     if ((*vm)->AttachCurrentThread(vm, &E, NULL) != JNI_OK) { LOG("[RED] [input] cannot attach to the Java VM: attached controllers are not watched"); return NULL; }
@@ -181,26 +304,28 @@ static void *pad_watch(void *a) {
     jmethodID mIds = cID ? (*E)->GetStaticMethodID(E, cID, "getDeviceIds", "()[I") : NULL, mGet = cID ? (*E)->GetStaticMethodID(E, cID, "getDevice", "(I)Landroid/view/InputDevice;") : NULL;
     jmethodID mSrc = cID ? (*E)->GetMethodID(E, cID, "getSources", "()I") : NULL, mVirt = cID ? (*E)->GetMethodID(E, cID, "isVirtual", "()Z") : NULL;
     jmethodID mName = cID ? (*E)->GetMethodID(E, cID, "getName", "()Ljava/lang/String;") : NULL;
-    jmethodID mVendor = cID ? (*E)->GetMethodID(E, cID, "getVendorId", "()I") : NULL;
     if (jx(E) || !mIds || !mGet || !mSrc || !mVirt || !mName) { LOG("[RED] [input] InputDevice methods missing: attached controllers are not watched"); return NULL; }
-    int prev[16], np = 0;
+    android_pad prev[16]; int np = 0;
     for (;;) {
-        int ids[16], n = 0;
+        android_pad pads[16]; int n = 0;
         jintArray arr = (*E)->CallStaticObjectMethod(E, cID, mIds);
-        if (!jx(E) && arr) {
+        int snapshot_ok = !jx(E) && arr;
+        if (snapshot_ok) {
             jsize len = (*E)->GetArrayLength(E, arr); jint *v = (*E)->GetIntArrayElements(E, arr, NULL);
+            snapshot_ok = !jx(E) && (v || !len);
             for (jsize i = 0; v && i < len && n < 16; i++) {
                 jobject d = (*E)->CallStaticObjectMethod(E, cID, mGet, v[i]); if (jx(E) || !d) continue;
                 jint src = (*E)->CallIntMethod(E, d, mSrc); jboolean virt = (*E)->CallBooleanMethod(E, d, mVirt);
                 if (!jx(E) && !virt && ((src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD || (src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK)) {
-                    ids[n++] = v[i]; int known = 0; for (int k = 0; k < np; k++) known |= prev[k] == v[i];
-                    if (!known) {
+                    int slot = pad_slot(prev, np, v[i]);
+                    if (slot >= 0) pads[n++] = prev[slot];
+                    else {
                         jstring s = (*E)->CallObjectMethod(E, d, mName); const char *nm = !jx(E) && s ? (*E)->GetStringUTFChars(E, s, NULL) : NULL;
-                        int vendor = mVendor ? (*E)->CallIntMethod(E, d, mVendor) : 0; jx(E);
-                        int forced = pad_layout_env(), native = forced >= 0 ? forced : vendor == 0x057E;   // Nintendo's vendor id
-                        atomic_store(&g_pad_native, native);
-                        LOG("[input] controller attached: %s (device %d, vendor %#x, %s layout): the gamepad is hidden", nm ? nm : "?", v[i], vendor,
-                            native ? "Nintendo" : "Xbox-style, face buttons swapped");
+                        android_pad info = pad_details(E, cID, d, v[i]);
+                        pads[n++] = info;
+                        int forced = pad_layout_env(), native = forced >= 0 ? forced : info.native;
+                        LOG("[input] controller attached: %s (device %d, %s layout, right stick %s)", nm ? nm : "?", v[i],
+                            native ? "Nintendo" : "Xbox-style", info.right_rxry ? "RX/RY" : "Z/RZ");
                         if (nm) (*E)->ReleaseStringUTFChars(E, s, nm);
                         if (s) (*E)->DeleteLocalRef(E, s);
                     }
@@ -210,12 +335,23 @@ static void *pad_watch(void *a) {
             if (v) (*E)->ReleaseIntArrayElements(E, arr, v, JNI_ABORT);
             (*E)->DeleteLocalRef(E, arr);
         }
-        for (int k = 0; k < np; k++) { int still = 0; for (int i = 0; i < n; i++) still |= ids[i] == prev[k]; if (!still) LOG("[input] controller detached (device %d)", prev[k]); }
+        if (!snapshot_ok) { sleep(1); continue; }
+        pthread_mutex_lock(&g_pad_mu);
+        if (g_pad_device >= 0 && pad_slot(pads, n, g_pad_device) < 0) {
+            // Check the active id directly in case it sent input between the last two polls.
+            jobject active = (*E)->CallStaticObjectMethod(E, cID, mGet, g_pad_device);
+            if (!jx(E) && !active) pad_clear_locked();
+            if (active) (*E)->DeleteLocalRef(E, active);
+        }
+        memcpy(g_attached, pads, n * sizeof(*pads)); g_attached_count = n;
+        pthread_mutex_unlock(&g_pad_mu);
+        for (int k = 0; k < np; k++) if (pad_slot(pads, n, prev[k].id) < 0) LOG("[input] controller detached (device %d)", prev[k].id);
         if (atomic_exchange(&g_pads, n) && !n) {   // the last one went: the gamepad again, and the device's motor for rumble
-            atomic_store(&g_overlay, 1); dm_haptics_android_device(-1); atomic_store(&g_pad_native, 0);
+            atomic_store(&g_overlay, 1);
             LOG("[input] no controller attached: the gamepad is shown");
         }
-        memcpy(prev, ids, sizeof ids); np = n;
+        if (n != np) guest_overlay_update();
+        memcpy(prev, pads, n * sizeof(*pads)); np = n;
         sleep(1);
     }
     return NULL;
@@ -237,7 +373,7 @@ static void menu_open(int hi) {
     dm_input_set(0, 0, 0, 0, 0); dm_touch_set(NULL, 0); g_touch_btn = 0;   // nothing stays pressed in the game
     for (int i = 0; i < 16; i++) atomic_store(&g_press_t[i], 0);
     for (int s = 0; s < 2; s++) for (int a = 0; a < 2; a++) atomic_store(&g_knob[s][a], 0);
-    if (g_pad_used) { g_btn = 0; memset(g_ax, 0, sizeof g_ax); pad_publish(); }
+    pad_reset();
     for (int i = 0; i < 32; i++) g_ptr_ctl[i] = 0;
     dm_haptics_suspend(4, 1);   // (bits 1 and 2 are the iOS front end's reasons)
     hold_sync(); dm_overlay_redraw();
@@ -280,10 +416,15 @@ static void menu_do(int item) {
     else if (item == OVM_MODE) { dm_set_opmode(dm_opmode() ? 0 : 1); settings_save(); }   // the game takes it when it goes on
     else if (item == OVM_CONSOLE) { menu_close(); console_open(); return; }   // the prompt runs with the game going, so a command can act on frames
     else if (item == OVM_RATE) {   // 60 fps: one frame per display tick, the game's present interval 2 ignored; 30: the game's own interval (hle_nvn.c nvn_present_set_display)
+#ifdef DM_GUEST_VULKAN
+        dm_overlay_redraw();
+        return;
+#else
         int on = !(atomic_load(&g_set_rate60) == 1); atomic_store(&g_set_rate60, on);
         void nvn_present_set_display(int display); nvn_present_set_display(on);
         LOG("[menu] frame rate %d fps: %s", on ? 60 : 30, on ? "one frame per display tick (the game's present interval 2 ignored)" : "the game's own present interval");
         settings_save();
+#endif
     }
     if (item >= 0 && item < OVM_N) dm_haptics_android_tap();
     if (item == OVM_RESUME) menu_close(); else dm_overlay_redraw();
@@ -367,7 +508,7 @@ static void tx_finish(int ok) {
 static int tx_key(AInputEvent *e) {   // every key goes to the entry while it is open
     int32_t k = AKeyEvent_getKeyCode(e);
     if (AKeyEvent_getAction(e) != AKEY_EVENT_ACTION_DOWN) return 1;
-    uint64_t bit = key_bit(k);
+    uint64_t bit = key_bit(k, AInputEvent_getDeviceId(e));
     if (k == AKEYCODE_ENTER || k == AKEYCODE_NUMPAD_ENTER || bit == DM_BTN_PLUS) { tx_finish(1); return 1; }
     if (k == AKEYCODE_BACK || k == AKEYCODE_ESCAPE || bit == DM_BTN_MINUS) { tx_finish(0); return 1; }
     if (bit == DM_BTN_A) { int s; pthread_mutex_lock(&g_tx_mu); s = g_tx.sel; pthread_mutex_unlock(&g_tx_mu); tx_press(s); return 1; }
@@ -408,7 +549,7 @@ int front_text_input(const char *title, const char *sub, const char *guide, cons
     g_tx.done = g_tx.ok = 0; g_tx.sel = 11; g_tx.shift = g_tx.n == 0; g_tx.ptr = -1;   // the highlight on q; a capital first, as on a phone
     pthread_mutex_unlock(&g_tx_mu);
     dm_input_set(0, 0, 0, 0, 0); dm_touch_set(NULL, 0); g_touch_btn = 0;   // nothing stays pressed in the game
-    atomic_store(&g_tx_on, 1); hold_sync(); tx_changed();
+    atomic_store(&g_tx_on, 1); pad_reset(); hold_sync(); tx_changed();
     LOG("[text] entry open: \"%s\" (at most %d characters)", g_tx.title, g_tx.max);
     pthread_mutex_lock(&g_tx_mu);
     while (!g_tx.done) pthread_cond_wait(&g_tx_cv, &g_tx_mu);
@@ -475,7 +616,9 @@ static void touch_event(AInputEvent *e) {
     if (open) menu_open(-1);
 }
 static int handle_event(AInputEvent *e) {
-    int32_t src = AInputEvent_getSource(e), type = AInputEvent_getType(e);
+    int32_t src = AInputEvent_getSource(e), type = AInputEvent_getType(e), device = AInputEvent_getDeviceId(e);
+    int pad_source = (src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK ||
+                     (src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD;
     if (type == AINPUT_EVENT_TYPE_KEY) {
         if (atomic_load(&g_tx_on)) return tx_key(e);   // the text entry takes every key while it is open
         int32_t k = AKeyEvent_getKeyCode(e), down = AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN;
@@ -483,52 +626,101 @@ static int handle_event(AInputEvent *e) {
             if (down && AKeyEvent_getRepeatCount(e) == 0) { if (atomic_load(&g_menu)) menu_close(); else menu_open(k == AKEYCODE_BACK ? -1 : 0); }
             return 1;
         }
-        uint64_t bit = key_bit(k);
+        uint64_t bit = key_bit(k, device);
         if (!bit) {   // the rest: the system's. A controller's key nothing maps is logged once, so a new controller's menu key can be found
             static uint8_t seen[64];
             if ((src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD && down && k >= 0 && k < 512 && !(seen[k >> 3] >> (k & 7) & 1)) {
                 seen[k >> 3] |= (uint8_t)(1 << (k & 7)); LOG("[input] controller key %d (device %d): not mapped", k, AInputEvent_getDeviceId(e)); }
             return 0;
         }
-        atomic_store(&g_overlay, 0); g_pad_used = 1; dm_haptics_android_device(AInputEvent_getDeviceId(e));   // a controller is in use: the gamepad steps aside (until a touch)
         if (atomic_load(&g_menu)) { if (down && AKeyEvent_getRepeatCount(e) == 0) menu_key(bit); return 1; }
-        if (down) g_btn |= bit; else if (AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_UP) g_btn &= ~bit;
-        dm_pad_players(1); pad_publish(); return 1;
-    }
-    if (atomic_load(&g_tx_on) && ((src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK || (src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD)) return 1;   // sticks: not for the text entry
-    if ((src & AINPUT_SOURCE_JOYSTICK) == AINPUT_SOURCE_JOYSTICK || (src & AINPUT_SOURCE_GAMEPAD) == AINPUT_SOURCE_GAMEPAD) {
-        g_pad_used = 1; dm_haptics_android_device(AInputEvent_getDeviceId(e));
-        if (atomic_load(&g_menu)) {   // the hat moves the selection
-            static float hy; float y = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_Y, 0);
-            if (y < -0.5f && hy >= -0.5f) menu_key(DM_BTN_UP); else if (y > 0.5f && hy <= 0.5f) menu_key(DM_BTN_DOWN);
-            hy = y; return 1;
+        pthread_mutex_lock(&g_pad_mu);
+        if (!atomic_load(&g_bg) && !atomic_load(&g_tx_on)) {
+            if (down && (g_pad_device == device || AKeyEvent_getRepeatCount(e) == 0)) {
+                atomic_store(&g_overlay, 0);
+                pad_use_locked(device);
+                g_btn |= bit;
+                pad_publish();
+            } else if (g_pad_device == device && AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_UP) {
+                g_btn &= ~bit;
+                pad_publish();
+            }
         }
-        g_ax[0] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_X, 0); g_ax[1] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Y, 0);
-        g_ax[2] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Z, 0); g_ax[3] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RZ, 0);
-        g_ax[4] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_LTRIGGER, 0); g_ax[5] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RTRIGGER, 0);
-        g_ax[6] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_X, 0); g_ax[7] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_Y, 0);
-        if (g_ax[4] == 0) g_ax[4] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_BRAKE, 0); if (g_ax[5] == 0) g_ax[5] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_GAS, 0);
-        dm_pad_players(1); pad_publish(); return 1;
+        pthread_mutex_unlock(&g_pad_mu);
+        return 1;
+    }
+    if (pad_source && type == AINPUT_EVENT_TYPE_MOTION) {
+        if (atomic_load(&g_tx_on)) return 1;
+        float hat_y = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_Y, 0);
+        if (atomic_load(&g_menu)) {   // the hat moves the selection
+            pthread_mutex_lock(&g_pad_mu);
+            float prev = g_menu_hat;
+            g_menu_hat = hat_y;
+            pthread_mutex_unlock(&g_pad_mu);
+            if (hat_y < -0.5f && prev >= -0.5f) menu_key(DM_BTN_UP);
+            else if (hat_y > 0.5f && prev <= 0.5f) menu_key(DM_BTN_DOWN);
+            return 1;
+        }
+        int rxry = pad_info(device).right_rxry;
+        float axes[] = {
+            AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_X, 0), AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Y, 0),
+            AMotionEvent_getAxisValue(e, rxry ? AMOTION_EVENT_AXIS_RX : AMOTION_EVENT_AXIS_Z, 0),
+            AMotionEvent_getAxisValue(e, rxry ? AMOTION_EVENT_AXIS_RY : AMOTION_EVENT_AXIS_RZ, 0),
+            AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_LTRIGGER, 0), AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RTRIGGER, 0),
+            AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_X, 0), hat_y,
+        };
+        if (axes[4] == 0) axes[4] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_BRAKE, 0);
+        if (axes[5] == 0) axes[5] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_GAS, 0);
+        int active = axis(axes[0]) || axis(axes[1]) || axis(axes[2]) || axis(axes[3]) ||
+                     axes[4] > 0.5f || axes[5] > 0.5f || fabsf(axes[6]) > 0.5f || fabsf(axes[7]) > 0.5f;
+        pthread_mutex_lock(&g_pad_mu);
+        if (!atomic_load(&g_bg) && !atomic_load(&g_tx_on) && (active || g_pad_device == device)) {
+            if (active) atomic_store(&g_overlay, 0);
+            pad_use_locked(device);
+            memcpy(g_ax, axes, sizeof g_ax);
+            pad_publish();
+        }
+        pthread_mutex_unlock(&g_pad_mu);
+        return 1;
     }
     if ((src & AINPUT_SOURCE_TOUCHSCREEN) == AINPUT_SOURCE_TOUCHSCREEN) { touch_event(e); return 1; }
     return 0;
 }
 static int on_input(int fd, int events, void *data) {
-    (void)fd; (void)events; (void)data;
+    (void)fd; (void)events;
+    AInputQueue *queue = data;
+    pthread_mutex_lock(&g_queue_mu);
     AInputEvent *e;
-    while (g_queue && AInputQueue_getEvent(g_queue, &e) >= 0) {
+    while (g_queue == queue && AInputQueue_getEvent(queue, &e) >= 0) {
         // no preDispatch: the app shows no soft keyboard (the text entry draws its own), and the IME's pre-dispatch swallowed a keyboard's letter keys
-        AInputQueue_finishEvent(g_queue, e, handle_event(e));
+        int handled = handle_event(e);
+        if (handled) guest_overlay_update();
+        AInputQueue_finishEvent(queue, e, handled);
     }
+    pthread_mutex_unlock(&g_queue_mu);
     return 1;
 }
 static void *input_thread(void *a) {
-    (void)a; g_ilooper = ALooper_prepare(0);
+    (void)a; atomic_store(&g_ilooper, ALooper_prepare(0));
     for (;;) ALooper_pollOnce(-1, NULL, NULL, NULL);
     return NULL;
 }
-static void on_queue_created(ANativeActivity *a, AInputQueue *q) { (void)a; g_queue = q; while (!g_ilooper) usleep(1000); AInputQueue_attachLooper(q, g_ilooper, 1, on_input, NULL); }
-static void on_queue_destroyed(ANativeActivity *a, AInputQueue *q) { (void)a; AInputQueue_detachLooper(q); g_queue = NULL; }
+static void on_queue_created(ANativeActivity *a, AInputQueue *q) {
+    (void)a;
+    ALooper *looper;
+    while (!(looper = atomic_load(&g_ilooper))) usleep(1000);
+    pthread_mutex_lock(&g_queue_mu);
+    g_queue = q;
+    pthread_mutex_unlock(&g_queue_mu);
+    AInputQueue_attachLooper(q, looper, 1, on_input, q);
+}
+static void on_queue_destroyed(ANativeActivity *a, AInputQueue *q) {
+    (void)a;
+    pthread_mutex_lock(&g_queue_mu);
+    if (g_queue == q) { g_queue = NULL; pad_reset(); }
+    pthread_mutex_unlock(&g_queue_mu);
+    AInputQueue_detachLooper(q);
+}
 
 // ---- the host ----
 int main(int argc, char **argv);   // dm/host/main.c
@@ -556,6 +748,9 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     g_act = act;
     { AConfiguration *cfg = AConfiguration_new(); AConfiguration_fromAssetManager(cfg, act->assetManager); g_dpi = AConfiguration_getDensity(cfg); AConfiguration_delete(cfg); }
     act->callbacks->onNativeWindowCreated = on_window_created; act->callbacks->onNativeWindowDestroyed = on_window_destroyed;
+#ifdef DM_GUEST_VULKAN
+    act->callbacks->onNativeWindowResized = on_window_resized;
+#endif
     act->callbacks->onInputQueueCreated = on_queue_created; act->callbacks->onInputQueueDestroyed = on_queue_destroyed;
     act->callbacks->onPause = on_pause; act->callbacks->onResume = on_resume; act->callbacks->onDestroy = on_destroy;
     ANativeActivity_setWindowFlags(act, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);

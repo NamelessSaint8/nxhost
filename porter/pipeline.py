@@ -43,6 +43,9 @@ class Options:
     title_id: str = ''                # the game to port when the folder holds several, e.g. a cartridge dump with two games (upstream's --title-id / TITLE_ID)
     tool_device: str = ''              # run the Mac-host steps (the heap check, captures) on an Android device instead: an adb serial, or 'any' for the first attached
     jobs: int = field(default_factory=lambda: os.cpu_count() or 8)
+    program_index: int = 0             # program within the application selected by title_id
+    program_romfs: tuple = ()          # repeatable INDEX=IMAGE entries for sibling program data on Android
+    guest_vulkan_shaders: Path = None  # original-module SHA-256 names for replacements in direct Vulkan debug builds
 
 
 def app_stem(g, name):   # the file name of the APK and the data pack: the profile's iOS IPA name without .ipa (NeoTheWorldEndsWithYou)
@@ -95,10 +98,21 @@ class Port:
         self.result = {}
         self.env = dict(os.environ)   # until run() gives the port its child environment (dotnet on PATH); inputs() may be called first (tests do)
         self.work = None              # set by begin(): a child of a both run inherits it, and so neither scans nor takes the lock again (QUAL-13)
+        self.parent_app = None        # required by the extractor when targeting a secondary program
+        self.program_images = {}
+        self.shader_overrides = ()
+        self.guest_vulkan = False
         self.multi_target = False     # a both run's target: a profile with no android.tsv is a skip for it, not a failure (D-07)
 
     def _preflight(self):   # the folder, the prod.keys and the output folder, resolved and checked before any tool is probed (a both run's children inherit them)
         o = self.o
+        if o.program_romfs:
+            if o.platform != 'android': raise BuildError('--program-romfs requires --platform android')
+            self.program_images = datapack.program_images(o.program_romfs, o.program_index)
+        if o.guest_vulkan_shaders is not None:
+            if o.platform != 'android' or not (o.experimental and o.debug):
+                raise BuildError('--guest-vulkan-shaders requires --platform android --experimental --debug')
+            self.shader_overrides = datapack.guest_shader_files(o.guest_vulkan_shaders)
         o.folder = Path(o.folder).expanduser().resolve()
         if not o.folder.is_dir(): raise BuildError(f'not a folder: {o.folder}')
         keys = o.keys or self.cfg.get('keys')
@@ -122,7 +136,7 @@ class Port:
                 rows.append({'platform': platform, 'status': 'skipped', 'out': '', 'reason': MAC_NEEDS_MAC})
                 continue
             child = Port(replace(o, platform=platform))
-            child.work, child.app, child.fam = self.work, self.app, self.fam   # inputs() sees work and keeps the scan and the lock the driver took
+            child.work, child.app, child.fam, child.parent_app = self.work, self.app, self.fam, self.parent_app
             child.multi_target = True
             runlog.set_platform(platform)
             try:
@@ -175,8 +189,13 @@ class Port:
         self.check_graphics()
         self.fps_unlock()
         self.rewrite()
-        if o.install: self.pull_captures()
-        self.shaders()
+        if self.guest_vulkan:
+            self.dmsv = None  # guest vkCreateShaderModule supplies SPIR-V at runtime
+            PROG.stage('Vulkan shaders')
+            PROG.end('supplied by the game at runtime')
+        else:
+            if o.install: self.pull_captures()
+            self.shaders()
         self.host()
         self.apk()
         self.data()
@@ -195,8 +214,14 @@ class Port:
         o = self.o
         say(f'game folder: {o.folder}')
         want = int(o.title_id, 16) if o.title_id else None
+        if not 0 <= o.program_index <= 255:
+            raise BuildError('program index must be between 0 and 255')
         with nsp.package_title_reader(NXNATIVE, o.keys, self.env) as reader:   # a package with neither a ticket nor a [title ID] tag names itself from its meta NCA
             self.app, self.fam = nsp.scan_nsps(o.folder, reader, reader.contents, want)
+        if o.program_index:
+            self.parent_app = self.app
+            self.app += o.program_index
+            say(f'program {o.program_index} ({self.app:016X}) of application {self.parent_app:016X}')
         tid = f'{self.app:016X}'
         self.work = o.folder / f'{tid}_build'
         from porter import lock; self.lock = lock.take(self.work, 'port')   # D-06/D-07: one port or install of this game folder at a time, held until porter ends
@@ -261,9 +286,15 @@ class Port:
                                          f'{free / 2**30:.1f} GB is free')
         if not extracted: return
         out = next(d for d in (self.o.out, *self.o.out.parents) if d.exists())
-        if os.stat(out).st_dev == os.stat(self.work).st_dev: return
+        output_device = os.stat(out).st_dev
+        sibling_bytes = sum(image.stat().st_size for image in self.program_images.values() if image.stat().st_dev != output_device)
+        same_device = output_device == os.stat(self.work).st_dev
+        if same_device and not sibling_bytes: return
         # another volume: the data pack's hard links become copies there (datapack.link_or_copy)
-        rs = Path(nsp.rfs.source(self.game)); need, free = (rs.stat().st_size if rs.is_file() else size(rs)) + size(self.aoc) + 2**30, shutil.disk_usage(out).free
+        need, free = sibling_bytes + 2**30, shutil.disk_usage(out).free
+        if not same_device:
+            rs = Path(nsp.rfs.source(self.game))
+            need += (rs.stat().st_size if rs.is_file() else size(rs)) + size(self.aoc)
         if free < need: raise BuildError(f'not enough disk space for the output folder {self.o.out}: the data pack needs about {need / 2**30:.1f} GB there, {free / 2**30:.1f} GB is free')
 
     def use_profile_dir(self, pdir, first):   # every tool finds the game's profile in pdir (game.py DM_GAMES_DIR; first: before dm/games)
@@ -282,7 +313,7 @@ class Port:
             if (d / 'game.tsv').is_file(): say(f'no game profile for {tid}: reusing the provisional profile from the last run ({d}; delete it to survey again)')
             else:
                 with nuget.restored(NXNATIVE / 'dm/tools/nx_extract', self.tools['dotnet'], self.env, self.work / 'logs' / 'nuget_restore.log'):   # survey builds nx_extract
-                    facts = nsp.survey(self.o.folder, self.app, self.fam, self.o.keys, NXNATIVE, PY, self.env)
+                    facts = nsp.survey(self.o.folder, self.app, self.fam, self.o.keys, NXNATIVE, PY, self.env, parent_app=self.parent_app)
                 facts['survey'] = f'<NSP folder>/{tid}_survey/survey.md'
                 nsp.rmtree(tmp); nsp.write_profile(tmp, self.app, facts); nsp.swap_in(tmp, d)
             self.provisional = True
@@ -308,7 +339,7 @@ class Port:
         with nuget.restored(NXNATIVE / 'dm/tools/nx_extract', self.tools['dotnet'], self.env, self.logs / 'nuget_restore.log'):
             nx = nsp.build_nx_extract(NXNATIVE, self.work, self.logs, self.env)
         PROG.end()
-        self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g, self.app, env=self.env) for ver in self.versions}
+        self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g, self.app, env=self.env, parent_app=self.parent_app) for ver in self.versions}
         bad = [] if self.derived else [f'{v}: {x}' for v in self.versions for x in nsp.build_mismatch(self.dirs[v], v, g)]
         if bad and self.provisional: raise BuildError(f'not the builds the provisional profile registers: {"; ".join(bad)}')
         if bad:
@@ -322,7 +353,7 @@ class Port:
             self.use_profile_dir(pdir, first=True)
             self.g = game.load(str(pdir / g.id)); self.ap = android_profile.AndroidProfile(self.g)
             say(f'derived game profile for {self.pkg_ver} ({disp}): {self.g.dir}')
-        self.aoc = nsp.extract_aoc(nx, o.keys, NXNATIVE, self.work, self.app, self.fam, self.logs, env=self.env)
+        self.aoc = nsp.extract_aoc(nx, o.keys, NXNATIVE, self.work, self.parent_app or self.app, self.fam, self.logs, env=self.env)
         self.base = next((self.dirs[v] for v in self.versions if picks[v][1] is None), self.dirs[self.versions[0]])
         self.app_name = o.app_name or nacp.name(self.base / 'control.nacp') or self.g.get('name', self.g.id)
         self.display = nacp.version(self.game / 'control.nacp') or nacp.version(self.base / 'control.nacp') or '1.0'
@@ -334,10 +365,11 @@ class Port:
         say(f'app: {self.app_name} {self.display}' + (f' ({self.package})' if self.package else '') + f', game language {self.lang}')
 
     def check_graphics(self):
-        """What the Android host can run: NVN games whose shaders are all in their files. The other kinds need a step upstream runs on a Mac (booting the game in the Mac host)
-        or a graphics layer the Android host does not have yet"""
+        """Select the graphics path from the game's imports and shader sources."""
         src = profile_guess.build_sources(self.game / 'ExeFS', nsp.rfs.source(self.game), self.g.words('modules'))
         gfx = src['graphics'][0]
+        if self.o.guest_vulkan_shaders is not None and gfx != 'vulkan':
+            raise BuildError(f'--guest-vulkan-shaders requires a direct Vulkan game; {self.app_name} uses {gfx}')
         if self.mac:   # the Mac host runs NVN, Vulkan and GL, but porter drives the NVN path (every Android profile's): upstream's script takes the others
             if gfx != 'nvn':
                 raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): porter builds the NVN path for the Mac '
@@ -347,7 +379,22 @@ class Port:
                 raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({"; ".join(src[k][1] for k in extra)}): '
                                  f'python nxnative/scripts/build_ipa_from_nsp.py <folder> --platform mac-app runs it')
             return
-        if gfx != 'nvn': raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): the Android host replays NVN only so far')
+        if gfx == 'vulkan' and self.o.experimental:
+            commands = (DM / 'android/guest_vk_commands.inc').read_text(encoding='utf-8')
+            supported = set(re.findall(r'^[A-Z_]+\((vk\w+)[,)]', commands, re.M))
+            for module in self.g.words('modules'):
+                image = profile_guess.nso(self.game / 'ExeFS' / module)[0]
+                imports = {s for s, defined, _ in profile_guess.nso_syms.dynsyms(image) if not defined and re.match(r'vk[A-Z]', s)}
+                missing = sorted(imports - supported)
+                if missing:
+                    raise BuildError(f'{module} needs Vulkan commands outside the Android bridge: {", ".join(missing)}')
+            self.guest_vulkan = True
+            PROG.add(-1)  # direct Vulkan has no offline shader split
+            say('experimental Android guest Vulkan: the game supplies its SPIR-V to the device driver')
+            return
+        if gfx != 'nvn':
+            reason = 'direct Vulkan requires --experimental' if gfx == 'vulkan' else 'the Android host has no backend for this graphics API'
+            raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): {reason}')
         for k in ('glslc_capture', 'ue_decode', 'oodle_packs', 'ue_legacy'):
             if src[k][0]: raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({src[k][1]}), which a Windows port cannot run yet')
 
@@ -470,7 +517,8 @@ class Port:
             return
         PROG.stage('host', step=f'NDK {self.tools["ndk"].name}')
         out = self.aw / ('host-debug' if self.o.debug else 'host')
-        nsp.run([PY, DM / 'android/build.py', '--game', self.g.id, '--ndk', self.tools['ndk'], '--out', out, '--lib', '--jobs', str(self.o.jobs)] + ([] if self.o.debug else ['--release']),
+        nsp.run([PY, DM / 'android/build.py', '--game', self.g.id, '--ndk', self.tools['ndk'], '--out', out, '--lib', '--jobs', str(self.o.jobs)]
+                + (['--guest-vulkan'] if self.guest_vulkan else []) + ([] if self.o.debug else ['--release']),
                 self.logs / 'android_host.log', env=self.env)
         self.so = out / 'libdmhost.so'
         if not self.so.is_file(): raise BuildError(f'build.py made no {self.so}')
@@ -479,7 +527,7 @@ class Port:
     # ---- apk: the host as a NativeActivity app, signed with the player's key ----
     def apk(self):
         PROG.stage('APK')
-        stem = app_stem(self.g, self.app_name)
+        stem = self.android_stem()
         self.apk_path = self.o.out / f'{stem}.apk'; self.o.out.mkdir(parents=True, exist_ok=True)
         icon = self.icon()
         nsp.run([PY, DM / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
@@ -499,12 +547,19 @@ class Port:
         return dst
 
     # ---- data: the files the app reads from its files folder ----
+    def android_stem(self):
+        if self.o.program_index and self.o.app_name:
+            return f'{nsp.ipa_name(self.o.app_name, self.app)[:-4]}-p{self.o.program_index}'
+        stem = app_stem(self.g, self.app_name)
+        return f'{stem}-p{self.o.program_index}' if self.o.program_index else stem
+
     def data(self):
         PROG.stage('data pack', step='linking')
-        dst = self.o.out / f'{app_stem(self.g, self.app_name)}-data'
+        dst = self.o.out / f'{self.android_stem()}-data'
         seed = datapack.matching_pipeline_seed(self.g.dir, self.game / 'ExeFS/main', self.dmsv)
         man = datapack.build(dst, profile=self.ap, version=self.pkg_ver, display=self.display, patched=self.patched, romfs=Path(nsp.rfs.source(self.game)), shaders=self.dmsv, fonts=(NXNATIVE / 'dm/font/standard.ttf', NXNATIVE / 'dm/font/nintendo_ext.ttf'),
-                             aoc=self.aoc, language=self.lang, package=self.package, build=self.work, env=self.fps_env, files=self.fps_files, pipeline_seed=seed, progress=lambda what: PROG.set(step=f'linking {what}'))
+                             aoc=self.aoc, language=self.lang, package=self.package, build=self.work, env=self.fps_env, files=self.fps_files, pipeline_seed=seed, program_images=self.program_images,
+                             guest_vulkan_shaders=self.shader_overrides, progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)
         PROG.end(f'{man["files"]:,} files, {man["bytes"] / 2**30:.1f} GB')
 
@@ -515,7 +570,9 @@ class Port:
     # ---- mac: the app packed from the Mac host, the Metal libraries and the build's files (upstream's mac_app) ----
     def pack_app(self):
         out = self.o.out
-        dst = out if out.suffix == '.app' and not out.is_dir() else out / f'{nsp.mac_app_name(self.o.app_name or self.app_name)}.app'
+        stem = nsp.mac_app_name(self.o.app_name or self.app_name)
+        if self.o.program_index: stem += f'-p{self.o.program_index}'
+        dst = out if out.suffix == '.app' and not out.is_dir() else out / f'{stem}.app'
         nsp.mac_app(PY, NXNATIVE, dst, self.app, self.work, self.game, self.patched, self.host_bin, self.font, self.msl, self.aoc, 'nvn', self.lang, self.g,
                     self.app_name, self.display, f'org.nxnative.{self.app:016x}', self.icon(), '-', self.env, self.logs)   # '-' = ad-hoc: the app runs on the Mac that built it
         self.app_path = dst

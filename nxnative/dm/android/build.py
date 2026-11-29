@@ -20,6 +20,7 @@ ap.add_argument('--only-compile', action='store_true', help='compile every sourc
 ap.add_argument('--keep-going', action='store_true')
 ap.add_argument('-O', default='2')
 ap.add_argument('--gfx', default='vk', choices=('vk', 'null'), help='graphics backend: Vulkan or the null device')
+ap.add_argument('--guest-vulkan', action='store_true', help='include the native Android bridge for guest Vulkan imports')
 ap.add_argument('--release', action='store_true', help='a build to keep installed: no debug information, stripped, no DM_CTL')
 a = ap.parse_args()
 if not (a.exe or a.lib): a.exe = a.lib = True
@@ -57,6 +58,8 @@ def srcs(*globs): return [p for g in globs for p in sorted(DM.glob(g))]
 HOST = [p for p in srcs('host/*.c') if p.name not in ('hle_movie_avc.c', 'hle_movie_av1.c', 'hle_cheats.c')]   # VideoToolbox / GCD: dm/android/movie_avc.c / movie_av1.c / cheats_stub.c instead
 GFX = srcs('gfx/*.c', 'gfx/nvn/*.c', 'gfx/tex/*.c')
 PORT = [p for p in srcs('android/compat/*.c', 'android/*.c') if not (p.name == 'gfx_null.c' and a.gfx != 'null') and not (p.name.startswith('gfx_vk') and a.gfx != 'vk')]   # one graphics backend
+if not a.guest_vulkan: PORT = [p for p in PORT if p.name != 'guest_vk.c']
+elif a.gfx == 'vk': PORT += srcs('android/guest_*.cpp')  # NDK surface_control.h uses C++ references
 ASM = srcs('host/entry.S', 'gfx/nvn/nvn_entry.S', 'gfx/nvn/nvn_thunks.S')
 VPX = srcs('third_party/libvpx/**/*.c')
 # dav1d (dm/third_party/dav1d): the AV1 movie decoder (android/movie_av1.c). The same source list and arm64 assembly the Mac host builds.
@@ -71,6 +74,7 @@ CFLAGS = [TARGET, f'-O{a.O}'] + DBG + ['-fPIC', '-fno-omit-frame-pointer', '-ffi
           '-Wno-format', '-Wno-deprecated-declarations', '-Wno-gnu-folding-constant', '-Werror=implicit-function-declaration', '-Werror=return-type',
           '-Werror=incompatible-pointer-types', '-Werror=int-conversion', '-D_GNU_SOURCE', '-DDM_ANDROID=1', '-fno-strict-aliasing', '-fvisibility=hidden'] + (['-DDM_RELEASE=1'] if a.release else [])
 VPX_FLAGS = [TARGET, '-O2'] + DBG + ['-fPIC', f'-I{DM / "third_party/libvpx"}', f'-I{DM / "third_party/libvpx/config"}', '-w']
+if a.guest_vulkan: CFLAGS.append('-DDM_GUEST_VULKAN=1')
 
 import hashlib, shutil
 _stamp = obj / 'flags.stamp'; _flags = hashlib.sha256(repr((CFLAGS, INC, VPX_FLAGS, DAV1D_FLAGS, CC)).encode()).hexdigest()

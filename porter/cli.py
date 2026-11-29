@@ -35,6 +35,11 @@ def _parser():
     po.add_argument('--package', default='', help="the app's package instead of the profile's (a test install beside another build of the game)")
     po.add_argument('--fps60', action='store_true', help='60 fps: the profile\'s own frame-rate cap, else the community\'s FPSLocker-Warehouse config of the game\'s build, fetched from GitHub')
     po.add_argument('--title-id', default='', help='the game to port when the folder holds several, e.g. a cartridge dump with two games')
+    po.add_argument('--program-index', type=int, default=0, help='build one program inside the selected application (0–255, default 0)')
+    po.add_argument('--program-romfs', action='append', default=[], metavar='INDEX=IMAGE',
+                    help='include a sibling program’s DMROMFS1 image in the Android data pack (repeat for each program index)')
+    po.add_argument('--guest-vulkan-shaders', type=Path, metavar='DIR',
+                    help='experimental Android debug build: load replacement SPIR-V modules named <original SHA-256>.spv')
     po.add_argument('--tool-device', default='', help="run the Mac-host steps (the heap check) on an Android device instead: an adb serial, or 'any'")
     po.add_argument('--allow-other-metal', action='store_true', help='--platform mac-app: build the Metal shaders with this Mac\'s compiler even when it is not the one dmsh_chain.lock pins (untested)')
     po.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
@@ -137,6 +142,7 @@ def cmd_port(a):
     from porter import pipeline
     opts = pipeline.Options(folder=Path(a.folder), keys=Path(a.keys) if a.keys else None, out=Path(a.out) if a.out else None, version=a.version, language=a.language,
                             app_name=a.app_name, install=a.install, device=a.device, replace_signer=a.replace_signer, debug=a.debug, experimental=a.experimental, package=a.package, fps60=a.fps60, jobs=a.jobs, title_id=a.title_id,
+                            program_index=a.program_index, program_romfs=tuple(a.program_romfs), guest_vulkan_shaders=a.guest_vulkan_shaders,
                             tool_device=getattr(a, 'tool_device', ''), platform=getattr(a, 'platform', 'android'), allow_other_metal=getattr(a, 'allow_other_metal', False))
     def go():   # D-06/Pitfall 6: a failed target is the exit code, never a raise (raising would put an error event after result and lose the other target's outcome)
         res = pipeline.Port(opts).run()

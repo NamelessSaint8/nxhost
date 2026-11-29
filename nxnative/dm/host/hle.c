@@ -30,6 +30,13 @@ uint64_t unimpl_c(unsigned idx, uint64_t *regs) {
 static uint32_t name_h(const char *s) { uint32_t h = 2166136261u; while (*s) h = (h ^ (uint8_t)*s++) * 16777619u; return h; }
 static unsigned *g_hle_idx, g_hle_mask; static const hle_ent *g_hle_sec;
 static const hle_ent *hle_find(const char *name) {
+#ifdef DM_GUEST_VULKAN
+    if (name[0] == 'v' && name[1] == 'k') {
+        const hle_ent *dm_guest_vk_find(const char *);
+        const hle_ent *vk = dm_guest_vk_find(name);
+        if (vk) return vk;
+    }
+#endif
     if (!g_hle_mask) {
         unsigned long secsz;
         g_hle_sec = (const hle_ent *)getsectiondata(&_mh_execute_header, "__DATA", "swhle", &secsz);

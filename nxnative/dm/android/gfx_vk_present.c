@@ -168,16 +168,16 @@ static VkFramebuffer ov_fb(uint32_t idx) {
     return g_ov.fb[idx];
 }
 static _Atomic uint64_t g_fps_frames;   // the game's frames shown (mtl_present), which the counter counts
-static uint32_t ov_layout_sprites(uint32_t h) {   // places the sprites, returns the strip's height
+static uint32_t ov_layout_sprites(uint32_t h, float sprites[SP_N][3]) {   // places the sprites, returns the strip's height
     float x = 4, top = (float)h, mr = 0, disc = 0;
     for (int i = 0; i < OV_N; i++) if (OV_CTLS[i].kind == OV_BUTTON && ov_r(&OV_CTLS[i]) * h > disc) disc = ov_r(&OV_CTLS[i]) * h;
     for (int i = 0; i < SP_N; i++) {
         const ov_ctl *c = i < OV_N ? &OV_CTLS[i] : NULL;
         float r = !c ? (i == SP_DISC ? disc : 6) : c->kind == OV_STICK_L || c->kind == OV_STICK_R ? ov_r(c) * OV_KNOB * h : c->kind == OV_MENU ? ov_r(c) * h
                 : ov_shoulder(c) ? ov_r(c) * OV_SHOULDER_EXT * h : 0;   // a shoulder button's glow is its own shape
-        g_ov.sp[i][2] = r; if (!r) continue; g_ov.sp[i][0] = x + r + 2; x += 2 * r + 8; if (r > mr) mr = r;
+        sprites[i][2] = r; if (!r) continue; sprites[i][0] = x + r + 2; x += 2 * r + 8; if (r > mr) mr = r;
     }
-    for (int i = 0; i < SP_N; i++) g_ov.sp[i][1] = top + mr + 4;
+    for (int i = 0; i < SP_N; i++) sprites[i][1] = top + mr + 4;
     return (uint32_t)(2 * mr + 8);
 }
 static void ov_plot(uint8_t *px, uint32_t w, uint32_t h, int x, int y, uint8_t a, uint8_t v) {
@@ -258,7 +258,7 @@ static void ov_menu_icon(const ov_canvas *cv, float cx, float cy, float r) {   /
 // (overlay_layout.h ov_kb_*: the same rectangles the touches are tested against) with the highlighted key, and the controller's keys
 static void ov_text_panel(const ov_canvas *cv) {
     char title[128], text[256]; int sel, shift; if (!dm_text_entry(title, sizeof title, text, sizeof text, &sel, &shift)) return;
-    float W = (float)g_ov.pw, H = (float)g_ov.ph, p[4] = {0, 0, W, H}, pad = W * 0.03f;
+    float W = (float)cv->w, H = (float)cv->h, p[4] = {0, 0, W, H}, pad = W * 0.03f;
     static const uint8_t bg[4] = {14, 14, 20, 236}, field[4] = {255, 255, 255, 30}, key[4] = {255, 255, 255, 26}, dim[4] = {200, 200, 210, 255};
     cv_rrect(cv, 0, 0, W, H, H * 0.03f, bg);
     int ts = (int)fmaxf(1, roundf(H * 0.045f / 7)), xs = (int)fmaxf(1, roundf(H * 0.06f / 7)), ks = (int)fmaxf(1, roundf(H * 0.05f / 7)), hs = (int)fmaxf(1, roundf(H * 0.036f / 7));
@@ -282,13 +282,12 @@ static void ov_text_panel(const ov_canvas *cv) {
     while (hs > 1 && cv_text_w(k, hs) > W - 2 * pad) hs--;
     cv_text(cv, (W - cv_text_w(k, hs)) / 2, H * 0.95f, k, hs, dim);
 }
-static void ov_panel(int st) {   // the pause menu, for menu state st (dm_menu_state), into the panel's rows of the upload buffer
-    ov_canvas cv = {g_ov.px, g_ov.w, 0, g_ov.h + g_ov.sh, g_ov.pw, g_ov.ph};
-    for (uint32_t y = 0; y < g_ov.ph; y++) memset(g_ov.px + 4 * ((size_t)(cv.y0 + y) * g_ov.w), 0, (size_t)g_ov.pw * 4);
+static void ov_panel(ov_canvas cv, int st) {   // the pause menu, for menu state st (dm_menu_state), into the panel's rows of the upload buffer
+    for (uint32_t y = 0; y < cv.h; y++) memset(cv.px + 4 * ((size_t)(cv.y0 + y) * cv.stride + cv.x0), 0, (size_t)cv.w * 4);
     if (st >> 16 & 1) { ov_text_panel(&cv); return; }   // a text entry is open (dm_menu_state)
-    float W = (float)g_ov.pw, u = (float)g_ov.ph / ((OVM_N + 1) * OV_MENU_ROW + 2 * OV_MENU_PAD), pad = OV_MENU_PAD * u, rh = OV_MENU_ROW * u;
+    float W = (float)cv.w, u = (float)cv.h / ((OVM_N + 1) * OV_MENU_ROW + 2 * OV_MENU_PAD), pad = OV_MENU_PAD * u, rh = OV_MENU_ROW * u;
     static const uint8_t bg[4] = {14, 14, 20, 236}, line[4] = {255, 255, 255, 40}, hi[4] = {255, 255, 255, 34}, dim[4] = {200, 200, 210, 255}, off[4] = {80, 80, 92, 255}, knob_off[4] = {215, 215, 222, 255};
-    cv_rrect(&cv, 0, 0, W, (float)g_ov.ph, rh * 0.18f, bg);
+    cv_rrect(&cv, 0, 0, W, (float)cv.h, rh * 0.18f, bg);
     int ts = (int)fmaxf(2, roundf(rh * 0.30f / 7)), is = (int)fmaxf(2, roundf(rh * 0.22f / 7));
     float ty = pad + rh / 2; cv_text(&cv, (W - cv_text_w("PAUSED", ts)) / 2, ty, "PAUSED", ts, C_WHITE);
     cv_rrect(&cv, pad, pad + rh - 1, W - pad, pad + rh, 0.5f, line);
@@ -306,18 +305,28 @@ static void ov_panel(int st) {   // the pause menu, for menu state st (dm_menu_s
         }
         if (i == OVM_MODE) {   // two segments, the current one filled: Performance (handheld) | Resolution (docked)
             static const char *seg[2] = {"Performance", "Resolution"}; int docked = st >> 2 & 1;
-            float sh = rh * 0.46f, sw = fmaxf(cv_text_w(seg[0], is), cv_text_w(seg[1], is)) + sh, x1 = W - pad * 1.6f, x0 = x1 - 2 * sw;
+            float sh = rh * 0.46f, x1 = W - pad * 1.6f;
+            int size = is;
+            float max_segment = (x1 - pad * 2.6f - cv_text_w(labels[i], is)) / 2;
+            while (size > 1 && fmaxf(cv_text_w(seg[0], size), cv_text_w(seg[1], size)) + sh > max_segment) size--;
+            float sw = fmaxf(cv_text_w(seg[0], size), cv_text_w(seg[1], size)) + sh, x0 = x1 - 2 * sw;
             cv_rrect(&cv, x0, cy - sh / 2, x1, cy + sh / 2, sh / 2, off);
             cv_rrect(&cv, x0 + docked * sw, cy - sh / 2, x0 + (docked + 1) * sw, cy + sh / 2, sh / 2, C_ACCENT);
-            for (int k = 0; k < 2; k++) cv_text(&cv, x0 + k * sw + (sw - cv_text_w(seg[k], is)) / 2, cy, seg[k], is, k == docked ? C_WHITE : dim);
+            for (int k = 0; k < 2; k++) cv_text(&cv, x0 + k * sw + (sw - cv_text_w(seg[k], size)) / 2, cy, seg[k], size, k == docked ? C_WHITE : dim);
             continue;
         }
-        if (i == OVM_RATE) {   // the same two-segment shape: 60 fps | 30 fps (bit 8 is 60). A live change, no relaunch: hle_nvn's present interval mode
+        if (i == OVM_RATE) {
+#ifdef DM_GUEST_VULKAN
+            const char *word = "Game controlled";
+            cv_text(&cv, W - pad * 1.6f - cv_text_w(word, is), cy, word, is, dim);
+#else
+            // The NVN host can set its present interval while the game runs.
             static const char *seg[2] = {"60 fps", "30 fps"}; int low = !(st >> 8 & 1);
             float sh = rh * 0.46f, sw = fmaxf(cv_text_w(seg[0], is), cv_text_w(seg[1], is)) + sh, x1 = W - pad * 1.6f, x0 = x1 - 2 * sw;
             cv_rrect(&cv, x0, cy - sh / 2, x1, cy + sh / 2, sh / 2, off);
             cv_rrect(&cv, x0 + low * sw, cy - sh / 2, x0 + (low + 1) * sw, cy + sh / 2, sh / 2, C_ACCENT);
             for (int k = 0; k < 2; k++) cv_text(&cv, x0 + k * sw + (sw - cv_text_w(seg[k], is)) / 2, cy, seg[k], is, k == low ? C_WHITE : dim);
+#endif
             continue;
         }
         int on = st >> (i == OVM_OVERLAY ? 0 : i == OVM_RUMBLE ? 1 : 3) & 1; float sh = rh * 0.40f, sw = sh * 1.85f, sx1 = W - pad * 1.6f, sx0 = sx1 - sw;   // the switch
@@ -326,7 +335,7 @@ static void ov_panel(int st) {   // the pause menu, for menu state st (dm_menu_s
         const char *word = on ? "ON" : "OFF"; cv_text(&cv, sx0 - sh * 0.4f - cv_text_w(word, is), cy, word, is, on ? C_WHITE : dim);
     }
 }
-static void ov_raster(uint8_t *px, uint32_t w, uint32_t h, uint32_t sh) {
+static void ov_raster(uint8_t *px, uint32_t w, uint32_t h, uint32_t sh, const float sprites[SP_N][3]) {
     memset(px, 0, (size_t)w * (h + sh) * 4);
     float H = (float)h; int ts = h > 600 ? 3 : 2;
     for (int i = 0; i < OV_N; i++) {
@@ -343,7 +352,7 @@ static void ov_raster(uint8_t *px, uint32_t w, uint32_t h, uint32_t sh) {
     }
     ov_canvas strip = {px, w, 0, 0, w, h + sh};
     for (int i = 0; i < SP_N; i++) {   // the sprites (the knobs are drawn only as sprites, where the finger has them)
-        float x = g_ov.sp[i][0], y = g_ov.sp[i][1], r = g_ov.sp[i][2]; if (!r) continue;
+        float x = sprites[i][0], y = sprites[i][1], r = sprites[i][2]; if (!r) continue;
         if (i == SP_DISC) cv_disc(&strip, x, y, r, C_WHITE);
         else if (i == SP_BLACK) { static const uint8_t k[4] = {0, 0, 0, 255}; cv_rrect(&strip, x - r, y - r, x + r, y + r, 0, k); }
         else if (OV_CTLS[i].kind == OV_MENU) ov_menu_icon(&strip, x, y, r);
@@ -365,6 +374,22 @@ static float ov_glow(int64_t t, int64_t now) {   // a held button's glow: bright
     if (!t) return 0;
     float f = (float)(now - t) / OV_FLASH_NS; return f >= 1 ? 0.22f : 0.22f + 0.48f * (1 - f) * (1 - f);
 }
+#ifdef DM_GUEST_VULKAN
+// The Android compositor and NVN presenter use the same CPU artwork and profile geometry.
+int dm_overlay_sprite_layout(int h, float sprites[SP_N][3]) { return ov_layout_sprites(h, sprites); }
+void dm_overlay_draw_atlas(uint8_t *rgba, int w, int h, int strip, const float sprites[SP_N][3]) {
+    ov_raster(rgba, w, h, strip, sprites);
+}
+void dm_overlay_draw_panel(uint8_t *rgba, int w, int h, int menu) {
+    ov_panel((ov_canvas){rgba, w, 0, 0, w, h}, menu);
+}
+void dm_overlay_draw_fps(uint8_t *rgba, int w, int h, const char *text) {
+    ov_canvas cv = {rgba, w, 0, 0, w, h};
+    const uint8_t bg[4] = {0, 0, 0, 150};
+    cv_rrect(&cv, 0, 0, w, h, 2, bg);
+    cv_text(&cv, 4, 0.5f * h, text, 2, C_WHITE);
+}
+#endif
 // The frame rate counter: the game's frames shown per second, measured over half a second, in the window's top left corner on a dark block
 static float ov_fps_cell(void) { return 6.0f * g_ov.gs + 2; }   // a character cell's width in texels (a glyph of 5 columns, a gap, a clear texel each side)
 static void ov_fps_glyphs(void) {   // the characters into the rows under the panel
@@ -494,7 +519,7 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
     if (g_ov.w != w || g_ov.h != h) {   // (re)rasterize for this window size
         vkDeviceWaitIdle(V.dev);
         if (g_ov.view) { vkDestroyImageView(V.dev, g_ov.view, NULL); vkDestroyImage(V.dev, g_ov.img, NULL); vk_memory_free(V.dev, g_ov.mem, NULL); vkDestroyBuffer(V.dev, g_ov.up, NULL); vk_memory_free(V.dev, g_ov.upm, NULL); }
-        uint32_t sh = ov_layout_sprites(h); float mr[4]; ov_menu_rect((float)g_sext.width, (float)g_sext.height, mr);
+        uint32_t sh = ov_layout_sprites(h, g_ov.sp); float mr[4]; ov_menu_rect((float)g_sext.width, (float)g_sext.height, mr);
         g_ov.pw = (uint32_t)(mr[2] / 2) + 1; g_ov.ph = (uint32_t)(mr[3] / 2) + 1; if (g_ov.pw > w) g_ov.pw = w;
         g_ov.gs = (uint32_t)fmaxf(2, roundf(h * 0.035f / 7)); g_ov.gh = 7 * g_ov.gs + 4;   // the counter's characters: 3.5% of the window's height
         g_ov.gc = (uint32_t)(w / ov_fps_cell()); if (!g_ov.gc) g_ov.gc = 1;
@@ -512,7 +537,7 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
         VkMemoryAllocateInfo bi = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, bq.size, vk_mem_type(bq.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)};
         VKCHK(vk_memory_allocate(V.dev, &bi, NULL, &g_ov.upm)); VKCHK(vkBindBufferMemory(V.dev, g_ov.up, g_ov.upm, 0));
         void *px; VKCHK(vkMapMemory(V.dev, g_ov.upm, 0, VK_WHOLE_SIZE, 0, &px)); g_ov.px = px;
-        g_ov.w = w; g_ov.h = h; g_ov.sh = sh; ov_raster(g_ov.px, w, h, sh); memset(g_ov.px + (size_t)w * (h + sh) * 4, 0, (size_t)w * (g_ov.ph + g_ov.gh * g_ov.gr) * 4); ov_fps_glyphs();
+        g_ov.w = w; g_ov.h = h; g_ov.sh = sh; ov_raster(g_ov.px, w, h, sh, g_ov.sp); memset(g_ov.px + (size_t)w * (h + sh) * 4, 0, (size_t)w * (g_ov.ph + g_ov.gh * g_ov.gr) * 4); ov_fps_glyphs();
         VkDescriptorImageInfo ii = {g_ov.samp, g_ov.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g_ov.set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii};
         vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
@@ -524,7 +549,7 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
         vkWaitForFences(V.dev, n, f, 1, 1000000000ull);
         y0 = g_ov.h + g_ov.sh; rows = g_ov.ph; g_ov.uploaded = 0;
     }
-    if (menu >= 0 && menu != g_ov.panel) { ov_panel(menu); g_ov.panel = menu; }
+    if (menu >= 0 && menu != g_ov.panel) { ov_panel((ov_canvas){g_ov.px, g_ov.w, 0, g_ov.h + g_ov.sh, g_ov.pw, g_ov.ph}, menu); g_ov.panel = menu; }
     if (!g_ov.uploaded) {
         VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, y0 ? VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED,
             VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, g_ov.img, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
@@ -715,7 +740,12 @@ static uint64_t g_pq_head, g_pq_tail, g_pq_done;   // queued [tail, head), prese
 static pthread_mutex_t g_pq_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_pq_cv = PTHREAD_COND_INITIALIZER;
 // While the game is held (the pause menu) no frame comes: dm_overlay_redraw presents the last one again with what the overlay now shows.
 static _Atomic int g_redraw;
-void dm_overlay_redraw(void) { atomic_store(&g_redraw, 1); pthread_mutex_lock(&g_pq_mu); pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu); }
+void dm_overlay_redraw(void) {
+#ifdef DM_GUEST_VULKAN
+    extern void dm_guest_overlay_request(void);
+    dm_guest_overlay_request();
+#endif
+    atomic_store(&g_redraw, 1); pthread_mutex_lock(&g_pq_mu); pthread_cond_broadcast(&g_pq_cv); pthread_mutex_unlock(&g_pq_mu); }
 static void *present_thread(void *arg) {
     (void)arg; pthread_setname_np(pthread_self(), "vk present");
     typeof(g_pq[0]) last = {0};

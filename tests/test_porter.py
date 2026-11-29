@@ -197,7 +197,7 @@ class Misc(unittest.TestCase):
         d = Path(tempfile.mkdtemp(prefix='nx2a_test_game_')); work, out = d / 'build', d / 'out'; M, G = 2**20, 2**30
         (d / 'g.nsp').write_bytes(b'\0' * M); out.mkdir()
         for f in (work / 'extract/v0/RomFS/f', work / 'aoc/1/f'): f.parent.mkdir(parents=True); f.write_bytes(b'\0' * M)
-        p = NS(o=NS(folder=d, out=out), work=work, fam={'base': d / 'g.nsp', 'updates': [], 'dlc': []}, game=work / 'extract/v0', aoc=work / 'aoc')
+        p = NS(o=NS(folder=d, out=out), work=work, fam={'base': d / 'g.nsp', 'updates': [], 'dlc': []}, game=work / 'extract/v0', aoc=work / 'aoc', program_images={})
         real_du, real_stat, free = shutil.disk_usage, os.stat, {}
         try:
             shutil.disk_usage = lambda q: NS(free=free.get(Path(q), G))
@@ -209,6 +209,9 @@ class Misc(unittest.TestCase):
             free[out] = 2 * M + G - 1
             with self.assertRaisesRegex(pipeline.BuildError, re.escape(str(out))): pipeline.Port.check_space(p, extracted=True)
             free[out] = 2 * M + G; pipeline.Port.check_space(p, extracted=True)
+            p.program_images[0] = d / 'g.nsp'   # a separate 1 MiB sibling also needs copying to this output volume
+            with self.assertRaisesRegex(pipeline.BuildError, re.escape(str(out))): pipeline.Port.check_space(p, extracted=True)
+            free[out] += M; pipeline.Port.check_space(p, extracted=True)
         finally: shutil.disk_usage, os.stat = real_du, real_stat; shutil.rmtree(d, ignore_errors=True)
 
 

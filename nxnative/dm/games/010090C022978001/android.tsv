@@ -1,0 +1,7 @@
+# Kingdom Hearts Final Mix, SDK 20.5.24, direct Vulkan.
+# On the Lenovo TB323FU with Adreno 840, v1.0.0 reaches the Awakening save point
+# after tutorial combat and reloads the save after Android force-stops the app.
+status	experimental
+tested	1.0.0 Lenovo TB323FU / Adreno 840
+package	org.nx2a.khfinalmix
+orientation	landscape

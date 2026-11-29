@@ -1,0 +1,23 @@
+# Kingdom Hearts Final Mix, program 1 of the HD 1.5 + 2.5 ReMIX collection.
+# Direct Vulkan on Android. Program 0 supplies the collection settings RomFS.
+title_id	010090C022978001
+program_id	010090C022978001
+name	Kingdom Hearts Final Mix
+ipa	KingdomHeartsFinalMix.ipa
+app_category	public.app-category.games
+build	v0	1.0.0	main=badf2faf580b712464365c4d529d92c9	subsdk1=99e21f98a397434b534c1459fc38a2b8	sdk=bc204aae7319bab274894f1cc3f5da92
+package	v0
+shader_versions	v0
+
+# The Android Vulkan bridge supplies the imports from NintendoSDK_Vulkan (subsdk0).
+modules	main subsdk1 sdk
+romfs_marker	kh1_second.pkg
+zip_store	.mp4:.pkg:.metallib
+
+# The game plans its heap from a 3328 MB application pool.
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x0
+mem_used	0x4a00000

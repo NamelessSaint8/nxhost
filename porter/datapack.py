@@ -2,7 +2,9 @@
 #   mods/          the rewritten code modules (patch_nso.py's outputs)
 #   RomFS/         the game's files (the packed version's merged RomFS)
 #   aoc/           the player's DLC, as <index>.img files or <index>/ folders
+#   program-romfs/ sibling programs' RomFS images, named <program index>.img
 #   shaders.dmsv   the Vulkan shaders (dm/android/tools/shader_vk.py)
+#   guest-vulkan-shaders/ optional replacement modules for the direct Vulkan debug host
 #   vk_pipeline_seed.ppe   optional first-use pipeline states for this main build and shader bundle
 #   env.txt        host switches: the game language, the DLC folder, the profile's env rows
 #   settings.txt   the pause menu's first-launch defaults (the profile's setting rows); the installer never replaces the player's own
@@ -10,13 +12,15 @@
 # Beside the pack on the host only, never pushed: <name>-data.build, the build folder it was made from, whose lock `porter install` takes (D-07, D-14).
 # Big trees are hard links into the extraction when the volume allows, so the pack takes no extra space; the pack is rebuilt whole when anything in it changes
 # and swapped in by renaming the old one aside first (<name>-data.old), so a crash at any point leaves a working pack (HARD-07).
-import hashlib, json, os, re, shutil, time
+import hashlib, json, os, re, shutil, struct, time
 from pathlib import Path
 
 MANIFEST = 'nx2a-data.json'
 KEEP_ON_DEVICE = ('settings.txt',)          # the player's choices win over the pack's defaults
 PIPELINE_SEED = 'vk_pipeline_seed.ppe'
-OWNED = ('mods', 'RomFS', 'aoc', 'font', PIPELINE_SEED)   # pack-owned entries: remove stale versions on install
+PROGRAM_ROMFS = 'program-romfs'
+GUEST_VULKAN_SHADERS = 'guest-vulkan-shaders'
+OWNED = ('mods', 'RomFS', 'aoc', PROGRAM_ROMFS, GUEST_VULKAN_SHADERS, 'font', PIPELINE_SEED)   # pack-owned entries: remove stale versions on install
 SIDECAR = '.build'                          # <pack>.build beside the pack: the build folder's absolute path (D-14)
 
 
@@ -38,6 +42,66 @@ def link_tree(src, dst):   # (files, bytes)
 def files_folder(package): return f'/sdcard/Android/data/{package}/files'
 
 
+def guest_shader_files(directory):
+    from porter.upstream import BuildError
+    directory = Path(directory).expanduser().resolve()
+    if not directory.is_dir(): raise BuildError(f'guest Vulkan shader directory does not exist: {directory}')
+    entries = sorted(directory.iterdir())
+    if not entries: raise BuildError(f'empty guest Vulkan shader directory: {directory}')
+    for path in entries:
+        if not re.fullmatch(r'[0-9a-f]{64}\.spv', path.name) or not path.is_file():
+            raise BuildError(f'replacement shader must be a file named <lowercase original SHA-256>.spv: {path}')
+        read_guest_shader(path)
+    return entries
+
+
+def read_guest_shader(path):
+    from porter.upstream import BuildError
+    # Match the debug host's size limit. The hash in the filename identifies the ORIGINAL module.
+    size = path.stat().st_size
+    if not 20 < size <= 16 * 1024 * 1024 or size % 4:
+        raise BuildError(f'invalid SPIR-V module size ({size}): {path}')
+    with path.open('rb') as stream:
+        data = stream.read(size + 1)
+    if len(data) != size:
+        raise BuildError(f'replacement shader changed while reading: {path}')
+    magic, version, _, bound, schema = struct.unpack_from('<5I', data)
+    if magic != 0x07230203 or (version & 0xffff00ff) != 0x10000 or (version >> 8 & 255) > 6 or not bound or schema:
+        raise BuildError(f'invalid SPIR-V header: {path}')
+    offset = 20
+    has_entry = False
+    while offset < size:
+        word, = struct.unpack_from('<I', data, offset)
+        count = word >> 16
+        if not count or offset + 4 * count > size:
+            raise BuildError(f'invalid SPIR-V instruction at byte {offset}: {path}')
+        if (word & 0xffff) == 15 and count >= 4:
+            has_entry = True
+        offset += 4 * count
+    if not has_entry: raise BuildError(f'SPIR-V module lacks an entry point: {path}')
+    return data
+
+
+def program_images(entries, current_index):
+    from porter.upstream import BuildError, nsp
+    images = {}
+    for entry in entries:
+        index_text, _, filename = entry.partition('=')
+        if not re.fullmatch(r'[0-9]{1,3}', index_text) or int(index_text) > 255 or not filename:
+            raise BuildError(f'--program-romfs expects INDEX=IMAGE with a program index from 0 to 255: {entry}')
+        index = int(index_text)
+        if index == current_index: raise BuildError(f'program {index} already supplies the main RomFS; select a sibling with --program-romfs')
+        if index in images: raise BuildError(f'duplicate --program-romfs index: {index}')
+        image = Path(filename).expanduser().resolve()
+        if not image.is_file(): raise BuildError(f'program {index} RomFS image is not a file: {image}')
+        try:
+            nsp.rfs.Image(image)  # validate the index and file bounds without loading the payload
+        except (OSError, ValueError) as e:
+            raise BuildError(f'program {index} requires a valid DMROMFS1 image: {e}') from e
+        images[index] = image
+    return images
+
+
 def dlc_indices(aoc):
     """The DLC indices the host can mount, including packs with both layouts for one index."""
     indices = set()
@@ -53,6 +117,8 @@ def dlc_indices(aoc):
 
 def matching_pipeline_seed(profile_dir, main_nso, shaders):
     """Find host pipeline states recorded against these exact game and shader binaries."""
+    if shaders is None:    # guest Vulkan submits its shaders at runtime
+        return None
     seeds = profile_dir / 'android-pipelines'
     if not seeds.is_dir():
         return None
@@ -66,7 +132,7 @@ def matching_pipeline_seed(profile_dir, main_nso, shaders):
     return (build, seed) if seed.is_file() else None
 
 
-def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, language='en-US', package=None, build=None, env=(), files=None, progress=None, fonts=(), pipeline_seed=None):
+def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, language='en-US', package=None, build=None, env=(), files=None, progress=None, fonts=(), pipeline_seed=None, program_images=None, guest_vulkan_shaders=()):
     romfs = Path(romfs) if romfs else romfs   # romfs.py's Path subclass answers is_file() with False; a real pathlib.Path here
     """Write the pack to dst (replacing it). profile: the AndroidProfile; package: the app's, when not the profile's; build: the build folder, named in the sidecar;
     env: more env.txt rows, after the profile's; files: {name in the pack: source} (the 60 fps memory writes, fpslock.tsv). Returns the manifest"""
@@ -82,7 +148,20 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
         if sub == 'RomFS' and src.is_file():   # upstream's RomFS image: one file the host reads in place of the folder (hle_fs.c)
             link_or_copy(src, tmp / 'RomFS.img'); n += 1; b += src.stat().st_size; continue
         dn, db = link_tree(src, tmp / sub); n += dn; b += db
-    link_or_copy(shaders, tmp / 'shaders.dmsv'); n += 1; b += shaders.stat().st_size
+    for index, image in sorted((program_images or {}).items()):
+        if progress: progress(f'program {index} RomFS')
+        link_or_copy(image, tmp / PROGRAM_ROMFS / f'{index}.img')
+        n += 1
+        b += image.stat().st_size
+    if shaders is not None:
+        link_or_copy(shaders, tmp / 'shaders.dmsv'); n += 1; b += shaders.stat().st_size
+    if guest_vulkan_shaders:
+        (tmp / GUEST_VULKAN_SHADERS).mkdir()
+        for source in guest_vulkan_shaders:
+            data = read_guest_shader(source)
+            (tmp / GUEST_VULKAN_SHADERS / source.name).write_bytes(data)
+            n += 1
+            b += len(data)
     for f in fonts:   # the shared-font stand-ins the host needs on Android (the device's own Roboto is Latin-only: a game that measures JIS text dies on it, dm/font/)
         if Path(f).is_file(): link_or_copy(f, tmp / 'font' / Path(f).name); n += 1; b += Path(f).stat().st_size
     for name, src in (files or {}).items(): shutil.copyfile(src, tmp / name); n += 1; b += Path(src).stat().st_size
@@ -103,6 +182,8 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
         rows.append(f'DM_SHARED_FONT_EXT={files_folder(package)}/font/nintendo_ext.ttf')   # the host takes these over its device fallbacks
     if romfs and Path(romfs).is_file(): rows.append(f'DM_ROMFS={files_folder(package)}/RomFS.img')   # the host's default is the RomFS folder beside env.txt
     rows += profile.env + list(env)
+    if program_images: rows.append(f'DM_ROMFS_PROGRAMS={files_folder(package)}/{PROGRAM_ROMFS}')
+    if guest_vulkan_shaders: rows.append(f'DM_GUEST_VK_SPV_DIR={files_folder(package)}/{GUEST_VULKAN_SHADERS}')
     (tmp / 'env.txt').write_text('\n'.join(rows) + '\n', encoding='utf-8', newline='\n')
     if profile.settings: (tmp / 'settings.txt').write_text(''.join(f'{k}={v}\n' for k, v in profile.settings.items()), encoding='utf-8', newline='\n')
     man = dict(title_id=profile.id, name=profile.name, package=package, version=version, display=display, language=language, requires=profile.requires,

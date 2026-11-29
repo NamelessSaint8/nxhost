@@ -25,6 +25,7 @@
 
 #define RES_PATH_NOT_FOUND 0x202u      // fs module 2, description 1
 #define RES_PATH_EXISTS    0x402u      // fs module 2, description 2
+#define RES_TARGET_NOT_FOUND 0x7D402u  // fs module 2, description 1002
 enum { MODE_READ = 1, MODE_WRITE = 2, MODE_APPEND = 4 };
 enum { ENT_DIR = 0, ENT_FILE = 1 };
 enum { DIRMODE_DIR = 1, DIRMODE_FILE = 2 };
@@ -185,18 +186,23 @@ static int img_path(const char *p, int *mi, int64_t *k) {
     }
     return 0;
 }
-static Result mount_ex(const char *name, const char *dir, int ro, int txn) {
+enum mount_kind { MOUNT_NORMAL, MOUNT_TRANSACTION, MOUNT_PROGRAM_IMAGE };
+static Result mount_ex(const char *name, const char *dir, int ro, enum mount_kind kind) {
+    int txn = kind == MOUNT_TRANSACTION;
     pthread_once(&g_txn_lock_once, txn_locks_init);
     PATH_LOCK(); pthread_mutex_lock(&g_lock);
     for (int i = 0; i < g_nmnt; i++)
-        if (!strcmp(g_mnt[i].name, name)) { pthread_mutex_unlock(&g_lock); return RES_OK; }
+        if (!strcmp(g_mnt[i].name, name)) {
+            Result result = kind == MOUNT_PROGRAM_IMAGE && strcmp(g_mnt[i].dir, dir) ? RES_PATH_EXISTS : RES_OK;
+            pthread_mutex_unlock(&g_lock); return result;
+        }
     if (g_nmnt >= MAX_MOUNT) die("mount table full");
     strlcpy(g_mnt[g_nmnt].name, name, sizeof g_mnt[0].name);
     g_mnt[g_nmnt].ro = ro; g_mnt[g_nmnt].overlay[0] = 0; g_mnt[g_nmnt].commit[0] = 0;
     g_mnt[g_nmnt].txn_root = -1;
     atomic_store(&g_mnt[g_nmnt].poison, 0);
     atomic_store(&g_mnt[g_nmnt].first_write_ns, 0);
-    if (!strcmp(name, "rom") && getenv("DM_ROMFS_OVERLAY"))
+    if (kind != MOUNT_PROGRAM_IMAGE && !strcmp(name, "rom") && getenv("DM_ROMFS_OVERLAY"))
         strlcpy(g_mnt[g_nmnt].overlay, getenv("DM_ROMFS_OVERLAY"), sizeof g_mnt[0].overlay);
     // The transaction directory cannot be set up (leftovers cannot be cleared / clone failed, which really happens on a full disk): do not exit; mount the committed directory read-only -- saves still read, every write fails, commits are no-ops, the committed version is untouched, and the front end is told
     // (each of these three failures used to call die: with the phone's storage full the game exited as soon as it mounted its saves)
@@ -224,7 +230,10 @@ static Result mount_ex(const char *name, const char *dir, int ro, int txn) {
     } else strlcpy(g_mnt[g_nmnt].dir, dir, sizeof g_mnt[0].dir);
     g_mnt[g_nmnt].img = NULL;
     struct stat ist;
-    if (ro && !txn) {   // game files: a RomFS folder, or a RomFS image file in its place
+    if (kind == MOUNT_PROGRAM_IMAGE) {
+        if (stat(dir, &ist) || !S_ISREG(ist.st_mode)) { pthread_mutex_unlock(&g_lock); return RES_TARGET_NOT_FOUND; }
+        if (!(g_mnt[g_nmnt].img = img_open(dir))) { pthread_mutex_unlock(&g_lock); return RES_FAIL; }
+    } else if (ro && !txn) {   // game files: a RomFS folder, or a RomFS image file in its place
         // A path that is neither is a stale or mistyped one (an old run command still naming the RomFS folder a rebuild replaced with RomFS.img): stop here, not at the game's
         // first failed read (Echoes of Wisdom crashed 0.3 s after nnMain, GitHub issue #615). Add-on content and system data check their own paths before they mount
         if (stat(dir, &ist) || !(S_ISDIR(ist.st_mode) || S_ISREG(ist.st_mode)))
@@ -238,7 +247,7 @@ static Result mount_ex(const char *name, const char *dir, int ro, int txn) {
     LOG("fs mount %s: → %s%s%s", name, txn ? g_mnt[g_nmnt - 1].dir : dir, ro || txn_err ? " (read-only)" : txn ? " (transactional save: work directory, swapped in atomically on Commit)" : "", g_mnt[g_nmnt - 1].overlay[0] ? " (overlay first)" : "");
     return RES_OK;
 }
-static Result mount(const char *name, const char *dir, int ro) { return mount_ex(name, dir, ro, 0); }
+static Result mount(const char *name, const char *dir, int ro) { return mount_ex(name, dir, ro, MOUNT_NORMAL); }
 
 // APFS is case-insensitive by default, Horizon paths are case-sensitive: every component is looked up exactly by guest name.
 // Ordinary host names are unchanged; only when a name collides on the host is a separate physical name chosen, with the guest name stored in an xattr.
@@ -444,9 +453,18 @@ HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", 
     }
     return r;
 }
+// The indexed overload uses a different fsp-srv request. Its index is explicit even when it is zero.
+HLE_FORCE("_ZN2nn2fs8MountRomEPKciPvm", "fsp-srv; mount the requested program's read-only RomFS", Result, h_fs_MountRomIndex, const char *name, int index, void *cache, size_t sz) {
+    if (index < 0 || index > UINT8_MAX) return RES_TARGET_NOT_FOUND;
+    const char *id = getenv("DM_PROGRAM_ID");
+    if (index == (int)((id ? strtoull(id, NULL, 16) : DM_GAME_PROGRAM_ID) & 0xff)) return h_fs_MountRom(name, cache, sz);
+    dm_thread_service_request();
+    char path[1024]; const char *root = getenv("DM_ROMFS_PROGRAMS");
+    if (!root || !*root || snprintf(path, sizeof path, "%s/%d.img", root, index) >= (int)sizeof path) return RES_TARGET_NOT_FOUND;
+    return mount_ex(name, path, 1, MOUNT_PROGRAM_IMAGE);
+}
 // Add-on content (DLC) RomFS: DM_AOC_DIR/<index>/, extracted from the player's DLC NSPs by the packing script; mounted read-only, using the directory index like rom.
 // The owned index list is reported by the aoc calls in hle_misc.c from the same directory; the game only mounts indices it was given, and a missing directory answers "target not found" (fs 2-1002, as on hardware without that DLC)
-#define RES_TARGET_NOT_FOUND 0x7D402u   // fs module 2, description 1002
 // The cache a Query…CacheSize asks for is, on Horizon, the RomFS's file table as RomFsFileSystem::GetRequiredWorkingMemorySize sizes it: the directory and file hash tables (4 bytes a bucket)
 // and entries (0x18 / 0x20 bytes plus the name, padded to 4). The host reads the files directly and needs no cache, but games take it from heaps sized for the real answer:
 // Mario Kart 8 Deluxe mounts its add-on content (two files) with a cache from its 0x3130-byte AocHeap, and with a 4 KB answer the decryption buffer that follows came back null (main+0x87376c).
@@ -604,7 +622,7 @@ HLE_FORCE("_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE", "fsp-srv; save data 
     if (!d) die("DM_SAVE is not set: point it at a writable copy of a save directory");
     char dd[1024]; strlcpy(dd, d, sizeof dd); size_t L = strlen(dd); while (L > 1 && dd[L - 1] == '/') dd[--L] = 0;   // strip trailing slashes (.work / .new are appended at the same level)
     save_sync_mount(dd, DM_GAME_ID);   // DM_SAVE_SYNC: the cloud's save comes in before the work directory is cloned from the committed one (save_sync.h)
-    return mount_ex(name, dd, 0, 1);
+    return mount_ex(name, dd, 0, MOUNT_TRANSACTION);
 }
 // Device save data: one save for the console instead of one per user. Animal Crossing: New Horizons keeps its island there (3.0.3's main mounts no account save data at all); the host
 // has one player, so it is the host save directory with its transaction, as the account save. Its size and extension follow the account save's.
@@ -618,7 +636,7 @@ HLE_FORCE("_ZN2nn2fs19MountDeviceSaveDataEPKc", "fsp-srv; device save data → t
     char dd[1024]; strlcpy(dd, d, sizeof dd); size_t L = strlen(dd); while (L > 1 && dd[L - 1] == '/') dd[--L] = 0;
     save_sync_mount(dd, DM_GAME_ID);   // the cloud's save holds both, so it comes in at whichever of the two mounts first
     strlcat(dd, "_device", sizeof dd);
-    return mount_ex(name, dd, 0, 1);
+    return mount_ex(name, dd, 0, MOUNT_TRANSACTION);
 }
 HLE_FORCE("_ZN2nn2fs21GetDeviceSaveDataSizeEPlS1_", "fsp-srv; device save data size: 256 MB data + 256 MB journal", Result, h_fs_DeviceSaveSize, int64_t *size, int64_t *journal) { return h_fs_SaveSize(size, journal, NULL); }
 HLE_FORCE("_ZN2nn2fs20ExtendDeviceSaveDataEll", "fsp-srv; extend device save data: the host directory has no size limit", Result, h_fs_ExtendDeviceSave, int64_t size, int64_t journal) { return h_fs_ExtendSave(NULL, size, journal); }
@@ -990,6 +1008,12 @@ HLE_FORCE("_ZN2nn2fs25CleanDirectoryRecursivelyEPKc", "fsp-srv → recursively d
 }
 // file data cache (a global read cache in the fs process): the host reads through the page cache and leaves the buffer unused
 HLE_FORCE("_ZN2nn2fs25EnableGlobalFileDataCacheEPvm", "fsp-srv global read cache; unused by the host", void, h_fs_EnableGlobalCache, void *buf, size_t sz) { (void)buf; (void)sz; }
+// The SDK's default cache stays enabled until process exit. The public query observes this even though the host does not need the guest's backing buffer.
+static _Atomic int g_default_file_cache;
+HLE_FORCE("_ZN2nn2fs32EnableDefaultGlobalFileDataCacheEPvm", "default global read cache; host file I/O uses the page cache", void, h_fs_EnableDefaultGlobalCache, void *buf, size_t sz) {
+    (void)buf; (void)sz; atomic_store(&g_default_file_cache, 1);
+}
+HLE_FORCE("_ZN2nn2fs35IsDefaultGlobalFileDataCacheEnabledEv", "whether the default global read cache has been enabled", unsigned, h_fs_DefaultGlobalCacheEnabled, void) { return atomic_load(&g_default_file_cache); }
 // the same cache for one file (SDK 11, Big Brain Academy: Brain vs. Brain; the game does not read the result)
 HLE_FORCE("_ZN2nn2fs29EnableIndividualFileDataCacheEPKcPvm", "fsp-srv read cache for one file; unused by the host", Result, h_fs_EnableFileCache, const char *path, void *buf, size_t sz) {
     (void)path; (void)buf; (void)sz; return RES_OK;

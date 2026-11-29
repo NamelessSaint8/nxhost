@@ -121,6 +121,20 @@ int main(void) {
         CHECK(h_fs_QueryAocCache(&cache, 2) == RES_OK && cache == 176, "DLC image reports Horizon table size (176, got %zu)", cache);
         CHECK(h_fs_MountAoc("aoc", 2, NULL, 0) == RES_OK && read_fs("aoc:/data/a", got, sizeof got) && !strcmp(got, "hello"), "DLC mounts and reads directly from its image");
         unsetenv("DM_AOC_DIR"); g_nmnt = 0;
+        {
+            setenv("DM_PROGRAM_ID", "0100000000000001", 1); setenv("DM_ROMFS", rom, 1);
+            setenv("DM_ROMFS_PROGRAMS", root, 1); setenv("DM_ROMFS_OVERLAY", overlay, 1);
+            CHECK(h_fs_MountRomIndex("current", 1, NULL, 0) == RES_OK && read_fs("current:/data/same", got, sizeof got) && !strcmp(got, "overlay"), "current program uses its own RomFS and overlay");
+            CHECK(h_fs_MountRomIndex("rom2", 2, NULL, 0) == RES_OK && read_fs("rom2:/data/a", got, sizeof got) && !strcmp(got, "hello"), "sibling program reads its own image");
+            CHECK(!read_fs("rom2:/data/over", got, sizeof got), "current program overlay is absent from the sibling");
+            CHECK(h_fs_MountRomIndex("missing", 0, NULL, 0) == RES_TARGET_NOT_FOUND && h_fs_MountRomIndex("invalid", -1, NULL, 0) == RES_TARGET_NOT_FOUND, "missing and negative indices are not the current program");
+            snprintf(fn, sizeof fn, "%s/3.img", root); put(fn, "partial image");
+            CHECK(h_fs_MountRomIndex("partial", 3, NULL, 0) != RES_OK && g_nmnt == 2, "a broken sibling image returns failure without publishing a mount");
+            CHECK(!h_fs_DefaultGlobalCacheEnabled(), "default cache starts disabled");
+            h_fs_EnableDefaultGlobalCache(NULL, 0);
+            CHECK(h_fs_DefaultGlobalCacheEnabled(), "guest can query the enabled default cache");
+            unsetenv("DM_PROGRAM_ID"); unsetenv("DM_ROMFS_PROGRAMS"); unsetenv("DM_ROMFS_OVERLAY"); setenv("DM_ROMFS", ip, 1); g_nmnt = 0;
+        }
         {   // a file written as read from a damaged NSP (nx_extract --allow-damaged) still reads, and the mount counts it and the first open names it once
             romfs_img *clean = img_open(ip); CHECK(clean && !clean->damaged, "a clean image has no damaged files"); romfs_image_close(clean);
             e[2].flags = IMG_ENT_DAMAGED; memcpy(img + 39, e, sizeof e);

@@ -48,6 +48,73 @@ class Swap(unittest.TestCase):
 
     def sibling(self, suffix): return self.dst.with_name(self.dst.name + suffix)
 
+    def test_guest_vulkan_replacements_are_validated_and_pack_owned(self):
+        from porter import datapack
+        from porter.upstream import BuildError
+        import struct
+        directory = self.t / 'shaders'; directory.mkdir()
+        with self.assertRaisesRegex(BuildError, 'empty'): datapack.guest_shader_files(directory)
+        source = directory / ('a' * 64 + '.spv')
+        # A minimal vertex entry point: Shader, Logical/GLSL450, entry "main", void function.
+        words = (0x07230203, 0x10000, 0, 5, 0, 0x20011, 1, 0x3000e, 0, 1, 0x5000f, 0, 1, 0x6e69616d, 0,
+                 0x20013, 2, 0x30021, 3, 2, 0x50036, 2, 1, 0, 3, 0x200f8, 4, 0x100fd, 0x10038)
+        data = struct.pack(f'<{len(words)}I', *words); source.write_bytes(data)
+        overrides = datapack.guest_shader_files(directory)
+        plain = self.build()
+        packed = self.build(guest_vulkan_shaders=overrides, package='org.example.game')
+        folder = self.dst / 'guest-vulkan-shaders'
+        self.assertEqual((folder / source.name).read_bytes(), data)
+        self.assertIn('DM_GUEST_VK_SPV_DIR=/sdcard/Android/data/org.example.game/files/guest-vulkan-shaders', (self.dst / 'env.txt').read_text().splitlines())
+        self.assertEqual((packed['files'], packed['bytes']), (plain['files'] + 1, plain['bytes'] + len(data)))
+        self.assertIn('guest-vulkan-shaders', datapack.OWNED)
+        source.write_bytes(b'bad')
+        self.assertEqual((folder / source.name).read_bytes(), data)
+        for invalid in (b'bad', bytes(len(data)), data + bytes(4), data[:-8] + struct.pack('<I', 0x60000)):
+            with self.subTest(size=len(invalid)), self.assertRaisesRegex(BuildError, 'SPIR-V'):
+                source.write_bytes(invalid)
+                datapack.guest_shader_files(directory)
+        source.write_bytes(data)
+        source.rename(directory / ('A' * 64 + '.spv'))
+        with self.assertRaisesRegex(BuildError, 'lowercase'): datapack.guest_shader_files(directory)
+        self.build()
+        self.assertFalse(folder.exists())
+        self.assertNotIn('DM_GUEST_VK_SPV_DIR=', (self.dst / 'env.txt').read_text())
+
+    def test_sibling_program_images_land_in_pack_and_are_removed_on_rebuild(self):
+        from porter import cli, datapack
+        from porter.upstream import nsp
+        import romfs_image
+        src = self.t / 'sibling'; src.mkdir()
+        (src / 'menu').write_bytes(b'asset')
+        image = self.t / 'sibling=program.img'
+        romfs_image.pack(src, image)
+        args = cli._parser().parse_args(['port', '.', '--program-index', '1', '--program-romfs', f'0={image}', '--program-romfs', f'2={image}'])
+        images = datapack.program_images(args.program_romfs, args.program_index)
+        plain = self.build()
+        packed = self.build(program_images=images, package='org.example.program')
+        self.assertEqual(packed['files'], plain['files'] + 2)
+        self.assertEqual(packed['bytes'], plain['bytes'] + 2 * image.stat().st_size)
+        for index in (0, 2):
+            entry = nsp.rfs.Image(self.dst / 'program-romfs' / f'{index}.img')
+            self.assertEqual(entry.find('menu'), 1)
+        self.assertIn('DM_ROMFS_PROGRAMS=/sdcard/Android/data/org.example.program/files/program-romfs', (self.dst / 'env.txt').read_text().splitlines())
+        self.assertIn('program-romfs', datapack.OWNED)
+        self.build()
+        self.assertFalse((self.dst / 'program-romfs').exists())
+        self.assertNotIn('DM_ROMFS_PROGRAMS=', (self.dst / 'env.txt').read_text())
+
+    def test_invalid_sibling_images_rejected(self):
+        from porter import datapack
+        from porter.upstream import BuildError
+        import romfs_image
+        src = self.t / 'empty'; src.mkdir()
+        good = self.t / 'good.img'; romfs_image.pack(src, good)
+        broken = self.t / 'broken.img'; broken.write_bytes(b'DMROMFS1')
+        for entries in (['no-index'], [f'-1={good}'], [f'256={good}'], [f'2={src}'], ['2='],
+                        [f'2={self.t / "missing"}'], [f'2={broken}'], [f'1={good}'], [f'0={good}', f'00={good}']):
+            with self.subTest(entries=entries), self.assertRaises(BuildError):
+                datapack.program_images(entries, current_index=1)
+
     def test_rebuild_leaves_one_pack(self):
         self.build(b'first'); self.build(b'second')
         self.assertEqual((self.dst / 'mods/main.patched.bin').read_bytes(), b'second')
