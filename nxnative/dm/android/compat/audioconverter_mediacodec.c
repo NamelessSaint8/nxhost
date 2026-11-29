@@ -4,6 +4,7 @@
 // handed to MediaCodec as csd-0. MediaCodec decodes asynchronously while AudioToolbox returns the PCM of the packets it was given: each fill queues the packets the input procedure gives,
 // waits briefly for the codec's output and keeps what does not fit (or comes late) for the next fill, so the stream stays continuous and in order
 #include "dm.h"
+#include "hle_media_timing.h"
 #include <AudioToolbox/AudioToolbox.h>
 #include <stdlib.h>
 #include <string.h>
@@ -132,16 +133,26 @@ OSStatus AudioConverterFillComplexBuffer(AudioConverterRef c, AudioConverterComp
     *packets = (UInt32)frames;
     return frames ? noErr : st;
 }
+static void close_aac_codec(AudioConverterRef c) {
+    uint64_t begin = media_timing_begin();
+    AMediaCodec_stop(c->mc);
+    media_timing_end(begin, "aac.codec_stop", c, 4);
+    begin = media_timing_begin();
+    AMediaCodec_delete(c->mc); c->mc = NULL;
+    media_timing_end(begin, "aac.codec_delete", c, 4);
+}
 // The PCM still in the codec once no packet comes (hle_movie.c md_aac_tail): an end-of-stream input drains it, the codec is closed (the next fill opens it afresh, should
 // the stream go on), and up to cap bytes of what is decoded go out per call
 size_t dm_aac_tail(AudioConverterRef c, void *dst, size_t cap) {
     if (c->mc && c->nin > c->nout) {
+        uint64_t begin = media_timing_begin();
         ssize_t i = AMediaCodec_dequeueInputBuffer(c->mc, 20000);
         if (i >= 0) {
             AMediaCodec_queueInputBuffer(c->mc, (size_t)i, 0, 0, (uint64_t)c->pts, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
             for (int k = 0; k < 10 && c->nin > c->nout; k++) drain(c, 10000);   // the end-of-stream output carries no PCM and is counted too
         }
-        AMediaCodec_stop(c->mc); AMediaCodec_delete(c->mc); c->mc = NULL; c->nin = c->nout = 0;
+        media_timing_end(begin, "aac.eos_drain", c, 4);
+        close_aac_codec(c); c->nin = c->nout = 0;
     }
     size_t fb = 2u * c->out.mChannelsPerFrame, n = c->npend < cap ? c->npend : cap; n -= n % fb;
     memcpy(dst, c->pend, n); memmove(c->pend, c->pend + n, c->npend - n); c->npend -= n;
@@ -149,6 +160,6 @@ size_t dm_aac_tail(AudioConverterRef c, void *dst, size_t cap) {
 }
 OSStatus AudioConverterDispose(AudioConverterRef c) {
     if (!c) return noErr;
-    if (c->mc) { AMediaCodec_stop(c->mc); AMediaCodec_delete(c->mc); }
+    if (c->mc) close_aac_codec(c);
     free(c->pend); free(c); return noErr;
 }

@@ -55,6 +55,10 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 - **Found on:** [FINAL FANTASY X/X-2 HD Remaster](../../dm/games/0100BC300CB48000/README.md); after the fix its startup heap is 3.08 GB.
 - **Check:** the memory SVC tests compare used-memory queries with an ordinary large-bss module and a larger NRO present together.
 
+Android and macOS also conserve physical memory when preloading ordinary patched NRO files. Between the original NRO file size and the rewriter's key page, the loader compares each complete 4 KiB block with zero. A fresh anonymous mapping already returns zeros at those addresses. The loader copies blocks containing any nonzero byte, both boundary fragments, and the rest of the image. An NRO with no usable range gets a full copy. The startup log reports how many verified zero bytes the loader skipped. Guest writes allocate the backing on demand.
+
+`make -C dm/host/tests GAME=0100BC300CB48000 nro` checks this path with patched bytes inside the gap, verifies an untouched host page stays nonresident, and exercises module relocation and reload.
+
 ### Thread stacks backed by active NRO data
 
 - **Symptom:** repeated `[RED] MapMemory refused (0xd401)` for a stack source inside a loaded NRO's writable data, then an abort in `MapAliasStack` / `CreateThread`.

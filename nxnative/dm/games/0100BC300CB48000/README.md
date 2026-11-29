@@ -2,7 +2,31 @@
 
 Base game 1.0.0 (`v0`), SDK 5.4.0, with the supplied DLC indices 1 and 2. Square Enix / Virtuos PhyreEngine, FMOD, NVN. Initial modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`; the collection launcher, FFX, X-2, Last Mission and effect code live in 1,432 NROs registered by separate NRR files.
 
-**Current:** Mac validation passes the collection launcher, FFX's opening 3D scene with sound, and X-2's first battle: target selection, attacks, defeated enemies, damage and spell effects. All 5,752 shaders translate for Mac and iOS. The unsigned IPA is built (26.5 GiB, base plus both supplied DLC packs). Testing is deliberately short; FFX combat, later maps and a device run are not yet validated.
+Mac validation covers the collection launcher, FFX's opening 3D scene with sound, and target selection, attacks, defeated enemies, damage and spell effects in X-2's first battle. All 5,752 shaders translate for Mac and iOS. The unsigned IPA is built (26.5 GiB, base plus both supplied DLC packs).
+
+## Android
+
+The 1.0.0 build ran on a Lenovo Legion Y700 TB323FU with Android 16 and an Adreno 840. The collection launcher found both add-ons on the microSD card. The Vulkan bundle contains 5,752 shaders. The launcher menu needs its flushed RGBA sprite textures uploaded on first sampling. FFX's fullscreen draws and materials need descriptor-pool-relative texture and sampler indices resolved when they come from uniform buffers.
+
+FFX reached Zanarkand on a new Standard Sphere Grid game. Tidus signed autographs, crossed the highway and entered the blitzball stadium. The Qualcomm AVC decoder played the opening movie. Tidus and Auron cleared the first Sinscale formation, broke through the second and defeated Sinspawn Ammes. The first Traveler's Save Sphere wrote Save Data 1 at Zanarkand – Overpass.
+
+On the instrumented build, 74 seconds of dock movement averaged 30.00 displayed fps. Its 99th-percentile display interval was 33.34 ms. In the opening Sinscale battle, two first-use pipelines took 108 and 80 ms to create on the CPU, and the display held one frame for 225 ms. During the next command turn, reducing the final output from 3040×1904 to 1520×952 lowered median presentation GPU time from 1.18 to 0.40 ms. Both settings displayed about 30 fps with the same 1920×1080 guest image. The installed profile uses native output.
+
+A fresh process using the tablet's learned Vulkan driver cache prepared those same two pipelines during startup in 0.17 and 0.18 ms. All 171 prewarmed pipelines reported application-cache hits. During the original Ammes fight, display intervals reached 233 ms. The next 106-second field sample averaged 30.00 displayed fps with a maximum interval of 41.67 ms.
+
+X-2 played the opening concert, entered the arena, and completed the first fight with Rikku and Paine against two Goons and the impostor. Rikku continued the chase through Luca after the Quick Recovery tutorial. The active arena battle averaged 29.98 displayed fps over 49 seconds with a 33.34 ms display p99 and a 66.67 ms maximum. The movie-to-arena transition included a 700 ms displayed frame with 695 ms of CPU submission time.
+
+After both instrumented runs, the signed release APK loaded the Overpass save using its touchscreen controls and returned control of Tidus at the save sphere.
+
+The Android profile supplies 63 observed Vulkan graphics pipeline states for the v0 main build and its 5,752-shader bundle. Two came from the first Sinscale fight, five from Ammes and 56 from X-2's concert-to-fight route. The final addition was an X-2 arena effect that had taken 25.82 ms to compile during play. In a repeat with empty application caches it compiled in 6.29 ms at startup as part of the 382.90 ms background warmup. The [PPE3 file](android-pipelines/1ce9f39ddb8a1a93d95309c346e66d9d/dfcbc312ac9b2ae628d0b13b350fff6d809131a7a312e31a4bdb52a90e330751.ppe) contains shader content identifiers and fixed-function state. Each device compiles these recipes with its own driver.
+
+With the 62-state seed and empty application caches on the same Lenovo, the Sinscale attack frame that first used the two lighting pipelines displayed for 33.34 ms and took 7.04 ms of CPU submission. The original first use took 225.01 ms on screen and 195.53 ms of submission. Sparse loading also lowered FFX battle PSS from 4.85 to 3.54 GiB. Tidus and Auron cleared the formation with native 3040×1904 output.
+
+In paired X-2 launches with empty application caches, the longest observed interval in the first 1,200 rendered arena intervals fell from 716.71 to 83.34 ms. The 99th percentile was 33.34 ms in both runs. Battle PSS fell from 4.77 to 3.44 GiB. The earlier movie shutdown frame displayed for 641.70 ms on both builds.
+
+Follow-up tracing measured a 659 ms gap at the X-2 handoff. Audio and video teardown had completed within the first 10 ms of that gap. The guest's main thread waited on a worker that spent 622 ms in uninterruptible waits and issued reads on the removable SD device. In a second replay with 1 MiB read-ahead enabled, one 49 KiB request to `FFX2_Data.vbf` in DLC image 1 blocked for 717 ms. The observed display interval grew by 92 ms in that replay. The release uses the original read policy. The following loading intervals also did CPU work.
+
+FFX's Android 60 fps presentation override nearly doubled the legacy simulation counter in the Overpass. An isolated experiment ran legacy updates at 30 Hz while Phyre presented at 60. Four matched 500 ms stick inputs averaged 22.965 game units at 30 and 22.959 at 60. The 60 fps capture showed alternating repeats of moving character and camera poses. The profile still follows the game's 30 fps timing in 3D.
 
 ## What it needs
 
@@ -59,7 +83,7 @@ Run the command printed by `scripts/build_ipa_from_nsp.py --platform mac`. Use `
 
 ## Open
 
-- FFX combat; later areas and effects in both games.
+- Later areas and effects in both games.
 - A single `no render target could get an MTLTexture` diagnostic occurs when starting the X-2 movie; subsequent movie frames display normally. The attachment lifetime at that handoff remains to be investigated.
 - Eternal Calm, Last Mission and bonus movies.
 - iPhone validation of the unsigned IPA, including memory pressure and audio.

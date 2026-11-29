@@ -790,8 +790,9 @@ static void rw_drop(int fd) {   // after a write or a close: what is in the wind
     for (int i = 0; i < RW_SLOTS; i++) if (atomic_load(&g_rw[i].key) == fd + 1) { atomic_store(&g_rw[i].key, 0); g_rw[i].off = g_rw[i].len = 0; }
     pthread_mutex_unlock(&g_rw_mu);
 }
-static ssize_t rw_pread(int fd, void *dst, size_t n, int64_t at) {   // pread, through the window when it can serve
+static ssize_t rw_pread(int fd, void *dst, size_t n, int64_t at, size_t *issued) {   // issued: optional pread byte count requested from the kernel (zero for a window hit)
     long w = readwindow_bytes();
+    if (issued) *issued = n;
     if (w <= 0 || (size_t)w < n) return pread(fd, dst, n, at);
     pthread_mutex_lock(&g_rw_mu);
     int slot = -1, free_slot = -1;
@@ -800,8 +801,12 @@ static ssize_t rw_pread(int fd, void *dst, size_t n, int64_t at) {   // pread, t
         if (k == fd + 1) slot = i; else if (free_slot < 0 && !k) free_slot = i;
     }
     if (slot < 0) { slot = free_slot; if (slot < 0) { pthread_mutex_unlock(&g_rw_mu); return pread(fd, dst, n, at); } atomic_store(&g_rw[slot].key, fd + 1); }
-    if (at >= g_rw[slot].off && g_rw[slot].buf && at + (int64_t)n <= g_rw[slot].off + g_rw[slot].len) { memcpy(dst, g_rw[slot].buf + (at - g_rw[slot].off), n); pthread_mutex_unlock(&g_rw_mu); return (ssize_t)n; }
+    if (at >= g_rw[slot].off && g_rw[slot].buf && at + (int64_t)n <= g_rw[slot].off + g_rw[slot].len) {
+        if (issued) *issued = 0;
+        memcpy(dst, g_rw[slot].buf + (at - g_rw[slot].off), n); pthread_mutex_unlock(&g_rw_mu); return (ssize_t)n;
+    }
     if (!g_rw[slot].buf && !(g_rw[slot].buf = malloc((size_t)w))) { atomic_store(&g_rw[slot].key, 0); pthread_mutex_unlock(&g_rw_mu); return pread(fd, dst, n, at); }
+    if (issued) *issued = (size_t)w;
     ssize_t r = pread(fd, g_rw[slot].buf, (size_t)w, at);   // one read for the window; the guest's own read comes out of it
     g_rw[slot].off = at; g_rw[slot].len = r > 0 ? r : 0;
     if (r <= 0) { pthread_mutex_unlock(&g_rw_mu); return r; }
@@ -809,6 +814,39 @@ static ssize_t rw_pread(int fd, void *dst, size_t n, int64_t at) {   // pread, t
     memcpy(dst, g_rw[slot].buf, m);
     pthread_mutex_unlock(&g_rw_mu);
     return (ssize_t)m;
+}
+// DM_FS_SLOW_MS=N measures image-backed reads, including waiting for a read window. The offset in the backing image
+// and the entry index identify exact bytes even when an archive contains many resources with the same basename.
+static pthread_once_t g_slow_read_once = PTHREAD_ONCE_INIT;
+static uint64_t g_slow_read_ns;
+static void slow_read_init(void) {
+    const char *s = getenv("DM_FS_SLOW_MS");
+    if (!s || *s < '0' || *s > '9') return;
+    char *end;
+    unsigned long ms = strtoul(s, &end, 10);
+    if (!*end && ms <= UINT64_MAX / 1000000) g_slow_read_ns = (uint64_t)ms * 1000000;
+}
+static ssize_t fs_read_at(uint64_t h, int fd, void *dst, size_t n, int64_t off, int64_t base) {
+    if (!IMG_H(h)) return rw_pread(fd, dst, n, base + off, NULL);
+    pthread_once(&g_slow_read_once, slow_read_init);
+    if (!g_slow_read_ns) return rw_pread(fd, dst, n, base + off, NULL);
+    size_t issued;
+    uint64_t begin = now_ns();
+    ssize_t r = rw_pread(fd, dst, n, base + off, &issued);
+    int err = errno;
+    uint64_t end = now_ns();
+    if (end - begin >= g_slow_read_ns) {
+        mount_t *m = &g_mnt[IMG_M(h)];
+        const img_ent *entry = &m->img->e[IMG_K(h)];
+        uint64_t tid = 0;
+        pthread_threadid_np(pthread_self(), &tid);
+        LOG("[fs-slow] begin_ns=%llu end_ns=%llu duration_ms=%.3f tid=%llu entry=%u file_offset=%lld image_offset=%lld requested=%zu returned=%zd errno=%d window=%ld pread_requested=%zu mount=%s image=%s name=%.*s",
+            (unsigned long long)begin, (unsigned long long)end, (end - begin) / 1e6, (unsigned long long)tid, IMG_K(h),
+            (long long)off, (long long)(base + off), n, r, r < 0 ? err : 0, readwindow_bytes(), issued,
+            m->name, m->dir, (int)entry->nlen, m->img->names + entry->name);
+    }
+    errno = err;
+    return r;
 }
 HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", Result, h_fs_ReadFile, size_t *out, uint64_t h, int64_t off, void *buf, size_t sz) { dm_thread_service_request(); h = FH_IN(h);
     if (!h) { *out = 0; return RES_FAIL; }   // a file handle is an fd; 0 is stdin and never a file the game opened: the null handle the game keeps using after a failed open
@@ -820,7 +858,7 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
     }
     dm_guest_write_prepare(buf, sz);   // The destination may be a texture pool page write-protected by the graphics layer: a kernel write to a read-only page returns EFAULT instead of page-faulting, so unprotect and mark dirty first
     while (got < sz) {
-        ssize_t r = rw_pread(fd, (uint8_t *)buf + got, sz - got, base + off + got);
+        ssize_t r = fs_read_at(h, fd, (uint8_t *)buf + got, sz - got, off + got, base);
         if (r < 0) { if (errno == EINTR) continue;
             // The graphics layer write-protects tracked pages again after each upload (nvn_dirty.c), so a page made writable above can be read-only again by the time pread
             // writes it: a plain write would fault into the tracker's handler, a system call gets EFAULT. Prepare the rest again (unprotect, mark dirty) and read on. Monster Train 2

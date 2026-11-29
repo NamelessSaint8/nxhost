@@ -51,7 +51,42 @@ static void fixture(int i) {
 static void load(int i) { assert(h_ro_LoadModule(&handles[i - 1], raw[i - 1], NULL, 32, 1) == 0); }
 static void unload(int i) { h_ro_UnloadModule(&handles[i - 1]); assert(!g_mod[i].loaded); }
 
+static void sparse_image(void) {
+    size_t page = getpagesize(), size = 6 * page + 19;
+    uint8_t *source = calloc(1, size); assert(source);
+    memset(source, 0xab, page);
+    source[3 * page + 127] = 0x92;           // retain even a single patched byte in the BSS range
+    memset(source + 5 * page, 0xef, size - 5 * page);
+    module_t m = {.nro = 1, .data_off = page / 2, .nro_size = (uint32_t)(page - 7), .key_page_off = 5 * page + 33};
+    m.base = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    assert(m.base != MAP_FAILED);
+    assert(populate_image(&m, source, size) == 4 * page - 4096);
+    // Check before reading the destination. A byte-equal full memcpy would commit this untouched host page.
+    char residency = 0;
+    assert(mincore(m.base + 2 * page, page, &residency) == 0 && !(residency & 1));
+    assert(!memcmp(m.base, source, size));
+    m.base[2 * page] = 0x42;
+    assert(m.base[2 * page] == 0x42 && source[2 * page] == 0);
+    assert(!munmap(m.base, size));
+
+    // NSOs and NROs without a usable BSS range retain the full copy, including patch bytes.
+    module_t full_copy[] = {
+        {.nro = 0, .nro_size = (uint32_t)page, .key_page_off = 5 * page},
+        {.nro = 1, .nro_size = (uint32_t)page, .key_page_off = size + 4096},
+        {.nro = 1, .nro_size = (uint32_t)page, .key_page_off = page - 1},
+    };
+    for (size_t i = 0; i < sizeof full_copy / sizeof full_copy[0]; i++) {
+        m = full_copy[i];
+        m.base = malloc(size); assert(m.base);
+        memset(m.base, 0x77, size);
+        assert(populate_image(&m, source, size) == 0 && !memcmp(m.base, source, size));
+        free(m.base);
+    }
+    free(source);
+}
+
 int main(void) {
+    sparse_image();
     FILE *manifest = tmpfile(); assert(manifest);
     fputs("# NRO manifest\n\nrefused 00 128\n", manifest);
     for (int i = 0; i < 1432; i++) fprintf(manifest, "nro%d 00 128\n", i);

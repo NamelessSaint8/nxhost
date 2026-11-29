@@ -36,7 +36,7 @@ class Swap(unittest.TestCase):
         self.t = Path(tempfile.mkdtemp(prefix='nx2a_test_swap_')); self.addCleanup(shutil.rmtree, self.t, True)
         self.dst = self.t / 'out' / 'X-data'; self.dst.parent.mkdir()
 
-    def build(self, content=b'x' * 10, **kw):   # a small pack: one module, a RomFS file, one DLC, the shaders
+    def build(self, content=b'x' * 10, *, aoc=None, **kw):   # a small pack: one module, a RomFS file, one DLC, the shaders
         from porter import datapack, profiles
         src = self.t / 'src'; shutil.rmtree(src, ignore_errors=True)
         (src / 'patched').mkdir(parents=True); (src / 'patched/main.patched.bin').write_bytes(content)
@@ -44,7 +44,7 @@ class Swap(unittest.TestCase):
         (src / 'aoc/1').mkdir(parents=True); (src / 'aoc/1/d.bin').write_bytes(b'z')
         (src / 'shaders.dmsv').write_bytes(b'DMSV')
         return datapack.build(self.dst, profile=profiles.load(NEO), version='v196608', display='1.03', patched=src / 'patched', romfs=src / 'romfs',
-                              shaders=src / 'shaders.dmsv', aoc=src / 'aoc', **kw)
+                              shaders=src / 'shaders.dmsv', aoc=aoc or src / 'aoc', **kw)
 
     def sibling(self, suffix): return self.dst.with_name(self.dst.name + suffix)
 
@@ -52,6 +52,52 @@ class Swap(unittest.TestCase):
         self.build(b'first'); self.build(b'second')
         self.assertEqual((self.dst / 'mods/main.patched.bin').read_bytes(), b'second')
         self.assertFalse(self.sibling('.old').exists()); self.assertFalse(self.sibling('.partial').exists())
+
+    def test_pipeline_seed_matches_main_and_shader_bundle(self):
+        from porter import datapack
+        profile = self.t / 'profile'
+        main_id = '0123456789abcdef' * 2
+        nso = self.t / 'main'
+        nso.write_bytes(bytes(0x40) + bytes.fromhex(main_id))
+        shaders = self.t / 'shaders.dmsv'
+        shaders.write_bytes(b'DMSV')
+        bundle_hash = hashlib.sha256(shaders.read_bytes()).hexdigest()
+        source = profile / 'android-pipelines' / main_id / f'{bundle_hash}.ppe'
+        source.parent.mkdir(parents=True)
+        payload = b'PPE3' + (1016).to_bytes(4, 'little') + bytes(1016)
+        source.write_bytes(payload)
+
+        seed = datapack.matching_pipeline_seed(profile, nso, shaders)
+        self.assertEqual(seed, (main_id, source))
+        self.build(package='org.example.port', pipeline_seed=seed)
+        self.assertEqual((self.dst / datapack.PIPELINE_SEED).read_bytes(), payload)
+        env = (self.dst / 'env.txt').read_text().splitlines()
+        self.assertIn(f'DM_VK_PIPE_SEED=/sdcard/Android/data/org.example.port/files/{datapack.PIPELINE_SEED}', env)
+        self.assertIn(f'DM_VK_PIPE_SEED_BUILD={main_id}', env)
+        self.assertIn(f'DM_VK_PIPE_SEED_SHA256={hashlib.sha256(payload).hexdigest()}', env)
+        self.assertNotIn('vk_pipelines.bin', datapack.OWNED)
+        self.assertNotIn('vk_pipeline_cache.bin', datapack.OWNED)
+
+        shaders.write_bytes(b'DMSV-new-compiler')
+        self.assertIsNone(datapack.matching_pipeline_seed(profile, nso, shaders))
+        shaders.write_bytes(b'DMSV')
+        nso.write_bytes(bytes(0x50))
+        self.assertIsNone(datapack.matching_pipeline_seed(profile, nso, shaders))
+        self.build()
+        self.assertFalse((self.dst / datapack.PIPELINE_SEED).exists())
+        self.assertNotIn('DM_VK_PIPE_SEED', (self.dst / 'env.txt').read_text())
+
+    def test_manifest_lists_dlc_images_and_legacy_folders_once(self):
+        from porter import datapack
+        aoc = self.t / 'dlc'
+        aoc.mkdir()
+        for name in ('2', '10', '8.img'):
+            (aoc / name).mkdir()
+            (aoc / name / 'data').write_bytes(b'dlc')
+        for name in ('2000.img', '2.img', '1.img', '3', '04.img', '0.img', '2001.img', '1.img.key'):
+            (aoc / name).write_bytes(b'dlc')
+        self.build(aoc=aoc)
+        self.assertEqual(datapack.read_manifest(self.dst)['dlc'], [1, 2, 10, 2000])
 
     def test_crash_mid_swap_keeps_old_pack(self):
         from porter import datapack

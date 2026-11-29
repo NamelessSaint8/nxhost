@@ -4,6 +4,7 @@
 // A stream that disconnects (headphones unplugged, another app taking exclusive audio) stops calling back; the host's watchdog then retries the start,
 // which opens a new stream.
 #include <AudioToolbox/AudioToolbox.h>
+#include "hle_media_timing.h"
 #include <aaudio/AAudio.h>
 #include <android/log.h>
 #include <pthread.h>
@@ -113,7 +114,15 @@ static void *pace_thread(void *p) {
     return NULL;
 }
 static void pace_reset(AudioUnit u) { atomic_store(&u->ring_head, 0); atomic_store(&u->ring_tail, 0); u->playing = 0; }   // no callback may be reading: before the stream starts, or while it is held
-static void pace_stop(AudioUnit u) { if (u->pace_on) { atomic_store_explicit(&u->pace_run, 0, memory_order_release); pthread_join(u->pace_th, NULL); u->pace_on = 0; } }
+static void pace_stop(AudioUnit u) {
+    if (u->pace_on) {
+        atomic_store_explicit(&u->pace_run, 0, memory_order_release);
+        uint64_t begin = media_timing_begin();
+        pthread_join(u->pace_th, NULL);
+        media_timing_end(begin, "aaudio.pacer_join", u, 0);
+        u->pace_on = 0;
+    }
+}
 static void pace_go(AudioUnit u) {
     if (!atomic_load(&u->paced) || u->pace_on) return;
     atomic_store_explicit(&u->pace_run, 1, memory_order_release);
@@ -154,16 +163,25 @@ static void on_error(AAudioStream *st, void *ud, aaudio_result_t err) {
 // requestStop only asks: the data callback may still be running after it returns, and the host frees the output it pulls from once the unit is stopped
 // (hle_audio.c au_close; games close and open outputs when the operation mode changes). So ending a stream (uninitialize, dispose, opening a new one) waits
 // until it is stopped, and a stream that does not get there within a second is closed
-static void close_stream(AudioUnit u) { pace_stop(u); if (u->st) { AAudioStream_close(u->st); u->st = NULL; } }
+static void close_stream(AudioUnit u) {
+    pace_stop(u);
+    if (u->st) {
+        uint64_t begin = media_timing_begin();
+        AAudioStream_close(u->st); u->st = NULL;
+        media_timing_end(begin, "aaudio.close", u, 0);
+    }
+}
 static void stop_stream(AudioUnit u) {
     pace_stop(u);
     if (!u->st) return;
+    uint64_t begin = media_timing_begin();
     aaudio_stream_state_t s = AAUDIO_STREAM_STATE_UNKNOWN;
     if (AAudioStream_requestStop(u->st) == AAUDIO_OK) {
         s = AAudioStream_getState(u->st);
         for (int i = 0; i < 10 && s != AAUDIO_STREAM_STATE_STOPPED && s != AAUDIO_STREAM_STATE_DISCONNECTED && s != AAUDIO_STREAM_STATE_CLOSED; i++)
             if (AAudioStream_waitForStateChange(u->st, s, &s, 100000000) != AAUDIO_OK) break;
     }
+    media_timing_end(begin, "aaudio.stop", u, 0);
     if (s != AAUDIO_STREAM_STATE_STOPPED) close_stream(u);
 }
 

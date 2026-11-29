@@ -1,0 +1,6 @@
+# FINAL FANTASY X/X-2 HD Remaster 1.0.0, base game and add-on content 1 and 2.
+# Gameplay measurements and the tested routes for both games are in README.md.
+status	wip
+tested	v0 Lenovo Legion Y700 TB323FU (Adreno 840, Android 16)
+package	org.nx2a.ffx
+orientation	landscape

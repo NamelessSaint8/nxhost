@@ -6,6 +6,7 @@
 // and at the end of the stream sends an end-of-stream input and collects every picture still in the codec. Pictures leave the codec as compact NV12 copies (the output buffer's stride,
 // slice height and crop come from its format: Qualcomm's decoder pads rows to 128 bytes and planes to 32 rows), so a buffer goes back to the codec at once
 #include "dm.h"
+#include "hle_media_timing.h"
 #include "hle_movie_avc.h"
 #include <stdlib.h>
 #include <string.h>
@@ -29,11 +30,26 @@ struct mavc {
 };
 
 mavc *mavc_new(void) { mavc *a = calloc(1, sizeof *a); if (!a) die("movie: AVC decoder allocation failed"); a->last_in = INT64_MIN; return a; }
-static void close_codec(mavc *a) { if (a->mc) { AMediaCodec_stop(a->mc); AMediaCodec_delete(a->mc); a->mc = NULL; } a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = INT64_MIN; a->npmap = 0; }
+static void close_codec(mavc *a) {
+    if (a->mc) {
+        uint64_t begin = media_timing_begin();
+        AMediaCodec_stop(a->mc);
+        media_timing_end(begin, "avc.codec_stop", a, 1);
+        begin = media_timing_begin();
+        AMediaCodec_delete(a->mc); a->mc = NULL;
+        media_timing_end(begin, "avc.codec_delete", a, 1);
+    }
+    a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = INT64_MIN; a->npmap = 0;
+}
 void mavc_drop(mavc *a) {
     for (int i = 0; i < a->nq; i++) free(a->q[i].nv12);
     a->nq = 0;
-    if (a->mc) { AMediaCodec_flush(a->mc); a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = INT64_MIN; a->npmap = 0; }   // a seek: pictures in the codec belong to the old position
+    if (a->mc) {   // a seek: pictures in the codec belong to the old position
+        uint64_t begin = media_timing_begin();
+        AMediaCodec_flush(a->mc);
+        media_timing_end(begin, "avc.codec_flush", a, 1);
+        a->nin = a->nout = 0; a->eos_sent = 0; a->last_in = INT64_MIN; a->npmap = 0;
+    }
 }
 void mavc_free(mavc *a) { if (!a) return; mavc_drop(a); close_codec(a); free(a->au); free(a); }
 int mavc_queued(const mavc *a) { return a->nq; }
@@ -181,10 +197,12 @@ int mavc_decode(mavc *a, const uint8_t *p, int n, int64_t pts_us) {
 // the end of the stream: an end-of-stream input, then every picture still in the codec; the codec is opened afresh for the next stream (a loop restarts with Flush and new packets)
 static void finish(mavc *a) {
     if (!a->mc || a->eos_sent) return;
+    uint64_t begin = media_timing_begin();
     ssize_t i = input_slot(a);
     if (i >= 0) AMediaCodec_queueInputBuffer(a->mc, (size_t)i, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
     a->eos_sent = 1;
     for (int k = 0; i >= 0 && k < 100 && !drain(a, 10000); k++) {}
+    media_timing_end(begin, "avc.eos_drain", a, 1);
     close_codec(a); a->eos_sent = 1;
 }
 // NV12 (video range) → RGBA rows of w pixels; BT.709 from 720 lines up, else BT.601 (VideoToolbox converts with the stream's colour matrix)

@@ -47,6 +47,10 @@ A profile is offered for Android when it has an `android.tsv`; the profiles with
 
 Per-build knowledge stays where upstream keeps it: the rewriter's cuts in `patches.py` / `dm/tools/sdk_patches.py`, keyed by build ID.
 
+An Android profile can include measured graphics pipeline recipes at `android-pipelines/<main build ID>/<shaders.dmsv SHA-256>.ppe`. When both inputs match, the porter installs the PPE3 file as `vk_pipeline_seed.ppe` and writes its path, build ID and SHA-256 to `env.txt`. The app compiles the states for the device. Its learned recipes and Vulkan driver cache stay in their own files across installs.
+
+Final Fantasy X/X-2 HD Remaster has a [profiling runbook](profiling/ffx-android/README.md) with the capture routes and tools used to measure and regenerate its seed.
+
 ## The port
 
 `python -m porter port <game folder> -k <prod.keys>` (the GUI's **Port** button) runs these stages. The slow ones (extraction, rewrite, shader split, the translator build, the Vulkan shaders) keep their output with a key of their inputs and are skipped on the next run when the key is unchanged; the host build is incremental (`build.py`), and the APK and the data pack are made again each time (seconds).

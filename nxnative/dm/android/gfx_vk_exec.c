@@ -6,6 +6,7 @@
 #include "gfx_vk.h"
 #include "nvn_hmap.h"
 #include "dmsh_abi.h"
+#include <CommonCrypto/CommonDigest.h>
 #include <math.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -875,6 +876,7 @@ static VkPipeline graphics_pipeline(const pkey *k, VkPipelineLayout layout) {
 // DM_VK_PREWARM_SYNC=1. This moves known first-use compilation out of gameplay;
 // unseen states still compile when used. DM_VK_NOPREWARM disables both modes.
 #define PIPE_MAGIC 0x33455050u   // "PPE3": atlas specialization modes are part of the pipeline key
+#include "gfx_vk_recipes.inc"
 static FILE *g_prec;
 static int g_mesh_recipe_only;
 static void pipeline_recipe_record(const pkey *key,int graphics) {
@@ -899,22 +901,82 @@ static void pipe_record(const pkey *k) {   // under g_pipe_mu
     fwrite(k, sizeof *k, 1, g_prec); fflush(g_prec);
 }
 static pkey *g_pw; static size_t g_pw_n; static volatile size_t g_pw_next, g_pw_done;
+static size_t g_seed_n, g_seed_done, g_seed_ready;
+static uint64_t g_seed_start;
 void vk_prewarm_stats(uint64_t *processed,uint64_t *total){*processed=__atomic_load_n(&g_pw_done,__ATOMIC_ACQUIRE);*total=g_pw_n;}
+// A shipped recipe can have been captured on a GPU with a different choice
+// of vertex or attachment formats. The draw will request its own exact key.
+static int seed_formats_supported(const pkey *k) {
+    const VkPhysicalDeviceLimits *limits = &V.props.limits;
+    if (k->ncol > limits->maxColorAttachments || k->nbind > limits->maxVertexInputBindings ||
+        k->nattr > limits->maxVertexInputAttributes) return 0;
+    VkFormatProperties props;
+    for (size_t i = 0; i < k->nattr; i++) {
+        vkGetPhysicalDeviceFormatProperties(V.pd, (VkFormat)k->attr[i].fmt, &props);
+        if (!(props.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT)) return 0;
+    }
+    for (size_t i = 0; i < k->ncol; i++) {
+        if (!k->cfmt[i]) continue;
+        vkGetPhysicalDeviceFormatProperties(V.pd, (VkFormat)k->cfmt[i], &props);
+        if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT) ||
+            !(limits->framebufferColorSampleCounts & k->samples)) return 0;
+    }
+    if (k->dfmt) {
+        vkGetPhysicalDeviceFormatProperties(V.pd, (VkFormat)k->dfmt, &props);
+        if (!(props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) ||
+            (fmt_has_depth(k->dfmt) && !(limits->framebufferDepthSampleCounts & k->samples)) ||
+            (fmt_has_stencil(k->dfmt) && !(limits->framebufferStencilSampleCounts & k->samples))) return 0;
+    }
+    return 1;
+}
+static int prewarm_pipeline(const pkey *k, int seed) {
+    if (!k->key[0] || k->nattr > 16 || k->nbind > 17 || k->ncol > 8 || k->alt ||
+        (k->mesh && (!V.has_mesh || (k->key[2] && !V.has_task))) ||
+        (!k->mesh && k->key[2] && !V.has_gs)) return 0;
+    for (size_t i = 0; i < k->nattr; i++)
+        if (k->attr[i].loc >= 16 || k->attr[i].binding > 16) return 0;
+    for (size_t i = 0; i < k->nbind; i++) if (k->bind[i].binding > 16) return 0;
+    if (seed && !seed_formats_supported(k)) return 0;
+    VkPipeline p = pipeline_claim(k, seed);
+    if (p) return p != (VkPipeline)1 && p != (VkPipeline)2;
+    vkshader_t *stg[3] = {0};
+    VkDescriptorSetLayout dsl[5] = {0};
+    int nsets = 0;
+    for (int i = 0; i < 3; i++) {
+        if (!k->key[i] || (i == 1 && k->raster_discard)) continue;
+        int stage = k->mesh ? (i == 0 ? 7 : i == 2 ? 6 : 1) : i;
+        stg[i] = vk_shader(k->key[i], stage);
+        if (!stg[i]) goto failed;
+        int set = stg[i]->set;
+        dsl[set] = stg[i]->dsl;
+        if (set + 1 > nsets) nsets = set + 1;
+    }
+    p = build_pipeline(k, vk_pipeline_layout(dsl, nsets, k->mesh), stg);
+    if (p && p != (VkPipeline)1) {
+        pipeline_publish(k, p, 0);
+        return 1;
+    }
+failed:
+    // Speculative creation can fail on a different GPU. Let a waiting draw
+    // retry in its own context rather than keeping a failed prewarm entry.
+    pthread_mutex_lock(&g_pipe_mu);
+    nvn_hm_del(&g_pipes, k);
+    pthread_cond_broadcast(&g_pipe_ready);
+    pthread_mutex_unlock(&g_pipe_mu);
+    return 0;
+}
 static void *prewarm_thread(void *arg) {
     if(!arg){pthread_setname_np(pthread_self(), "vk prewarm");setpriority(PRIO_PROCESS, 0, 10);}   // async workers use idle cores; synchronous startup retains replay policy
     for (;;) {
         size_t i = __atomic_fetch_add(&g_pw_next, 1, __ATOMIC_RELAXED); if (i >= g_pw_n) break;
-        const pkey *k = &g_pw[i];
-        pthread_mutex_lock(&g_pipe_mu); int have = nvn_hm_get(&g_pipes, k) != NULL; pthread_mutex_unlock(&g_pipe_mu);
-        if (have) goto processed;
-        vkshader_t *stg[3] = {0}; int ok = 1;
-        for (int s = 0; s < 3; s++) if (k->key[s] && !(s == 1 && k->raster_discard)) { stg[s] = vk_shader(k->key[s], k->mesh ? (s == 0 ? 7 : s == 2 ? 6 : 1) : s); if (!stg[s]) ok = 0; }
-        if (!ok || !stg[0]) goto processed;
-        VkDescriptorSetLayout dsl[5] = {0}; int nsets = 0;
-        for (int s = 0; s < 3; s++) if (stg[s]) { dsl[stg[s]->set] = stg[s]->dsl; if (stg[s]->set + 1 > nsets) nsets = stg[s]->set + 1; }
-        if(pipeline_claim(k,0))goto processed;
-        pipeline_publish(k,build_pipeline(k,vk_pipeline_layout(dsl,nsets,k->mesh),stg),0);
-processed:;
+        int seed = i < g_seed_n;
+        int ready = prewarm_pipeline(g_pw + i, seed);
+        if (seed) {
+            if (ready) __atomic_add_fetch(&g_seed_ready, 1, __ATOMIC_RELAXED);
+            if (__atomic_add_fetch(&g_seed_done, 1, __ATOMIC_ACQ_REL) == g_seed_n)
+                VKLOG("prewarm: %zu of %zu profile pipelines ready in %.2f ms",
+                      __atomic_load_n(&g_seed_ready, __ATOMIC_RELAXED), g_seed_n, (tick() - g_seed_start) / 1e6);
+        }
         size_t d = __atomic_add_fetch(&g_pw_done, 1, __ATOMIC_RELAXED);
         if (d == g_pw_n || d % 500 == 0) VKLOG("prewarm: %zu of %zu pipelines", d, g_pw_n);
     }
@@ -923,22 +985,15 @@ processed:;
 static void prewarm_start(void) {
     const char *root = getenv("DM_ROOT"); if (!root) return;
     char path[1024]; snprintf(path, sizeof path, "%s/vk_pipelines.bin", root);
-    uint32_t hdr[2] = {PIPE_MAGIC, (uint32_t)sizeof(pkey)}, fh[2] = {0};
-    FILE *f = fopen(path, "rb");
-    if (f && fread(fh, sizeof fh, 1, f) == 1 && fh[0] == hdr[0] && fh[1] == hdr[1]) {
-        fseek(f, 0, SEEK_END); long n = (ftell(f) - (long)sizeof fh) / (long)sizeof(pkey); fseek(f, sizeof fh, SEEK_SET);
-        if (n > 0) { g_pw = malloc((size_t)n * sizeof(pkey)); g_pw_n = fread(g_pw, sizeof(pkey), (size_t)n, f); }
+    g_prec = open_learned_recipes(path, &g_pw, &g_pw_n);
+    if (getenv("DM_VK_NOPREWARM")) { VKLOG("prewarm: off (DM_VK_NOPREWARM), %zu pipelines recorded", g_pw_n); return; }
+    size_t learned = g_pw_n;
+    g_seed_n = prepend_profile_recipes(&g_pw, &g_pw_n);
+    if (g_seed_n) {
+        VKLOG("prewarm: queued %zu profile pipelines first, %zu unique total with %zu learned", g_seed_n, g_pw_n, learned);
+        g_seed_start = tick();
     }
-    if (f) fclose(f);
-    // Runs append newly used keys, including ones recorded at earlier boots.
-    // Keep one exact recipe per pipeline, as the live pipeline cache does.
-    if(g_pw_n){nvn_hmap seen={.klen=sizeof(pkey)};size_t keep=0;
-        for(size_t i=0;i<g_pw_n;i++)if(!nvn_hm_get(&seen,g_pw+i)){nvn_hm_put(&seen,g_pw+i,(void*)1);g_pw[keep++]=g_pw[i];}
-        nvn_hm_clear(&seen,NULL);free(seen.keys);free(seen.vals);g_pw_n=keep;
-    }
-    // rewrite the file with the records read (dropping a torn last record), then append to it
-    g_prec = fopen(path, "wb"); if (g_prec) { fwrite(hdr, sizeof hdr, 1, g_prec); if (g_pw_n) fwrite(g_pw, sizeof(pkey), g_pw_n, g_prec); fflush(g_prec); }
-    if (!g_pw_n || getenv("DM_VK_NOPREWARM")) { VKLOG("prewarm: %zu pipelines recorded%s", g_pw_n, g_pw_n ? ", off (DM_VK_NOPREWARM)" : ""); return; }
+    if (!g_pw_n) { VKLOG("prewarm: 0 pipelines recorded"); return; }
     if(getenv("DM_VK_PREWARM_SYNC") && atoi(getenv("DM_VK_PREWARM_SYNC"))){VKLOG("prewarm: preparing %zu recorded pipelines before replay on one thread",g_pw_n);prewarm_thread((void*)1);vk_pipeline_cache_save();return;}
     long nc = sysconf(_SC_NPROCESSORS_ONLN); int nt = nc >= 8 ? 3 : nc >= 4 ? 2 : 1;
     VKLOG("prewarm: %zu recorded pipelines on %d threads", g_pw_n, nt);
@@ -1073,6 +1128,19 @@ static uint32_t ubo_word(int st, int reg, int off) {
     if (u && u->addr && off >= 0 && (uint64_t)off + 4 <= (u->size ? u->size : 4) && vk_pool_of(u->addr + off, 4)) vk_ubd_read(u->addr + off, 4, (uint8_t *)&v);   // with the deferred updates
     return v;
 }
+// Unlike command-buffer binds, handles read from game memory still index the
+// descriptor pools bound at this draw. Resolve the fields separately: host
+// registry indices can exceed the width of the guest texture or sampler field.
+static int ubo_pool_id(uint32_t id, const dpool_t *pool, int base) {
+    if (!id || (pool && id >= (uint32_t)pool->n)) return 0;
+    return base + (int)id;
+}
+static int texture_id(const dmsv_bind *b, uint64_t handle) {
+    uint32_t id = handle & 0xfffff;
+    if (b->kind == RK_TEX_UBO || b->kind == RK_IMG_UBO || b->kind == RK_TBUF_UBO)
+        return ubo_pool_id(id, S.tex_pool, S.tex_base);
+    return (int)id;
+}
 static uint32_t g_dispatch[3], g_draw_binst;static uint64_t g_dispatch_ind;
 #define SB_ALIGN 256   // storage buffers are bound from this boundary below their address (dm/android/tools/shader_vk.py SB_ALIGN, which the shaders were translated for)
 static void drv_segment(int st, int bank, uint8_t *d) {
@@ -1099,10 +1167,15 @@ static VkSampler samp_cached(int sid) {
 static VkSampler samp_for(int st, const dmsv_bind *b, uint64_t texh) {
     int sid = 0;
     switch (b->samp) {
-    case RS_TEX: sid = (int)(texh >> 20); break;
+    case RS_NONE:   // Older bundles encode a combined UBO handle without a separate sampler source.
+        if (b->kind != RK_TEX_UBO) break;
+        /* fall through */
+    case RS_TEX:
+        sid = b->kind == RK_TEX_UBO ? ubo_pool_id((uint32_t)texh >> 20, S.samp_pool, S.samp_base) : (int)(texh >> 20);
+        break;
     case RS_SLOT: sid = b->samp_arg >= 0 && b->samp_arg < 128 ? (int)(S.samp[st][b->samp_arg] >> 20) : 0; break;
     case RS_ID: sid = b->samp_arg; break;
-    case RS_UBO: sid = (int)(ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8) >> 20); break;
+    case RS_UBO: sid = ubo_pool_id(ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8) >> 20, S.samp_pool, S.samp_base); break;
     default: break;
     }
     VkSampler s = sid ? samp_cached(sid) : VK_NULL_HANDLE;
@@ -1124,7 +1197,7 @@ static uint64_t g_num_um, g_num_im, g_num_atlas;   // integer view ordinals and 
 #include "gfx_vk_mesh_capture.inc"
 extern uint64_t g_tex_gen;
 static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImageInfo *ii, int storage, VkDescriptorBufferInfo *atlas_meta) {   // the view's view_num
-    int tid = (int)(h & 0xfffff); const view_t *v = NULL; const tex_t *t = NULL;
+    int tid = texture_id(b, h); const view_t *v = NULL; const tex_t *t = NULL;
     ii->imageLayout = VK_IMAGE_LAYOUT_GENERAL; ii->sampler = storage ? VK_NULL_HANDLE : samp_for(st, b, h); ii->imageView = VK_NULL_HANDLE;
     if (atlas_meta) *atlas_meta=(VkDescriptorBufferInfo){vk_zero_buffer(),0,65536};
     if (!storage && (b->flags & 16) && tid && vk_tex_by_id(tid,&v,&t) && t) {
@@ -1425,7 +1498,7 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs) {
             continue; }
         case RK_TBUF: case RK_TBUF_UBO: case RK_IMG_TBUF: {
             uint64_t h = b->kind == RK_TBUF ? (b->reg >= 0 && b->reg < 256 ? S.tex[st][b->reg] : 0) : b->kind == RK_IMG_TBUF ? (b->reg >= 0 && b->reg < 32 ? S.img[st][b->reg] : 0) : ubo_word(st, b->reg, b->off);
-            const view_t *v; const tex_t *t = NULL; int tid = (int)(h & 0xfffff);
+            const view_t *v; const tex_t *t = NULL; int tid = texture_id(b, h);
             bv[nw] = tid && vk_tex_by_id(tid, &v, &t) && t && t->d.target == NVN_TEXTURE_TARGET_BUFFER ? vk_tbuf_view(t) : VK_NULL_HANDLE;
             if (!bv[nw]) bv[nw] = vk_dummy_tbuf(b->kind == RK_IMG_TBUF);
             else if (b->kind != RK_IMG_TBUF && i < 64) { int num = view_num(t, NULL); if (num == 1) g_num_um |= 1ull << i; else if (num == 2) g_num_im |= 1ull << i; }   // texel buffers read their words alike

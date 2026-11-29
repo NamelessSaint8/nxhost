@@ -458,7 +458,7 @@ static void relocate(module_t *m) {
 // loads it. A load restores the NRO's data and bss as rewritten (after the first), relocates it against the modules loaded then, in load order (Horizon's rtld does the same), and binds the
 // symbol relocations of the modules loaded before it that it defines and nothing loaded defined (Horizon: BindVariables, and functions bound lazily at their first call): main's lua2cpp
 // imports are stubs until then. Only data is written, so the same works with code embedded in the iOS executable. An unload binds every relocation that pointed into the NRO again
-static void map_image(module_t *m, const char *dir);
+static size_t map_image(module_t *m, const char *dir);
 static uint8_t g_refused[16][32]; static int g_nrefused;   // NROs the pack refused (online SDKs, nro.tsv rows named "refused")
 int nro_refused(const uint8_t sha256[32]) {
     for (int i = 0; i < g_nrefused && i < 16; i++) if (!memcmp(g_refused[i], sha256, 32)) return 1;
@@ -490,7 +490,7 @@ static void allocate_modules(int n, FILE *nros) {
 static void preload_nros(const char *dir, FILE *f) {
     char path[1024], line[512]; snprintf(path, sizeof path, "%s/nro.tsv", dir);
     if (!f) return;
-    int n0 = g_nmod; size_t data = 0;
+    int n0 = g_nmod; size_t data = 0, sparse_bytes = 0;
     while (fgets(line, sizeof line, f)) {
         if (line[0] == '#' || line[0] == '\n') continue;
         char name[16], hex[65]; unsigned size;
@@ -503,7 +503,7 @@ static void preload_nros(const char *dir, FILE *f) {
         module_t *m = &g_mod[g_nmod];
         strlcpy(m->name, name, sizeof m->name); m->nro = 1; m->nro_size = size;
         for (int k = 0; k < 32; k++) sscanf(hex + 2 * k, "%2hhx", &m->sha256[k]);
-        read_layout(m, dir); map_image(m, dir); parse_dynamic(m); register_gates(m, dir);
+        read_layout(m, dir); sparse_bytes += map_image(m, dir); parse_dynamic(m); register_gates(m, dir);
         // The NRO header gives initialized data separately from bss. Keep only those bytes: bss is known zero before the first load, even for FFX's 925 MB static heap.
         m->pristine_len = *(const uint32_t *)(m->base + 0x34);
         if (*(const uint32_t *)(m->base + 0x30) != m->data_off || m->pristine_len > m->key_page_off - m->data_off) die("%s: NRO data layout mismatch", m->name);
@@ -512,6 +512,7 @@ static void preload_nros(const char *dir, FILE *f) {
     }
     fclose(f);
     LOG("NRO: %d modules mapped (%s), loaded when the game asks; initialized data %.1f MB, snapshotted on first load", g_nmod - n0, path, data / 1048576.0);
+    if (sparse_bytes) LOG("NRO: %.2f MiB of zero-filled image data left unpopulated", sparse_bytes / 1048576.0);
 }
 
 module_t *nro_find(const uint8_t sha256[32]) {
@@ -645,7 +646,7 @@ static int nro_pieces(const char *name, const uint8_t **x0, unsigned long *z0, c
     }
     return 0;
 }
-static void map_image(module_t *m, const char *dir) {
+static size_t map_image(module_t *m, const char *dir) {
     (void)dir;
     char sx0[17], sx1[17], dm[17]; snprintf(sx0, sizeof sx0, "__dm%sx0", m->name); snprintf(sx1, sizeof sx1, "__dm%sx1", m->name); snprintf(dm, sizeof dm, "__DM%sW", m->name);
     unsigned long z0 = 0, zw = 0, z1 = 0;
@@ -676,6 +677,7 @@ static void map_image(module_t *m, const char *dir) {
     if (z1) remap_at(m, base + m->patch_off, x1, z1, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
     if (z2) remap_at(m, base + m->back_off, x2, z2, FALSE, VM_PROT_READ | VM_PROT_EXECUTE);
     m->base = (uint8_t *)base; install_key_page(m);
+    return 0;
 }
 #else
 static uint8_t *slurp(const char *path, size_t *n) {
@@ -687,9 +689,31 @@ static uint8_t *slurp(const char *path, size_t *n) {
     close(fd); *n = st.st_size; return p;
 }
 
+// An ordinary patched NRO stores its BSS and alignment padding between the original
+// NRO image and the key page. The destination is a fresh anonymous mapping; writing
+// its zero pages here would commit them for every module, including inactive effects.
+static size_t populate_image(module_t *m, const uint8_t *raw, size_t size) {
+    static const uint8_t zero[4096];  // Switch page size, also divides a 16 KiB host page
+    size_t mask = sizeof zero - 1;
+    size_t first = ((size_t)m->nro_size + mask) & ~mask;
+    size_t end = m->key_page_off & ~mask;
+    if (!m->nro || m->nro_size < m->data_off || m->key_page_off > size || first >= end) {
+        memcpy(m->base, raw, size);
+        return 0;
+    }
+    memcpy(m->base, raw, first);
+    size_t skipped = 0;
+    for (size_t off = first; off < end; off += sizeof zero) {
+        if (memcmp(raw + off, zero, sizeof zero)) memcpy(m->base + off, raw + off, sizeof zero);
+        else skipped += sizeof zero;
+    }
+    memcpy(m->base + end, raw + end, size - end);
+    return skipped;
+}
+
 // Seal the code area immediately after copying into anonymous pages (16 KB pages): [0, text_end) and the patch area are read-only+execute, and from then on any write to the code area crashes on the spot;
 // what lies between (ro and data on the same page can only go together) is writable
-static void map_image(module_t *m, const char *dir) {
+static size_t map_image(module_t *m, const char *dir) {
     char path[1024]; snprintf(path, sizeof path, "%s/%s.patched.bin", dir, m->name);
     size_t sz; uint8_t *raw = slurp(path, &sz);
     if (m->patch_off < 0) {
@@ -709,16 +733,18 @@ static void map_image(module_t *m, const char *dir) {
         if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
         if (mprotect(a, m->patch_len, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
         if (pre > m->patch_len && mprotect(a + m->patch_len, pre - m->patch_len, PROT_NONE)) die("%s mprotect gap", m->name);
-        return;
+        return 0;
     }
     m->size = (sz + 0x3FFF) & ~0x3FFFull;
     m->base = mmap(NULL, m->size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (m->base == MAP_FAILED) die("%s mmap", m->name);
-    memcpy(m->base, raw, sz); free(raw); install_key_page(m);
+    size_t skipped = populate_image(m, raw, sz);
+    free(raw); install_key_page(m);
     uint64_t rx = (m->text_end + 0x3FFF) & ~0x3FFFull;
     if (mprotect(m->base, rx, PROT_READ | PROT_EXEC)) die("%s mprotect text", m->name);
     uint64_t po = m->patch_off & ~0x3FFFull;
     if (mprotect(m->base + po, m->size - po, PROT_READ | PROT_EXEC)) die("%s mprotect patch", m->name);
+    return skipped;
 }
 #endif
 

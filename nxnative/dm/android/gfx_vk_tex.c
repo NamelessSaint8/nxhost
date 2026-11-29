@@ -360,7 +360,7 @@ static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f) {
     }
 }
 static int packaged_tex(const tex_t *t);
-static int initial_cpu_content(const tex_t *t,const vkfmt_t *f,vkimg_t *im);
+static int initial_cpu_content(const tex_t *t, const vkfmt_t *f, vkimg_t *im, int sampled);
 static void cpu_tex_drop_pool(const void *pool);
 static int lin_copy(vkimg_t *im, const tex_t *t, const vkfmt_t *f);
 static int linear_storage(const tex_t *t);
@@ -435,7 +435,7 @@ static void evict_overlaps(uint64_t pool, int64_t off, int64_t size) {
     }
     for (int j = 0; j < n; j++) { vkimg_t *o = nvn_hm_get(&g_by_key, &ks[j]); if (!o) continue; nvn_hm_del(&g_by_key, &ks[j]); img_drop(o); g_img_evicted++; }
 }
-vkimg_t *vk_tex(const tex_t *t) {
+static vkimg_t *resolve_texture(const tex_t *t, int sampled) {
     if (!t || !t->serial || t->magic != MAGIC('T', 'E', 'X', 0)) return NULL;
     const vkfmt_t *f = vk_fmt(t->d.format);
     if (!f) { VKRED_ONCE(14, "texture format %#x has no Vulkan counterpart here (first case %ux%u target %d)", t->d.format, t->d.width, t->d.height, t->d.target); return NULL; }
@@ -500,8 +500,9 @@ vkimg_t *vk_tex(const tex_t *t) {
     // A CPU stream can fill before Initialize, or after an empty first binding.
     // Render capability alone is not a GPU write. Actual GPU destinations and
     // shader-writable images keep their GPU content when neighbouring pages change.
-    if(t->mem && !im->gpu_w && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && !packaged_tex(t)) {
-        if(nvn_ft_written(t) || initial_cpu_content(t,f,im))mtl_tex_cpu_written(t);
+    if (t->mem && !im->gpu_w && !packaged_tex(t)) {
+        if ((!(im->usage & VK_IMAGE_USAGE_STORAGE_BIT) && nvn_ft_written(t)) || initial_cpu_content(t, f, im, sampled))
+            mtl_tex_cpu_written(t);
     }
     if (t->mem && lin_copy(im, t, f)) {}
     else if (im->gpu_w) {}   // a render/copy/storage write superseded CPU-backed storage
@@ -528,6 +529,7 @@ vkimg_t *vk_tex(const tex_t *t) {
     }
     return im;
 }
+vkimg_t *vk_tex(const tex_t *t) { return resolve_texture(t, 0); }
 // Packaged textures give up their write protection (nvn_dirty_release; drawn again, they are uploaded and protected again) when not drawn for PKG_IDLE presents, and the
 // least recently drawn ones beyond that while the protected runs, each splitting its pool's mapping, are more than PKG_RUNS (textures stay protected until the game writes them).
 // Textures drawn in the last PKG_KEEP presents keep theirs (released, they would be uploaded again at once). Swept every 300 presents, with the pools whose mapping the
@@ -620,8 +622,8 @@ int vk_tex_gpu_content(const tex_t *t) {
     uint64_t original_pool=pool;int64_t original_off=off;
     if(t->pool && nvn_sparse_pool(t->pool)){const pool_t *physical;uint64_t offset;if(nvn_sparse_contiguous(t->pool,(uint64_t)(uintptr_t)t->mem,t->L.size,&physical,&offset)){pool=(uint64_t)(uintptr_t)physical;off=(int64_t)offset;}}
     pthread_mutex_lock(&g_img_mu);
-    if(pool)for(uint32_t i=0;i<g_by_key.cap && !owned;i++){vkimg_t *im=g_by_key.vals[i];if(im && im->pool==pool && im->off<off+(int64_t)t->L.size && off<im->off+im->size)owned=im->gpu_w || (im->usage&VK_IMAGE_USAGE_STORAGE_BIT);}
-    else{vkimg_t *im=nvn_hm_get(&g_by_serial,&t->serial);owned=im && (im->gpu_w || (im->usage&VK_IMAGE_USAGE_STORAGE_BIT));}
+    if(pool)for(uint32_t i=0;i<g_by_key.cap && !owned;i++){vkimg_t *im=g_by_key.vals[i];if(im && im->pool==pool && im->off<off+(int64_t)t->L.size && off<im->off+im->size)owned=im->gpu_w;}
+    else{vkimg_t *im=nvn_hm_get(&g_by_serial,&t->serial);owned=im && im->gpu_w;}
     pthread_mutex_unlock(&g_img_mu);
     // Capture versions before the scan. A later image change, GPU write or
     // remap invalidates the next lookup, including cached negative results.
@@ -640,12 +642,18 @@ static void cpu_tex_drop_pool(const void *pool) {
     pthread_mutex_unlock(&g_cw_mu);
 }
 uint64_t vk_tex_tracking_count(void) { pthread_mutex_lock(&g_cw_mu);uint64_t n=g_cpu_records.n+g_cpu_retired.n;pthread_mutex_unlock(&g_cw_mu);return n; }
-static int initial_cpu_content(const tex_t *t,const vkfmt_t *f,vkimg_t *im) {
-    if(!t->serial || !t->pool || !t->mem || t->has_layout || t->d.samples>1 || t->d.target==NVN_TEXTURE_TARGET_BUFFER)return 0;
-    if(t->pool->flags & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS|NVN_MEMORY_POOL_FLAGS_VIRTUAL))return 0;
-    if(t->d.flags & (NVN_TEXTURE_FLAGS_IMAGE|NVN_TEXTURE_FLAGS_COMPRESSIBLE|NVN_TEXTURE_FLAGS_LINEAR|NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET|NVN_TEXTURE_FLAGS_SPARSE))return 0;
-    if(f->depth || f->stencil || (!(f->bc || f->compressed) && !DM_GAME_TEX_DIRTY_UPLOAD))return 0;
-    if(im->initial_cpu_serial==t->serial)return 0;im->initial_cpu_serial=t->serial;
+static int initial_cpu_content(const tex_t *t, const vkfmt_t *f, vkimg_t *im, int sampled) {
+    if (!t->serial || !t->pool || !t->mem || t->has_layout || t->d.samples > 1 || t->d.target == NVN_TEXTURE_TARGET_BUFFER) return 0;
+    if (t->pool->flags & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL)) return 0;
+    if (t->d.flags & (NVN_TEXTURE_FLAGS_IMAGE | NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE)) return 0;
+    if (f->depth || f->stencil || im->initial_cpu_serial == t->serial) return 0;
+    int streamed = f->bc || f->compressed || DM_GAME_TEX_DIRTY_UPLOAD;
+    if (!sampled && (!streamed || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
+    im->initial_cpu_serial = t->serial;
+    // FFX publishes its RGBA menu atlases directly in block-linear pool storage.
+    // Storage capability is common on colour formats. Only an actual GPU write
+    // to this image or overlapping storage supersedes the guest's pixels.
+    if ((!streamed && !nvn_flushed(t->mem, t->L.size)) || vk_tex_gpu_content(t)) return 0;
     const uint8_t *p=t->mem;size_t n=t->L.size;
     while(n>=8){uint64_t word;memcpy(&word,p,8);if(word)return 1;p+=8;n-=8;}while(n--)if(*p++)return 1;return 0;
 }
@@ -726,7 +734,7 @@ VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, 
     int as_attachment=purpose==1,storage=purpose==2;
     if(t && t->pool && nvn_sparse_pool(t->pool) && getenv("DM_NVN_SPARSE_TRACE"))
         VKLOG("sparse view ser=%llu format=%#x attachment=%d dim=%d arrayed=%d CPU-readable=%d view-layers=%u+%u set=%d view-levels=%u+%u set=%d",(unsigned long long)t->serial,t->d.format,as_attachment,dim,arrayed,nvn_sparse_cpu_readable(t->pool,(uint64_t)(uintptr_t)t->mem,t->L.size),vw?vw->min_layer:0,vw?vw->nlayers:0,vw?vw->set_layers:0,vw?vw->base_level:0,vw?vw->nlevels:0,vw?vw->set_levels:0);
-    vkimg_t *im = vk_tex(t); if (img_out) *img_out = im;
+    vkimg_t *im = resolve_texture(t, purpose == 0); if (img_out) *img_out = im;
     if (!im) return VK_NULL_HANDLE;
     if (storage && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) die("[RED] [vk] storage view of image without storage usage (format %d, nvn flags %#x)", im->fmt, t->d.flags);
     if (!purpose) {   // DM_VK_TEXPAINT=map: magenta BC7, green BC1, blue 4-byte uncompressed, yellow 1-2 byte
