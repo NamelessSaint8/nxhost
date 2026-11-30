@@ -80,6 +80,19 @@ In a docked-mode A/B on Garreg Mach, `DM_VK_UBWC=1` used format lists for Vulkan
 
 With that setting, the regular Android APK averaged 59.81 displayed FPS on Garreg Mach, 59.97 on Midgar and 59.93 over 120 gameplay seconds of the four-fighter Final Destination replay. All three finished at 1920×1080, with a 16.67 ms p99, a 33.34 ms worst gap and no logged view format substitutions. The Y700 SSBU install kept the setting.
 
+#### Repeat the measurements
+
+1. Record and save a one-minute Smash match on Garreg Mach Monastery with Link versus Joker. Use a one-minute Midgar replay as a control. Add a 2:30 Final Destination replay with four fighters for a longer check. Open your own recordings through **Vault → Replays → Replay Data**.
+2. Play each replay through once, let the app write its Vulkan caches, and relaunch. For an A/B, restore the same warm copies of `vk_pipelines.bin` and `vk_pipeline_cache.bin` to the app's files folder before each run. Generate these caches on the device under test. Keep the replay, Android mode, display refresh rate, and other settings fixed.
+3. From the repository root, start the [frame pacing recorder](../../../../devtools/frame_pacing.py). Press Enter when the replay clock starts counting down. Keep the app in the foreground until the capture finishes. Use `--seconds 120` for the long replay. With multiple devices, add `--device` followed by the ADB serial.
+
+```sh
+python devtools/frame_pacing.py --package org.nx2a.ssbu --seconds 45 > garreg-1080p.json
+```
+
+4. For the 1080p comparison, run once with `DM_VK_UBWC=0` and once with `DM_VK_UBWC=1` in `env.txt`. Relaunch after each change. Compare displayed FPS, p99 and the 33 ms gap count. Check the same scenes for visual differences. Add `DM_VK_PIPE_TIMING=1` to inspect foreground graphics pipeline builds in `log.txt`. A first run with an empty cache measures a separate, cold-start workload.
+5. For GPU attribution, run a separate capture with `DM_VK_PASS_TIMES=1` and `DM_VK_PASS_KEYS=16`. Vulkan timestamps around each pass can change Adreno binning, so use the SurfaceFlinger recorder with these probes off for the final FPS comparison. The [Android diagnostics reference](../../../../.claude/skills/switch-android-port/references/switches.md) lists the presentation trace and cache timing switches.
+
 ## Files and shaders
 
 - The RomFS is one `data.arc` (17.6 GB; the profile's `romfs_marker`) beside 14 NRRs. Its header (magic `0xABCDEF9876543210`) gives the offsets of the music, file and shared-file sections and of the file system table (one zstd frame of 50 MB); paths are Hash40s (CRC-32 of the path, its length in the top byte). A path leads to its current file through its info index, file info, info-to-data entry and file data, at file section + directory offset + 4 × its offset, zstd or stored (`dm/gfx/tools/smash_arc.py` documents the layout) ([01, Compressed RomFS content](../../../docs/agents/01-extract.md#compressed-romfs-content)).
