@@ -354,6 +354,7 @@ int main(void) {
         static uint8_t m[4096] __attribute__((aligned(4096))); NVNmemoryPoolBuilder mb; NVNmemoryPool mp; NVNcommandBuffer c2;
         P(nvnMemoryPoolBuilderSetDefaults)(&mb); P(nvnMemoryPoolBuilderSetStorage)(&mb, m, sizeof m); P(nvnMemoryPoolInitialize)(&mp, &mb);
         P(nvnCommandBufferInitialize)(&c2, &dev);
+        EXPECT("command capacity before a grant", 0, P(nvnCommandBufferGetCommandMemorySize)(&c2));
         // Control memory is unused by the host's command stream: a supplied
         // block has its full size available, even after recording commands.
         static uint8_t ctl[512];
@@ -365,6 +366,8 @@ int main(void) {
         P(nvnCommandBufferDrawElementsBaseVertex)(&c2, NVN_DRAW_PRIMITIVE_TRIANGLES, NVN_INDEX_TYPE_UNSIGNED_SHORT, 36, 0x10000, 5);
         NVNcommandHandle hd = P(nvnCommandBufferEndRecording)(&c2);
         EXPECT("plain indexed draw recording: 0x28 + END", 0x30, P(nvnCommandBufferGetCommandMemoryUsed)(&c2));
+        EXPECT("command capacity after recording", sizeof m, P(nvnCommandBufferGetCommandMemorySize)(&c2));
+        EXPECT("command bytes left after recording", sizeof m - 0x30, P(nvnCommandBufferGetCommandMemoryFree)(&c2));
         EXPECT("recording uses no control memory", 0, P(nvnCommandBufferGetControlMemoryUsed)(&c2));
         EXPECT("control capacity remains available", sizeof ctl, P(nvnCommandBufferGetControlMemoryFree)(&c2));
         P(nvnCommandBufferAddControlMemory)(&c2, ctl, 128);
@@ -561,6 +564,7 @@ int main(void) {
         P(nvnCommandBufferAddCommandMemory)(&c4, NULL, 0, 512);
         uint8_t *small = CB(&c4)->cur;
         EXPECT("the grant lends HOSTSEG_SMALL bytes", HOSTSEG_SMALL, CB(&c4)->end - small);
+        EXPECT("an empty pool supplies no command capacity", 0, P(nvnCommandBufferGetCommandMemorySize)(&c4));
         P(nvnCommandBufferBeginRecording)(&c4);
         EXPECT("empty pool, 512 bytes, inside a recording: a full segment", HOSTSEG_SZ, hostseg_size(CB(&c4), 1, 512));
         static uint8_t dst[8192] __attribute__((aligned(4096))), d1[32], d2[HOSTSEG_SMALL + 256];
@@ -586,6 +590,20 @@ int main(void) {
         EXPECT("but is taken again for a small one", 1, CB(&c5)->cur == small);
         uint64_t sum = 0; for (int i = 0; i < g_nhostseg; i++) sum += g_hostseg[i].n;
         EXPECT("the cap counts every segment's bytes", sum, g_hostseg_bytes);
+
+        P(nvnCommandBufferAddCommandMemory)(&c5, &dp, 0, 64);
+        EXPECT("a backed grant sets command capacity", 64, P(nvnCommandBufferGetCommandMemorySize)(&c5));
+        P(nvnCommandBufferBeginRecording)(&c5);
+        P(nvnCommandBufferDrawElementsBaseVertex)(&c5, NVN_DRAW_PRIMITIVE_TRIANGLES, NVN_INDEX_TYPE_UNSIGNED_SHORT, 36, 0x10000, 5);
+        P(nvnCommandBufferDrawElementsBaseVertex)(&c5, NVN_DRAW_PRIMITIVE_TRIANGLES, NVN_INDEX_TYPE_UNSIGNED_SHORT, 36, 0x10000, 5);
+        P(nvnCommandBufferEndRecording)(&c5);
+        EXPECT("command used spans the borrowed segment including its JUMP", 104, P(nvnCommandBufferGetCommandMemoryUsed)(&c5));
+        EXPECT("command free follows the borrowed segment", HOSTSEG_SZ - 48, P(nvnCommandBufferGetCommandMemoryFree)(&c5));
+        EXPECT("a recording spill preserves command capacity", 64, P(nvnCommandBufferGetCommandMemorySize)(&c5));
+        P(nvnCommandBufferAddCommandMemory)(&c5, NULL, 0, 512);
+        EXPECT("an empty-pool grant preserves last backed capacity", 64, P(nvnCommandBufferGetCommandMemorySize)(&c5));
+        P(nvnCommandBufferAddCommandMemory)(&c5, &dp, 0, 32);
+        EXPECT("a backed short grant sets its own capacity", 32, P(nvnCommandBufferGetCommandMemorySize)(&c5));
         P(nvnCommandBufferFinalize)(&c4); P(nvnCommandBufferFinalize)(&c5); P(nvnMemoryPoolFinalize)(&dp);
     }
 

@@ -203,6 +203,13 @@ Games read this count as a position in their own command memory and size their h
 - **Check:** Super Mario Bros. Wonder and Super Mario Odyssey checked unchanged after the reset.
 - **Found on:** [Fire Emblem: Three Houses](../../dm/games/010055D009F78000/README.md) (the count from `AddCommandMemory`); [Super Mario Bros. Wonder](../../dm/games/010015100B514000/README.md) (host segments counted).
 
+### Stable command memory capacity
+
+- **Symptom:** `CRASH sig=11 addr=0x50` at `main+0x385166c` in a four-fighter Final Destination replay on Android (13.0.2, `cbd5a9b5…`).
+- **Cause:** the render worker sorts command buffers by `GetCommandMemorySize`. Its partition scanned past a buffer that had previously compared larger than the pivot, then read the array's count (`0x40`) as a pointer. Recording updates the cursor and used-byte count separately, so computing capacity from `Used + Free` could change the comparison during the sort. Borrowed host storage could also change that sum.
+- **Fix:** `AddCommandMemory` publishes the supplied byte count for each backed game grant, including a short grant that needs host storage for recording. `GetCommandMemorySize` reads that count atomically. Empty-pool grants and recording spills preserve the last backed capacity. `GetCommandMemoryUsed` still counts the recorded bytes, and `GetCommandMemoryFree` still reports the current segment's remaining bytes.
+- **Found on:** [Super Smash Bros. Ultimate](../../dm/games/01006A800016E000/README.md).
+
 ### Prerecorded lists in slots of their measured size
 
 - **Symptom:** `CRASH sig=10` in `mtl_exec` after minutes of play, the fault address equal to `x19` and shaped like `0x1000000003`.
@@ -596,7 +603,7 @@ Games read this count as a position in their own command memory and size their h
 ### Pool size getters, texture address and command memory size
 
 - **Symptom:** an abort in device setup when `nvnTexturePoolGetSize` / `nvnSamplerPoolGetSize` returned 0.
-- **Fix:** implemented: `nvnTexturePoolGetSize` / `nvnSamplerPoolGetSize` and their memory pool / offset getters; `nvnCommandBufferFenceSync`, which Unreal's RHI records in its command buffers ([Fence syncs recorded in command buffers](#fence-syncs-recorded-in-command-buffers)); `nvnTextureGetTextureAddress` (pool address + offset, as `nvnMemoryPoolGetBufferAddress`); `nvnCommandBufferGetCommandMemorySize` (used + free, as in NVN; `GetCommandMemoryFree` is what is left in the current segment).
+- **Fix:** implemented: `nvnTexturePoolGetSize` / `nvnSamplerPoolGetSize` and their memory pool / offset getters; `nvnCommandBufferFenceSync`, which Unreal's RHI records in its command buffers ([Fence syncs recorded in command buffers](#fence-syncs-recorded-in-command-buffers)); `nvnTextureGetTextureAddress` (pool address + offset, as `nvnMemoryPoolGetBufferAddress`); `nvnCommandBufferGetCommandMemorySize` ([Stable command memory capacity](#stable-command-memory-capacity)).
 - **Found on:** [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md) (the pool getters and `nvnCommandBufferFenceSync`, new with Unreal); [DRAGON QUEST XI S](../../dm/games/01006C300E9F0000/README.md) (Unreal Engine 4.18: `nvnTextureGetTextureAddress`, `nvnCommandBufferGetCommandMemorySize`).
 
 ### Builder storage getters

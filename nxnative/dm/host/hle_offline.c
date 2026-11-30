@@ -203,6 +203,13 @@ HLE_FORCE("_ZN2nn4bcat27UnmountDeliveryCacheStorageEv", "unmount delivery cache"
 // nnMain, main+0x6bc5478); the host has no album, so saving fails and showing it does nothing. GetImageWidth / GetImageHeight only compute and keep running in the SDK ----------
 HLE_FORCE("_ZN2nn5album10InitializeEv", "capture album init (capsrv); the host has no album, no-op", void, h_album_Init, void) {}
 HLE_FORCE("_ZN2nn5album8FinalizeEv", "capture album", void, h_album_Fini, void) {}
+HLE_FORCE("_ZN2nn5album21GetExtraMovieFileListEPiPNS0_14AlbumFileEntryEi", "list exported movies: an unavailable album returns an empty list", Result, h_album_ListExtraMovies,
+          int *count, void *entries, int capacity) {
+    (void)entries;
+    (void)capacity;
+    *count = 0;
+    return RES_OK;
+}
 HLE_FORCE("_ZN2nn5album14SaveScreenshotEPKvmNS0_9ImageSizeENS0_16ImageOrientationENS0_17AlbumReportOptionE", "save a picture to the album: no album, fails", Result, h_album_Save,
           const void *p, size_t n, int size, int orient, int report) { (void)p; (void)n; (void)size; (void)orient; (void)report; LOG("album::SaveScreenshot (no album)"); return RES_FAIL; }
 // The SDK 7 overload, without an orientation (DRAGON QUEST XI S)
