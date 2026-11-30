@@ -68,3 +68,47 @@ static void present_times_collect(unsigned k) {
     } else VKLOG("[RED] completed presentation timestamps unavailable: %d", r);
     s->pending = 0;
 }
+
+// WSI decisions and their later driver feedback, in CLOCK_MONOTONIC nanoseconds.
+// Batch feedback from the existing timing poll and write after releasing the Vulkan queue lock.
+typedef struct {
+    uint64_t decision_ns, refresh_ns, previous_refresh_ns, polled_refresh_ns, anchor_ns;
+    uint64_t previous_target_ns, candidate_ns, target_ns, gpu_budget_ns, period_ns;
+    vk_pace_gpu_sample gpu_sample;
+    const char *reason;
+    int focus;
+    uint32_t feedback_count;
+    struct { VkPastPresentationTimingGOOGLE timing; uint64_t ticket; } feedback[16];
+} pace_trace;
+static FILE *g_pace_trace;
+static void pace_trace_init(void) {
+    static int initialized;
+    if (initialized) return;
+    initialized = 1;
+    const char *path = getenv("DM_VK_PACE_TRACE");
+    if (!path || !*path || !V.has_dtiming) return;
+    g_pace_trace = fopen(path, "w");
+    if (!g_pace_trace) { VKLOG("[RED] cannot write pacing trace"); return; }
+    static char buffer[65536];
+    setvbuf(g_pace_trace, buffer, _IOFBF, sizeof buffer);
+    fputs("event\tpresent_id\tticket\tdecision_ns\trefresh_ns\tprevious_refresh_ns\tpolled_refresh_ns\tanchor_ns\tprevious_target_ns\tcandidate_ns\ttarget_ns\tgpu_budget_ns\tdesired_ns\tactual_ns\tearliest_ns\tmargin_ns\tperiod_ns\tfocus\treason\tresult"
+          "\traw_frame_plus_one\tselected_frame_plus_one\traw_gpu_ns\tselected_gpu_ns\traw_compile_overlap\tcompile_samples_skipped\n", g_pace_trace);
+}
+static void pace_trace_write(const pace_trace *p, VkPresentTimeGOOGLE sent, uint64_t ticket, VkResult result) {
+    for (uint32_t i = 0; i < p->feedback_count; i++) {
+        const VkPastPresentationTimingGOOGLE *t = &p->feedback[i].timing;
+        fprintf(g_pace_trace, "feedback\t%u\t%llu\t0\t0\t0\t0\t0\t0\t0\t0\t0\t%llu\t%llu\t%llu\t%llu\t0\t0\t-\t0\t0\t0\t0\t0\t0\t0\n",
+                t->presentID, (unsigned long long)p->feedback[i].ticket, (unsigned long long)t->desiredPresentTime,
+                (unsigned long long)t->actualPresentTime, (unsigned long long)t->earliestPresentTime, (unsigned long long)t->presentMargin);
+    }
+    fprintf(g_pace_trace, "submit\t%u\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t%llu\t0\t0\t0\t%llu\t%d\t%s\t%d\t%llu\t%llu\t%llu\t%llu\t%u\t%u\n",
+            sent.presentID, (unsigned long long)ticket, (unsigned long long)p->decision_ns,
+            (unsigned long long)p->refresh_ns, (unsigned long long)p->previous_refresh_ns,
+            (unsigned long long)p->polled_refresh_ns, (unsigned long long)p->anchor_ns,
+            (unsigned long long)p->previous_target_ns, (unsigned long long)p->candidate_ns, (unsigned long long)p->target_ns,
+            (unsigned long long)p->gpu_budget_ns, (unsigned long long)sent.desiredPresentTime,
+            (unsigned long long)p->period_ns, p->focus, p->reason, result,
+            (unsigned long long)p->gpu_sample.raw_frame_plus_one, (unsigned long long)p->gpu_sample.selected_frame_plus_one,
+            (unsigned long long)p->gpu_sample.raw_ns, (unsigned long long)p->gpu_sample.selected_ns,
+            p->gpu_sample.raw_compile_overlap, p->gpu_sample.skipped);
+}

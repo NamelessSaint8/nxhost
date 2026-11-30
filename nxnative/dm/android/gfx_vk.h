@@ -81,6 +81,13 @@ int vk_gmem_coherent(void); // current immutable map contains no copied destinat
 typedef struct vksub vksub_t;
 VkCommandBuffer vk_cmd(void);          // the current submission's main command buffer (recording)
 void vk_cmd_sync_host(void);           // submit pending work, wait, and resume recording without publishing NVN completion
+uint64_t vk_pace_compile_start(void);  // 0 unless a replay wait could contaminate an open GPU span
+void vk_pace_compile_end(uint64_t start);
+typedef struct {
+    uint64_t raw_frame_plus_one, selected_frame_plus_one, raw_ns, selected_ns;
+    unsigned raw_compile_overlap, skipped;
+} vk_pace_gpu_sample;
+double vk_pace_gpu_ms(vk_pace_gpu_sample *sample);
 int vk_occ_enabled(void);
 void vk_occ_reset(void);
 void vk_occ_unknown(void);             // required guest draw work was omitted
@@ -222,6 +229,7 @@ typedef struct vkshader {
     unsigned gmem_entries;
 } vkshader_t;
 vkshader_t *vk_shader(uint64_t key, int stage);   // NULL when the bundle has no such shader
+void vk_shader_lead_trace(const char *event, uint64_t vertex, uint64_t fragment, uint64_t third);
 VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint32_t pm, uint32_t ou, uint32_t oi, int mi);   // mi: indirect mesh/task push block carries a device address
 VkShaderModule vk_shader_compute_module(vkshader_t *s,uint64_t um,uint64_t im,int coherent);
 void vk_shader_atlas_info(const vkshader_t *s,uint64_t active,VkSpecializationInfo *info,VkSpecializationMapEntry entries[64],uint32_t values[64]);

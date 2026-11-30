@@ -122,6 +122,7 @@ static int swap_make(void) {
     }
     VKLOG("swapchain %ux%u format %d, %u images", g_sext.width, g_sext.height, g_sfmt, g_nsimg);
     present_times_init();
+    pace_trace_init();
     return 1;
 }
 static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLayout to) {
@@ -570,6 +571,7 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
 // it cannot go out early. A frame that would not be ready in time moves the cadence to the first vsync it can make (a "resync": one longer frame, and from then on a vsync of
 // slack). The pause menu's redraws carry no time. DM_VK_PACE=0 (live) presents without times
 static uint64_t g_refresh_ns, g_pace_target, g_pace_anchor, g_pace_n, g_pace_resync, g_pace_slip; static uint32_t g_pace_id; static int g_pace_on = 1;
+static int g_pace_half_guard;
 static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 static void pace_reset(void) { g_pace_target = g_pace_anchor = g_refresh_ns = 0; }
 static uint64_t pace_snap(uint64_t t) {   // the first vsync at or after t on the grid through the anchor
@@ -577,32 +579,73 @@ static uint64_t pace_snap(uint64_t t) {   // the first vsync at or after t on th
     if (t <= a) return a - (a - t) / r * r;
     return a + (t - a + r - 1) / r * r;
 }
-static uint64_t pace_desired(double period) {   // the frame's desired present time (0 = none)
+static uint64_t pace_desired(double period, pace_trace *trace) {   // the frame's desired present time (0 = none)
     if (!V.has_dtiming || !g_swap) return 0;
-    if (g_pace_n % 30 == 0) { const char *e = getenv("DM_VK_PACE"); g_pace_on = !(e && !atoi(e)); }
+    if (trace) {
+        trace->previous_refresh_ns = g_refresh_ns;
+        trace->previous_target_ns = g_pace_target;
+        trace->period_ns = period > 0 ? (uint64_t)(period * 1e9) : 0;
+    }
+    int refresh_changed = 0;
+    if (g_pace_n % 30 == 0) {
+        const char *e = getenv("DM_VK_PACE"); g_pace_on = !(e && !atoi(e));
+        const char *guard = getenv("DM_VK_PACE_HALF_GUARD"); g_pace_half_guard = guard && atoi(guard);
+    }
     if (!g_refresh_ns || g_pace_n % 120 == 0) {
         VkRefreshCycleDurationGOOGLE rc; uint64_t was = g_refresh_ns;
-        if (vkGetRefreshCycleDurationGOOGLE(V.dev, g_swap, &rc) == VK_SUCCESS && rc.refreshDuration > 1000000) g_refresh_ns = rc.refreshDuration;
-        if (g_refresh_ns && g_refresh_ns != was) { VKLOG("[perf] display timing: refresh %.3f ms", g_refresh_ns / 1e6); g_pace_target = 0; }
+        if (vkGetRefreshCycleDurationGOOGLE(V.dev, g_swap, &rc) == VK_SUCCESS && rc.refreshDuration > 1000000) {
+            g_refresh_ns = rc.refreshDuration;
+            if (trace) trace->polled_refresh_ns = rc.refreshDuration;
+        }
+        refresh_changed = g_refresh_ns && g_refresh_ns != was;
+        if (refresh_changed) { VKLOG("[perf] display timing: refresh %.3f ms", g_refresh_ns / 1e6); g_pace_target = 0; }
     }
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t np = 16;
     if (vkGetPastPresentationTimingGOOGLE(V.dev, g_swap, &np, pt) >= 0)
         for (uint32_t i = 0; i < np; i++) {
             present_time_record(pt[i].presentID, pt[i].actualPresentTime);
+            if (trace) {
+                const typeof(g_pres_ids[0]) *m = &g_pres_ids[pt[i].presentID % PRES_TIMES];
+                trace->feedback[i].timing = pt[i];
+                trace->feedback[i].ticket = m->id == pt[i].presentID ? m->ticket : 0;
+                trace->feedback_count++;
+            }
             if (pt[i].actualPresentTime > g_pace_anchor) g_pace_anchor = pt[i].actualPresentTime;
             if (pt[i].desiredPresentTime && pt[i].actualPresentTime > pt[i].desiredPresentTime + g_refresh_ns) g_pace_slip++;   // went out a vsync or more after its own
         }
     g_pace_n++;
     if (g_pace_n % 600 == 0) VKLOG("[perf] display timing: %llu frames, %llu resyncs, %llu shown a vsync or more after their time (cumulative)%s",
                                    (unsigned long long)g_pace_n, (unsigned long long)g_pace_resync, (unsigned long long)g_pace_slip, g_pace_on ? "" : "; off (DM_VK_PACE=0)");
-    if (!g_pace_on || !g_refresh_ns || !g_pace_anchor || period <= 0) { g_pace_target = 0; return 0; }
+    if (trace) { trace->refresh_ns = g_refresh_ns; trace->anchor_ns = g_pace_anchor; }
+    if (!g_pace_on || !g_refresh_ns || !g_pace_anchor || period <= 0) {
+        if (trace) {
+            trace->decision_ns = mono_ns();
+            trace->reason = !g_pace_on ? "off" : period <= 0 ? "no_period" : "no_anchor";
+        }
+        g_pace_target = 0;
+        return 0;
+    }
     // The earliest vsync this frame can make: its GPU work (submitted just before), the blit, then the latch a vsync before it is shown. When the cadence's next vsync is
     // earlier, the cadence restarts half a vsync further out than that, so the next frames have room for the jitter: restarting at the earliest itself made 31 long frames
     // in 4,200 (5 shown late), and going on until the target was under a vsync away made 54 in 3,600 go out late
-    double vk_gpu_ms_recent(void); double g = vk_gpu_ms_recent(); uint64_t gpu = (uint64_t)((g > 4 ? g : 4) * 1e6) + 3000000;
+    double g = vk_pace_gpu_ms(trace ? &trace->gpu_sample : NULL);
+    uint64_t gpu = (uint64_t)((g > 4 ? g : 4) * 1e6) + 3000000;
     uint64_t now = mono_ns(), t = g_pace_target ? pace_snap(g_pace_target + (uint64_t)(period * 1e9) - g_refresh_ns / 2) : 0;
-    if (t < now + gpu + g_refresh_ns) { if (g_pace_target) g_pace_resync++; t = pace_snap(now + gpu + g_refresh_ns * 3 / 2); }
+    if (trace) {
+        trace->decision_ns = now;
+        trace->candidate_ns = t;
+        trace->gpu_budget_ns = gpu;
+        trace->reason = "cadence";
+    }
+    // Use the same GPU estimate and restart target when testing a shorter acceptance guard.
+    uint64_t latch_guard = g_pace_half_guard ? g_refresh_ns / 2 : g_refresh_ns;
+    if (t < now + gpu + latch_guard) {
+        if (trace) trace->reason = g_pace_target ? "deadline" : refresh_changed ? "refresh" : "startup";
+        if (g_pace_target) g_pace_resync++;
+        t = pace_snap(now + gpu + g_refresh_ns * 3 / 2);
+    }
     g_pace_target = t;
+    if (trace) trace->target_ns = t;
     return t - g_refresh_ns / 2;
 }
 static int present_flip(void) {   // DM_VK_PRESENT_FLIP=0/1 forces the blit or the flipped draw; unset: the window origin decides
@@ -691,12 +734,18 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
         g_present_samples[k] = (present_sample){ticket, ts.tv_sec + ts.tv_nsec / 1e9, {im->w, im->h, (uint32_t)cw, (uint32_t)ch, g_sext.width, g_sext.height}, 1};
     }
     VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, NULL, 1, &g_done_sem[k], 1, &g_swap, &idx, NULL};
-    VkPresentTimeGOOGLE ptm = {++g_pace_id, period >= 0 ? pace_desired(period) : 0};
+    pace_trace sample, *trace = g_pace_trace ? &sample : NULL;
+    if (trace) {
+        int dm_focus_now(void);
+        *trace = (pace_trace){.focus = dm_focus_now(), .reason = "redraw"};
+    }
+    VkPresentTimeGOOGLE ptm = {++g_pace_id, period >= 0 ? pace_desired(period, trace) : 0};
     VkPresentTimesInfoGOOGLE pti = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, NULL, 1, &ptm};
     if (V.has_dtiming) pi.pNext = &pti;
     r = vkQueuePresentKHR(V.q, &pi);
     if (V.has_dtiming && r >= 0) present_time_map(ptm.presentID, ticket);
     pthread_mutex_unlock(&g_vk_queue_mu);
+    if (trace) pace_trace_write(trace, ptm, ticket, r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) swap_destroy();
 }
 // headless frame shots

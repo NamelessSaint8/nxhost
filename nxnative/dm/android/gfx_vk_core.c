@@ -27,7 +27,14 @@ static PFN_vkGetInstanceProcAddr p_vkGetInstanceProcAddr;
 vkdev_t V;
 static uint64_t g_cache_revision, g_cache_saved_revision, g_cache_hits;
 static size_t g_cache_last_size;
+static int g_cache_save_trace, g_pace_skip_compile, g_pace_track_compile;
 pthread_mutex_t g_vk_queue_mu = PTHREAD_MUTEX_INITIALIZER;   // VkQueue access is externally synchronized: submissions and presents
+
+static uint64_t vk_monotonic_ns(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
+}
 
 uint32_t vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid) {
     for (uint32_t i = 0; i < V.mem.memoryTypeCount; i++)
@@ -56,6 +63,12 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL vk_validation_msg(VkDebugUtilsMessageSever
 
 void vk_init(void) {
     static int done; if (done) return; done = 1;
+    const char *cache_trace = getenv("DM_VK_PCACHE_SAVE_TRACE");
+    const char *skip_compile = getenv("DM_VK_PACE_SKIP_COMPILE");
+    const char *pace_trace = getenv("DM_VK_PACE_TRACE");
+    g_cache_save_trace = cache_trace && atoi(cache_trace);
+    g_pace_skip_compile = skip_compile && atoi(skip_compile);
+    g_pace_track_compile = g_pace_skip_compile || (pace_trace && *pace_trace);
     void *lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib) die("[vk] libvulkan.so: %s", dlerror());
     p_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
@@ -224,18 +237,28 @@ void vk_pipeline_cache_save(void) {
     const char *root = getenv("DM_ROOT"); if (!root || !V.pcache) return;
     pthread_mutex_lock(&mu);
     uint64_t revision=__atomic_load_n(&g_cache_revision,__ATOMIC_RELAXED);
+    uint64_t begin = g_cache_save_trace ? vk_monotonic_ns() : 0;
     size_t n = 0; if (vkGetPipelineCacheData(V.dev, V.pcache, &n, NULL) || !n || (n == g_cache_last_size && revision == g_cache_saved_revision)) { pthread_mutex_unlock(&mu); return; }
+    uint64_t size_end = begin ? vk_monotonic_ns() : 0;
     void *d = malloc(n); if (!d || vkGetPipelineCacheData(V.dev, V.pcache, &n, d)) { free(d);pthread_mutex_unlock(&mu);return; }
+    uint64_t copy_end = begin ? vk_monotonic_ns() : 0;
     char path[1024], tmp[1100]; snprintf(path, sizeof path, "%s/vk_pipeline_cache.bin", root); snprintf(tmp, sizeof tmp, "%s.tmp", path);
+    int saved = 0;
     FILE *f = fopen(tmp, "wb"); if (f) { int ok=fwrite(d,1,n,f)==n;if(fclose(f))ok=0;
-        if(ok && !rename(tmp,path)){g_cache_last_size=n;g_cache_saved_revision=revision;VKLOG("pipeline cache saved: %zu bytes",n);} }
-    free(d);pthread_mutex_unlock(&mu);vk_compiler_memory_release();vk_memory_census_request();
+        if(ok && !rename(tmp,path)){g_cache_last_size=n;g_cache_saved_revision=revision;saved=1;VKLOG("pipeline cache saved: %zu bytes",n);} }
+    free(d);pthread_mutex_unlock(&mu);
+    uint64_t write_end = begin ? vk_monotonic_ns() : 0;
+    vk_compiler_memory_release();vk_memory_census_request();
+    if (begin) VKLOG("pipeline cache snapshot revision=%llu bytes=%zu saved=%d begin_ns=%llu size_end_ns=%llu copy_end_ns=%llu write_end_ns=%llu end_ns=%llu",
+        (unsigned long long)revision, n, saved, (unsigned long long)begin, (unsigned long long)size_end,
+        (unsigned long long)copy_end, (unsigned long long)write_end, (unsigned long long)vk_monotonic_ns());
 }
 static void *pipeline_cache_writer(void *arg) {
     (void)arg;pthread_setname_np(pthread_self(),"vk cache save");vk_pipeline_cache_save();__atomic_store_n(&g_cache_saving,0,__ATOMIC_RELEASE);return NULL;
 }
 void vk_pipeline_cache_schedule(void) {
-    if(!getenv("DM_ROOT") || __atomic_exchange_n(&g_cache_saving,1,__ATOMIC_ACQ_REL))return;
+    const char *defer = getenv("DM_VK_PCACHE_DEFER");
+    if ((defer && atoi(defer)) || !getenv("DM_ROOT") || __atomic_exchange_n(&g_cache_saving,1,__ATOMIC_ACQ_REL))return;
     pthread_t thread;pthread_attr_t attributes;pthread_attr_init(&attributes);pthread_attr_setdetachstate(&attributes,PTHREAD_CREATE_DETACHED);
     if(pthread_create(&thread,&attributes,pipeline_cache_writer,NULL))__atomic_store_n(&g_cache_saving,0,__ATOMIC_RELEASE);
     pthread_attr_destroy(&attributes);
@@ -652,6 +675,8 @@ struct vksub {
     uint64_t iso_first_frame[MAIN_CBS],iso_last_frame[MAIN_CBS];
     VkCommandBuffer mains[MAIN_CBS]; int nmain_alloc, nmain_used, cb_err;
     VkCommandBuffer ups[MAIN_CBS]; int nup_alloc, nup_used; int nmain_sent;   // upload command buffers in order (one per part sent early), main buffers already submitted   // the submission's main command buffers in order (vk_cmd_split); main = the one being recorded
+    int timestamp_started_early;
+    uint64_t compile_wait_ns;
     uint64_t fence;   // the fence this slot last committed with (0 = never)
     int ncq;          // timestamp counter queries used in this submission (g_cq)
     VkQueryPool oq; uint32_t noq,occ_highwater;int occ_ready;
@@ -800,6 +825,11 @@ static void slot_recycle(vksub_t *s) {   // the GPU has passed this slot's last 
 }
 static vksub_t *cur(void) { if (g_cur < 0) die("[vk] no open submission"); return &g_slot[g_cur]; }
 int vk_sub_open(void) { return g_cur >= 0; }
+// A host pipeline wait can inflate the GPU span only after its first timestamp was submitted.
+uint64_t vk_pace_compile_start(void) {
+    return g_pace_track_compile && g_cur >= 0 && cur()->timestamp_started_early ? vk_monotonic_ns() : 0;
+}
+void vk_pace_compile_end(uint64_t start) { cur()->compile_wait_ns += vk_monotonic_ns() - start; }
 // A long submission is recorded into several command buffers, submitted together in order: Adreno's driver refuses a command buffer past some size at
 // vkEndCommandBuffer (VK_ERROR_OUT_OF_HOST_MEMORY), which NEO's handheld frames reached at about the 712th draw. The caller has ended the render pass.
 #include "gfx_vk_isolate_primary.inc"
@@ -818,6 +848,7 @@ void vk_cmd_split(void) {
             pthread_mutex_lock(&g_vk_queue_mu); VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu);
             if (r) { void vk_crumbs_report(void); vk_crumbs_report(); die("[vk] vkQueueSubmit (part): %d (device lost?)", r); }
             { static int n; if (n++ < 3) VKLOG("a long submission: part %d sent early", s->nmain_used); }
+            s->timestamp_started_early = g_tsq != VK_NULL_HANDLE;
             s->nmain_sent = s->nmain_used;
             if (s->up_used) {   // the next part records its uploads into a fresh upload buffer
                 if (s->nup_used == s->nup_alloc) { VkCommandBufferAllocateInfo ai = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, NULL, s->pool, VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
@@ -849,6 +880,7 @@ void vk_cmd_sync_host(void) {   // caller has ended its pass and landed deferred
     if(idle && result==VK_SUCCESS)result=vkQueueWaitIdle(V.q);pthread_mutex_unlock(&g_vk_queue_mu);
     if(!idle && result==VK_SUCCESS)result=vkWaitForFences(V.dev,1,&fence,VK_TRUE,UINT64_MAX);
     VKCHK(result);
+    s->timestamp_started_early = g_tsq != VK_NULL_HANDLE;
     // Reuse the completed current command buffers, so repeated indirect spill
     // dispatches do not consume the finite list of early-submission parts.
     VKCHK(vkResetCommandBuffer(s->main,0));if(s->up_used)VKCHK(vkResetCommandBuffer(s->up,0));
@@ -1038,6 +1070,7 @@ void mtl_sub_begin(void) {
     s->iso_retired=s->fence; s->niso_used=0; s->nregular_used=1; s->in_iso=0;
     vk_memory_census();   // replay-thread snapshot: no concurrent image uploads
     s->npost = 0; s->up_used = 0; s->ngw = 0; s->gmem_valid=0; s->ngmem_logs=0;
+    s->timestamp_started_early = 0; s->compile_wait_ns = 0;
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
     s->main = s->ordered[0] = s->mains[0]; s->nmain_used = 1; s->cb_err = 0; s->up = s->ups[0]; s->nup_used = 1; s->nmain_sent = 0;
     VKCHK(vkBeginCommandBuffer(s->main, &bi)); g_cmd_gen++;
@@ -1257,13 +1290,43 @@ uint64_t guest_ns(void);
 static uint64_t gpu_ticks(void) { uint64_t g = guest_ns(); if (!g) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); g = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; } return nvn_timestamp_from_ns(g); }
 // GPU time per NVN frame (the sum of its submissions' timestamp spans), for the timing line's GPU column: the frame a submission belongs to is the one being replayed
 static uint64_t g_cur_frame, g_frame_gpu[64], g_frame_gpu_of[64];
+static uint64_t g_frame_compile_overlap[64];
 void mtl_set_frame(uint64_t f) { __atomic_store_n(&g_cur_frame, f, __ATOMIC_RELAXED); }
-double mtl_gpu_ms(uint64_t f) { return g_frame_gpu_of[f % 64] == f + 1 ? g_frame_gpu[f % 64] / 1e6 : -1; }
-double vk_gpu_ms_recent(void) {   // the latest finished frame's GPU time among the last 8 (-1: none known)
+static int gpu_frame_ns(uint64_t frame, uint64_t *ns) {
+    const unsigned slot = frame % 64;
+    if (__atomic_load_n(&g_frame_gpu_of[slot], __ATOMIC_ACQUIRE) != frame + 1) return 0;
+    *ns = __atomic_load_n(&g_frame_gpu[slot], __ATOMIC_ACQUIRE);
+    return __atomic_load_n(&g_frame_gpu_of[slot], __ATOMIC_ACQUIRE) == frame + 1;
+}
+double mtl_gpu_ms(uint64_t frame) {
+    uint64_t ns;
+    return gpu_frame_ns(frame, &ns) ? ns / 1e6 : -1;
+}
+static double gpu_ms_recent(int skip_compile, vk_pace_gpu_sample *sample) {
     uint64_t f = __atomic_load_n(&g_cur_frame, __ATOMIC_RELAXED);
-    for (uint64_t k = 2; k < 8 && k <= f; k++) { double g = mtl_gpu_ms(f - k); if (g >= 0) return g; }
+    vk_pace_gpu_sample estimate = {0};
+    for (uint64_t k = 2; k < 8 && k <= f; k++) {
+        uint64_t frame = f - k, ns;
+        if (!gpu_frame_ns(frame, &ns)) continue;
+        if (!skip_compile && !sample) return ns / 1e6;
+        int overlap = __atomic_load_n(&g_frame_compile_overlap[frame % 64], __ATOMIC_ACQUIRE) == frame + 1;
+        if (!estimate.raw_frame_plus_one) {
+            estimate.raw_frame_plus_one = estimate.selected_frame_plus_one = frame + 1;
+            estimate.raw_ns = estimate.selected_ns = ns;
+            estimate.raw_compile_overlap = overlap;
+        }
+        if (skip_compile && overlap) { estimate.skipped++; continue; }
+        estimate.selected_frame_plus_one = frame + 1;
+        estimate.selected_ns = ns;
+        break;
+    }
+    if (sample) *sample = estimate;
+    // If every recent sample is tagged, keep the raw estimate instead of assuming an idle GPU.
+    if (estimate.selected_frame_plus_one) return estimate.selected_ns / 1e6;
     return -1;
 }
+double vk_gpu_ms_recent(void) { return gpu_ms_recent(0, NULL); }
+double vk_pace_gpu_ms(vk_pace_gpu_sample *sample) { return gpu_ms_recent(g_pace_skip_compile, sample); }
 static void *completion_main(void *a) {
     (void)a; pthread_setname_np(pthread_self(), "dm-vk-complete");
     for (;;) {
@@ -1275,7 +1338,14 @@ static void *completion_main(void *a) {
         if (g_shadow_pools && c->rslot >= 0) pools_copy_back(&g_slot[c->rslot]);
         if (g_tsq && c->slot >= 0) { uint64_t t[2]; if (vkGetQueryPoolResults(V.dev, g_tsq, 2 * (uint32_t)c->slot, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0])
             { uint64_t ns = (uint64_t)((double)(t[1] - t[0]) * V.props.limits.timestampPeriod); g_gpu_ns += ns; int k = (int)(c->frame % 64);
-              if (g_frame_gpu_of[k] != c->frame + 1) { g_frame_gpu[k] = 0; g_frame_gpu_of[k] = c->frame + 1; } g_frame_gpu[k] += ns; } }
+              if (__atomic_load_n(&g_frame_gpu_of[k], __ATOMIC_RELAXED) == c->frame + 1) {
+                  __atomic_fetch_add(&g_frame_gpu[k], ns, __ATOMIC_RELEASE);
+              } else {
+                  // A reader must be able to distinguish new data from a frame 64 slots older.
+                  __atomic_store_n(&g_frame_gpu_of[k], 0, __ATOMIC_RELAXED);
+                  __atomic_store_n(&g_frame_gpu[k], ns, __ATOMIC_RELEASE);
+                  __atomic_store_n(&g_frame_gpu_of[k], c->frame + 1, __ATOMIC_RELEASE);
+              } } }
         if (g_pq && pass_times_on() && c->slot >= 0) {   // this submission's passes
             int np = c->npass; uint64_t t[PASSQ * 2];
             if (np && vkGetQueryPoolResults(V.dev, g_pq, (uint32_t)(c->slot * PASSQ * 2), (uint32_t)np * 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
@@ -1356,6 +1426,9 @@ uint64_t mtl_sub_commit(void) {
     for (int i=0;i<s->niso_used;i++) s->iso_last_fence[i]=f;
     s->fence = f;
     cpend *c = calloc(1, sizeof *c); c->fence = f; c->frame = __atomic_load_n(&g_cur_frame, __ATOMIC_RELAXED); c->n = s->npost; c->rslot = g_cur; c->slot = s->no_ts ? -1 : g_cur; s->no_ts = 0;
+    // Publish the tag before the completion thread can publish this submission's timestamps.
+    if (c->slot >= 0 && s->compile_wait_ns >= 4000000)
+        __atomic_store_n(&g_frame_compile_overlap[c->frame % 64], c->frame + 1, __ATOMIC_RELEASE);
     c->oq=s->oq;c->noq=s->noq;
     c->npass = g_npass[g_cur]; memcpy(c->pmeta, g_pmeta[g_cur], sizeof(pass_meta) * (size_t)c->npass);
     if (s->npost) { c->ops = malloc(s->npost * sizeof *c->ops); memcpy(c->ops, s->post, s->npost * sizeof *c->ops); }

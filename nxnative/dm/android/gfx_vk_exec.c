@@ -849,9 +849,14 @@ static void pipe_record(const pkey *k);
 static pthread_cond_t g_pipe_ready=PTHREAD_COND_INITIALIZER;
 // Value2 reserves one key while its compiler runs outside the global mutex.
 // The replay waits for that exact key; prewarm can move on to unrelated keys.
-static VkPipeline pipeline_claim(const pkey *k,int wait) {
-    pthread_mutex_lock(&g_pipe_mu);VkPipeline p;
-    while((p=nvn_hm_get(&g_pipes,k))==(VkPipeline)2 && wait)pthread_cond_wait(&g_pipe_ready,&g_pipe_mu);
+static VkPipeline pipeline_claim(const pkey *k,int wait,int replay) {
+    pthread_mutex_lock(&g_pipe_mu);
+    VkPipeline p=nvn_hm_get(&g_pipes,k);
+    if(p==(VkPipeline)2 && wait){
+        uint64_t started=replay ? vk_pace_compile_start() : 0;
+        do {pthread_cond_wait(&g_pipe_ready,&g_pipe_mu);p=nvn_hm_get(&g_pipes,k);} while(p==(VkPipeline)2);
+        if(started)vk_pace_compile_end(started);
+    }
     if(!p)nvn_hm_put(&g_pipes,k,(VkPipeline)2);
     pthread_mutex_unlock(&g_pipe_mu);return p;
 }
@@ -864,10 +869,15 @@ static VkPipeline pipeline_publish(const pkey *k,VkPipeline p,int record) {
 static pkey g_last_k; static VkPipeline g_last_p;
 static VkPipeline graphics_pipeline(const pkey *k, VkPipelineLayout layout) {
     if (g_last_p && !memcmp(k, &g_last_k, sizeof *k)) return g_last_p == (void *)1 ? VK_NULL_HANDLE : g_last_p;
-    VkPipeline p=pipeline_claim(k,1);
+    VkPipeline p=pipeline_claim(k,1,1);
     if (p) { g_last_k = *k; g_last_p = p; return p == (void *)1 ? VK_NULL_HANDLE : p; }
     vkshader_t *stg[3] = {S.sh[k->mesh ? 7 : 0], S.sh[1], S.sh[k->mesh ? 6 : 2]};
-    p=pipeline_publish(k,build_pipeline(k,layout,stg),1);
+    vk_shader_lead_trace("demand_begin", k->key[0], k->key[1], k->key[2]);
+    uint64_t started=vk_pace_compile_start();
+    p=build_pipeline(k,layout,stg);
+    if(started)vk_pace_compile_end(started);
+    vk_shader_lead_trace("demand_end", k->key[0], k->key[1], k->key[2]);
+    p=pipeline_publish(k,p,1);
     g_last_k=*k;g_last_p=p;
     return p == (void *)1 ? VK_NULL_HANDLE : p;
 }
@@ -937,7 +947,7 @@ static int prewarm_pipeline(const pkey *k, int seed) {
         if (k->attr[i].loc >= 16 || k->attr[i].binding > 16) return 0;
     for (size_t i = 0; i < k->nbind; i++) if (k->bind[i].binding > 16) return 0;
     if (seed && !seed_formats_supported(k)) return 0;
-    VkPipeline p = pipeline_claim(k, seed);
+    VkPipeline p = pipeline_claim(k, seed, 0);
     if (p) return p != (VkPipeline)1 && p != (VkPipeline)2;
     vkshader_t *stg[3] = {0};
     VkDescriptorSetLayout dsl[5] = {0};
@@ -951,8 +961,10 @@ static int prewarm_pipeline(const pkey *k, int seed) {
         dsl[set] = stg[i]->dsl;
         if (set + 1 > nsets) nsets = set + 1;
     }
+    vk_shader_lead_trace("prewarm_begin", k->key[0], k->key[1], k->key[2]);
     p = build_pipeline(k, vk_pipeline_layout(dsl, nsets, k->mesh), stg);
     if (p && p != (VkPipeline)1) {
+        vk_shader_lead_trace("prewarm_ready", k->key[0], k->key[1], k->key[2]);
         pipeline_publish(k, p, 0);
         return 1;
     }
@@ -2299,6 +2311,7 @@ static void dispatch(const p_dispatch *d) {
     uint64_t ck[5] = {cs->key, g_num_um, g_num_im,g_num_atlas,(uint64_t)(cs->raw_writer && cs->cooperative && vk_gmem_coherent())};
     VkPipeline p = nvn_hm_get(&g_cpipes, ck);
     if (!p) {
+        uint64_t started=vk_pace_compile_start();
         VkSpecializationInfo info;VkSpecializationMapEntry entries[64];uint32_t values[64];vk_shader_atlas_info(cs,ck[3],&info,entries,values);
         VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, NULL, 0, {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, vk_shader_compute_module(cs, ck[1], ck[2],(int)ck[4]), "main", cs->atlas_specs?&info:NULL}, layout, VK_NULL_HANDLE, -1};
         VkPipelineCreationFeedback feedback={0};
@@ -2309,6 +2322,7 @@ static void dispatch(const p_dispatch *d) {
             (unsigned long long)cs->key,g_dispatch[0],g_dispatch[1],g_dispatch[2],cs->workgroup_spill,
             (unsigned long long)ck[1],(unsigned long long)ck[2],(unsigned long long)ck[3]);
         uint64_t compile_start=tick();VkResult result=vkCreateComputePipelines(V.dev,V.pcache,1,&ci,NULL,&p);uint64_t compile_ns=tick()-compile_start;
+        if(started)vk_pace_compile_end(started);
         if(result==VK_SUCCESS)crash_watch_work_completed();
         if(compile_ns>50000000ull || trace_compile)VKLOG("compute pipeline end result=%d ms=%.2f shader=%016llx",result,compile_ns/1e6,(unsigned long long)cs->key);
         if(result){LOG("[RED] [vk] compute pipeline failed: %016llx",(unsigned long long)cs->key);p=(VkPipeline)1;}else vk_pipeline_cache_compiled(V.has_cache_feedback?&feedback:NULL);

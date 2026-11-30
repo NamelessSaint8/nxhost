@@ -9,6 +9,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include "gfx_vk_spv_atlas.inc"
 #include "gfx_vk_spv_limits.inc"
@@ -46,6 +47,40 @@ static const bent *find(uint64_t key) {
 }
 int vk_shader_stage(uint64_t key) { bundle_auto(); const bent *e = g_bundle ? find(key) : NULL; return e ? (int)e->stage : -1; }   // the NVN stage the bundle has this shader as
 
+static uint64_t g_lead_keys[64];
+static size_t g_lead_key_count;
+static void shader_lead_init(void) {
+    const char *key = getenv("DM_VK_SHADER_LEAD_KEYS");
+    if (!key || !*key) return;
+    while (*key) {
+        size_t length = strcspn(key, ",");
+        if (g_lead_key_count == sizeof g_lead_keys / sizeof g_lead_keys[0] ||
+            length != 16 || strspn(key, "0123456789abcdefABCDEF") != length) {
+            g_lead_key_count = 0;
+            VKLOG("[RED] DM_VK_SHADER_LEAD_KEYS expects up to 64 comma-separated 16-digit hex keys");
+            return;
+        }
+        g_lead_keys[g_lead_key_count++] = strtoull(key, NULL, 16);
+        key += length;
+        if (*key == ',') key++;
+    }
+}
+void vk_shader_lead_trace(const char *event, uint64_t vertex, uint64_t fragment, uint64_t third) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, shader_lead_init);
+    for (size_t i = 0; i < g_lead_key_count; i++) {
+        uint64_t key = g_lead_keys[i];
+        if (!key || (key != vertex && key != fragment && key != third)) continue;
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        uint64_t time_ns = (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
+        VKLOG("shader lead event=%s mono_ns=%llu keys=%016llx/%016llx/%016llx", event,
+              (unsigned long long)time_ns, (unsigned long long)vertex,
+              (unsigned long long)fragment, (unsigned long long)third);
+        return;
+    }
+}
+
 // Run-time capture: a shader a draw needs that the bundle does not have is saved as DM_ROOT/captured_shaders/<key>.bin ("DMSC", u32 control length, u32 code length, the control
 // section as its key hashed it, the code area), and the porter translates the folder into the bundle at the next port (porter/pipeline.py, shader_vk.py --capture).
 // Xenoblade Chronicles 3 sets hundreds of programs whose code is in no game file (GLSLC outputs of its Firehawk effects, and vertex / pixel shaders of models: a machine near
@@ -58,6 +93,7 @@ static pend_t g_pend[NPEND]; static unsigned g_npend; static pthread_mutex_t g_p
 static int control_nvn2(const void *control) { uint32_t h[2]; memcpy(h, control, 8); return h[0] == 0x98761234 && h[1] == 0xc9; }
 static void shader_set(const uint8_t k[8], const void *control, uint64_t data, uint32_t ncode) {
     uint64_t key = 0; for (int i = 0; i < 8; i++) key = key << 8 | k[i];
+    if (key) vk_shader_lead_trace("register", key, 0, 0);
     if (!key || !control || !data || !ncode || ncode >= (1u << 24) || vk_shader_stage(key) >= 0) return;
     uint32_t nctl = 0x880, own; memcpy(&own, (const uint8_t *)control + 0x20, 4); if (own >= 0x760 && own < 0x880) nctl = own;   // as hle_nvn.c keys_hash
     if (control_nvn2(control)) nctl = 0xd8;   // version 0xc9 compiler metadata, including task/mesh launch bounds
