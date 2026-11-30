@@ -52,7 +52,7 @@ The default package is `org.nx2a.ssbu`. Install into an existing port made with 
 
 A folder with only 13.0.2 triggers the porter's derived-profile path because the shared shader table records 13.0.5 source offsets. The derived profile keeps the Android settings and regenerates shader locations from the selected update. The shader keys, facts and pairings match across these two updates. Android gameplay was measured on 13.0.2.
 
-New installs start in docked mode. The profile sets `DM_ADAPTIVE_FPS=0` to hold the game's own period and `DM_VK_UBWC=1` to use Vulkan color-image format lists. To compare with unrestricted image formats or diagnose a graphics issue on another GPU, set `DM_VK_UBWC=0` in the app's `env.txt` and relaunch.
+New installs start in docked mode. The profile sets `DM_ADAPTIVE_FPS=0` to hold the game's own period and `DM_VK_UBWC=1` to use Vulkan color-image format lists. The data pack on Android lives at `/sdcard/Android/data/org.nx2a.ssbu/files` for the default package. To compare with unrestricted image formats or diagnose a graphics issue on another GPU, set `DM_VK_UBWC=0` in its `env.txt` and relaunch.
 
 ### Android frame pacing
 
@@ -82,7 +82,7 @@ With that setting, the regular Android APK averaged 59.81 displayed FPS on Garre
 
 #### Repeat the measurements
 
-1. Record and save a one-minute Smash match on Garreg Mach Monastery with Link versus Joker. Use a one-minute Midgar replay as a control. Add a 2:30 Final Destination replay with four fighters for a longer check. Open your own recordings through **Vault → Replays → Replay Data**.
+1. Record and save a one-minute Smash match on Garreg Mach Monastery with Link versus Joker. Use a one-minute Midgar replay with Link versus Banjo & Kazooie as a control. Add a 2:30 Final Destination replay with four fighters for a longer check. Open your own recordings through **Vault → Replays → Replay Data**.
 2. Play each replay through once, let the app write its Vulkan caches, and relaunch. For an A/B, restore the same warm copies of `vk_pipelines.bin` and `vk_pipeline_cache.bin` to the app's files folder before each run. Generate these caches on the device under test. Keep the replay, Android mode, display refresh rate, and other settings fixed.
 3. From the repository root, start the [frame pacing recorder](../../../../devtools/frame_pacing.py). Press Enter when the replay clock starts counting down. Keep the app in the foreground until the capture finishes. Use `--seconds 120` for the long replay. With multiple devices, add `--device` followed by the ADB serial.
 
@@ -93,6 +93,10 @@ python devtools/frame_pacing.py --package org.nx2a.ssbu --seconds 45 > garreg-10
 4. For the 1080p comparison, run once with `DM_VK_UBWC=0` and once with `DM_VK_UBWC=1` in `env.txt`. Relaunch after each change. Compare displayed FPS, p99 and the 33 ms gap count. Check the same scenes for visual differences. Add `DM_VK_PIPE_TIMING=1` to inspect foreground graphics pipeline builds in `log.txt`. A first run with an empty cache measures a separate, cold-start workload.
 5. For GPU attribution, run a separate capture with `DM_VK_PASS_TIMES=1` and `DM_VK_PASS_KEYS=16`. Vulkan timestamps around each pass can change Adreno binning, so use the SurfaceFlinger recorder with these probes off for the final FPS comparison. The [Android diagnostics reference](../../../../.claude/skills/switch-android-port/references/switches.md) lists the presentation trace and cache timing switches.
 
+To verify the active image, set `DM_VK_PRESENT_TIMES=1` and point `DM_VK_PRESENT_TIMES_OUT` at a writable TSV in the app's files folder. In docked mode the `crop_w` and `crop_h` columns should read 1920 and 1080. The `present_w` and `present_h` columns describe the device's output surface.
+
+The stage sweep visited 115 entries and collected 12,537 distinct pipeline recipes. The resulting bank covers the fights played in that sweep. To measure coverage for another set of fighters or effects, train across representative matches and keep a separate replay for validation.
+
 ## Files and shaders
 
 - The RomFS is one `data.arc` (17.6 GB; the profile's `romfs_marker`) beside 14 NRRs. Its header (magic `0xABCDEF9876543210`) gives the offsets of the music, file and shared-file sections and of the file system table (one zstd frame of 50 MB); paths are Hash40s (CRC-32 of the path, its length in the top byte). A path leads to its current file through its info index, file info, info-to-data entry and file data, at file section + directory offset + 4 × its offset, zstd or stored (`dm/gfx/tools/smash_arc.py` documents the layout) ([01, Compressed RomFS content](../../../docs/agents/01-extract.md#compressed-romfs-content)).
@@ -100,6 +104,8 @@ python devtools/frame_pacing.py --package org.nx2a.ssbu --seconds 45 > garreg-10
 - Shaders: 35,012 (22,197 vertex, 12,761 pixel, 53 compute, 1 geometry): GLSLC outputs in the 41 SSBH shader databases (`.nushdb`, 7,764), BNSH in the effects (`EFFN`, 26,419) and UI layouts (SARC, 752), and 77 in `main`. The split reads `data.arc`'s current files (`shader_split.py` `smash_arc_jobs`).
 
 ## Mac routes
+
+For a Mac build from the same game folder, use `python -m porter port "/path/to/SSBU" --version v1835008 --platform mac-app` on Apple silicon. The 13.0.2 reference run used an M4 Max, a 1280×720 drawable and a 144 Hz display. The four-fighter Final Destination replay averaged 59.96 displayed FPS over its foreground intervals after warming the Metal pipelines. The p99 was 20.84 ms. The full capture included a 3.52 s interruption when the window lost focus.
 
 - The work folder's `run/ctl.sh` drives a run started with `DM_CTL` (`run/step.sh <log> <shot> <frames> <presses…>` presses, waits on the frame counter and takes a shot).
 - From `run/save_ref` (past the first launch): A skips the movie, A at the title reaches the main menu, A (Smash), A (a ruleset), A (Random stage), then at the fighter select (after its "Joined!" banner) `LUp~0.85`, `LLeft~0.85`, `LDown~0.3`, `LRight~0.4` lands on Mario, A, Plus.
