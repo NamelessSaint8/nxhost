@@ -1,0 +1,10 @@
+# Super Smash Bros. Ultimate on Android. See README.md for the build and profiling procedure.
+status	playable
+tested	v1835008 (13.0.2), Lenovo Legion Y700 TB323FU / Adreno 840 / Android 16
+package	org.nx2a.ssbu
+orientation	landscape
+requires	bcn
+setting	docked=1
+env	DM_ADAPTIVE_FPS=0
+# The verified Y700 1080p profile uses Vulkan color-image format lists.
+env	DM_VK_UBWC=1

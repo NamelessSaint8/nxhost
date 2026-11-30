@@ -13,3 +13,5 @@ Tested on a Lenovo Legion Y700 (Snapdragon 8 Elite, Adreno 830). The device's GP
 | ![Xenoblade Chronicles 3](images/xenoblade-chronicles-3.jpg)<br>Xenoblade Chronicles 3<br><sub>update 2.2.0 · 30 fps · **work in progress**: some effects and models don't draw yet</sub> | ![Persona 4 Golden](images/persona-4-golden.jpg)<br>Persona 4 Golden<br><sub>update 1.0.1 · **boots**: the opening movie and the title screen; a new game, a save and the pause menu not tested yet</sub> |
 
 Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CHECK.md).
+
+**[Super Smash Bros. Ultimate](../nxnative/dm/games/01006A800016E000/README.md#build-on-android)** is playable on update 13.0.2. Warm docked replays on the Legion Y700 TB323FU with Adreno 840 averaged 59.81–59.97 displayed FPS at 1920×1080 in the measured Garreg Mach, Midgar, and four-fighter Final Destination matches.

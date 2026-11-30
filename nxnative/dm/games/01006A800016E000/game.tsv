@@ -16,7 +16,9 @@ ipa	SuperSmashBrosUltimate.ipa
 app_category	public.app-category.games
 
 # ---- Versions ----
-# only the merged 13.0.5 copy is extracted
+# The 13.0.5 tables and the Android 13.0.2 extract have the same shader keys, facts and pairs.
+# The source offsets in shader_map.tsv are from 13.0.5.
+build	v1835008	13.0.2	main=cbd5a9b56ea859ba11ca069b19b66610	subsdk0=60c6edbbfcebd4176cc301d5d9cb5a6f	sdk=5fd4f531c1195e9e5510c9e73f22cd39
 build	v2031616	13.0.5	main=21450c647b8c5940ed5b68218ea128fd	subsdk0=60c6edbbfcebd4176cc301d5d9cb5a6f	sdk=5fd4f531c1195e9e5510c9e73f22cd39
 package	v2031616
 shader_versions	v2031616

@@ -40,6 +40,46 @@ No `pad_layout` key (the iPhone pad starts in the 3D layout).
 
 - **Resolved: a pink window, every command buffer ignored, while headless runs looked right** (`DM_WINDOW=1`). The first presents failed on the display command buffer with `kIOGPUCommandBufferCallbackErrorPageFault`, and after a few of those macOS ignored every submission of the process ("Ignored (for causing prior/excessive GPU errors)"). The game presents its window texture in its first frames before drawing into it; the texture was made on that first resolution in the present path and added to the residency set (`res_add`), but only a submission commits the set, so the display command buffer sampled a texture outside the committed set. Headless runs never present, which is why they looked right.
 
+### Build on Android
+
+The [Android profile](android.tsv) was tested with 13.0.2 (`v1835008`) on a Lenovo Legion Y700 TB323FU with Adreno 840 and Android 16. Put your base game, the 13.0.2 update, and any DLC you own in one folder. After following the [porter setup](../../../../README.md#setup-from-the-repository), build from the repository root.
+
+```sh
+python -m porter port "/path/to/SSBU" --version v1835008 --install
+```
+
+The default package is `org.nx2a.ssbu`. Install into an existing port made with a different package name by passing its name with `--package`. Add `--device` with the ADB serial when multiple Android devices are connected. The porter includes the DLC it finds for this title. Local keys, game files, caches, and saves stay with the player.
+
+A folder with only 13.0.2 triggers the porter's derived-profile path because the shared shader table records 13.0.5 source offsets. The derived profile keeps the Android settings and regenerates shader locations from the selected update. The shader keys, facts and pairings match across these two updates. Android gameplay was measured on 13.0.2.
+
+New installs start in docked mode. The profile sets `DM_ADAPTIVE_FPS=0` to hold the game's own period and `DM_VK_UBWC=1` to use Vulkan color-image format lists. To compare with unrestricted image formats or diagnose a graphics issue on another GPU, set `DM_VK_UBWC=0` in the app's `env.txt` and relaunch.
+
+### Android frame pacing
+
+On the Legion Y700 with 13.0.2, the Pyra/Mythra versus Min Min replay on Yoshi’s Story averaged 59.53 displayed FPS after a fresh launch with the cache learned from that exact matchup. Its p99 interval was 16.67 ms and its worst interval was 41.67 ms. The match created zero graphics pipelines. With the earlier cache, the same test averaged 55.48 FPS, created 261 graphics pipelines and had 63 intervals over 50 ms.
+
+The opt-in Vulkan pacing filter tracks pipeline waits that overlap an early GPU submission. In the same replay it replaced an 887.71 ms GPU timestamp span with a recent 16.10 ms sample. The resulting display gap was 100.01 ms, compared with about 950 ms at the corresponding event without the filter. The first stall in the pair remained, and intervals over 50 ms rose from 63 to 74. Deferring scheduled cache snapshots also left the two largest stalls in place.
+
+A fresh launch with that expanded cache and the opt-in filter played an unseen Joker versus Pikachu replay on Peach’s Castle. It averaged 58.85 displayed FPS with a 25.00 ms p99, 19 intervals over 50 ms, and 79 graphics pipeline builds during the match. The replay was recorded using a separate cache copy.
+
+On Balloon Fight, a five-recipe startup seed eliminated the corresponding foreground pipeline builds about 57 seconds into the Joker versus Hero replay. The longest gap in the one-second window after the target shader registered fell from 241.68 ms to 33.34 ms. The five pipelines were ready in 74.93 ms of startup prewarm. The replay-wide p99 held at 25.00 ms. The last shader key needed for the first pipeline was registered 102.78 ms before the foreground build in the reference run, during the match.
+
+On Garreg Mach Monastery, Vulkan deadline resets scheduled all 105 display intervals around 33 ms in a warm 45-second replay window. At those resets, median NVN frame work took 21.15 ms and the median GPU timestamp span was 15.71 ms. Setting `DM_VK_PACE=0` reduced the longest gap from 41.67 to 25.00 ms. The renderer still submitted 57.64 presents per second, and displayed FPS moved from 57.58 to 57.65.
+
+The Midgar control went from 59.74 to 59.99 displayed FPS with the same setting, and its p99 interval rose from 16.67 to 25.00 ms. On the Legion Y700, each pair used the same saved SSBU 13.0.2 replay and warm cache. All four runs logged zero graphics pipeline builds.
+
+In a follow-up docked-mode run on Garreg Mach, the main thread spent a median 10.86 ms asleep and 0.23 ms runnable while waiting for a core during the 150 frames with 33 ms display gaps. The Vulkan completion worker woke the main thread from most of that sleep. In a separate sample after the 45-second measurement, the replay blocked in the game's explicit `nvnSyncWait` on a GPU queue fence in 78 frames. Those waits took a median 5.45 ms.
+
+With pacing enabled and the same Garreg Mach replay and warm cache, setting `DM_OPMODE=0` raised displayed FPS from 56.60 to 59.83 and reduced the p99 interval from 33.34 to 16.67 ms. The 33 ms gaps fell from 150 to 9. Both runs had zero graphics pipeline builds. Handheld mode reduced the active image from 1920×1080 to 1280×720. The display surface stayed at 3040×1904. Midgar averaged 59.82 displayed FPS with a 16.67 ms p99 in handheld mode.
+
+Separate GPU pass traces showed draws over 1280 px in handheld mode on the same 1920×1080 color attachment. Two recurring draw batches with the same shader sequences took 1.93 and 1.98 ms per invocation in handheld mode, down from 2.61 and 2.71 ms in docked mode. Handheld mode changes the game's operating mode as well as the draw area.
+
+In handheld mode, a 2:30 Final Destination replay with Sora, Piranha Plant, Enderman and Byleth reached the end of the match. Over 120 seconds of gameplay it averaged 59.88 displayed FPS, with a 16.67 ms p99 and a 33.34 ms worst gap. The match logged zero graphics pipeline builds.
+
+In a docked-mode A/B on Garreg Mach, `DM_VK_UBWC=1` used format lists for Vulkan color images. At a verified 1920×1080, displayed FPS rose from 57.08 to 59.76 and 33 ms display gaps fell from 126 to 12 in the same 45-second warm replay. The p99 fell from 33.34 to 16.67 ms. The candidate had one 50.00 ms display gap. Both runs logged zero graphics pipeline builds, and the candidate logged no view format substitutions.
+
+With that setting, the regular Android APK averaged 59.81 displayed FPS on Garreg Mach, 59.97 on Midgar and 59.93 over 120 gameplay seconds of the four-fighter Final Destination replay. All three finished at 1920×1080, with a 16.67 ms p99, a 33.34 ms worst gap and no logged view format substitutions. The Y700 SSBU install kept the setting.
+
 ## Files and shaders
 
 - The RomFS is one `data.arc` (17.6 GB; the profile's `romfs_marker`) beside 14 NRRs. Its header (magic `0xABCDEF9876543210`) gives the offsets of the music, file and shared-file sections and of the file system table (one zstd frame of 50 MB); paths are Hash40s (CRC-32 of the path, its length in the top byte). A path leads to its current file through its info index, file info, info-to-data entry and file data, at file section + directory offset + 4 × its offset, zstd or stored (`dm/gfx/tools/smash_arc.py` documents the layout) ([01, Compressed RomFS content](../../../docs/agents/01-extract.md#compressed-romfs-content)).
@@ -57,6 +97,8 @@ General host changes first needed here; each applies to every game:
 
 - **Elapsed time between two snapshots read as unknown** (the Spirit Board, reported by MacNativeGames): [Hooks whose return type did not match the SDK](../../../docs/reference/services.md#hooks-whose-return-type-did-not-match-the-sdk).
 - **The complete owned DLC list:** [Owned add-on content lists beyond 64 entries](../../../docs/reference/services.md#owned-add-on-content-lists-beyond-64-entries).
+- **Replay Data aborted while listing exported album movies:** [Album calls fail with no album](../../../docs/reference/services.md#album-calls-fail-with-no-album). The saved match replay opens and plays on Android in 13.0.2.
+- **Four-fighter Final Destination replay crashed in the render worker** (Android 13.0.2, `main+0x385166c`): [Stable command memory capacity](../../../docs/reference/nvn-objects.md#stable-command-memory-capacity). The saved replay completed twice in the same process on the Legion Y700 after the fix.
 - **Movie crackle:** [Vorbis output lengths at a window change](../../../docs/reference/movies.md#vorbis-output-lengths-at-a-window-change). Of about 7,300 packets in the first movie, some 420 were affected; `DM_AUDIO_DUMP` had 124 and 287 silent 512-sample blocks in the two opening movies before the fix and none after.
 - **The opening movie's sound ended at its first Flush:** [Vorbis sound stops for good after a Flush](../../../docs/reference/movies.md#vorbis-sound-stops-for-good-after-a-flush).
 - **NRO modules loaded at run time:** collected by the NRRs' SHA-256s (`nro_collect.py`, `nro.tsv`), rewritten (`patch_nso.py` reads NROs), mapped at start and activated by `nn::ro::LoadModule` / `UnloadModule` (`loader.c` "NRO modules", `hle_ro.c`; `DM_NRO=0` turns it off), embedded on iOS (`gen_embed.py`, `nro_pieces`): [Loading NROs with `ro::LoadModule`](../../../docs/reference/services.md#loading-nros-with-roloadmodule), [development.md, The packing script in detail](../../../docs/development.md#the-packing-script-in-detail).
