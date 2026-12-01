@@ -6,5 +6,6 @@ tested	1.0.2 Lenovo Legion Y700 TB323FU
 package	org.nx2a.residentevil4
 orientation	landscape
 requires	bcn
+setting	docked=1
 env	DM_FPS_PIN=60
 env	DM_PIN_REPLAY=prime

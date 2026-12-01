@@ -45,14 +45,14 @@ No `pad_layout` key (the iPhone pad starts in the 3D layout).
 The [Android profile](android.tsv) was tested with 13.0.2 (`v1835008`) on a Lenovo Legion Y700 TB323FU with Adreno 840 and Android 16. Put your base game, the 13.0.2 update, and any DLC you own in one folder. After following the [porter setup](../../../../README.md#setup-from-the-repository), build from the repository root.
 
 ```sh
-python -m porter port "/path/to/SSBU" --version v1835008 --install
+python -m porter port "/path/to/SSBU" -k "/path/to/prod.keys" --title-id 01006A800016E000 --version v1835008
 ```
 
 The default package is `org.nx2a.ssbu`. Install into an existing port made with a different package name by passing its name with `--package`. Add `--device` with the ADB serial when multiple Android devices are connected. The porter includes the DLC it finds for this title. Local keys, game files, caches, and saves stay with the player.
 
-A folder with only 13.0.2 triggers the porter's derived-profile path because the shared shader table records 13.0.5 source offsets. The derived profile keeps the Android settings and regenerates shader locations from the selected update. The shader keys, facts and pairings match across these two updates. Android gameplay was measured on 13.0.2.
+A folder with only 13.0.2 triggers the porter's derived-profile warning because the shared shader table records 13.0.5 source offsets. The derived profile keeps the Android settings and regenerates shader locations from 13.0.2. A clean 13.0.2 source build reproduced the Android reference shader bundle byte for byte.
 
-New installs start in docked mode. The profile sets `DM_ADAPTIVE_FPS=0` to hold the game's own period and `DM_VK_UBWC=1` to use Vulkan color-image format lists. The data pack on Android lives at `/sdcard/Android/data/org.nx2a.ssbu/files` for the default package. To compare with unrestricted image formats or diagnose a graphics issue on another GPU, set `DM_VK_UBWC=0` in its `env.txt` and relaunch.
+New installs start in docked mode. Select Docked in the app's pause menu if an existing install saved a different mode. The profile sets `DM_ADAPTIVE_FPS=0` to hold the game's own period and `DM_VK_UBWC=1` to use Vulkan color-image format lists. The standard installer places the data pack at `/sdcard/Android/data/org.nx2a.ssbu/files`. To compare with unrestricted image formats or diagnose a graphics issue on another GPU, set `DM_VK_UBWC=0` in its `env.txt` and relaunch.
 
 ### Android frame pacing
 
@@ -78,19 +78,19 @@ In handheld mode, a 2:30 Final Destination replay with Sora, Piranha Plant, Ende
 
 In a docked-mode A/B on Garreg Mach, `DM_VK_UBWC=1` used format lists for Vulkan color images. At a verified 1920×1080, displayed FPS rose from 57.08 to 59.76 and 33 ms display gaps fell from 126 to 12 in the same 45-second warm replay. The p99 fell from 33.34 to 16.67 ms. The candidate had one 50.00 ms display gap. Both runs logged zero graphics pipeline builds, and the candidate logged no view format substitutions.
 
-With that setting, the regular Android APK averaged 59.81 displayed FPS on Garreg Mach, 59.97 on Midgar and 59.93 over 120 gameplay seconds of the four-fighter Final Destination replay. All three finished at 1920×1080, with a 16.67 ms p99, a 33.34 ms worst gap and no logged view format substitutions. The Y700 SSBU install kept the setting.
+With that setting, the regular Android APK averaged 59.81 displayed FPS on Garreg Mach, 59.97 on Midgar and 59.93 over 120 gameplay seconds of the four-fighter Final Destination replay. All three finished at 1920×1080, with a 16.67 ms p99, a 33.34 ms worst gap and no logged view format substitutions. The benchmark used warm caches on primary shared storage and RomFS on portable microSD.
 
 #### Repeat the measurements
 
-1. Record and save a one-minute Smash match on Garreg Mach Monastery with Link versus Joker. Use a one-minute Midgar replay with Link versus Banjo & Kazooie as a control. Add a 2:30 Final Destination replay with four fighters for a longer check. Open your own recordings through **Vault → Replays → Replay Data**.
-2. Play each replay through once, let the app write its Vulkan caches, and relaunch. For an A/B, restore the same warm copies of `vk_pipelines.bin` and `vk_pipeline_cache.bin` to the app's files folder before each run. Generate these caches on the device under test. Keep the replay, Android mode, display refresh rate, and other settings fixed.
-3. From the repository root, start the [frame pacing recorder](../../../../devtools/frame_pacing.py). Press Enter when the replay clock starts counting down. Keep the app in the foreground until the capture finishes. Use `--seconds 120` for the long replay. With multiple devices, add `--device` followed by the ADB serial.
+1. Set the Y700 to 120 Hz. Record and save a one-minute Smash match on Garreg Mach Monastery with Link versus Joker. Use a one-minute Midgar replay with Link versus Banjo & Kazooie as a control. For the 2:30 Final Destination run, use Sora, Piranha Plant, Enderman, and Byleth. These matchups require the corresponding owned DLC. Open your recordings through **Vault → Replays → Replay Data**.
+2. Train the Vulkan caches by playing each exact replay through on the device under test. Relaunch and wait for `log.txt` to report that prewarm finished. Check for pipeline creation during a practice replay with `DM_VK_PIPE_TIMING=1`. The 1080p reference runs built zero pipelines during Garreg Mach and Final Destination, and one 0.85 ms pipeline during Midgar. Before each A/B run, restore the same warm copies of `vk_pipelines.bin` and `vk_pipeline_cache.bin` while the app is stopped.
+3. From the repository root, start the [frame pacing recorder](../../../../devtools/frame_pacing.py). Press Enter when the replay clock starts counting down. Keep the app in the foreground and take screenshots after timing ends. Use `--seconds 120` for the long replay. With multiple devices, add `--device` followed by the ADB serial.
 
 ```sh
 python devtools/frame_pacing.py --package org.nx2a.ssbu --seconds 45 > garreg-1080p.json
 ```
 
-4. For the 1080p comparison, run once with `DM_VK_UBWC=0` and once with `DM_VK_UBWC=1` in `env.txt`. Relaunch after each change. Compare displayed FPS, p99 and the 33 ms gap count. Check the same scenes for visual differences. Add `DM_VK_PIPE_TIMING=1` to inspect foreground graphics pipeline builds in `log.txt`. A first run with an empty cache measures a separate, cold-start workload.
+4. For the 1080p comparison, run once with `DM_VK_UBWC=0` and once with `DM_VK_UBWC=1` in `env.txt`. Relaunch after each change. Compare displayed FPS, p99 and the 33 ms gap count. Check the same scenes for visual differences. Use a first run with empty caches to measure cold-start behavior.
 5. For GPU attribution, run a separate capture with `DM_VK_PASS_TIMES=1` and `DM_VK_PASS_KEYS=16`. Vulkan timestamps around each pass can change Adreno binning, so use the SurfaceFlinger recorder with these probes off for the final FPS comparison. The [Android diagnostics reference](../../../../.claude/skills/switch-android-port/references/switches.md) lists the presentation trace and cache timing switches.
 
 To verify the active image, set `DM_VK_PRESENT_TIMES=1` and point `DM_VK_PRESENT_TIMES_OUT` at a writable TSV in the app's files folder. In docked mode the `crop_w` and `crop_h` columns should read 1920 and 1080. The `present_w` and `present_h` columns describe the device's output surface.

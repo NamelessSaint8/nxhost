@@ -22,6 +22,14 @@ A release ships when every row of the results below has been ported by the bundl
 3. Give each game a folder of hard links to its NSP files (`mklink /H <new> <nsp>`, or `ln` in Git Bash): a port from scratch without copying the game.
 4. `python devtools/port_check.py C:\nx2a-test\nx2android <game folder> … --fresh --write` ports each one and puts its row below, replacing that game's earlier row.
 
+## Reproducing a gameplay benchmark
+
+Record the tested title ID, update, device, display mode, and storage layout in the game's profile note. Give a build command that works from a clean checkout with the player's own dumps. Put the benchmark's runtime defaults in the profile. Describe how a returning player can verify those settings since an update preserves their pause-menu choices.
+
+Record the scene or replay, timing window, cache state, and collector command. For a cold-cache test, use a fresh package or move `vk_pipelines.bin` and `vk_pipeline_cache.bin` aside while the app is stopped. For a shipped seed, check that the fresh data pack contains it and that the startup log confirms prewarm. For a warm benchmark, describe how to train the caches on the device under test. Record the clean build and on-device results separately.
+
+On 2026-12-01, the three CLI recipes in the [profile notes](PORT_STATUS.md#profile-build-and-benchmark-notes) built from fresh game inputs on macOS with NDK r27c. All three shader bundles matched the reference builds byte for byte. Link's Awakening and Resident Evil 4 also reproduced their shipped pipeline seeds.
+
 ## Results
 
 The v0.1.0 check (2026-10-27): bundle `7d2b374` ported four games and stopped on NEO, whose committed shader tables lacked the 20 Unity compute shaders the split reads since `386efda`. Bundle `e89aecb` differs from it only in NEO's profile tables and ported NEO. v0.1.0 differs from `e89aecb` only in documents. The v0.1.0 NEO port, installed beside the player's own as `org.nx2a.neo.test`, then played on the Legion Y700: through the DLC gifts and the opening, into free roam at Scramble Crossing with its crowd, at 40-60 fps, with no new `[RED]` lines.

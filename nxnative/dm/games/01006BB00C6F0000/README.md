@@ -65,13 +65,24 @@ Game-specific findings; the general host changes they led to are listed under [F
 
 The target is the game's Switch cadence, with gameplay up to 60 fps, drops in heavier scenes, and the game's own 30 fps events. The benchmarks use `DM_ADAPTIVE_FPS=0` so the host follows the interval the game requests.
 
-Build the Android app from your own base game and 1.1.0 update:
+Build the Android app from your own base game and 1.1.0 update after following the [porter setup](../../../../README.md#setup-from-the-repository).
 
 ```sh
-python -m porter port "<game folder>" -k "<prod.keys>" --platform android --version v131072
+python -m porter port "/path/to/Links Awakening" -k "/path/to/prod.keys" --title-id 01006BB00C6F0000 --version v131072
 ```
 
-The [Android profile](android.tsv) applies the tested handheld settings, and the porter attaches the sword-pickup pipeline recipes when the game build and shader bundle match. For a display check on the Y700, use its 120 Hz mode, load a pre-sword save in Mabe Village, then walk to Toronbo Shores and take the sword. With a debug build, `DM_VK_PACE_TRACE` records actual Vulkan presentation timestamps.
+The [Android profile](android.tsv) sets handheld mode on new installs. The porter attaches `vk_pipeline_seed.ppe` when the game build and shader bundle match.
+
+### Repeat the handheld measurements
+
+1. Use a Legion Y700 TB323FU with Adreno 840 at 120 Hz. The extended run used the device's primary shared storage for game data. Select Handheld if an existing install saved a different mode. If it saved a 60 fps frame-rate override, set `rate60=0` in `settings.txt` while the app is stopped to restore the game's interval choice. Leave audio enabled.
+2. Load a pre-sword save in Marin and Tarin's house. Walk through Mabe Village to Toronbo Shores, take the sword, continue into the Mysterious Forest, and return through the village and the house. For the extended run, repeat the early forest movement and sword attacks. The timings below identify the measured segments.
+3. For a cold-cache check of the shipped seed, confirm `17 of 17 profile pipelines ready` in `log.txt`. To repeat the warm pickup comparison below, keep a pre-sword save, take the sword once to train the device's caches, and relaunch with `DM_VK_PREWARM_SYNC=1` in `env.txt`. Reload the pre-sword save for the timed pickup.
+4. Start the SurfaceFlinger recorder from the repository root and press Enter before taking the sword. Keep the app in the foreground and take screenshots after timing ends. Use `--seconds 1811` from the start of gameplay for the extended run. Add `--debug` at build time if you also want to record Vulkan presentation timestamps with `DM_VK_PACE_TRACE`.
+
+```sh
+python devtools/frame_pacing.py --package org.nx2a.t01006bb00c6f0000 --seconds 5 > links-awakening-sword.json
+```
 
 The startup fault at `main+0x1c180` comes from `MainCamera_1P` passing actor-table index `0xffff`. The constructor reads `main+0x214c889`, which fell inside `subsdk1` in successful Android boots and outside mapped guest modules in failing boots. The 1.1.0 cut retains the initialized zero for the missing index. Instruction replay at three module bases reproduced the fault in the original, verified the guard, and checked that valid indices still load their metadata byte. The guarded Android build loaded the Mabe Village autosave under both module layouts.
 
@@ -107,7 +118,7 @@ The first coast crossing averaged 57.76 fps at seconds 264–283, and the upper-
 
 The foggy forest entrance averaged 56.70 fps at seconds 995–1022, with display p95 of 33.33 ms and GPU p95 of 10.48 ms. Every frame in that window requested interval 1. The route through the Moblins averaged 59.55 fps at seconds 1140–1183. The repeated forest movement and sword loop averaged 59.95 fps over seconds 1210–1468, with display p95 of 16.67 ms and zero holds over 50 ms. Marin and Tarin's house averaged 60.01 fps over seconds 1658–1708.
 
-Across the 30-minute window at seconds 58–1869, the app averaged 58.75 displayed fps with p95 of 16.67 ms and p99 of 33.33 ms. It stayed in the same process through the normal in-game retries and logged no `[RED]` lines. At the same village doorway, the 14-second sample averaged 59.93 fps early and 59.96 fps after about 30 minutes. Android reported thermal status 0 in all 89 live samples as its skin reading rose from 28.0 to 30.6 °C. Scope was the early-game route and the repeated forest path.
+Across the 30-minute window at seconds 58–1869, the app averaged 58.75 displayed fps with p95 of 16.67 ms and p99 of 33.33 ms. It stayed in the same process through the normal in-game retries and logged no `[RED]` lines. At the same village doorway, the 14-second sample averaged 59.93 fps early and 59.96 fps after about 30 minutes. Android reported thermal status 0 in all 89 live samples as its skin reading rose from 28.0 to 30.6 °C. This early-game run preceded the compile filter and shipped sword-pickup seed measured below.
 
 ### Android stutter follow-up
 
@@ -119,7 +130,7 @@ Over the same 28-second route, the Vulkan refresh fix removed all 10 false sched
 
 The first sword pickup on the patched build reproduced the 442 ms display hold. The replay thread spent 433 ms submitting that frame, including 392 ms across 17 Vulkan graphics pipeline creations. The filtered scheduler replaced the tagged 441 ms GPU span with a recent 6.9 ms sample. The next three frames appeared 33.34, 25.00 and 16.67 ms apart. The earlier run's 355 ms wait for space in the present queue did not recur.
 
-After prewarming the recorded states and reloading the pre-sword save, the five-second pickup window averaged 58.59 displayed fps. Its longest hold fell from 441.69 to 33.34 ms. The screenshot confirmed the pickup in both runs.
+After synchronously prewarming 301 learned pipeline recipes and reloading the pre-sword save, the five-second pickup window averaged 58.59 displayed fps. Its longest hold fell from 441.69 to 33.34 ms. The screenshot confirmed the pickup in both runs.
 
 The Android profile enables the compile filter and uses the game's own present interval. The porter attaches the 17 pipeline recipes when the 1.1.0 main build and shader bundle match. Separate launches with empty application caches prepared all 17 on the Y700 in 238 ms with the [rebuilt shader bundle](android-pipelines/909e904af78ac1b8deefe97ab2ccdb51/a26713e1067dfb40590417ac9ba68d069c96130621aee7111dea1d8b3c34a777.ppe) and 232 ms with the [original benchmark bundle](android-pipelines/909e904af78ac1b8deefe97ab2ccdb51/f2743d3f481a8db397ff5f428631b8e063ce614db7fd032aaac27a8056ad6f82.ppe).
 

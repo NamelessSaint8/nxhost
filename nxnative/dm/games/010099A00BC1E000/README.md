@@ -10,7 +10,17 @@ After [setting up nxhost](../../../../README.md#setup-from-the-repository), put 
 python -m porter port "/path/to/Resident Evil 4" --title-id 010099A00BC1E000 --version v131072 -k "/path/to/prod.keys"
 ```
 
-The porter creates `ResidentEvil4.apk` and `ResidentEvil4-data/`. The profile applies the 60 fps settings automatically and includes `vk_pipeline_seed.ppe` when the executable and shader bundle match the recorded recipes. Add `--debug` to reproduce the benchmark build. The measurements below used docked mode and a 120 Hz display.
+The porter creates `ResidentEvil4.apk` and `ResidentEvil4-data/`. The profile starts new installs in docked mode with a 60 fps presentation target. The data pack includes `vk_pipeline_seed.ppe` when the executable and shader bundle match the recorded recipes. Add `--debug` to build with the same diagnostics as the benchmark APK.
+
+### Repeat the 60 fps measurements
+
+1. Use a Legion Y700 TB323FU with Adreno 840 and a 120 Hz display setting. Select Docked in the app's pause menu if an existing install saved a different mode. Confirm `replay thread on CPUs 6 7` and `256 of 256 profile pipelines ready` in `log.txt`.
+2. Start a new game and skip the opening movie with Minus. At the first Chapter 1-1 forest checkpoint, stand still and measure for 32 seconds. For the 45-second cabin check, follow the path to the first house, enter the ground-floor hallway, and start the sample when the first encounter begins.
+3. Use the SurfaceFlinger recorder from the repository root. Press Enter when the scene is ready. Keep the app in the foreground and take screenshots after timing ends. Change `--seconds` to 45 for the cabin check and `--package` if you built with a package override.
+
+```sh
+python devtools/frame_pacing.py --package org.nx2a.residentevil4 --seconds 32 > re4-forest.json
+```
 
 ## Android baseline
 
@@ -18,13 +28,15 @@ The initial Android test used a 30 fps presentation pin. The game requests NVN p
 
 On the Lenovo Legion Y700 TB323FU, the game reached the title, created fresh save data, and rendered the opening movie and in-engine cutscene. Walking and turning at the start of Chapter 1-1 worked. SurfaceFlinger recorded 30.00 displayed fps over 40 seconds of early gameplay, with a 33.34 ms 99th-percentile frame interval and no gaps over 50 ms. The game rendered at 1920×1080 in docked mode. The opening included a 1.15 s frame during a scene transition.
 
-The APK and app-private data are on the adopted microSD volume. The game data, logs, and captures are on the portable microSD volume. The tablet reports fixed refresh rates.
+The tablet benchmark kept the APK and saves on adopted microSD storage. It used a development host with the game data, logs, and captures on portable microSD storage. The standard installer uses Android's primary shared storage for the data pack. Storage layout affects scene-transition timings. The tablet reports fixed refresh rates.
 
 ## Android 60 fps
 
 The Android profile holds a 60 fps presentation target with `DM_FPS_PIN=60` and keeps Vulkan replay on the fastest cores with `DM_PIN_REPLAY=prime`. The game renders at 1920×1080 in docked mode. The tablet ran the display at 120 Hz.
 
 In the same forest checkpoint, the prime-core run averaged 59.50 displayed fps over 32 seconds. SurfaceFlinger measured a 16.67 ms 95th-percentile frame interval and a 25.00 ms longest interval. Pinning reduced 95th-percentile Vulkan submission wall time from 9.39 to 6.46 ms. A separate scheduler trace with default affinity caught the render thread waiting 98 ms to run during a 117 ms display gap.
+
+Following the forest steps above on the same Y700, the seeded tablet build averaged 59.51 displayed fps over 32 seconds with a 25.00 ms longest interval.
 
 The data pack includes 256 pipeline recipes matched to the exact 1.0.2 executable and Vulkan shader bundle. With empty runtime caches, all 256 recipes finished prewarming in 1.39 seconds. Between skipping the opening movie and the first movement in the forest, the number of pipeline creations taking at least 10 ms fell from 19 to one. The seed had little effect on title-screen pacing. With the seed and prime-core affinity active, a 45-second sample in the first cabin encounter averaged 59.52 displayed fps, with a 25.00 ms 99th-percentile interval and a 33.34 ms maximum.
 
