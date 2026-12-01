@@ -1,0 +1,19 @@
+# Link's Awakening 1.1.0. Early-game and 30-minute handheld checks on 2026-11-30.
+# The test routes and display timings are in README.md.
+status	wip
+tested	1.1.0 Lenovo Legion Y700 TB323FU (Adreno 840)
+package	org.nx2a.t01006bb00c6f0000
+orientation	landscape
+requires	bcn
+setting	docked=0
+
+# Keep the game's choice of present interval. Skip compile-contaminated samples when scheduling the next frame.
+env	DM_ADAPTIVE_FPS=0
+env	DM_PRESENT_INTERVAL=game
+env	DM_VK_PACE_SKIP_COMPILE=1
+
+# Tested handheld replay settings.
+env	DM_NVN_ASYNC=1
+env	DM_PIN_REPLAY=prime
+env	DM_VK_UBWC=3
+env	DM_VK_PCACHE_DEFER=1

@@ -677,6 +677,7 @@ struct vksub {
     VkCommandBuffer ups[MAIN_CBS]; int nup_alloc, nup_used; int nmain_sent;   // upload command buffers in order (one per part sent early), main buffers already submitted   // the submission's main command buffers in order (vk_cmd_split); main = the one being recorded
     int timestamp_started_early;
     uint64_t compile_wait_ns;
+    uint64_t trace_begin_ns, trace_first_submit_ns;
     uint64_t fence;   // the fence this slot last committed with (0 = never)
     int ncq;          // timestamp counter queries used in this submission (g_cq)
     VkQueryPool oq; uint32_t noq,occ_highwater;int occ_ready;
@@ -845,7 +846,9 @@ void vk_cmd_split(void) {
         for (int i=s->nmain_sent;i<s->nmain_used;i++) cbs[n++] = s->ordered[i];
         if (!s->cb_err) {
             VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 0, NULL, NULL, n, cbs, 0, NULL};
-            pthread_mutex_lock(&g_vk_queue_mu); VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu);
+            pthread_mutex_lock(&g_vk_queue_mu);
+            if (s->trace_begin_ns && !s->trace_first_submit_ns) s->trace_first_submit_ns = vk_monotonic_ns();
+            VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu);
             if (r) { void vk_crumbs_report(void); vk_crumbs_report(); die("[vk] vkQueueSubmit (part): %d (device lost?)", r); }
             { static int n; if (n++ < 3) VKLOG("a long submission: part %d sent early", s->nmain_used); }
             s->timestamp_started_early = g_tsq != VK_NULL_HANDLE;
@@ -876,7 +879,9 @@ void vk_cmd_sync_host(void) {   // caller has ended its pass and landed deferred
     if(idle<0){const char *e=getenv("DM_VK_HOST_SYNC");idle=e && !strcmp(e,"idle");
         if(!idle){VkFenceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};VKCHK(vkCreateFence(V.dev,&ci,NULL,&fence));}}
     if(fence)VKCHK(vkResetFences(V.dev,1,&fence));
-    pthread_mutex_lock(&g_vk_queue_mu);VkResult result=vkQueueSubmit(V.q,1,&submit,fence);
+    pthread_mutex_lock(&g_vk_queue_mu);
+    if (s->trace_begin_ns && !s->trace_first_submit_ns) s->trace_first_submit_ns = vk_monotonic_ns();
+    VkResult result=vkQueueSubmit(V.q,1,&submit,fence);
     if(idle && result==VK_SUCCESS)result=vkQueueWaitIdle(V.q);pthread_mutex_unlock(&g_vk_queue_mu);
     if(!idle && result==VK_SUCCESS)result=vkWaitForFences(V.dev,1,&fence,VK_TRUE,UINT64_MAX);
     VKCHK(result);
@@ -1057,6 +1062,10 @@ void mtl_prepare(void) { vk_init(); }
 void mtl_sub_begin(void) {
     vk_init();
     pthread_mutex_lock(&g_sub_lock);
+    // DM_VK_FENCE_TRACE=1: monotonic stage times from recording to CPU-visible completion.
+    static int trace = -1;
+    if (trace < 0) { const char *e = getenv("DM_VK_FENCE_TRACE"); trace = e && atoi(e); }
+    uint64_t begin = trace ? vk_monotonic_ns() : 0;
     // A loading frame can protect tens of thousands of texture ranges before
     // another present. dma-buf VMAs do not merge after mprotect, so maintenance
     // must follow protection work, rather than wait for 300 presented frames.
@@ -1066,6 +1075,7 @@ void mtl_sub_begin(void) {
     // the next slot of the ring (g_cur is -1 between submissions, so it cannot say where the ring is: every submission took slot 0 and waited in slot_recycle
     // for the one before to finish on the GPU, which kept the replay of a frame from overlapping the GPU work of the last)
     static int next; g_cur=next;next=(next+1)%submission_slots();vksub_t *s=&g_slot[g_cur];
+    s->trace_begin_ns = begin; s->trace_first_submit_ns = 0;
     slot_recycle(s);
     s->iso_retired=s->fence; s->niso_used=0; s->nregular_used=1; s->in_iso=0;
     vk_memory_census();   // replay-thread snapshot: no concurrent image uploads
@@ -1284,7 +1294,7 @@ void mtl_sub_index(const uint64_t *h, int n) { (void)h; (void)n; }
 void mtl_exec_rest(const uint64_t *h, int n) { (void)h; (void)n; }
 
 // completion: a queue of committed submissions, each with its CPU-visible effects
-typedef struct cpend { uint64_t fence, frame; post_op *ops; int n; int slot, rslot; VkQueryPool oq;uint32_t noq;int npass; pass_meta pmeta[PASSQ]; struct cpend *next; } cpend;
+typedef struct cpend { uint64_t fence, frame, trace_begin_ns, trace_first_submit_ns, trace_last_submit_ns; post_op *ops; int n; int slot, rslot; VkQueryPool oq;uint32_t noq;int npass; pass_meta pmeta[PASSQ]; struct cpend *next; } cpend;
 static cpend *g_ch, *g_ct; static pthread_mutex_t g_cmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_ccv = PTHREAD_COND_INITIALIZER;
 uint64_t guest_ns(void);
 static uint64_t gpu_ticks(void) { uint64_t g = guest_ns(); if (!g) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); g = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; } return nvn_timestamp_from_ns(g); }
@@ -1334,6 +1344,7 @@ static void *completion_main(void *a) {
         while (!g_ch) pthread_cond_wait(&g_ccv, &g_cmu);
         cpend *c = g_ch; pthread_mutex_unlock(&g_cmu);
         wait_fence(c->fence);
+        uint64_t wait_return = c->trace_begin_ns ? vk_monotonic_ns() : 0;
         { void vk_racewatch_done(uint64_t fence); vk_racewatch_done(c->fence); }
         if (g_shadow_pools && c->rslot >= 0) pools_copy_back(&g_slot[c->rslot]);
         if (g_tsq && c->slot >= 0) { uint64_t t[2]; if (vkGetQueryPoolResults(V.dev, g_tsq, 2 * (uint32_t)c->slot, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS && t[1] > t[0])
@@ -1387,7 +1398,12 @@ static void *completion_main(void *a) {
         pthread_mutex_lock(&g_cmu); g_ch = c->next; if (!g_ch) g_ct = NULL; pthread_mutex_unlock(&g_cmu);
         if (g_prereset > 0 && c->rslot >= 0) { vksub_t *s = &g_slot[c->rslot];   // its command buffers reset here (slot_recycle); the slot is not taken before g_done passes this fence
             if (s->fence == c->fence) { for (int i=0;i<s->niso_alloc;i++) vkResetCommandBuffer(s->isos[i],0); for (int i = 0; i < s->nmain_alloc; i++) vkResetCommandBuffer(s->mains[i], 0); for (int i = 0; i < s->nup_alloc; i++) vkResetCommandBuffer(s->ups[i], 0); } }
-        pthread_mutex_lock(&g_done_mu); if (c->fence > g_done) __atomic_store_n(&g_done, c->fence, __ATOMIC_RELEASE); pthread_cond_broadcast(&g_done_cv); pthread_mutex_unlock(&g_done_mu);
+        pthread_mutex_lock(&g_done_mu);
+        if (c->fence > g_done) __atomic_store_n(&g_done, c->fence, __ATOMIC_RELEASE);
+        uint64_t published = wait_return ? vk_monotonic_ns() : 0;
+        pthread_cond_broadcast(&g_done_cv); pthread_mutex_unlock(&g_done_mu);
+        if (wait_return) VKLOG("fence trace: frame %llu fence %llu begin %.3f first submit %.3f last submit %.3f GPU wait returned %.3f NVN published %.3f (monotonic ms)",
+            (unsigned long long)c->frame, (unsigned long long)c->fence, c->trace_begin_ns / 1e6, c->trace_first_submit_ns / 1e6, c->trace_last_submit_ns / 1e6, wait_return / 1e6, published / 1e6);
         free(c->ops); free(c);
     }
     return NULL;
@@ -1421,11 +1437,18 @@ uint64_t mtl_sub_commit(void) {
     VkCommandBuffer cbs[1 + MAIN_CBS]; uint32_t ncb = 0; if (s->up_used) cbs[ncb++] = s->up; for (int i = s->nmain_sent; i < s->nmain_used; i++) cbs[ncb++] = s->ordered[i];
     VkTimelineSemaphoreSubmitInfo ts = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, NULL, 0, NULL, 1, &f};
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, &ts, 0, NULL, NULL, ncb, cbs, 1, &g_timeline};
-    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); pthread_mutex_lock(&g_vk_queue_mu); VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu); clock_gettime(CLOCK_MONOTONIC, &t1); g_ns_submit += (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000000ll + (t1.tv_nsec - t0.tv_nsec));
+    struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
+    pthread_mutex_lock(&g_vk_queue_mu);
+    uint64_t last_submit = s->trace_begin_ns ? vk_monotonic_ns() : 0;
+    VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu);
+    clock_gettime(CLOCK_MONOTONIC, &t1); g_ns_submit += (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000000ll + (t1.tv_nsec - t0.tv_nsec));
     if (r) { void vk_crumbs_report(void); vk_crumbs_report(); die("[vk] vkQueueSubmit: %d (device lost?)", r); }
     for (int i=0;i<s->niso_used;i++) s->iso_last_fence[i]=f;
     s->fence = f;
     cpend *c = calloc(1, sizeof *c); c->fence = f; c->frame = __atomic_load_n(&g_cur_frame, __ATOMIC_RELAXED); c->n = s->npost; c->rslot = g_cur; c->slot = s->no_ts ? -1 : g_cur; s->no_ts = 0;
+    c->trace_begin_ns = s->trace_begin_ns;
+    c->trace_first_submit_ns = s->trace_first_submit_ns ? s->trace_first_submit_ns : last_submit;
+    c->trace_last_submit_ns = last_submit;
     // Publish the tag before the completion thread can publish this submission's timestamps.
     if (c->slot >= 0 && s->compile_wait_ns >= 4000000)
         __atomic_store_n(&g_frame_compile_overlap[c->frame % 64], c->frame + 1, __ATOMIC_RELEASE);

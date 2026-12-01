@@ -2441,6 +2441,80 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
         void vk_gpu_wrote(uint64_t a, uint64_t n); vkpool_t *p = vk_pool_of(c->src, 1); vk_gpu_wrote(c->src, p ? p->hi - c->src : 1); }   // (to the pool's end: the copy's extent in memory is not worked out here)
     vk_img_barrier_all(cb);
 }
+#include "depth_stencil_scale_comp.spv.h"
+
+static int scale_depth_stencil(VkCommandBuffer cb, const vkimg_t *src, const vkimg_t *dst,
+                               VkImageSubresourceLayers ss, VkImageSubresourceLayers ds, const p_copy_t2t *c) {
+    // Adreno exposes D24S8 as a transfer source and destination but disallows
+    // a scaled blit into it. Scale the two transfer planes as integers, keeping
+    // the depth bits and the corresponding stencil texel together.
+    if (src->fmt != dst->fmt || (src->fmt != VK_FORMAT_D24_UNORM_S8_UINT && src->fmt != VK_FORMAT_D32_SFLOAT_S8_UINT) ||
+        src->samples != VK_SAMPLE_COUNT_1_BIT || dst->samples != VK_SAMPLE_COUNT_1_BIT || src->d > 1 || dst->d > 1 ||
+        c->sr.depth > 1 || c->dr.depth > 1 || c->sr.zoffset < 0 || c->dr.zoffset < 0 ||
+        ss.baseArrayLayer >= src->layers || ds.baseArrayLayer >= dst->layers ||
+        !(src->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) || !(dst->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT) ||
+        (c->flags & ~(NVN_COPY_FLAGS_LINEAR_FILTER_BIT | NVN_COPY_FLAGS_ENGINE_2D_BIT))) return 0;
+    const char *enabled = getenv("DM_VK_DEPTH_SCALE");
+    if (enabled && !atoi(enabled)) return 0;
+
+    uint32_t sw = c->sr.width, sh = c->sr.height, dw = c->dr.width, dh = c->dr.height;
+    uint32_t src_stride = (sw + 3) / 4, dst_stride = (dw + 3) / 4;
+    uint64_t src_stencil = (uint64_t)sw * sh;
+    uint64_t dst_depth = src_stencil + (uint64_t)src_stride * sh;
+    uint64_t dst_stencil = dst_depth + (uint64_t)dw * dh;
+    VkDeviceSize bytes = (dst_stencil + (uint64_t)dst_stride * dh) * sizeof(uint32_t);
+    if (bytes > V.props.limits.maxStorageBufferRange) return 0;
+    uint32_t params[] = {sw, sh, dw, dh, src_stencil, dst_depth, dst_stencil};
+
+    static VkDescriptorSetLayout set_layout;
+    static VkPipelineLayout layout;
+    static VkPipeline pipeline;
+    if (!pipeline) {
+        VkDescriptorSetLayoutBinding binding = {0, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
+        VkDescriptorSetLayoutCreateInfo si = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 1, &binding};
+        VKCHK(vkCreateDescriptorSetLayout(V.dev, &si, NULL, &set_layout));
+        VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params)};
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &set_layout, 1, &range};
+        VKCHK(vkCreatePipelineLayout(V.dev, &li, NULL, &layout));
+        VkShaderModuleCreateInfo mi = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0,
+            sizeof(depth_stencil_scale_comp_spv), depth_stencil_scale_comp_spv};
+        VkShaderModule shader;
+        VKCHK(vkCreateShaderModule(V.dev, &mi, NULL, &shader));
+        VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = layout,
+            .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, shader, "main", NULL}};
+        VKCHK(vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &ci, NULL, &pipeline));
+        vkDestroyShaderModule(V.dev, shader, NULL);
+        VKLOG("scaled depth-stencil copy: format %d, %ux%u to %ux%u", src->fmt, sw, sh, dw, dh);
+    }
+
+    VkBuffer buffer;
+    VkDeviceSize offset, align = V.props.limits.minStorageBufferOffsetAlignment;
+    vk_scratch(bytes, align < 4 ? 4 : align, &buffer, &offset);
+    VkBufferImageCopy in[] = {
+        {offset, 0, 0, ss, {c->sr.xoffset, c->sr.yoffset, 0}, {sw, sh, 1}},
+        {offset + src_stencil * 4, src_stride * 4, 0, ss, {c->sr.xoffset, c->sr.yoffset, 0}, {sw, sh, 1}},
+    };
+    VkBufferImageCopy out[] = {
+        {offset + dst_depth * 4, 0, 0, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {dw, dh, 1}},
+        {offset + dst_stencil * 4, dst_stride * 4, 0, ds, {c->dr.xoffset, c->dr.yoffset, 0}, {dw, dh, 1}},
+    };
+    in[1].imageSubresource.aspectMask = out[1].imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+    vkCmdCopyImageToBuffer(cb, src->img, VK_IMAGE_LAYOUT_GENERAL, buffer, 2, in);
+    vk_img_barrier_all(cb);
+    VkDescriptorSet set = vk_alloc_set(set_layout);
+    VkDescriptorBufferInfo bi = {buffer, offset, bytes};
+    VkWriteDescriptorSet write = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, 0, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &bi, NULL};
+    vkUpdateDescriptorSets(V.dev, 1, &write, 0, NULL);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, NULL);
+    vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), params);
+    vkCmdDispatch(cb, (dst_stride + 15) / 16, (dh + 3) / 4, 1);
+    vk_img_barrier_all(cb);
+    vkCmdCopyBufferToImage(cb, buffer, dst->img, VK_IMAGE_LAYOUT_GENERAL, 2, out);
+    vk_img_barrier_all(cb);
+    return 1;
+}
+
 static void copy_t2t(const p_copy_t2t *c) {
     vk_end_pass();
     // Compressed atlas texels live in the native physical page storage. A
@@ -2483,6 +2557,7 @@ static void copy_t2t(const p_copy_t2t *c) {
     if (!(c->flags & DM_COPY_RESOLVE) && !(k.sr.width == k.dr.width && k.sr.height == k.dr.height && s->fmt == d->fmt)) {   // a blit: both formats must allow it (and linear filtering)
         VkFormatProperties sp, dp; vkGetPhysicalDeviceFormatProperties(V.pd, s->fmt, &sp); vkGetPhysicalDeviceFormatProperties(V.pd, d->fmt, &dp);
         if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(dp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) || (s->aspect != d->aspect)) {
+            if (scale_depth_stencil(cb, s, d, ss, ds, c)) return;
             VKRED_ONCE(75, "texture blit between formats %d → %d that cannot be blitted: skipped", s->fmt, d->fmt); vk_img_barrier_all(cb); return; }
         if (!(sp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT) || (s->aspect & ~VK_IMAGE_ASPECT_COLOR_BIT)) k.flags &= ~1u;   // nearest where linear is not allowed
     }

@@ -7,6 +7,7 @@ Update 1.1.0 (v131072) over the base game, SDK 8.2.0. Grezzo's engine on Nintend
 | Setting | Where | Why |
 |---|---|---|
 | Physics completion task `release` → `ret` | [`patches.py`](patches.py) `CUTS`, `main` `909e904a…` at `main+0x10cd070` | a late destructor wiped the rebuilt task and crashed the physics workers; see [Physics](#physics) |
+| Camera actor index guard | [`patches.py`](patches.py) `CUTS`, `main` `909e904a…` at `main+0x1c170` | the camera supplies index `0xffff`, which points past the actor table and can crash during startup |
 | Float vertex inputs 1–5 for `147c829e79fb322f`, `03c43da3e3f46da8`, `079700f3577e311f`, `15c02683a10f8e9d`, `2344874045b1e758` | [`shader_facts_manual.tsv`](shader_facts_manual.tsv) | the integer-input guess declared them `uint4` while the game feeds 16-bit or 8-bit normalized formats; see [Rendering](#rendering) |
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | [`game.tsv`](game.tsv) | no system resource in the NPDM: the game uses `SetHeapSize`. 13 Sentinels' partition (256 MB in front + 256 MB alias + 256 MB stack + 3.25 GB heap), "until measured" |
 | `depth_mode zero` | `game.tsv` | the game sets the near = 0 depth mode, so the pipeline bases made before it runs (the NSP script's Mac prebuild, and a [pipeline archive made offline](../../../docs/development.md#the-pipeline-archive-made-offline) for the iPhone when one is built with `DM_PSO_GPUS`) take its vertex shaders' `main0_z` entries (the host itself follows the mode the game sets) |
@@ -60,10 +61,75 @@ Game-specific findings; the general host changes they led to are listed under [F
 - The title wants L+R: `DM_KEYS="f6000:L+R~0.4,f6300:A,f6500:A,f6700:Down,f6800:A"` reaches a new file's name entry (a fresh save directory via `SV=`).
 - Racy crashes: run 12 busy loops beside the route (`for i in $(seq 12); do (while :; do :; done) & done`).
 
+## Android frame rate
+
+The target is the game's Switch cadence, with gameplay up to 60 fps, drops in heavier scenes, and the game's own 30 fps events. The benchmarks use `DM_ADAPTIVE_FPS=0` so the host follows the interval the game requests.
+
+Build the Android app from your own base game and 1.1.0 update:
+
+```sh
+python -m porter port "<game folder>" -k "<prod.keys>" --platform android --version v131072
+```
+
+The [Android profile](android.tsv) applies the tested handheld settings, and the porter attaches the sword-pickup pipeline recipes when the game build and shader bundle match. For a display check on the Y700, use its 120 Hz mode, load a pre-sword save in Mabe Village, then walk to Toronbo Shores and take the sword. With a debug build, `DM_VK_PACE_TRACE` records actual Vulkan presentation timestamps.
+
+The startup fault at `main+0x1c180` comes from `MainCamera_1P` passing actor-table index `0xffff`. The constructor reads `main+0x214c889`, which fell inside `subsdk1` in successful Android boots and outside mapped guest modules in failing boots. The 1.1.0 cut retains the initialized zero for the missing index. Instruction replay at three module bases reproduced the fault in the original, verified the guard, and checked that valid indices still load their metadata byte. The guarded Android build loaded the Mabe Village autosave under both module layouts.
+
+On the Legion Y700 TB323FU (Adreno 840), update 1.1.0 reached playable handheld gameplay in a headless Vulkan run on 2026-11-30. The title screen produced 59.44 host frames per second. After loading the autosave in Marin and Tarin's house, the same host produced 30.00 frames per second over 330 frames with `DM_ADAPTIVE_FPS=0`. The game requested present interval 2 on 301 of those frames. The GPU timestamp span was 16.69 ms median and 19.05 ms p95, against 16.67 ms for 60 fps. The presenting thread used 11.55 ms CPU per frame at the median, including 7.44 ms for submissions. These figures come from the shell host with audio off and no Android swapchain. The GPU timestamps can include idle time between submissions.
+
+In the pass-timestamp run, the room's 2048×2048 `shadowmap_pbr` pass averaged 5.57 ms, and the 896×504 `bezel_pbr_noncombiner` color pass averaged 3.73 ms over 600 frames. The shadow pass stayed at 2048×2048 as the game reduced the scene resolution. Use pass timestamps for attribution and measure the final frame rate with the probes off.
+
+Standing outside the house in Mabe Village, the host produced 29.70 frames per second over 600 frames, with interval 2 on 598 frames. The GPU timestamp span was 20.34 ms median and 24.00 ms p95. The presenting thread used 24.30 ms CPU at the median, including 15.19 ms for submissions. Vulkan replay averaged 13.60 ms at about 400 draws per frame, with 4.15 ms in descriptor work. The outdoor 2048×2048 shadow pass and 896×504 color pass are the first GPU targets. CPU replay also needs to move off the presenting thread or use less time on it.
+
+Reloading the same Mabe Village autosave with `DM_VK_UBWC=1` improved idle throughput from 22.90 to 32.08 host fps over seconds 69–83. GPU p95 fell from 23.75 to 18.38 ms and presenting-thread CPU p95 from 28.58 to 27.31 ms. The engine chose different internal resolutions during the two runs. With compression enabled, 323 of 450 frames still requested interval 2. Two control boots from a separate staging directory faulted at `main+0x1c180` before the title. The control in the original working directory loaded the same save and completed.
+
+After the camera guard, both replay modes with color compression and prime-core affinity held about 30 host fps in Mabe Village over seconds 69–83 with per-pass probes off. Enabling `DM_NVN_ASYNC=1` changed presenting-thread CPU p95 from 14.74 to 11.13 ms and GPU p95 from 22.59 to 21.00 ms. The walking segment averaged 30.00 fps with synchronous replay and 28.71 with asynchronous replay. The later on-screen results below use asynchronous replay with depth compression and the restored depth-stencil copy.
+
+Enabling depth compression too (`DM_VK_UBWC=3`) in the asynchronous run reduced GPU p95 to 13.70 ms over the same 14 seconds. The game requested interval 1 on 366 of 420 frames, and the host still averaged 30.00 fps. Those interval-1 frames had a median of 33.33 ms. The run predates the [blocking sync wait counter fix](../../../docs/reference/nvn-objects.md#nvn-frame-traces-count-blocking-sync-waits).
+
+The NVN sequence trace matched the blocking `nvnSyncWait` to the previous frame's explicit render fence. The swapchain acquire sync was already signaled. Over seven seconds in Mabe Village, the Android scheduler trace attributed about 12.0 ms per frame of the main thread's sleep to Vulkan completion and 8.8 ms to the game's VI worker, which forwards the 60 Hz display event. The main thread also used 7.8 ms of CPU time per frame. The long VI wakes were 33.34 ms apart at the median, and the median from a long VI wake to the next long Vulkan wake was 23.51 ms. The frame path regularly runs past the next 16.67 ms refresh even with GPU timing under budget.
+
+In a single run alternating `DM_VK_CB_DRAWS` through 128, 48, 16 and 128, median sync wait was 12.04, 10.02, 11.32 and 12.09 ms respectively. Median frame time stayed near 33.3 ms in every phase. A separate 120 Hz VI event probe halved the observed event spacing. The game then requested interval 2 on all 420 frames in the same 14-second village window and the host stayed at 30.00 fps, with a median acquire wait of 14.44 ms. Keep the original 60 Hz VI rate and the game's choice of present interval for gameplay.
+
+The follow-up `DM_VK_FENCE_TRACE=1` run measured 417 village submissions. At the median, recording start to first Vulkan submit took 5.24 ms, first to final submit 1.60 ms, final submit to return from the Vulkan timeline wait 12.43 ms, and return to NVN fence publication 0.76 ms. The timeline wait includes queued GPU work and wake latency. Most of the elapsed time sits between submission and timeline completion.
+
+The [Vulkan depth-stencil scale fallback](../../../docs/reference/rendering.md#vulkan-scales-depth-and-stencil-when-a-blit-is-unavailable) restored the 1024×576 to 512×288 postprocessing copy. In a single headless village run with the copy on, off, and on again, mean frame rates were 30.25, 29.89 and 29.58 fps. Splitting the 2048×2048 shadow pass after 96 draws moved first submit from about 5.3 to 1.6 ms after recording began. Recording to fence publication fell from 20.85 to 18.11 ms at the median, with the village still at 29.96 fps. The game chose interval 2 on 293 of 389 frames in the split phase. Keep the default pass boundaries.
+
+With the copy restored and normal pass boundaries, a separate GPU timestamp run measured the village's 960×540 `bezel_pbr_noncombiner` color pass at 4.38 ms and its 2048×2048 `shadowmap_pbr` pass at 1.67 ms. These are render-pass measurements with probes on. The color pass is now the largest measured GPU cost in the sampled village scene.
+
+**On-screen check, 2026-11-30.** The Y700 test app ran 1.1.0 with the camera guard, depth-stencil copy, `DM_NVN_ASYNC=1`, `DM_PIN_REPLAY=prime`, `DM_VK_UBWC=3`, and the game's present-interval choice. With audio output enabled, Vulkan display feedback measured 60.00 fps on the title, 58.78 fps standing in the village (823 frames at seconds 69–83), and 59.22 fps on the short walking route (seconds 95–104). The standing run showed 806 frames for 16.67 ms and 17 for 33.33 ms. GPU p95 in that window was 8.23 ms. The separate muted app run measured 56.92 fps standing and 58.55 fps on the walking route. The restored focus blur was visible in idle and walking captures. Use the app's display timings to judge gameplay on this device.
+
+### Extended Android display run
+
+The follow-up on the same Y700 used the audio-enabled test build and a separate copy of the Mabe Village save. The route crossed Toronbo Shores, continued into Mysterious Forest after collecting the sword, and returned through Marin and Tarin's house. Frame rates come from actual Vulkan presentation timestamps on the 120 Hz panel. The game chose the interval for each frame.
+
+The first coast crossing averaged 57.76 fps at seconds 264–283, and the upper-shore return averaged 59.57 fps at seconds 748–812. At first entry, two host frames took about 134 and 200 ms during a burst of Vulkan pipeline creation. A later lower-shore combat burst included a 300 ms display hold and another group of newly built pipelines. The longest display hold in the measured gameplay window was 442 ms at the sword pickup.
+
+The foggy forest entrance averaged 56.70 fps at seconds 995–1022, with display p95 of 33.33 ms and GPU p95 of 10.48 ms. Every frame in that window requested interval 1. The route through the Moblins averaged 59.55 fps at seconds 1140–1183. The repeated forest movement and sword loop averaged 59.95 fps over seconds 1210–1468, with display p95 of 16.67 ms and zero holds over 50 ms. Marin and Tarin's house averaged 60.01 fps over seconds 1658–1708.
+
+Across the 30-minute window at seconds 58–1869, the app averaged 58.75 displayed fps with p95 of 16.67 ms and p99 of 33.33 ms. It stayed in the same process through the normal in-game retries and logged no `[RED]` lines. At the same village doorway, the 14-second sample averaged 59.93 fps early and 59.96 fps after about 30 minutes. Android reported thermal status 0 in all 89 live samples as its skin reading rose from 28.0 to 30.6 °C. Scope was the early-game route and the repeated forest path.
+
+### Android stutter follow-up
+
+The TB323FU reports fixed refresh modes and no adaptive refresh support on the tested firmware. At 120 Hz, a 60 fps frame spans two refreshes and a 30 fps frame spans four.
+
+In a cold Mabe Village replay, first-use Vulkan pipeline work inflated the GPU timestamp span to 160 ms. Two frames later, the scheduler used a 163 ms budget for a frame whose own GPU span was 9.8 ms. The display held the previous image for another 117 ms. With `DM_VK_PACE_SKIP_COMPILE=1`, the replay still hit a first-use stall, but the scheduler replaced the tagged 212 ms sample with a recent 8.9 ms sample. Playback returned to 16.67 ms intervals after one 33.34 ms interval.
+
+Over the same 28-second route, the Vulkan refresh fix removed all 10 false schedule resets. With the compile filter also enabled, display holds over 50 ms fell from 13 to 7. Starting the patched build with the recorded Vulkan cache and `DM_VK_PREWARM_SYNC=1` prepared 207 exact graphics states. That run averaged 59.28 displayed fps, with zero holds over 50 ms and a maximum of 33.34 ms in the measured window.
+
+The first sword pickup on the patched build reproduced the 442 ms display hold. The replay thread spent 433 ms submitting that frame, including 392 ms across 17 Vulkan graphics pipeline creations. The filtered scheduler replaced the tagged 441 ms GPU span with a recent 6.9 ms sample. The next three frames appeared 33.34, 25.00 and 16.67 ms apart. The earlier run's 355 ms wait for space in the present queue did not recur.
+
+After prewarming the recorded states and reloading the pre-sword save, the five-second pickup window averaged 58.59 displayed fps. Its longest hold fell from 441.69 to 33.34 ms. The screenshot confirmed the pickup in both runs.
+
+The Android profile enables the compile filter and uses the game's own present interval. The porter attaches the 17 pipeline recipes when the 1.1.0 main build and shader bundle match. Separate launches with empty application caches prepared all 17 on the Y700 in 238 ms with the [rebuilt shader bundle](android-pipelines/909e904af78ac1b8deefe97ab2ccdb51/a26713e1067dfb40590417ac9ba68d069c96130621aee7111dea1d8b3c34a777.ppe) and 232 ms with the [original benchmark bundle](android-pipelines/909e904af78ac1b8deefe97ab2ccdb51/f2743d3f481a8db397ff5f428631b8e063ce614db7fd032aaac27a8056ad6f82.ppe).
+
 ## Found on this game
 
 General host changes first needed here; each applies to every game:
 
+- **Android display pacing:** [Vulkan keeps cadence through refresh-duration jitter](../../../docs/reference/frame-rate.md#vulkan-keeps-cadence-through-refresh-duration-jitter).
+- **NVN per-frame fence timing:** [NVN frame traces count blocking sync waits](../../../docs/reference/nvn-objects.md#nvn-frame-traces-count-blocking-sync-waits).
+- **Vulkan depth-stencil scaling:** [Vulkan scales depth and stencil when a blit is unavailable](../../../docs/reference/rendering.md#vulkan-scales-depth-and-stencil-when-a-blit-is-unavailable).
 - **Lower-left window origin** (`g_origin_ll`), **copies drawn as passes** (`copy_t2t_draw`), **compute `c0` with the dispatch size** (`encode_args_`, `nvn_refl.m`), **stencil in depth-stencil copies**: [Lower-left window origin](../../../docs/reference/rendering.md#lower-left-window-origin), [Copies a blit cannot do, drawn](../../../docs/reference/rendering.md#copies-a-blit-cannot-do-drawn), [Compute `c0`: dispatch size and uniform buffer table](../../../docs/reference/shaders.md#compute-c0-dispatch-size-and-uniform-buffer-table), [Depth-stencil copies carry the stencil](../../../docs/reference/rendering.md#depth-stencil-copies-carry-the-stencil).
 - **Per-depth-mode vertex entry points** (`vs_depth`, `main0_z`, `mtl_set_depth_zero`): [04, section 5](../../../docs/agents/04-graphics.md#5-depth-convention).
 - **The NVN present crops by the vi layer crop** (`present_crop` in `hle_nvn.c`): [The NVN present crops by the vi layer crop](../../../docs/reference/rendering.md#the-nvn-present-crops-by-the-vi-layer-crop).

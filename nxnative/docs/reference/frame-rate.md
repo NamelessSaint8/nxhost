@@ -160,6 +160,13 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 
 ## Present interval and display rate
 
+### Vulkan keeps cadence through refresh-duration jitter
+
+- **Symptom:** the Android presentation trace repeatedly reports `refresh` as the reason for restarting its schedule while the screen stays in one mode.
+- **Cause:** `vkGetRefreshCycleDurationGOOGLE` can return slightly different nanosecond durations for the same mode. Comparing each poll for exact equality discarded the previous target even when the reported period differed by only a few nanoseconds.
+- **Fix:** `pace_desired` keeps the current refresh period and target through differences under one microsecond. A difference of at least one microsecond adopts the new period and restarts the schedule. The raw value remains in `DM_VK_PACE_TRACE`.
+- **Found on:** [Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#android-stutter-follow-up), on the Lenovo Y700 at 120 Hz.
+
 ### Present thread rescues a silent display link
 
 - **Symptom:** the app is active and the game keeps running, but the picture freezes while display-link callbacks stop; the log repeatedly drops queued frames.

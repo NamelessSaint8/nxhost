@@ -1,0 +1,28 @@
+#version 450
+
+layout(local_size_x = 16, local_size_y = 4) in;
+layout(set = 0, binding = 0, std430) buffer Planes { uint words[]; } data;
+layout(push_constant) uniform Copy {
+    uint src_width, src_height, dst_width, dst_height;
+    uint src_stencil, dst_depth, dst_stencil;
+} copy;
+
+void main() {
+    // One invocation owns a whole packed stencil word and its depth texels.
+    uint x = gl_GlobalInvocationID.x * 4;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= copy.dst_width || y >= copy.dst_height)
+        return;
+
+    uint sy = (2 * y + 1) * copy.src_height / (2 * copy.dst_height);
+    uint src_stride = (copy.src_width + 3) / 4;
+    uint dst_stride = (copy.dst_width + 3) / 4;
+    uint stencil = 0;
+    for (uint i = 0; i < 4 && x + i < copy.dst_width; ++i) {
+        uint sx = (2 * (x + i) + 1) * copy.src_width / (2 * copy.dst_width);
+        data.words[copy.dst_depth + y * copy.dst_width + x + i] = data.words[sy * copy.src_width + sx];
+        uint packed = data.words[copy.src_stencil + sy * src_stride + sx / 4];
+        stencil |= ((packed >> ((sx % 4) * 8)) & 255) << (i * 8);
+    }
+    data.words[copy.dst_stencil + y * dst_stride + x / 4] = stencil;
+}

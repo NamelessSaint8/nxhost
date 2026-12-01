@@ -11,6 +11,11 @@ CUTS = {
   # release is used by this one vtable (main+0x1c51308 slot 7) only
   '909e904af78ac1b8deefe97ab2ccdb51': [
     (0x10cd070, '080040f9', 'c0035fd6', 'physics completion task release (calls its own destructor): ldr x8,[x0] → ret (no longer destroyed; the step function rebuilds it in place every step)'),
+    # MainCamera_1P arrives with actor-table index 0xffff. The lookup at +0x1c180 then reads main+0x214c889, beyond the image.
+    # Keep the constructor's zero at object+0xac for this index. Every table entry within main is below 0x8000, so bit 15 is enough.
+    # Valid IDs keep the same effective address by using the table's page in madd and moving the page offset into ldrb.
+    (0x1c170, '090b80528add00904a6122910829099b08254139', 'c8007837090b80528add00900829099b08856339',
+     'skip the camera actor metadata lookup for the invalid index and retain the initialized field'),
   ],
 }
 
@@ -19,4 +24,7 @@ CUTS = {
 BINDING = [
     {'what': 'PhysX completion task release', 'now': 'build', 'goal': 'game', 'purpose': 'race',
      'why': "a lifetime race in the game's own completion task (its release slot serves this one vtable)"},
+    {'what': 'Camera actor index guard', 'now': 'build', 'goal': 'game', 'purpose': 'runtime',
+     'why': "the game's actor constructor indexes its metadata table with the camera's 0xffff sentinel",
+     'checked': 'the 1.1.0 main and the Y700 startup fault'},
 ]

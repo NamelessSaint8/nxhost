@@ -277,6 +277,13 @@ Games read this count as a position in their own command memory and size their h
 - **Budget regression:** the `--cpu` path also uses a synthetic event, clock and condition-wait deadline to exercise the actual `mtl_wait_at` function without a Metal device. Run with `DM_NVN_FAST_WAKE=0/1` and `DM_NVN_WAITS=0/1`; no gameplay or FPS improvement is inferred from these timeout cases.
 - **Found on:** [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md): it reads 5 timestamp reports a frame right after the wait (its interval controller and dynamic resolution), which is why the waiter makes them itself. Wake after the GPU end 0.29 → 0.08 ms on an M2 Max, 0.147 ms on an iPhone 17 Pro Max.
 
+### NVN frame traces count blocking sync waits
+
+- **Symptom:** `DM_NVN_TSV` reports zero in `@sync_ms` even when the NVN sequence trace shows millisecond-scale `nvnSyncWait` calls.
+- **Cause:** the wait trace timed each blocking call, but the per-frame counter was never incremented.
+- **Fix:** add the monotonic elapsed time of each blocking `nvnSyncWait` to `@sync_ms` at the next present. This measures time spent waiting through NVN, including queued replay when applicable. Syncs that are already signaled return through the existing fast path.
+- **Found on:** [Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#android-frame-rate), profiling the 30 fps plateau in Mabe Village.
+
 ### `nvnQueueFinish` waits for the GPU, not the display
 
 - **Symptom:** loading screens many times slower on the iPhone than on the Mac (Three Houses' first loading screen 78 s on the iPhone, 5 s on the Mac).

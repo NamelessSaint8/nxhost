@@ -592,12 +592,15 @@ static uint64_t pace_desired(double period, pace_trace *trace) {   // the frame'
         const char *guard = getenv("DM_VK_PACE_HALF_GUARD"); g_pace_half_guard = guard && atoi(guard);
     }
     if (!g_refresh_ns || g_pace_n % 120 == 0) {
-        VkRefreshCycleDurationGOOGLE rc; uint64_t was = g_refresh_ns;
+        VkRefreshCycleDurationGOOGLE rc;
         if (vkGetRefreshCycleDurationGOOGLE(V.dev, g_swap, &rc) == VK_SUCCESS && rc.refreshDuration > 1000000) {
-            g_refresh_ns = rc.refreshDuration;
             if (trace) trace->polled_refresh_ns = rc.refreshDuration;
+            uint64_t previous = g_refresh_ns;
+            uint64_t delta = rc.refreshDuration > previous ? rc.refreshDuration - previous : previous - rc.refreshDuration;
+            // Fixed modes can report slightly different durations on each poll. Keep the current cadence through sub-microsecond jitter.
+            refresh_changed = !previous || delta >= 1000;
+            if (refresh_changed) g_refresh_ns = rc.refreshDuration;
         }
-        refresh_changed = g_refresh_ns && g_refresh_ns != was;
         if (refresh_changed) { VKLOG("[perf] display timing: refresh %.3f ms", g_refresh_ns / 1e6); g_pace_target = 0; }
     }
     VkPastPresentationTimingGOOGLE pt[16]; uint32_t np = 16;

@@ -1204,6 +1204,14 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Fix:** the copy now carries the stencil.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md): the occlusion pass (`aa05724ffa62cb82`, a 480×270 R8 target cleared to 1.0) only writes where stencil bit 1 of the quarter-size depth-stencil copy is clear, so on the Mac the mask kept 1.0 everywhere.
 
+### Vulkan scales depth and stencil when a blit is unavailable
+
+- **Symptom:** `[RED] [vk] texture blit between formats 129 → 129 that cannot be blitted: skipped` and the depth-dependent postprocessing uses stale values.
+- **Cause:** the Adreno driver allows depth-stencil transfers but lacks `BLIT_DST` for `D24_UNORM_S8_UINT`.
+- **Fix:** on the unsupported-blit path, stage the depth and stencil planes of a single-sample D24S8 or D32S8 rectangle, scale both with the same nearest-texel lookup, and transfer them back. This preserves the depth bits, the matching stencil value, and the rest of the destination. `DM_VK_DEPTH_SCALE=0` disables the fallback for a live comparison.
+- **Check:** an Adreno 840 readback compared both planes after scaling an offset 3×2 rectangle into an offset 7×3 rectangle. All 45 destination pixels matched for each format, including those outside the rectangle.
+- **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#android-frame-rate), where the copy feeds the focus blur and occlusion.
+
 ### Periodic GPU profiles close at frame boundaries
 
 - **Symptom:** `DM_NVN_GPUPROF=every:1` prints no per-frame reports and fills its timestamp heap across frames.
