@@ -1,0 +1,35 @@
+# Resident Evil 4, update 1.0.2, Nintendo SDK 5.4.0, NVN.
+
+# ---- Identity ----
+title_id	010099A00BC1E000
+program_id	010099A00BC1E000
+
+# ---- App ----
+name	resident evil 4
+ipa	ResidentEvil4.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.0.2	main=82c2a04a21d3e0b850f273d4149c9003	subsdk0=2e8d3a967b3539eb77f50d1647380378	sdk=f7c7b7a90ecdc2d41c97508cc7236b8a
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	bio4/snd/bio4bgm.awb
+zip_store	.awb:.fen:.fix:.udas:.usm:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/bio4/=bio4
+shader_note	resident evil 4 shaders
+depth_mode	zero

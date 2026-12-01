@@ -17,3 +17,5 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 **[Super Smash Bros. Ultimate](../nxnative/dm/games/01006A800016E000/README.md#build-on-android)** is playable on update 13.0.2. Warm docked replays on the Legion Y700 TB323FU with Adreno 840 averaged 59.81–59.97 displayed FPS at 1920×1080 in the measured Garreg Mach, Midgar, and four-fighter Final Destination matches.
 
 **[The Legend of Zelda: Link's Awakening](../nxnative/dm/games/01006BB00C6F0000/README.md#android-frame-rate)** has a work-in-progress Android profile for update 1.1.0. The handheld run on the Legion Y700 TB323FU averaged 58.75 displayed FPS over 30 minutes of early gameplay. The profile keeps the game's own cadence and prewarms the 17 pipelines used at the sword pickup.
+
+**[Resident Evil 4](../nxnative/dm/games/010099A00BC1E000/README.md#android-60-fps)** has a work-in-progress 60 FPS Android profile for update 1.0.2. At 1920×1080 on the Legion Y700 TB323FU, the first cabin encounter averaged 59.52 displayed FPS with Vulkan replay on the prime cores. The profile prewarms 256 pipelines.

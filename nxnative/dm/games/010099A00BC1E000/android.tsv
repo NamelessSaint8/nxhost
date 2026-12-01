@@ -1,0 +1,10 @@
+# Resident Evil 4 1.0.2 on the Lenovo Legion Y700 TB323FU, 2026-12-01.
+# The game requests NVN present interval 1 and paces its own loop at 60 fps.
+# Hold that presentation rate and keep Vulkan replay on the fastest cores.
+status	wip
+tested	1.0.2 Lenovo Legion Y700 TB323FU
+package	org.nx2a.residentevil4
+orientation	landscape
+requires	bcn
+env	DM_FPS_PIN=60
+env	DM_PIN_REPLAY=prime
