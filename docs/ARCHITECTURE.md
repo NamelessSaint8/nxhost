@@ -41,9 +41,10 @@ A profile is offered for Android when it has an `android.tsv`; the profiles with
 | `package` | The app's package name (default `org.nx2a.t<title ID in lowercase>`) |
 | `orientation` | `landscape` (default) or `any` |
 | `requires` | Device features the game needs, checked by the installer: `bcn` (BC texture compression) |
-| `setting` | `<name>=<value>`: the pause menu's defaults on first launch (`overlay`, `rumble`, `docked`, `fps`: the frame rate counter in the top left corner, off by default), written to the data pack's `settings.txt` |
+| `setting` | `<name>=<value>`: the pause menu's defaults on first launch (`overlay`, `rumble`, `docked`, `rate60` for the display-rate option, `fps` for the on-screen counter), written to the data pack's `settings.txt` |
 | `env` | `<KEY>=<VALUE>`: a host switch the game needs on Android, written to the data pack's `env.txt` |
 | `overlay` | `<control> <x> <y> [<r>]`: moves one on-screen control of the default layout (`dm/android/overlay_default.tsv`), compiled into `android_profile.h` |
+| `benchmark` | `<name> <registered version> <seconds> <start cue>` selects the update for `porter port --benchmark NAME`. `devtools/frame_pacing.py --profile TITLE_ID --benchmark NAME` checks the installed version and uses the named cue and capture duration. |
 
 Per-build knowledge stays where upstream keeps it: the rewriter's cuts in `patches.py` / `dm/tools/sdk_patches.py`, keyed by build ID.
 

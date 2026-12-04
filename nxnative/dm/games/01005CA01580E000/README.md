@@ -74,7 +74,53 @@ Measured while playing (2026-11-18, window around present 7,800):
 - **Textures are drawn with something other than their storage, and it is not yet attributed.** The per-window `packaged textures` counters are **not measurements on Android** (`mtl_pkg_stats: not implemented on the Android backend`), so their `first uploads 0` and `re-uploads 0` say nothing. Seen in play: pop as an area appears, and a **black attack screen** with its UI drawn over it (2026-11-18). The instrument for this class is [`DM_VK_TEXLOG`](../../android/gfx_vk_tex.c), which answered the same question for Persona 4 Golden's blocks of colour by naming how each image was filled (`lin-copy`, `pkg-block`, or `lin-declined`/`no-layout`/`no-memory` for an image nothing filled) with hashes of the guest bytes and of the texels the GPU gets.
 - **The 2D dialogue bustups upload through one reused staging block.** A `DM_VK_TEXLOG=5000` run into the casino prologue (2026-11-19) logged **438 `wrote-b2t` copies and 0 packaged uploads**: every compressed texture (BC1 `0x42`, BC2 `0x43`, BC3 `0x44`, BC7 `0x4d`) arrives through `nvngfxCommandCopyBufferToTexture`, and the bustups and the overlays drawn over them all read from the same three blocks (`0x…c67000` for the 768×768 BC7 bustups and their 128×80 overlays, two more for the casino's 3D textures). Each of those images was created once and filled once — no eviction and no re-upload appears for the serials that draw black — so the black is the copy's content, not a lost image. The class and its fix are [a buffer → texture copy read at execution](../../../docs/reference/rendering.md#a-buffer--texture-copy-reads-its-source-when-the-copy-runs-not-when-it-was-recorded); `DM_VK_B2T_SNAP=1` is armed for the bustup A/B, which is still the open check.
 - `DM_CTL` is unset in a release build (`front_android.c`), so the live instruments can only be armed from `env.txt` at launch; `porter port --debug` builds a host that also takes live control lines.
+- **The casino hall beyond the opening's pillars draws black, and Joker stands on an invisible chandelier** (2026-11-21, debug build, `DM_VK_B2T_SNAP=1`). Pass dumps at the first controllable frame: the G-buffer pass (368 draws, colour R11G11B10 + A2B10G10R10, D32S8 LEQUAL) writes the hall's colour every frame (it follows the camera), but the depth under it stays at the cleared 1.0 on 99 % of those pixels, so the light pass and the material pass treat it as empty background. Ruled out on the device: mip levels (`DM_VK_LOD0=1` changes nothing; every mipmapped image gets all its levels), depth testing and Adreno's early culling (`DM_VK_X_ZALWAYS=1` leaves the depth at 1.0), depth clamp (the game sets it off 58 times a frame, never on; `DM_VK_X_CLAMP=1` changes nothing), occlusion reports (338 samples-passed reports a frame, each reset first, all reading 0x100000; conditional rendering is drawn anyway), image aliasing (no `[alias]` lines), and the matrices (every G-buffer draw uses the same camera, near 10 and far 100,000 units; object origins land at depth 0.986-0.9993). Still open: which draws are the hall and why their fragments end at depth 1.0. The G-buffer colour target is not cleared each frame, so a skip bisect has to clear it first.
+- The opening's dialogue bustups ("Boyish Voice", "Girl's Voice") are dark silhouettes with the switch on as well; the speakers are unnamed at that point, so this is probably the game's own look (not yet checked against a Switch capture).
 - `porter triage` cannot boot this title: it looks for an experimental profile under `<build>/profile/<id>` and a repository profile has none. The boot above was started with `am start -n org.nx2a.p5r/android.app.NativeActivity` and read from `log.txt` in the app's files folder.
+
+## Android retest (2026-12-04)
+
+On the Lenovo Legion Y700 TB323FU, 1.0.2 loaded all 30,646 Vulkan shaders on chain `8eaaffb6eb47`. The current renderer already drew the casino hall and chandelier during gameplay with `DM_VK_B2T_SNAP=1`. The baseline run opened the in-game menu and completed the first two jumps.
+
+The Vulkan backend had a separate texture-clear bug. It cleared RGBA when the game requested an alpha-only clear. Nine pixel readback cases passed on Adreno 840 with validation enabled in both Vulkan rendering modes. See [Texture clears with partial channel masks or regions](../../../docs/reference/rendering.md#texture-clears-with-partial-channel-masks-or-regions).
+
+The patched build logged an alpha-only clear of the casino's 1920×1080 RGBA8 texture. It reached and won the Sacrificial Pyrekeeper fight. The arena, both characters, the melee attack and the Eigaon cut-in and damage effect were visible. Steady 300-frame windows ran at about 30 fps, with median frame times of 33.33–33.34 ms. The test app loaded its system data after an APK update. Gameplay save/load and later battles remain open.
+
+The release APK updated `org.nx2a.p5r` in place. The tablet reported the package and private save path on adopted microSD. The release boot mounted RomFS and loaded its shader bundle from portable microSD, which also held the runtime log.
+
+### Android victory transition
+
+The 1.0.2 profile preloads `BP01.AWB`, `BE_04_B.AWB`, and `BES_VICTORY_CAPTURE.BCD`. The three ranges total about 1.9 MiB. During the earlier uncached runs, portable microSD took up to 922 ms for a battle voice read and 885 ms for the 347-byte victory script. [RomFS reads on portable storage](../../../docs/reference/packing.md#small-romfs-reads-can-stall-on-portable-storage)
+
+On December 4, 2026, the installed release used adaptive 60 FPS in docked mode on the Legion Y700 TB323FU with Adreno 840. Each 15-second SurfaceFlinger capture started just before the final blow in the first casino fight. The captures ended on the post-victory dialogue.
+
+| Game Assistant mode | Displayed FPS, runs 1 and 2 | Longest displayed gap, runs 1 and 2 |
+|---|---:|---:|
+| Balance | 60.00 / 59.76 | 16.67 / 66.67 ms |
+| Performance | 59.90 / 60.00 | 33.34 / 16.67 ms |
+
+The 99th-percentile interval was 16.67 ms in all four runs. In the 66.67 ms gap, the main and resource threads woke one another 756 times. The measurements cover the first casino victory. Later fights and save/load remain open.
+
+#### Reproduce the casino victory benchmark
+
+Build from your base game and 1.0.2 update dumps. The benchmark selects `v65536`, and the data pack defaults to English, docked mode, adaptive 60 FPS and the FPS counter.
+
+```sh
+python -m porter port "$GAME_FOLDER" -k "$PROD_KEYS" --benchmark casino-victory -o "$OUTPUT_FOLDER"
+```
+
+On the Y700, place the APK and private data on adopted microSD and the unpacked data pack on portable microSD. Check the mounted volumes with `adb shell sm list-volumes all`, the APK with `adb shell pm path org.nx2a.p5r`, and the paths reported at the start of `log.txt`. Copy the pack into the portable volume’s `Android/data/org.nx2a.p5r/files` directory, with `nx2a-data.json` copied last. For an existing install, check that **Docked**, **60 FPS** and the FPS counter are enabled in the app menu. The runtime log should report three preloaded RomFS ranges.
+
+1. In Lenovo Game Assistant, swipe inward from the left-edge handle and select **Performance Mode**. Run the same capture in **Balance Mode** for comparison. Restore your preferred Game Assistant mode afterward.
+2. Choose offline play, start a New Game with English voices and advance to the casino. Use Plus to skip the opening movies and guard cutscene. Follow the only route across the chandelier and casino sign to the Sacrificial Pyrekeeper fight.
+3. Use a melee attack, then select **Persona → Eigaon** and confirm. Wait for the next command menu with the enemy low on health.
+4. Run the command below. Press Enter at the cue, wait about one second and use **Attack** to finish the fight. Leave the post-victory dialogue on screen through the end of the capture. Repeat from a fresh app launch with the same settings.
+
+```sh
+python devtools/frame_pacing.py --profile 01005CA01580E000 --benchmark casino-victory --samples "$RESULTS/casino-victory.tsv"
+```
+
+Use a results folder on the portable microSD for on-device captures. Compare `max_ms` and `p99_ms` as well as `displayed_fps`. At 60 FPS, two frame intervals are about 33.34 ms.
 
 ## Open
 
@@ -82,6 +128,5 @@ Measured while playing (2026-11-18, window around present 7,800):
 - Test battles, later story scenes and save/load over a longer playthrough.
 - `SetRenderEnableConditional` still reports that the host draws unconditionally. No visual failure was identified in the tested opening; conditional rendering remains unvalidated.
 - Device validation remains for the user after sideloading.
-- Android: attribute the texture pop seen in play (a texture-upload log across a transition, not the steady-play counters), then test battles, saves and the pause menu on the device.
-- Android: the casino bustup A/B for `DM_VK_B2T_SNAP=1` — Morgana's and Futaba's 768×768 BC7 bustups (they draw black inside the silhouette with the switch off) against the same dialogue with it on. The device APK and the `env.txt` line are in place; the run that reaches the dialogue has not been driven yet (the tablet was driven blind from `ctl.txt` on 2026-11-20 and stopped in the title's 3D scene, which ignores A, Plus and the left stick).
+- Android: compare named dialogue portraits with `DM_VK_B2T_SNAP` off and on. In the retest with snapshots on, the prologue's unnamed portraits had dark shading with visible eyes and edge detail.
 - Android: make `porter triage` find a repository profile, so this title's bring-up loop is one command.

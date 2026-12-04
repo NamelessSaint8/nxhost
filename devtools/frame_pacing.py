@@ -22,6 +22,15 @@ class CaptureError(RuntimeError):
     pass
 
 
+def verify_version(adb, package, expected):
+    dump = adb.shell(f'dumpsys package {shlex.quote(package)}')
+    match = re.search(r'^\s+versionCode=(\d+)\b', dump, re.MULTILINE)
+    if match is None:
+        raise CaptureError(f'Cannot read the installed version of {package}')
+    if int(match[1]) != expected:
+        raise CaptureError(f'{package} has versionCode {match[1]}, but this benchmark requires {expected}')
+
+
 def activity_layer(listing, package):
     pattern = rf'(?:^|\{{)({re.escape(package)}/android\.app\.NativeActivity#\d+)(?=[ \r\n}}]|$)'
     matches = set(re.findall(pattern, listing, re.MULTILINE))
@@ -47,7 +56,7 @@ def latency_sample(output):
 def capture(read_latency, seconds):
     refresh, initial = latency_sample(read_latency())
     if not initial:
-        raise CaptureError('No displayed frames yet; start the replay before starting capture')
+        raise CaptureError('No displayed frames yet. Open the scene before starting capture.')
     stamps = [max(initial)]
     end = stamps[0] + round(seconds * NS)
     deadline = time.monotonic() + seconds + 5
@@ -64,7 +73,7 @@ def capture(read_latency, seconds):
                     stamps.append(timestamp)
                 return refresh, stamps
             stamps.append(timestamp)
-    raise CaptureError('Capture did not reach the requested duration; keep the replay in the foreground')
+    raise CaptureError('Capture did not reach the requested duration. Keep the app in the foreground.')
 
 
 def timing(stamps):
@@ -85,24 +94,61 @@ def timing(stamps):
     return result
 
 
-def main():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--package', required=True, help='the installed Android package name')
+    parser.add_argument('--profile', metavar='TITLE_ID', help='load an Android game profile')
+    parser.add_argument('--benchmark', metavar='NAME', help='use the profile benchmark duration and start cue')
+    parser.add_argument('--package', help='installed Android package name (defaults to the selected profile package)')
     parser.add_argument('--device', help='ADB serial (auto-selects the only connected device)')
     parser.add_argument('--layer', help='exact SurfaceFlinger layer name, if auto-detection fails')
-    parser.add_argument('--seconds', type=float, default=45, help='capture duration (default: 45)')
+    parser.add_argument('--seconds', type=float, help='capture duration (default: the benchmark duration or 45 seconds)')
     parser.add_argument('--samples', type=Path, help='save the displayed timestamps as a one-column TSV')
     parser.add_argument('--now', action='store_true', help='start sampling immediately')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    args.cue = 'Press Enter when the scene is ready.'
+    args.reference = None
+    if bool(args.profile) != bool(args.benchmark):
+        parser.error('--profile and --benchmark must be used together')
+    if args.profile:
+        from porter import profiles
+        from porter.pipeline import version_code
+        from porter.upstream import android_profile
+
+        if not re.fullmatch(r'[0-9a-fA-F]{16}', args.profile):
+            parser.error('--profile must be a 16-digit title ID')
+        title_id = args.profile.upper()
+        try:
+            _, profile = profiles.by_title(int(title_id, 16))
+            if profile is None:
+                parser.error(f'{title_id} has no Android profile')
+            benchmark = profile.benchmark(args.benchmark)
+        except android_profile.ProfileError as error:
+            parser.error(str(error))
+        args.package = args.package or profile.package
+        args.cue = benchmark.cue
+        if args.seconds is None:
+            args.seconds = benchmark.seconds
+        args.reference = {'title_id': title_id, 'name': args.benchmark, 'version': benchmark.version}
+        args.version_code = version_code(benchmark.version)
+    if not args.package:
+        parser.error('provide --package or select a profile benchmark')
+    if args.seconds is None:
+        args.seconds = 45
     if not math.isfinite(args.seconds) or args.seconds <= 0:
         parser.error('--seconds must be a positive finite number')
+    return args
+
+
+def main():
+    args = parse_args()
     adb = Adb(str(find_adb() or 'adb'), args.device)
 
     try:
         adb.pick()
+        if args.reference:
+            verify_version(adb, args.package, args.version_code)
         if not args.now:
-            print('Start the replay, then press Enter when the match clock is counting down.',
-                  file=sys.stderr, flush=True)
+            print(args.cue, file=sys.stderr, flush=True)
             input()
         layer = args.layer or activity_layer(adb.shell('dumpsys SurfaceFlinger --list'), args.package)
         command = f'dumpsys SurfaceFlinger --latency {shlex.quote(layer)}'
@@ -111,9 +157,11 @@ def main():
         if args.samples:
             args.samples.write_text('displayed_ns\n' + ''.join(f'{stamp}\n' for stamp in stamps),
                                     encoding='utf-8')
+        if args.reference:
+            result['benchmark'] = args.reference
         print(json.dumps({'package': args.package, 'layer': layer, 'refresh_ns': refresh, **result}, indent=2))
     except (AdbError, CaptureError, EOFError, OSError) as error:
-        parser.exit(1, f'frame pacing: {error}\n')
+        sys.exit(f'frame pacing: {error}')
 
 
 if __name__ == '__main__':

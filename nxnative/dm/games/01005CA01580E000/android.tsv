@@ -4,8 +4,18 @@
 # casino gameplay at about 30 fps, 35 minutes).
 # On the Y700 (2026-11-18): the port builds on chain 8d58a1fdc9dd with all 30,646 shaders translated, and the game boots
 # and plays at its own 30 fps cap (frame time p50 33.33 ms, GPU p50 17.85 ms, 1,135 draws a frame with nothing skipped,
-# PSS 2.53 GiB). Texture pop is seen in play and not yet attributed; battles, saves and the pause menu are untested.
+# PSS 2.53 GiB).
+# On 2026-12-04, chain 8eaaffb6eb47 rendered the casino hall, chandelier, menu and first battle on the same tablet.
+# The opening victory benchmark uses docked adaptive 60 FPS and Lenovo Game Assistant's Performance Mode.
 status	wip
 tested	v65536 Lenovo Legion Y700 TB323FU (Snapdragon 8 Elite Gen 5, Adreno 840, Android 16)
 package	org.nx2a.p5r
 orientation	landscape
+setting	docked=1
+setting	rate60=1
+setting	fps=1
+benchmark	casino-victory v65536 15 At the final Attack prompt, press Enter, wait about one second and land the finishing melee hit.
+env	DM_VK_B2T_SNAP=1
+# English battle voices and effects. The portable microSD took up to 922 ms to return a 4 KiB read from BP01.AWB.
+# The opening victory script BES_VICTORY_CAPTURE.BCD took 885 ms to return 347 bytes.
+env	DM_ROMFS_CACHE=d4b150b29a931cd381e2a30318fc299f:13066463264+1370784,13047305248+611348,264783392+347

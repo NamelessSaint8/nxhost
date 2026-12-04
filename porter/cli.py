@@ -25,6 +25,7 @@ def _parser():
                     help='android = the APK and the data pack; mac-app = a double-clickable Mac app built on this Mac with Xcode (dm/mac/pack_app.py), ad-hoc signed; '
                          'both = the APK and the Mac app in one run, Android first (a Mac app needs a Mac)')
     po.add_argument('-p', '--version', default='', help='version to pack, v<N> (default: the newest in the folder)')
+    po.add_argument('--benchmark', default='', metavar='NAME', help='build the update selected by a named Android profile benchmark')
     po.add_argument('-l', '--language', default='', help='game language, a code or a name (default: English)')
     po.add_argument('--app-name', default='', help='the app\'s name on the device (default: the game\'s name)')
     po.add_argument('--install', action='store_true', help='install on the connected device afterwards')
@@ -143,7 +144,8 @@ def cmd_port(a):
     opts = pipeline.Options(folder=Path(a.folder), keys=Path(a.keys) if a.keys else None, out=Path(a.out) if a.out else None, version=a.version, language=a.language,
                             app_name=a.app_name, install=a.install, device=a.device, replace_signer=a.replace_signer, debug=a.debug, experimental=a.experimental, package=a.package, fps60=a.fps60, jobs=a.jobs, title_id=a.title_id,
                             program_index=a.program_index, program_romfs=tuple(a.program_romfs), guest_vulkan_shaders=a.guest_vulkan_shaders,
-                            tool_device=getattr(a, 'tool_device', ''), platform=getattr(a, 'platform', 'android'), allow_other_metal=getattr(a, 'allow_other_metal', False))
+                            tool_device=getattr(a, 'tool_device', ''), platform=getattr(a, 'platform', 'android'), allow_other_metal=getattr(a, 'allow_other_metal', False),
+                            benchmark=getattr(a, 'benchmark', ''))
     def go():   # D-06/Pitfall 6: a failed target is the exit code, never a raise (raising would put an error event after result and lose the other target's outcome)
         res = pipeline.Port(opts).run()
         pipeline.emit_result(res)

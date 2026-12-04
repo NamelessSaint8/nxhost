@@ -6,14 +6,16 @@
 #   package      the app's package name (default org.nx2a.t<title ID in lowercase>: a package name's parts start with a letter)
 #   orientation  landscape (default) | any
 #   requires     device features, separated by spaces: bcn (BC texture compression)
-#   setting      <name>=<value>, one row each: the pause menu's defaults on first launch (overlay, rumble, docked, fps)
+#   setting      <name>=<value>, one row each: the pause menu's defaults on first launch (overlay, rumble, docked, rate60, fps)
 #   env          <KEY>=<VALUE>, one row each: host switches the game needs on Android (the data pack's env.txt)
 #   overlay      <control> <x> <y> [<r>]: moves one control of the default layout (dm/android/overlay_default.tsv)
+#   benchmark    <name> <version> <seconds> <start cue>: the porter's build version and the frame-pacing recorder's capture settings
 # Usage: android_profile.py header <id> <out.h> (android_profile.h for the host: the gamepad layout, written only when it changes); android_profile.py list;
 #   android_profile.py <id> [<key>] (the profile's keys, or one key's value)
 # From Python: import android_profile; p = android_profile.load(<id>) (None without android.tsv); p.status, p.package, p.settings, p.env, p.overlay_table()
 import os, re, sys
 from pathlib import Path
+from typing import NamedTuple
 
 HERE = Path(__file__).resolve().parent
 ANDROID = HERE.parent
@@ -21,15 +23,21 @@ sys.path.insert(0, str(ANDROID.parent / 'games'))
 import game   # noqa: E402  (the profile folders, DM_GAMES_DIR included)
 
 STATUS = ('playable', 'wip', 'boots', 'experimental')
-SETTINGS = {'overlay': ('0', '1'), 'rumble': ('0', '1'), 'docked': ('0', '1'), 'fps': ('0', '1')}   # the pause menu's settings (front_android.c settings_load)
+SETTINGS = {'overlay': ('0', '1'), 'rumble': ('0', '1'), 'docked': ('0', '1'), 'rate60': ('0', '1'), 'fps': ('0', '1')}   # the pause menu's settings (front_android.c settings_load)
 REQUIRES = ('bcn',)
 KINDS = {'stick_l': 'OV_STICK_L', 'stick_r': 'OV_STICK_R', 'button': 'OV_BUTTON', 'dpad': 'OV_DPAD', 'menu': 'OV_MENU'}
 SINGLE = ('status', 'tested', 'package', 'orientation', 'requires')
-REPEAT = ('setting', 'env', 'overlay')
+REPEAT = ('setting', 'env', 'overlay', 'benchmark')
 
 
 class ProfileError(Exception):
     pass
+
+
+class Benchmark(NamedTuple):
+    version: str
+    seconds: int
+    cue: str
 
 
 def default_layout():   # [{'name', 'kind', 'x', 'y', 'r', 'button', 'label'}] in drawing order
@@ -83,6 +91,15 @@ class AndroidProfile:
     def env(self):   # ['KEY=VALUE', ...]
         return self.values('env')
 
+    def benchmark(self, name):
+        if name not in self.benchmarks:
+            available = ', '.join(self.benchmarks) or 'none'
+            raise ProfileError(f'{self.id}: unknown Android benchmark {name!r}. Available benchmarks: {available}')
+        benchmark = self.benchmarks[name]
+        if benchmark.version not in self.game.builds():
+            raise ProfileError(f'{self.id}: benchmark {name!r} selects unregistered update {benchmark.version}')
+        return benchmark
+
     def overlay_table(self):
         """The gamepad layout: the default one with this profile's moves"""
         rows = default_layout(); by = {r['name']: r for r in rows}
@@ -101,6 +118,18 @@ class AndroidProfile:
             k, eq, val = v.partition('=')
             if not eq or k not in SETTINGS or val not in SETTINGS[k]: bad.append(f'setting {v!r}: ' + ', '.join(f'{n}={"|".join(vs)}' for n, vs in SETTINGS.items()))
         bad += [f'env {v!r}: KEY=VALUE' for v in self.values('env') if not re.fullmatch(r'[A-Z_][A-Z0-9_]*=.*', v)]
+        self.benchmarks = {}
+        for value in self.values('benchmark'):
+            parts = value.split(maxsplit=3)
+            if (len(parts) != 4 or not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', parts[0])
+                    or not re.fullmatch(r'v(?:0|[1-9][0-9]*)', parts[1]) or not re.fullmatch(r'[1-9][0-9]*', parts[2])):
+                bad.append(f'benchmark {value!r}: <name> <version vN> <whole positive seconds> <start cue>')
+                continue
+            name, version, seconds, cue = parts
+            if name in self.benchmarks:
+                bad.append(f'benchmark {name!r} given twice')
+                continue
+            self.benchmarks[name] = Benchmark(version, int(seconds), cue)
         names = {r['name'] for r in default_layout()}
         for v in self.values('overlay'):
             c = v.split()

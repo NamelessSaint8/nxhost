@@ -46,6 +46,7 @@ class Options:
     program_index: int = 0             # program within the application selected by title_id
     program_romfs: tuple = ()          # repeatable INDEX=IMAGE entries for sibling program data on Android
     guest_vulkan_shaders: Path = None  # original-module SHA-256 names for replacements in direct Vulkan debug builds
+    benchmark: str = ''                # select a registered Android update
 
 
 def app_stem(g, name):   # the file name of the APK and the data pack: the profile's iOS IPA name without .ipa (NeoTheWorldEndsWithYou)
@@ -106,6 +107,8 @@ class Port:
 
     def _preflight(self):   # the folder, the prod.keys and the output folder, resolved and checked before any tool is probed (a both run's children inherit them)
         o = self.o
+        if o.benchmark and o.platform != 'android':
+            raise BuildError('--benchmark requires --platform android')
         if o.program_romfs:
             if o.platform != 'android': raise BuildError('--program-romfs requires --platform android')
             self.program_images = datapack.program_images(o.program_romfs, o.program_index)
@@ -253,6 +256,15 @@ class Port:
             self.package = o.package or ap.package
             if not re.fullmatch(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+', self.package): raise BuildError(f'not a package name: {self.package}')
             say(f'game profile: {g.id} {g.get("name", "")} (Android: {ap.status}' + (f', tested on {ap.tested}' if ap.tested else '') + ')')
+        if o.benchmark:
+            try:
+                benchmark = self.ap.benchmark(o.benchmark)
+            except android_profile.ProfileError as error:
+                raise BuildError(str(error)) from error
+            if o.version and o.version != benchmark.version:
+                raise BuildError(f'benchmark {o.benchmark!r} requires {benchmark.version}, but --version selects {o.version}')
+            o.version = benchmark.version
+            say(f'Android benchmark {o.benchmark}: building {o.version}')
         builds, need = g.builds(), g.words('shader_versions')
         have = nsp.nsp_versions(self.fam, builds)
         self.derived = ''

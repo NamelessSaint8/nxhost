@@ -21,3 +21,5 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 **[The Legend of Zelda: Link's Awakening](../nxnative/dm/games/01006BB00C6F0000/README.md#android-frame-rate)** has a work-in-progress Android profile for update 1.1.0. The handheld run on the Legion Y700 TB323FU averaged 58.75 displayed FPS over 30 minutes of early gameplay. The profile keeps the game's own cadence and prewarms the 17 pipelines used at the sword pickup.
 
 **[Resident Evil 4](../nxnative/dm/games/010099A00BC1E000/README.md#build-on-android)** has a work-in-progress 60 FPS Android profile for update 1.0.2. At 1920×1080 on the Legion Y700 TB323FU, the first cabin encounter averaged 59.52 displayed FPS with Vulkan replay on the prime cores. The profile prewarms 256 pipelines.
+
+**Persona 5 Royal** has a work-in-progress Android profile for update 1.0.2. On the Legion Y700 TB323FU, the first casino victory averaged 59.90–60.00 displayed FPS in Performance Mode across two runs. The longest gaps were 33.34 and 16.67 ms. [Build and benchmark steps](../nxnative/dm/games/01005CA01580E000/README.md#reproduce-the-casino-victory-benchmark)

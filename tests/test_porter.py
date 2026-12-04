@@ -37,6 +37,23 @@ class AndroidProfiles(unittest.TestCase):
         self.assertEqual(p.status, 'playable'); self.assertEqual(p.package, 'org.nx2a.neo'); self.assertTrue(p.landscape)
         self.assertEqual(p.settings, {'docked': '0', 'overlay': '1', 'rumble': '1'}); self.assertEqual(p.requires, ['bcn'])
 
+    def test_casino_victory_selects_its_registered_update(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            port = pipeline.Port(pipeline.Options(folder=folder, benchmark='casino-victory'))
+            port.work = folder / 'build'
+            port.app = int('01005CA01580E000', 16)
+            port.fam = {}
+            with patch.object(nsp, 'nsp_versions', return_value=['v65536', 'v131072']), patch.object(port, 'check_space'):
+                port.inputs()
+                self.assertEqual(port.pkg_ver, 'v65536')
+                self.assertEqual(port.ap.settings, {'docked': '1', 'rate60': '1', 'fps': '1'})
+                port.o.version = 'v131072'
+                with self.assertRaisesRegex(pipeline.BuildError, 'requires v65536'):
+                    port.inputs()
+
     def test_only_android_profiles_listed(self):
         rows = profiles.all_entries()
         self.assertIn(NEO, [r.id for r in rows]); self.assertTrue(all(r.android for r in rows))

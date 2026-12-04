@@ -9,6 +9,17 @@ def buffer(*actual):
 
 
 class ReplayPacingTests(unittest.TestCase):
+    def test_casino_victory_profile(self):
+        args = pacing.parse_args(['--profile', '01005CA01580E000', '--benchmark', 'casino-victory'])
+        self.assertEqual((args.package, args.version_code, args.seconds), ('org.nx2a.p5r', 65537, 15))
+        self.assertIn('finishing melee hit', args.cue)
+
+    def test_installed_version_required(self):
+        adb = unittest.mock.Mock()
+        adb.shell.return_value = '    versionCode=1 minSdk=31 targetSdk=34'
+        with self.assertRaisesRegex(pacing.CaptureError, 'requires 65537'):
+            pacing.verify_version(adb, 'org.nx2a.p5r', 65537)
+
     def test_native_activity_layer(self):
         listing = (
             'com.android.launcher/android.app.NativeActivity#42\n'
