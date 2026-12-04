@@ -19,6 +19,7 @@ def recipe(tag):
     return bytes(24) + bytes([tag]) + bytes(991)
 
 
+@unittest.skipIf(os.name == 'nt', 'the recipe harness requires POSIX open flags and umask')
 @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
 class VulkanPipelineSeed(unittest.TestCase):
     @classmethod
