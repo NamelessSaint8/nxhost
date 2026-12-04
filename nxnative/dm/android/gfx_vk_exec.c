@@ -2623,15 +2623,23 @@ static void draw_tex(const p_draw_tex *c) {
     }
     if (drawn) vk_img_barrier_all(cb);
 }
+#include "gfx_vk_clear_tex.inc"
+
 static void clear_tex(const p_clear_tex *c) {
     vk_end_pass();
     vkimg_t *im = vk_tex(c->tex); if (!im) return;
-    VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, im); vk_img_barrier_all(cb); vk_tex_mark_gpu_write(im); vk_tex_wrote(im, c->tex, 5, NULL);
+    VkCommandBuffer cb = vk_cmd();
+    if (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) {
+        unsigned mask = (unsigned)c->mask & 0xf;
+        if (mask) clear_color_texture(c, im, cb, mask);
+        return;
+    }
+    vk_tex_prepare(cb, im); vk_img_barrier_all(cb); vk_tex_mark_gpu_write(im); vk_tex_wrote(im, c->tex, 5, NULL);
     VkImageSubresourceLayers l = sub_of(im, &c->view, c->has_view, c->r.zoffset);
-    VkImageSubresourceRange rg = {l.aspectMask, l.mipLevel, 1, l.baseArrayLayer, im->layers > 1 ? (uint32_t)(c->r.depth ? c->r.depth : 1) : 1};
+    VkImageSubresourceRange rg = {im->aspect, l.mipLevel, 1, l.baseArrayLayer, im->layers > 1 ? (uint32_t)(c->r.depth ? c->r.depth : 1) : 1};
     if (c->r.xoffset || c->r.yoffset || (uint32_t)c->r.width < (im->w >> l.mipLevel) || (uint32_t)c->r.height < (im->h >> l.mipLevel)) VKRED_ONCE(71, "partial texture clear: the whole level is cleared");
-    if (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) { VkClearColorValue v; memcpy(&v, c->c.u, 16); vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &v, 1, &rg); }
-    else { VkClearDepthStencilValue v = {c->c.f[0], c->c.u[1]}; rg.aspectMask = im->aspect; vkCmdClearDepthStencilImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &v, 1, &rg); }
+    VkClearDepthStencilValue v = {c->c.f[0], c->c.u[1]};
+    vkCmdClearDepthStencilImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &v, 1, &rg);
     vk_img_barrier_all(cb);
 }
 

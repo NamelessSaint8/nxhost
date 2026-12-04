@@ -632,6 +632,7 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Symptom:** `texture clear case not implemented … mask 0x8` while entering a rendered scene.
 - **Cause:** `ClearTexture` only handled whole-level clears whose mask covered every channel. Persona 5 Royal clears only alpha on a 1920x1080 RGBA8 target; a load-action clear cannot preserve its RGB channels.
 - **Fix:** partial colour texture clears use the existing clear-triangle shaders in a load/store pass, with the requested channel mask and rectangle. The viewport comes from the selected mip, the region selects the slices or depth planes, and the current draw scissor does not affect the operation. Whole-level whole-channel clears keep the load-action path. `t_clear_tex` checks pixel and channel preservation, mip/layer selection, integer values, an empty mask and the whole-clear path under Metal validation.
+- **Android:** `ClearTexture` also sent masked requests through a Vulkan transfer clear, which overwrote every channel. `gfx_vk_clear_tex.inc` uses a masked draw for partial channels and attachment clears for whole-channel rectangles. On Adreno 840, nine pixel readback cases passed with validation enabled in both render-pass and dynamic-rendering modes.
 - **Found on:** [Persona 5 Royal](../../dm/games/01005CA01580E000/README.md), the opening casino.
 
 ### Scissored colour clears
