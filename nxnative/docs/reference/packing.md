@@ -41,6 +41,13 @@
 - **Fix:** `mount_ex` (`dm/host/hle_fs.c`) stops on a read-only, non-save mount whose path is neither a folder nor a regular file, with the same `stat` that tells an image from a folder. Add-on content and system data check their paths before mounting, so only the rom mount (`DM_ROMFS`, or `$DM_ROOT/romfs` when it is unset) reaches it. `dm/host/tests/t_fs.c` checks a missing path and a fifo in a forked child.
 - **Found on:** [Echoes of Wisdom](../../dm/games/01008CF01BAAC000/README.md#found-on-this-game) 1.1.0 on the Mac ([issue #615](https://github.com/seedds/nxnative/issues/615), [PR #616](https://github.com/seedds/nxnative/pull/616)).
 
+### Small RomFS reads can stall on portable storage
+
+- **Symptom:** A 347-byte victory script read took 885 ms. Other small reads took up to 922 ms during the same battle.
+- **Cause:** The guest fetches battle audio and scripts from an archive inside the RomFS image. The file thread waited in the microSD driver.
+- **Fix:** `DM_ROMFS_CACHE=<main build ID>:<offset>+<length>[,...]` preloads selected image ranges when the base RomFS mounts. The host keeps up to eight ranges totaling 8 MiB. A read fully covered by a range uses memory. Other reads and failed preloads use the ordinary file path.
+- **Found on:** [Persona 5 Royal](../../dm/games/01005CA01580E000/README.md#android-victory-transition).
+
 ### Separate RomFS deployment loses its image or folder fallback
 
 - **Symptom:** a successful `--romfs separate --no-keep-extracted` build prints a push command pointing at deleted game files. On iOS, a complete image for another build can also prevent startup despite a valid `Documents/romfs` folder.

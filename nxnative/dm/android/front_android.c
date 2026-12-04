@@ -736,13 +736,64 @@ static void *host_thread(void *a) {
 static void env_file(const char *path) {   // KEY=VALUE per line (# comments): switches without rebuilding, as the iOS app's Documents/env.txt
     FILE *f = fopen(path, "r"); char line[1024];
     if (!f) return;
+    const char *files_suffix = strstr(g_root, "/Android/data/");
+    size_t suffix_len = files_suffix ? strlen(files_suffix) : 0;
     while (fgets(line, sizeof line, f)) {
         char *e = line + strlen(line); while (e > line && (e[-1] == '\n' || e[-1] == '\r' || e[-1] == ' ')) *--e = 0;
         if (!line[0] || line[0] == '#') continue;
-        char *eq = strchr(line, '='); if (!eq) continue; *eq = 0; setenv(line, eq + 1, 1);
+        char *eq = strchr(line, '='); if (!eq) continue; *eq = 0;
+        const char *value = eq + 1;
+        // The pack uses /sdcard for its own paths. Resolve them against the volume that supplied this env.txt.
+        if (files_suffix && !strncmp(value, "/sdcard", 7) && !strncmp(value + 7, files_suffix, suffix_len) && value[7 + suffix_len] == '/') {
+            char resolved[sizeof g_root + sizeof line];
+            snprintf(resolved, sizeof resolved, "%s%s", g_root, value + 7 + suffix_len);
+            setenv(line, resolved, 1);
+        } else setenv(line, value, 1);
     }
     fclose(f);
 }
+
+static void app_files_root(ANativeActivity *act) {
+    snprintf(g_root, sizeof g_root, "%s", act->externalDataPath ? act->externalDataPath : act->internalDataPath);
+    char marker[600];
+    snprintf(marker, sizeof marker, "%s/mods/main.fixups.tsv", g_root);
+    if (!access(marker, R_OK)) return;   // keep an existing installation on primary storage
+
+    JNIEnv *e = act->env;
+    if ((*e)->PushLocalFrame(e, 8) < 0) { jx(e); return; }
+    jclass activity = (*e)->GetObjectClass(e, act->clazz);
+    if (jx(e) || !activity) goto done;
+    jclass file = (*e)->FindClass(e, "java/io/File");
+    if (jx(e) || !file) goto done;
+    jmethodID dirs = (*e)->GetMethodID(e, activity, "getExternalFilesDirs", "(Ljava/lang/String;)[Ljava/io/File;");
+    if (jx(e) || !dirs) goto done;
+    jmethodID path = (*e)->GetMethodID(e, file, "getAbsolutePath", "()Ljava/lang/String;");
+    if (jx(e) || !path) goto done;
+    jobjectArray roots = (*e)->CallObjectMethod(e, act->clazz, dirs, NULL);
+    if (jx(e) || !roots) goto done;
+    jsize count = (*e)->GetArrayLength(e, roots);
+    for (jsize i = 1; i < count; i++) {   // Android returns the primary directory first
+        jobject root = (*e)->GetObjectArrayElement(e, roots, i);
+        if (jx(e)) break;
+        if (!root) continue;   // the volume may be absent
+        jstring name = (*e)->CallObjectMethod(e, root, path);
+        (*e)->DeleteLocalRef(e, root);
+        if (jx(e) || !name) break;
+        const char *dir = (*e)->GetStringUTFChars(e, name, NULL);
+        int found = !jx(e) && dir && strlen(dir) < sizeof g_root;
+        if (found) {
+            snprintf(marker, sizeof marker, "%s/nx2a-data.json", dir);
+            found = !access(marker, R_OK);   // the installer writes the manifest after the pack
+            if (found) snprintf(g_root, sizeof g_root, "%s", dir);
+        }
+        if (dir) (*e)->ReleaseStringUTFChars(e, name, dir);
+        (*e)->DeleteLocalRef(e, name);
+        if (found) break;
+    }
+done:
+    (*e)->PopLocalFrame(e, NULL);
+}
+
 __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActivity *act, void *saved, size_t saved_size) {
     (void)saved; (void)saved_size;
     g_act = act;
@@ -755,7 +806,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     act->callbacks->onPause = on_pause; act->callbacks->onResume = on_resume; act->callbacks->onDestroy = on_destroy;
     ANativeActivity_setWindowFlags(act, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);
     static int started; if (started++) return;   // a second onCreate (configuration change) keeps the running game
-    snprintf(g_root, sizeof g_root, "%s", act->externalDataPath ? act->externalDataPath : act->internalDataPath);
+    app_files_root(act);
     char p[700];
     snprintf(p, sizeof p, "%s/log.txt", g_root); char prev[720]; snprintf(prev, sizeof prev, "%s/log.prev.txt", g_root); rename(p, prev);
     if (!freopen(p, "w", stderr)) __android_log_print(ANDROID_LOG_ERROR, "dmhost", "cannot write %s", p);

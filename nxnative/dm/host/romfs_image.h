@@ -12,10 +12,22 @@ typedef struct { uint64_t a, b; uint32_t name; uint16_t nlen; uint8_t type, flag
 _Static_assert(sizeof(img_ent) == 24, "RomFS image entry layout");
 #define IMG_ENT_DAMAGED 1    // in the image: this file failed the NCA's hash check and was written as read (nx_extract --allow-damaged)
 #define IMG_ENT_REPORTED 2   // in memory only: the host has named this damaged file in its log
-typedef struct { int fd; uint64_t n, damaged; img_ent *e; const char *names; } romfs_img;
+enum { ROMFS_CACHE_RANGES = 8, ROMFS_CACHE_BYTES = 8 << 20 };
+typedef struct { uint64_t offset; size_t length; uint8_t *bytes; } romfs_cache_range;
+typedef struct {
+    int fd;
+    uint64_t n, damaged, data_end;
+    img_ent *e;
+    const char *names;
+    size_t cache_count, cache_bytes;
+    romfs_cache_range cache[ROMFS_CACHE_RANGES];
+} romfs_img;
 
 static void romfs_image_close(romfs_img *m) {
-    if (m) { close(m->fd); free(m->e); free(m); }
+    if (m) {
+        for (size_t i = 0; i < m->cache_count; i++) free(m->cache[i].bytes);
+        close(m->fd); free(m->e); free(m);
+    }
 }
 static int romfs_image_read(int fd, void *buf, size_t size, off_t off) {
     size_t got = 0;
@@ -27,6 +39,26 @@ static int romfs_image_read(int fd, void *buf, size_t size, off_t off) {
     }
     return 1;
 }
+// Populate at mount time, before reads can run. A failed preload leaves the ordinary file path available.
+static inline int romfs_image_cache(romfs_img *m, uint64_t offset, uint64_t length) {
+    if (!length || m->cache_count == ROMFS_CACHE_RANGES || length > ROMFS_CACHE_BYTES - m->cache_bytes ||
+        offset < 32 || offset > m->data_end || length > m->data_end - offset) return 0;
+    uint8_t *bytes = malloc((size_t)length);
+    if (!bytes) return 0;
+    if (!romfs_image_read(m->fd, bytes, (size_t)length, (off_t)offset)) { free(bytes); return 0; }
+    m->cache[m->cache_count++] = (romfs_cache_range){offset, (size_t)length, bytes};
+    m->cache_bytes += (size_t)length;
+    return 1;
+}
+static inline const uint8_t *romfs_image_cached(const romfs_img *m, uint64_t offset, size_t length) {
+    for (size_t i = 0; i < m->cache_count; i++) {
+        const romfs_cache_range *r = &m->cache[i];
+        if (offset < r->offset) continue;
+        uint64_t within = offset - r->offset;
+        if (within < r->length && length <= r->length - within) return r->bytes + within;
+    }
+    return NULL;
+}
 // NULL for an incomplete or invalid image (errno EINVAL), an I/O error, or allocation failure. The caller owns the descriptor and index on success.
 static romfs_img *romfs_image_open(const char *path) {
     int fd = open(path, O_RDONLY); struct stat st; uint8_t h[32]; romfs_img *m = NULL; uint64_t ioff, isz, n;
@@ -37,7 +69,7 @@ static romfs_img *romfs_image_open(const char *path) {
     memcpy(&ioff, h + 8, 8); memcpy(&isz, h + 16, 8); memcpy(&n, h + 24, 8);
     if (!n || n > UINT32_MAX || ioff < sizeof h || ioff > (uint64_t)st.st_size || isz != (uint64_t)st.st_size - ioff || isz > SIZE_MAX || n > isz / sizeof(img_ent)) goto bad;
     if (!(m = calloc(1, sizeof *m))) goto bad;
-    m->fd = fd;
+    m->fd = fd; m->data_end = ioff;
     if (!(m->e = malloc((size_t)isz)) || !romfs_image_read(fd, m->e, (size_t)isz, (off_t)ioff)) goto bad;
     m->n = n; m->names = (const char *)m->e + n * sizeof(img_ent);
     uint64_t pool = isz - n * sizeof(img_ent), next_child = 1;

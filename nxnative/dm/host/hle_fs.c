@@ -138,6 +138,31 @@ static romfs_img *img_open(const char *path) {
     if (m && m->damaged) LOG("[RED] fs RomFS image %s: damaged files %llu: they failed the NCA's hash check when it was extracted (a damaged NSP, --allow-damaged); a crash or a wrong picture may come from their bytes", path, (unsigned long long)m->damaged);
     return m;
 }
+// DM_ROMFS_CACHE=<main build ID>:<image byte offset>+<length>[,...]. Preload small, measured hot ranges once.
+// Persona 5 Royal's 2–4 KiB battle voice reads from portable Android storage took 804–922 ms.
+static void img_cache_configure(romfs_img *image) {
+    const char *spec = getenv("DM_ROMFS_CACHE");
+    if (!spec || !*spec) return;
+    const char *build = dm_main_build();
+    size_t len = strlen(build);
+    if (!len || strncmp(spec, build, len) || spec[len] != ':') return;
+    uint64_t begin = now_ns();
+    const char *p = spec + len + 1;
+    for (size_t i = 0; *p && i < ROMFS_CACHE_RANGES; i++) {
+        char *end;
+        if (*p < '0' || *p > '9') break;
+        errno = 0;
+        uint64_t offset = strtoull(p, &end, 10);
+        if (errno || *end != '+' || end[1] < '0' || end[1] > '9') break;
+        uint64_t length = strtoull(end + 1, &end, 10);
+        if (errno || (*end && *end != ',')) break;
+        if (!romfs_image_cache(image, offset, length))
+            LOG("[fs] could not preload RomFS image range %llu+%llu", (unsigned long long)offset, (unsigned long long)length);
+        p = *end ? end + 1 : end;
+    }
+    if (image->cache_count) LOG("[fs] preloaded %zu RomFS ranges (%zu bytes) in %.1f ms",
+                                image->cache_count, image->cache_bytes, (now_ns() - begin) / 1e6);
+}
 // The entry a path names in an image: each component is a binary search of its directory's children, which the packer sorted by name (bytes, a shorter prefix first)
 static int64_t img_find(const romfs_img *m, const char *rest) {
     uint64_t k = 0;
@@ -186,7 +211,7 @@ static int img_path(const char *p, int *mi, int64_t *k) {
     }
     return 0;
 }
-enum mount_kind { MOUNT_NORMAL, MOUNT_TRANSACTION, MOUNT_PROGRAM_IMAGE };
+enum mount_kind { MOUNT_NORMAL, MOUNT_TRANSACTION, MOUNT_PROGRAM_IMAGE, MOUNT_ROM };
 static Result mount_ex(const char *name, const char *dir, int ro, enum mount_kind kind) {
     int txn = kind == MOUNT_TRANSACTION;
     pthread_once(&g_txn_lock_once, txn_locks_init);
@@ -240,6 +265,7 @@ static Result mount_ex(const char *name, const char *dir, int ro, enum mount_kin
             die("the game files %s (%s:) are missing: neither a folder nor a RomFS image (the rom mount is DM_ROMFS, or $DM_ROOT/romfs when DM_ROMFS is unset)", dir, name);
         if (S_ISREG(ist.st_mode) && !(g_mnt[g_nmnt].img = img_open(dir))) die("the game files %s are not a complete RomFS image", dir);
     }
+    if (kind == MOUNT_ROM && g_mnt[g_nmnt].img) img_cache_configure(g_mnt[g_nmnt].img);
     g_nmnt++;
     pthread_mutex_unlock(&g_lock);
     if (txn_err) front_save_failed(txn_err);
@@ -444,7 +470,7 @@ static Result err_res(const char *op, const char *path) {
 HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", "fsp-srv; rom reads the host directory directly, the cache gets only the minimum size", Result, h_fs_QueryRomCache, size_t *out) { *out = 0x1000; return RES_OK; }
 HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", Result, h_fs_MountRom, const char *name, void *cache, size_t sz) { dm_thread_service_request();
     (void)cache; (void)sz; char b[1024];
-    Result r = mount(name, envdir("DM_ROMFS", "romfs", b, sizeof b), 1);
+    Result r = mount_ex(name, envdir("DM_ROMFS", "romfs", b, sizeof b), 1, MOUNT_ROM);
     if (r == RES_OK && getenv("DM_ROMFS_OVERLAY")) {
         PATH_LOCK();
         for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) {
@@ -846,6 +872,9 @@ static void slow_read_init(void) {
 }
 static ssize_t fs_read_at(uint64_t h, int fd, void *dst, size_t n, int64_t off, int64_t base) {
     if (!IMG_H(h)) return rw_pread(fd, dst, n, base + off, NULL);
+    const romfs_img *image = g_mnt[IMG_M(h)].img;
+    const uint8_t *cached = romfs_image_cached(image, (uint64_t)(base + off), n);
+    if (cached) { memcpy(dst, cached, n); return (ssize_t)n; }
     pthread_once(&g_slow_read_once, slow_read_init);
     if (!g_slow_read_ns) return rw_pread(fd, dst, n, base + off, NULL);
     size_t issued;

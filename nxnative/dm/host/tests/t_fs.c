@@ -104,6 +104,21 @@ int main(void) {
         CHECK(h_fs_ReadDirectory(&cnt, de, h, 4) == RES_OK && cnt == 3 && !strcmp(de[0].name, "a") && de[0].size == 5 && de[1].type == ENT_DIR && !strcmp(de[2].name, "c"), "lists a, b, c"); h_fs_CloseDirectory(h);
         CHECK(h_fs_OpenDirectory(&h, "rom:/", DIRMODE_FILE) == RES_OK && h_fs_ReadDirectory(&cnt, de, h, 4) == RES_OK && cnt == 0, "the file filter hides directories"); h_fs_CloseDirectory(h);
         CHECK(h_fs_OpenDirectory(&h, "rom:/data/b", DIRMODE_DIR | DIRMODE_FILE) == RES_OK && h_fs_DirCount(&cnt, h) == RES_OK && cnt == 0, "an empty directory"); h_fs_CloseDirectory(h);
+
+        module_t main_module = {.name = "main", .build_id = "test-build"};
+        g_mod = &main_module; g_nmod = 1;
+        setenv("DM_ROMFS_CACHE", "other-build:33+3", 1);
+        CHECK(h_fs_MountRom("uncached", NULL, 0) == RES_OK && g_mnt[1].img->cache_count == 0, "a different build does not preload ranges");
+        setenv("DM_ROMFS_CACHE", "test-build:33+3,38+2,37+2", 1);
+        CHECK(h_fs_MountRom("cached", NULL, 0) == RES_OK && g_mnt[2].img->cache_count == 2, "preloads only ranges in the image data");
+        CHECK(h_fs_OpenFile(&h, "cached:/data/a", MODE_READ) == RES_OK, "open the partly cached image entry");
+        CHECK(fs_read_at(FH_IN(h), -1, b, 3, 1, 32) == 3 && !memcmp(b, "ell", 3), "the cached read uses no descriptor");
+        CHECK(h_fs_ReadFile(&n, h, 0, b, 5) == RES_OK && n == 5 && !memcmp(b, "hello", 5), "a read crossing the cached range still returns the full file");
+        h_fs_CloseFile(h);
+        CHECK(read_fs("cached:/data/c", got, sizeof got) && !strcmp(got, "xy"), "a second cached range serves the correct entry");
+        unsetenv("DM_ROMFS_CACHE"); g_nmod = 0; g_mod = NULL;
+        romfs_image_close(g_mnt[1].img);
+        romfs_image_close(g_mnt[2].img);
         g_nmnt = 0;
         char ov[1100], ovd[1200]; snprintf(ov, sizeof ov, "%s/imgov", root); snprintf(ovd, sizeof ovd, "%s/data", ov); mkdir(ov, 0755); mkdir(ovd, 0755);
         snprintf(fn, sizeof fn, "%s/a", ovd); put(fn, "mod"); snprintf(fn, sizeof fn, "%s/new", ovd); put(fn, "added");
