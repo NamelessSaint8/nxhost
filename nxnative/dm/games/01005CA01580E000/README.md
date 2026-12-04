@@ -80,7 +80,7 @@ Measured while playing (2026-11-18, window around present 7,800):
 
 ## Android retest (2026-12-04)
 
-On the Lenovo Legion Y700 TB323FU, 1.0.2 loaded all 30,646 Vulkan shaders on chain `8eaaffb6eb47`. The current renderer already drew the casino hall and chandelier during gameplay with `DM_VK_B2T_SNAP=1`. The baseline run opened the in-game menu and completed the first two jumps.
+On the Lenovo Legion Y700 TB323FU, 1.0.2 loaded all 30,646 Vulkan shaders with the December 4 test host on chain `8eaaffb6eb47`. That host drew the casino hall and chandelier during gameplay with `DM_VK_B2T_SNAP=1`. The baseline run opened the in-game menu and completed the first two jumps.
 
 The Vulkan backend had a separate texture-clear bug. It cleared RGBA when the game requested an alpha-only clear. Nine pixel readback cases passed on Adreno 840 with validation enabled in both Vulkan rendering modes. See [Texture clears with partial channel masks or regions](../../../docs/reference/rendering.md#texture-clears-with-partial-channel-masks-or-regions).
 
@@ -101,6 +101,10 @@ On December 4, 2026, the installed release used adaptive 60 FPS in docked mode o
 
 The 99th-percentile interval was 16.67 ms in all four runs. In the 66.67 ms gap, the main and resource threads woke one another 756 times. The measurements cover the first casino victory. Later fights and save/load remain open.
 
+On a clean rebuild, the profile preloaded all three RomFS ranges and completed the melee and Persona attacks through the victory dialogue. With the default renderer and Game Assistant in Performance Mode, the named benchmark recorded 900 displayed frames at 60.00 FPS. The longest gap and 99th-percentile interval were both 16.67 ms. A separate run with Vulkan dynamic rendering enabled recorded the same figures to two decimal places.
+
+Part of the hall and the chandelier rendered dark in the opening shot in both clean runs. The December 4 test host rendered both with the same rebuilt data pack.
+
 #### Reproduce the casino victory benchmark
 
 Build from your base game and 1.0.2 update dumps. The benchmark selects `v65536`, and the data pack defaults to English, docked mode, adaptive 60 FPS and the FPS counter.
@@ -109,7 +113,7 @@ Build from your base game and 1.0.2 update dumps. The benchmark selects `v65536`
 python -m porter port "$GAME_FOLDER" -k "$PROD_KEYS" --benchmark casino-victory -o "$OUTPUT_FOLDER"
 ```
 
-On the Y700, place the APK and private data on adopted microSD and the unpacked data pack on portable microSD. Check the mounted volumes with `adb shell sm list-volumes all`, the APK with `adb shell pm path org.nx2a.p5r`, and the paths reported at the start of `log.txt`. Copy the pack into the portable volume’s `Android/data/org.nx2a.p5r/files` directory, with `nx2a-data.json` copied last. For an existing install, check that **Docked**, **60 FPS** and the FPS counter are enabled in the app menu. The runtime log should report three preloaded RomFS ranges.
+On the Y700, place the APK and private data on adopted microSD and the unpacked data pack on portable microSD. Check the mounted volumes with `adb shell sm list-volumes all`, the APK with `adb shell pm path org.nx2a.p5r`, and the paths reported at the start of `log.txt`. Copy the pack into the portable volume’s `Android/data/org.nx2a.p5r/files` directory, with `nx2a-data.json` copied last. For an existing install, choose **Resolution** for docked mode and enable **60 FPS** and **Show FPS** in the app menu. The runtime log should report three preloaded RomFS ranges.
 
 1. In Lenovo Game Assistant, swipe inward from the left-edge handle and select **Performance Mode**. Run the same capture in **Balance Mode** for comparison. Restore your preferred Game Assistant mode afterward.
 2. Choose offline play, start a New Game with English voices and advance to the casino. Use Plus to skip the opening movies and guard cutscene. Follow the only route across the chandelier and casino sign to the Sacrificial Pyrekeeper fight.
@@ -124,9 +128,8 @@ Use a results folder on the portable microSD for on-device captures. Compare `ma
 
 ## Open
 
-- Rebuild the complete game libraries and host on the current upstream chain, then repeat gameplay validation.
+- Isolate the host change that restores the opening hall and chandelier on a clean rebuild.
 - Test battles, later story scenes and save/load over a longer playthrough.
 - `SetRenderEnableConditional` still reports that the host draws unconditionally. No visual failure was identified in the tested opening; conditional rendering remains unvalidated.
-- Device validation remains for the user after sideloading.
 - Android: compare named dialogue portraits with `DM_VK_B2T_SNAP` off and on. In the retest with snapshots on, the prologue's unnamed portraits had dark shading with visible eyes and edge detail.
 - Android: make `porter triage` find a repository profile, so this title's bring-up loop is one command.
