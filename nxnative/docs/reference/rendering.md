@@ -42,6 +42,13 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Note:** Metal makes a swizzled view read-only (usage 0x1), so an image slot gets the same view without the mapping (`img_fit`), and the on-chip read merge leaves a swizzled sample alone.
 - **Found on:** [Super Mario Bros. Wonder](../../dm/games/010015100B514000/README.md) (the font atlas); The Legend of Zelda: Echoes of Wisdom's hearts (GitHub PR #66, the RGB565 red / blue swap).
 
+### Reading the texture builder's channel swizzle
+
+- **Symptom:** the game requests the NVN entry point `nvnTextureBuilderGetSwizzle` while setting up textures.
+- **Cause:** the host tracked the mapping written by the setter and exposed the getter for a built texture. The builder getter also needs its own entry point.
+- **Fix:** return the builder's stored channel mapping, defaulting to red, green, blue and alpha. The builder and texture getters share the decoder.
+- **Found on:** [Metroid Prime 4: Beyond](../../dm/games/010019A01E2F2000/README.md).
+
 ### RGB565-family textures in Metal's channel order
 
 - **Symptom:** RGB565, RGB5A1 or RGB5 textures sample with red and blue exchanged: smeared, banded rock, the shapes right and the colours wrong; or what the GPU cleared, drew or copied into such a texture reads back to the game, or samples, with red and blue exchanged.

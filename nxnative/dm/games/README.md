@@ -183,6 +183,7 @@ One row per profile; the notes are each profile's `README.md`.
 |---|---|---|---|---|
 | [LEGO Star Wars: The Skywalker Saga](010042D00D900000/README.md) | `010042D00D900000` | 1.10.0 | Native AArch64 | NVN |
 | [Luigi’s Mansion 2 HD](010048701995E000/README.md) | `010048701995E000` | 1.0.0 | AArch32 translated by Dynarmic | NVN |
+| [Metroid Prime 4: Beyond](010019A01E2F2000/README.md) | `010019A01E2F2000` | 1.1.0 | Native AArch64 | NVN |
 
 ## Keys
 

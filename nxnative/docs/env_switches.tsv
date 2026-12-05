@@ -2,6 +2,7 @@ name	class	meaning
 DM_A32_BOOT_SECONDS	switch	Maximum translated guest runtime in seconds. Defaults to 30. Set to 0 for continuous play.
 DM_A32_TRACE_SVC	diagnostic	Trace translated Horizon SVCs and selected filesystem and NVN calls when set.
 DM_AB	diagnostic	`=<frames>` splits the run into phases of that many frames and alternates every switch set to `ab` (on in the odd phases); logs an `[ab]` line per phase with GPU and frame time and attachment traffic
+DM_ADAPTIVE_FPS	switch	Enable adaptive Android presentation with a 60 FPS target and 40 or 30 FPS steps under sustained load.
 DM_ALIAS_SIZE	diagnostic	`=<bytes>` gives the guest an alias region of that size instead of the profile's (at least 256 MB, whole host pages; the heap and stacks stay as they are): `0x1000000000`, the Switch's 64 GB, holds what a game reserves unchanged; the NSP script's address region check sets it (Mac only: an iPhone has no room)
 DM_ALIAS_WINDOWS	diagnostic	`=<MB>` logs every 30 s how much of each window of that size in the alias region is mapped (windows aligned to their size in absolute addresses)
 DM_ALLOW_OTHER_METAL	switch	`1` lets `own_compilers.py` build the shader libraries with a Metal compiler other than the one in `dmsh_chain.lock` (it stops otherwise, GitHub issue #242); the NSP script sets it for `--allow-other-metal`
@@ -339,6 +340,8 @@ DM_VK_PACE_RECOVERY	switch	Set to 0 to disable recovery from present timestamps 
 DM_VK_PASS_STRIDE	diagnostic	Record Vulkan pass timing for every Nth eligible pass when pass profiling is active. Set to 0 to suppress queries.
 DM_VK_PIPE_NOOPT	diagnostic	Disable pipeline optimization for the given hexadecimal fragment shader key.
 DM_VK_ROBUST	switch	Enable robust Vulkan buffer and image access on supported devices.
+DM_VK_SHADER_IO_TIMING	diagnostic	Log the size and read time of each Android Vulkan shader payload when set to 1.
+DM_VK_SHADER_PREAD	diagnostic	Set to 0 to read DMSV version 2 shader payloads through the mapping for comparison with bounded Android file reads.
 DM_VK_SPARSE_KEEP_MIB	switch	Budget in MiB for retaining large read-only sparse snapshots within a replay epoch.
 DM_VK_SPARSE_VERTEX_DIRECT	switch	Allow direct sparse vertex bindings across qualifying unmapped tails on supported Vulkan devices.
 DM_VK_SPARSE_VERTEX_TRIM	switch	Trim direct sparse vertex ranges to the data referenced by eligible NVN2 draws.

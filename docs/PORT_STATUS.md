@@ -44,6 +44,8 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 **Persona 5 Royal** has a work-in-progress Android profile for update 1.0.2. A clean rebuild on the Legion Y700 TB323FU completed the first casino fight and averaged 60.00 displayed FPS in the victory benchmark in Performance Mode, with a 16.67 ms longest gap. Part of the casino hall and the chandelier render dark in the opening shot. [Build and benchmark steps](../nxnative/dm/games/01005CA01580E000/README.md#reproduce-the-casino-victory-benchmark)
 
+**Metroid Prime 4: Beyond** has a work-in-progress Android profile for update 1.1.0. Validation reached the opening encounter on the Legion Y700 TB323FU. [Profile and benchmark results](../nxnative/dm/games/010019A01E2F2000/README.md)
+
 ## Experimental Android testing
 
 **Luigi’s Mansion 2 HD** v1.0.0 reached controllable A-1 Front Yard gameplay at 1920×1080 on the Legion Y700 TB323FU. The translated Dynarmic build held 30.00 displayed FPS for 45 seconds in both the stationary test and the movement repeat, using the stock present interval and prime cores. Stereo audio played and a new save slot persisted after a cold launch. The tablet used adopted microSD for the APK and private app files, and portable microSD for game data, logs and captures. [Android profile and build](../nxnative/dm/games/010048701995E000/README.md#android-100)

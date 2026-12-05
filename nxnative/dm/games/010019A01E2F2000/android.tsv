@@ -1,0 +1,9 @@
+# Metroid Prime 4: Beyond 1.1.0. Adaptive pacing targets 60 FPS.
+status	wip
+tested	1.1.0 opening encounter on Lenovo Legion Y700 TB323FU
+package	org.nx2a.metroidprime4
+orientation	landscape
+env	DM_ADAPTIVE_FPS=1
+setting	fps=1
+
+benchmark	opening v131072 55 Press Enter at the UTO Research Center checkpoint before moving into the first encounter.

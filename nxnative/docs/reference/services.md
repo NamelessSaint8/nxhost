@@ -124,6 +124,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `host_path_ex` now does the same (`norm_rest` in `hle_fs.c`).
 - **Found on:** [Metroid Dread](../../dm/games/010093801237C000/README.md) (`main+0x1225a8c`).
 
+### Indexed RomFS cache size
+
+- **Symptom:** startup stops at the SDK 19 indexed overload of `nn::fs::QueryMountRomCacheSize`.
+- **Cause:** this overload is a separate file-system request and takes an explicit program index.
+- **Fix:** the host returns the current RomFS cache requirement for the running program. For another index it first checks for a configured sibling program image. The query and mount use the same program-index and path helpers.
+- **Check:** `t_fs` covers the current program, a sibling image and invalid indices. [Metroid Prime 4: Beyond](../../dm/games/010019A01E2F2000/README.md) uses the indexed query at startup.
+
 ### RomFS lookups on large directories
 
 - **Symptom:** a long black screen at boot with nothing in the log (Engage: about 17 s on the Mac, 32 s on an iPhone); sampling the process (`sample <pid> 3`) shows `getxattr` under `path_component` at the top of stack.

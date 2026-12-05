@@ -5,6 +5,7 @@
 #include "gfx_vk.h"
 #include "nvn_hmap.h"
 #include <CommonCrypto/CommonDigest.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -16,8 +17,14 @@
 #include "gfx_vk_spv_gmem.inc"
 #include "gfx_vk_spv_mesh_indirect.inc"
 
-typedef struct __attribute__((packed)) { uint64_t key; uint32_t stage, spv_off, spv_len, refl_off, refl_len, pad; } bent;
-static const uint8_t *g_bundle; static uint32_t g_nent; static const bent *g_ent;
+typedef struct __attribute__((packed)) { uint64_t key; uint32_t stage, spv_off, spv_len, refl_off, refl_len, pad; } bent_v1;
+typedef struct __attribute__((packed)) { uint64_t key; uint32_t stage; uint64_t spv_off; uint32_t spv_len; uint64_t refl_off; uint32_t refl_len, pad; } bent;
+_Static_assert(sizeof(bent_v1) == 32 && sizeof(bent) == 40, "DMSV index entry layout");
+enum { BUNDLE_HEADER_SIZE = 12 };
+static const uint8_t *g_bundle;
+static uint32_t g_nent;
+static size_t g_bundle_size, g_ent_size;
+static int g_bundle_payload_fd = -1;
 void vk_shader_atlas_info(const vkshader_t *s,uint64_t active,VkSpecializationInfo *info,VkSpecializationMapEntry entries[64],uint32_t values[64]) {
     memset(info,0,sizeof *info);memset(values,0,64*sizeof *values);uint32_t n=0;
     for(unsigned i=0;i<64;i++)if(s->atlas_specs>>i&1){entries[n++]=(VkSpecializationMapEntry){VK_ATLAS_SPEC_BASE+i,i*4,4};values[i]=(uint32_t)(active>>i&1);}
@@ -26,9 +33,48 @@ void vk_shader_atlas_info(const vkshader_t *s,uint64_t active,VkSpecializationIn
 void vk_shaders_open(const char *path) {
     int fd = open(path, O_RDONLY | O_CLOEXEC); struct stat st;
     if (fd < 0 || fstat(fd, &st)) { VKLOG("[RED] no shader bundle at %s: nothing will be drawn", path); if (fd >= 0) close(fd); return; }
-    g_bundle = mmap(NULL, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0); close(fd);
-    if (g_bundle == MAP_FAILED || memcmp(g_bundle, "DMSV", 4)) { VKLOG("[RED] %s is not a shader bundle", path); g_bundle = NULL; return; }
-    memcpy(&g_nent, g_bundle + 8, 4); g_ent = (const bent *)(g_bundle + 12);
+    if (st.st_size < BUNDLE_HEADER_SIZE || (uint64_t)st.st_size > SIZE_MAX) {
+        VKLOG("[RED] invalid shader bundle size at %s", path);
+        close(fd);
+        return;
+    }
+    size_t size = (size_t)st.st_size;
+    const uint8_t *bundle = mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0);
+    if (bundle == MAP_FAILED) { VKLOG("[RED] could not map shader bundle %s", path); close(fd); return; }
+    uint32_t version, count;
+    memcpy(&version, bundle + 4, sizeof version);
+    memcpy(&count, bundle + 8, sizeof count);
+    size_t entry_size = version == 1 ? sizeof(bent_v1) : sizeof(bent);
+    if (memcmp(bundle, "DMSV", 4) || (version != 1 && version != 2) ||
+        count > (size - BUNDLE_HEADER_SIZE) / entry_size) {
+        VKLOG("[RED] %s has an invalid shader bundle header", path);
+        munmap((void *)bundle, size);
+        close(fd);
+        return;
+    }
+#ifdef __ANDROID__
+    // Wide bundles can live on portable microSD. The index is mapped, but
+    // cold payload reads on this mapping fetched 512 KiB for shaders much
+    // smaller than that. Use a separate random-access file description to
+    // read only the SPIR-V and reflection requested by the shader loader.
+    if (version == 2) {
+        struct stat payload_st;
+        int payload_fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (payload_fd >= 0 && !fstat(payload_fd, &payload_st) && payload_st.st_dev == st.st_dev &&
+            payload_st.st_ino == st.st_ino && payload_st.st_size == st.st_size &&
+            !posix_fadvise(payload_fd, 0, 0, POSIX_FADV_RANDOM)) {
+            g_bundle_payload_fd = payload_fd;
+            VKLOG("wide shader bundle supports bounded random reads");
+        } else if (payload_fd >= 0) {
+            close(payload_fd);
+        }
+    }
+#endif
+    close(fd);
+    g_bundle = bundle;
+    g_bundle_size = size;
+    g_ent_size = entry_size;
+    g_nent = count;
     VKLOG("shader bundle %s: %u shaders, %.1f MB", path, g_nent, st.st_size / 1048576.0);
 }
 static void bundle_open_once(void) {
@@ -39,13 +85,58 @@ static void bundle_open_once(void) {
 // once, and every caller waits until it is open: the replay and the prewarm threads both look shaders up at start, and a lookup that ran before the bundle
 // was open cached its shader as missing for good (every draw skipped as "no program" in some runs)
 static void bundle_auto(void) { static pthread_once_t once = PTHREAD_ONCE_INIT; pthread_once(&once, bundle_open_once); }
-static const bent *find(uint64_t key) {
+static int bundle_find(uint64_t key, bent *out) {
+    const uint8_t *table = g_bundle ? g_bundle + BUNDLE_HEADER_SIZE : NULL;
     uint32_t lo = 0, hi = g_nent;
-    while (lo < hi) { uint32_t m = (lo + hi) / 2; uint64_t k; memcpy(&k, &g_ent[m].key, 8); if (k < key) lo = m + 1; else hi = m; }
-    if (lo < g_nent) { uint64_t k; memcpy(&k, &g_ent[lo].key, 8); if (k == key) return &g_ent[lo]; }
-    return NULL;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2;
+        uint64_t candidate;
+        memcpy(&candidate, table + (size_t)mid * g_ent_size, sizeof candidate);
+        if (candidate < key) lo = mid + 1; else hi = mid;
+    }
+    if (lo == g_nent) return 0;
+    const uint8_t *entry = table + (size_t)lo * g_ent_size;
+    uint64_t candidate;
+    memcpy(&candidate, entry, sizeof candidate);
+    if (candidate != key) return 0;
+    if (g_ent_size == sizeof(bent_v1)) {
+        bent_v1 legacy;
+        memcpy(&legacy, entry, sizeof legacy);
+        *out = (bent){legacy.key, legacy.stage, legacy.spv_off, legacy.spv_len, legacy.refl_off, legacy.refl_len, legacy.pad};
+    } else {
+        memcpy(out, entry, sizeof *out);
+    }
+    size_t data_start = BUNDLE_HEADER_SIZE + (size_t)g_nent * g_ent_size;
+    if (out->spv_off < data_start || out->spv_off > g_bundle_size || out->spv_len > g_bundle_size - out->spv_off ||
+        out->refl_off < data_start || out->refl_off > g_bundle_size || out->refl_len > g_bundle_size - out->refl_off ||
+        out->spv_len < 20 || (out->spv_len & 3) || out->refl_len < 20) {
+        VKLOG("[RED] shader %016llx has invalid bundle offsets or lengths", (unsigned long long)key);
+        return 0;
+    }
+    return 1;
 }
-int vk_shader_stage(uint64_t key) { bundle_auto(); const bent *e = g_bundle ? find(key) : NULL; return e ? (int)e->stage : -1; }   // the NVN stage the bundle has this shader as
+static int bundle_read_at(int fd, uint64_t offset, void *buffer, size_t size) {
+    uint8_t *out = buffer;
+    while (size) {
+        ssize_t n = pread(fd, out, size, (off_t)offset);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) return 0;
+        out += n;
+        offset += (uint64_t)n;
+        size -= (size_t)n;
+    }
+    return 1;
+}
+static uint64_t shader_load_ns(void) {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
+}
+int vk_shader_stage(uint64_t key) {   // the NVN stage the bundle has this shader as
+    bundle_auto();
+    bent entry;
+    return bundle_find(key, &entry) ? (int)entry.stage : -1;
+}
 
 static uint64_t g_lead_keys[64];
 static size_t g_lead_key_count;
@@ -326,9 +417,10 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
     pthread_mutex_lock(&g_sh_mu);
     vkshader_t *s = nvn_hm_get(&g_shaders, &hk);
     if (s) { pthread_mutex_unlock(&g_sh_mu); return s == (void *)1 ? NULL : s; }
-    const bent *e = g_bundle ? find(key) : NULL;
-    if (!e) { nvn_hm_put(&g_shaders, &hk, (void *)1); pthread_mutex_unlock(&g_sh_mu);
+    bent entry;
+    if (!bundle_find(key, &entry)) { nvn_hm_put(&g_shaders, &hk, (void *)1); pthread_mutex_unlock(&g_sh_mu);
               static int n; if (n++ < 16) VKLOG("[RED] shader %016llx (stage %d) is not in the bundle", (unsigned long long)key, stage); return NULL; }
+    const bent *e = &entry;
     if (stage == 2 && e->stage == 1 && (e->pad & DMSV_ATTRIBUTE_BRIDGE)) {
         pthread_mutex_unlock(&g_sh_mu);
         vkshader_t *fragment = vk_shader(key, 1);
@@ -346,12 +438,45 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
        ((e->pad&64u) && !V.has_shadow_pool) || ((e->pad&DMSV_ATTRIBUTE_BRIDGE) && !V.has_gs) ||
        ((e->pad&DMSV_DIRECT_SPARSE_STORE) && ((stage != 0 && stage != 1 && stage != 5) || !V.has_bda))){
         VKLOG("[RED] shader %016llx: unsupported entry flags %#x or device feature",(unsigned long long)key,e->pad);pthread_mutex_unlock(&g_sh_mu);return NULL;}
-    s = calloc(1, sizeof *s); s->key = key; s->stage = stage; s->set = set_of(stage);
+    const char *read_mode = getenv("DM_VK_SHADER_PREAD");
+    int bounded = g_bundle_payload_fd >= 0 && (!read_mode || atoi(read_mode));
+    const char *timing = getenv("DM_VK_SHADER_IO_TIMING");
+    uint64_t started = timing && atoi(timing) ? shader_load_ns() : 0;
+    s = calloc(1, sizeof *s + (bounded ? (size_t)e->refl_len : 0));
+    uint32_t *w = malloc(e->spv_len);
+    if (!s || !w) {
+        free(w); free(s);
+        pthread_mutex_unlock(&g_sh_mu);
+        die("shader %016llx payload allocation failed", (unsigned long long)key);
+    }
+    const uint8_t *r = g_bundle + e->refl_off;
+    if (bounded) {
+        uint8_t *reflection = (uint8_t *)(s + 1);
+        if (!bundle_read_at(g_bundle_payload_fd, e->spv_off, w, e->spv_len) ||
+            !bundle_read_at(g_bundle_payload_fd, e->refl_off, reflection, e->refl_len)) {
+            VKLOG("[RED] shader %016llx: could not read its bundle payload", (unsigned long long)key);
+            free(w); free(s);
+            pthread_mutex_unlock(&g_sh_mu);
+            return NULL;
+        }
+        r = reflection;
+    } else {
+        memcpy(w, g_bundle + e->spv_off, e->spv_len);
+    }
+    uint32_t hdr[5]; memcpy(hdr, r, 20);
+    if (started) VKLOG("shader payload %016llx mode=%s bytes=%llu ms=%.2f", (unsigned long long)key,
+                       bounded ? "pread" : "mmap", (unsigned long long)e->spv_len + e->refl_len, (shader_load_ns() - started) / 1e6);
+    uint64_t c1_offset = 20ull + sizeof(dmsv_bind) * (uint64_t)hdr[0];
+    if (c1_offset + hdr[1] > e->refl_len) {
+        VKLOG("[RED] shader %016llx has truncated bundle reflection", (unsigned long long)key);
+        free(w); free(s);
+        pthread_mutex_unlock(&g_sh_mu);
+        return NULL;
+    }
+    s->key = key; s->stage = stage; s->set = set_of(stage);
     s->nvn2=stage>=6 || (e->pad&2);
-    // reflection
-    const uint8_t *r = g_bundle + e->refl_off; uint32_t hdr[5]; memcpy(hdr, r, 20);
     s->nbind = (int)hdr[0]; s->c1_len = hdr[1]; memcpy(s->local, hdr + 2, 12);
-    s->b = (const dmsv_bind *)(r + 20); s->c1 = r + 20 + 20 * s->nbind;
+    s->b = (const dmsv_bind *)(r + 20); s->c1 = r + c1_offset;
     s->direct_reuse = stage <= 1 && !s->nvn2;
     uint32_t reflection_length = e->refl_len, geometry_length = 0;
     if (e->pad & DMSV_ATTRIBUTE_BRIDGE) {
@@ -464,10 +589,10 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
                 p->maxMeshPayloadAndOutputMemorySize, components, p->maxMeshOutputComponents);
         }
         if (!ok) { VKLOG("[RED] shader %016llx stage %d: missing metadata or task/mesh device limits exceeded", (unsigned long long)key, stage);
-            free(s); nvn_hm_put(&g_shaders, &hk, (void *)1); pthread_mutex_unlock(&g_sh_mu); return NULL; }
+            free(w); free(s); nvn_hm_put(&g_shaders, &hk, (void *)1); pthread_mutex_unlock(&g_sh_mu); return NULL; }
     }
     // SPIR-V with the stage's set
-    uint32_t nw = e->spv_len / 4; uint32_t *w = malloc(e->spv_len); memcpy(w, g_bundle + e->spv_off, e->spv_len);
+    uint32_t nw = e->spv_len / 4;
     if(stage==5){uint64_t shared=spv_workgroup_bytes(w,nw);if(shared>V.props.limits.maxComputeSharedMemorySize)
         die("[RED] compute shader %016llx needs %llu shared bytes, device limit %u: rebuild the bundle with dmsv_workgroup.py",(unsigned long long)key,(unsigned long long)shared,V.props.limits.maxComputeSharedMemorySize);}
     int f64_used = 0; uint32_t xb = 4;

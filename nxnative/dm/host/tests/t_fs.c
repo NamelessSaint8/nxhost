@@ -139,6 +139,12 @@ int main(void) {
         {
             setenv("DM_PROGRAM_ID", "0100000000000001", 1); setenv("DM_ROMFS", rom, 1);
             setenv("DM_ROMFS_PROGRAMS", root, 1); setenv("DM_ROMFS_OVERLAY", overlay, 1);
+            cache = 0;
+            CHECK(h_fs_QueryRomCacheIndex(&cache, 1) == RES_OK && cache == 0x1000, "indexed cache query uses the minimum for the current program");
+            cache = 0;
+            CHECK(h_fs_QueryRomCacheIndex(&cache, 2) == RES_OK && cache == 0x1000, "indexed cache query uses the minimum for an available sibling");
+            CHECK(h_fs_QueryRomCacheIndex(&cache, 0) == RES_TARGET_NOT_FOUND && h_fs_QueryRomCacheIndex(&cache, -1) == RES_TARGET_NOT_FOUND,
+                  "indexed cache query rejects missing and negative programs");
             CHECK(h_fs_MountRomIndex("current", 1, NULL, 0) == RES_OK && read_fs("current:/data/same", got, sizeof got) && !strcmp(got, "overlay"), "current program uses its own RomFS and overlay");
             CHECK(h_fs_MountRomIndex("rom2", 2, NULL, 0) == RES_OK && read_fs("rom2:/data/a", got, sizeof got) && !strcmp(got, "hello"), "sibling program reads its own image");
             CHECK(!read_fs("rom2:/data/over", got, sizeof got), "current program overlay is absent from the sibling");

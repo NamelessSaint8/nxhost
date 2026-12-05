@@ -6,8 +6,9 @@
 #   DM_GAME=<id> shader_vk.py <package dir> <out bundle> [--jobs N] [--keys k1,k2] [--xlate <dmsh_xlate.dll>] [--capture <dir>]
 # --capture: shaders whose code no game file holds, saved on the device by the Vulkan backend (gfx_vk_shader.c vk_shader_missing: <key>.bin = "DMSC", u32 control length, u32 code length,
 #   control section, code area), translated beside the package's; a file whose content does not hash to its name, or whose key the package has, is left out
-# Bundle (read by the Vulkan backend, dm/android/gfx_vk_shader.c): "DMSV" u32 version, u32 count, then count entries {u64 key, u32 stage, u32 spv_off, u32 spv_len,
-#   u32 refl_off, u32 refl_len, u32 pad} sorted by key, then the blobs. Reflection is binary: bindings, c1, local size, and optional trailers.
+# Bundle (read by dm/android/gfx_vk_shader.c): "DMSV", u32 version, u32 count, then the key-sorted index and payloads.
+# Each entry holds a u64 key, u32 stage, SPIR-V offset and u32 length, reflection offset and u32 length, and u32 flags.
+# Version 1 has u32 offsets. Version 2 has u64 offsets for bundles of 4 GiB or more.
 import argparse, collections, concurrent.futures as cf, hashlib, json, os, re, struct, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -39,6 +40,9 @@ ap.add_argument('--optimize-large', action='store_true', help='optimize large tr
 ap.add_argument('--reuse-translated', type=Path, help='reuse this build’s raw translator output directory')
 STAGES = {'vs': 0, 'ps': 1, 'gs': 2, 'hs': 3, 'ds': 4, 'cs': 5, 'ts': 6, 'ms': 7}   # NVN stage numbers
 DMSV_WIDE_GMEM_MAP = 16
+DMSV_V1_LIMIT = 1 << 32
+DMSV_ENTRY_V1 = struct.Struct('<QIIIIII')
+DMSV_ENTRY_V2 = struct.Struct('<QIQIQII')
 # Storage buffers are bound from a 256-byte boundary below their address (gfx_vk_exec.c SB_ALIGN, the same number): Vulkan's largest minStorageBufferOffsetAlignment, so a multiple of
 # every device's; the translator offsets every storage access by the address's distance from that boundary (Program.cs QueryHostStorageBufferOffsetAlignment)
 SB_ALIGN = 256
@@ -47,6 +51,25 @@ def records(d):
     r = [m.start() for m in re.finditer(b'BTCDBTCD', d)]
     return [d[x:(r[k + 1] if k + 1 < len(r) else len(d))] for k, x in enumerate(r)]
 
+def write_bundle(path, entries):
+    """Write a DMSV bundle from entries already sorted by key and return its size."""
+    payload_size = sum(len(spv) + len(refl) for _, _, spv, refl, _ in entries)
+    version = 1 if 12 + DMSV_ENTRY_V1.size * len(entries) + payload_size < DMSV_V1_LIMIT else 2
+    fmt = DMSV_ENTRY_V1 if version == 1 else DMSV_ENTRY_V2
+    hdr = struct.pack('<4sII', b'DMSV', version, len(entries))
+    table = bytearray(fmt.size * len(entries))
+    offset = len(hdr) + len(table)
+    for i, (key, stage, spv, refl, flags) in enumerate(entries):
+        reflection_offset = offset + len(spv)
+        fmt.pack_into(table, i * fmt.size, key, stage, offset, len(spv), reflection_offset, len(refl), flags)
+        offset = reflection_offset + len(refl)
+    with open(path, 'wb') as f:
+        f.write(hdr)
+        f.write(table)
+        for _, _, spv, refl, _ in entries:
+            f.write(spv)
+            f.write(refl)
+    return offset
 
 def vertex_base_instance(binary):
     """Use the actual draw's base instance for reads of NVN's c0 + 0x644."""
@@ -803,17 +826,8 @@ def main():
             continue
         entries.append((int(k, 16), STAGES[st], spv, refl, flags))
     entries.sort(key=lambda e: e[0])
-    hdr = struct.pack('<4sII', b'DMSV', 1, len(entries)); ent_sz = 32
-    size = len(hdr) + ent_sz * len(entries) + sum(len(spv) + len(refl) for _, _, spv, refl, _ in entries)
-    if size >= 1 << 32:
-        raise ValueError(f'shader bundle requires {size / 2**30:.2f} GiB, exceeding the 32-bit DMSV limit')
-    off = len(hdr) + ent_sz * len(entries); table, blobs = [], []
-    for key, st, spv, refl, flags in entries:
-        table.append(struct.pack('<QIIIIII', key, st, off, len(spv), off + len(spv), len(refl), flags)); blobs += [spv, refl]; off += len(spv) + len(refl)
-    with open(a.out, 'wb') as f:
-        f.write(hdr + b''.join(table))
-        f.writelines(blobs)
-    print(f'{len(entries)} of {len(keys)} shaders → {a.out} ({off / 2**20:.1f} MB); failed: {dict(fails)}; unparseable: {dict(unparseable)}; binding kinds: {dict(kinds_all)}')
+    size = write_bundle(a.out, entries)
+    print(f'{len(entries)} of {len(keys)} shaders → {a.out} ({size / 2**20:.1f} MB); failed: {dict(fails)}; unparseable: {dict(unparseable)}; binding kinds: {dict(kinds_all)}')
     for e, n in errs.most_common(8): print(f'  translator: {n:5d}  {e}')
 
 if __name__ == '__main__': main()

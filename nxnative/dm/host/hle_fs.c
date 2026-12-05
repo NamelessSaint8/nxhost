@@ -508,14 +508,29 @@ uint32_t dm_a32_fs_mount_rom(const char *host_name) {
     return mount_game_rom(host_name, path);
 }
 #endif
-// The indexed overload uses a different fsp-srv request. Its index is explicit even when it is zero.
+static int current_rom_program(void) {
+    const char *id = getenv("DM_PROGRAM_ID");
+    return (int)((id ? strtoull(id, NULL, 16) : DM_GAME_PROGRAM_ID) & 0xff);
+}
+static int rom_program_image(int index, char *path, size_t size) {
+    const char *root = getenv("DM_ROMFS_PROGRAMS");
+    return root && *root && snprintf(path, size, "%s/%d.img", root, index) < (int)size;
+}
+// The indexed overloads use distinct fsp-srv requests, including for index zero.
+HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPmi", "fsp-srv; minimum cache for the requested program's RomFS", Result, h_fs_QueryRomCacheIndex, size_t *out, int index) {
+    if (index < 0 || index > UINT8_MAX) return RES_TARGET_NOT_FOUND;
+    if (index != current_rom_program()) {
+        char path[1024]; struct stat st;
+        if (!rom_program_image(index, path, sizeof path) || stat(path, &st) || !S_ISREG(st.st_mode)) return RES_TARGET_NOT_FOUND;
+    }
+    return h_fs_QueryRomCache(out);
+}
 HLE_FORCE("_ZN2nn2fs8MountRomEPKciPvm", "fsp-srv; mount the requested program's read-only RomFS", Result, h_fs_MountRomIndex, const char *name, int index, void *cache, size_t sz) {
     if (index < 0 || index > UINT8_MAX) return RES_TARGET_NOT_FOUND;
-    const char *id = getenv("DM_PROGRAM_ID");
-    if (index == (int)((id ? strtoull(id, NULL, 16) : DM_GAME_PROGRAM_ID) & 0xff)) return h_fs_MountRom(name, cache, sz);
+    if (index == current_rom_program()) return h_fs_MountRom(name, cache, sz);
     dm_thread_service_request();
-    char path[1024]; const char *root = getenv("DM_ROMFS_PROGRAMS");
-    if (!root || !*root || snprintf(path, sizeof path, "%s/%d.img", root, index) >= (int)sizeof path) return RES_TARGET_NOT_FOUND;
+    char path[1024];
+    if (!rom_program_image(index, path, sizeof path)) return RES_TARGET_NOT_FOUND;
     return mount_ex(name, path, 1, MOUNT_PROGRAM_IMAGE);
 }
 // Add-on content (DLC) RomFS: DM_AOC_DIR/<index>/, extracted from the player's DLC NSPs by the packing script; mounted read-only, using the directory index like rom.
