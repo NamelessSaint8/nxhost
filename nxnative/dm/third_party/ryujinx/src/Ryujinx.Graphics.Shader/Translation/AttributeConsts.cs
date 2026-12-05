@@ -31,6 +31,8 @@ namespace Ryujinx.Graphics.Shader.Translation
         public const int UserAttributesCount = 32;
         public const int UserAttributeBase = 0x80;
         public const int UserAttributeEnd = UserAttributeBase + UserAttributesCount * 16;
+        public const int RawVertexLocation = UserAttributesCount;
+        public const int WeightedBarycentricLocation = RawVertexLocation + 3 * UserAttributesCount;
 
         public const int UserAttributePerPatchBase = 0x18;
         public const int UserAttributePerPatchEnd = 0x200;

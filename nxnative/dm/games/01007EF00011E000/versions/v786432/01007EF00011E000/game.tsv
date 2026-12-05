@@ -1,0 +1,47 @@
+# Breath of the Wild 1.6.0 (v786432), Nintendo EPD, NVN.
+# Shares build-ID-gated patches with the main profile. Shader tables were
+# generated from this update and its DLC, separate from the 1.9.0 tables.
+# ---- Identity ----
+title_id	01007EF00011E000
+program_id	01007EF00011E000
+
+# ---- App ----
+# Game name: only a label for profile listings and the Mac window title; the iOS app name is the game name in the base NSP, and the bundle ID comes from the base game title ID (build_ipa.sh / NSP script)
+name	The Legend of Zelda: Breath of the Wild
+# The 3D views' base size, docked then handheld (README.md, Render scale): what DM_RENDER_SCALE scales, shown in pixels by a front end
+render_base	1600x900 1280x720
+ipa	ZeldaBreathOfTheWild.ipa
+app_category	public.app-category.adventure-games
+# the virtual gamepad starts in the 3D layout (D-pad, right stick, L3 / R3): the right stick turns the camera
+pad_layout	full
+
+# ---- Graphics ----
+# Keep the game's native step on Mac. Android's optional 60 fps target uses
+# the FPSLocker configuration for this build, applied by porter --fps60.
+gpu_timestamps	segment
+fps_target	0
+present_snap	on
+
+# ---- Versions ----
+build	v786432	1.6.0	main=8e9978d50bdd20b4c8395a106c27ffde	subsdk0=93ff8252d975adf07230cb86c83301c5	sdk=fcf93a41b08c5193a1410d262602dc62
+package	v786432
+shader_versions	v786432
+
+# ---- Files ----
+modules	main subsdk0 sdk
+romfs_marker	Pack/Bootup_Graphics.pack
+zip_store	.sstera:.sbactorpack:.bfstm:.sbfres:.sbmaptex:.bars:.sbitemico:.shknm2:.shktmrb:.sbeventpack:.pack:.sblwp:.sstats:.shksc:.smubin:.ssarc:.sesetlist:.webm:.jpg:.metallib
+
+# ---- Memory ----
+# The NPDM declares no system resource (META +0x14 = 0): the game uses SetHeapSize. Starts from 13 Sentinels' partition (4 GB block = 256 MB in front + 256 MB alias region + 256 MB stack region + 3.25 GB heap region) until measured
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+
+# ---- Shader split (shader_split.py) ----
+shader_groups	/Shader/=shader /Effect/=effect /Layout/=layout /System/=gsys /Terrain/=terrain
+shader_note	Breath of the Wild shaders
+
+# Rewritten module budget from the tested Android build.
+mem_used	0x4800000

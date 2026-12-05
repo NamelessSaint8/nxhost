@@ -61,7 +61,7 @@ dm/gfx/tools/dmsh_build.py:pull_finish	shader:pulling_vertex_inputs	pulling vert
 dm/gfx/tools/dmsh_build.py:fetch_finish|bf_	shader:readable_tile	readable tiles
 dm/gfx/tools/dmsh_build.py:vs_pad	shader:vs_pad	padded vertex outputs
 dm/gfx/tools/dmsh_build.py:drv_reads|unfillable|DRV_FILL	shader:driver_read_*	driver constant segments
-dm/gfx/tools/dmsh_build.py:spv_single_lane|SG_	shader:simd	subgroup operations
+dm/gfx/tools/dmsh_subgroup.py:spv_single_lane	shader:simd	subgroup operations
 dm/gfx/tools/dmsh_build.py:vertex_ab	shader:stage:vs	VertexA / VertexB programs
 dm/gfx/tools/dmsh_build.py:reflect|decode_	shader:stage:*	the reflection every shader's bindings come from
 dm/gfx/tools/dmsh_build.py	shader:stage:*	the shader build: every NVN game

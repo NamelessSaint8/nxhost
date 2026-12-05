@@ -14,6 +14,42 @@ import shader_vk
 import dmsv_atlas
 
 class SamplingContract(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('glslangValidator') and shutil.which('spirv-val'),'GLSL/SPIR-V tools unavailable')
+    def test_direct_sparse_store_accepts_only_the_verified_store_shape(self):
+        with tempfile.TemporaryDirectory(prefix='android-sparse-store-') as directory:
+            path=Path(directory); source=path/'source.comp'; binary=path/'shader.spv'
+            kernel='#version 450\nlayout(local_size_x=1)in;layout(std430,binding=3)buffer cp_s0{uint _m0[];} cp_s0_1;\nvoid main(){cp_s0_1._m0[gl_GlobalInvocationID.x]=%s;}'
+            for value in ('42u', 'cp_s0_1._m0[0]+1u'):
+                source.write_text(kernel % value)
+                subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',str(source),'-o',str(binary)],check=True,capture_output=True)
+                target=path/'direct.spv'
+                if value == '42u':
+                    lowered=shader_vk.compile_sparse_store(binary.read_bytes(),[{'name':'cp_s0'}],target)
+                    self.assertIn('DmSparseWord',target.with_suffix('.comp').read_text())
+                    self.assertEqual([b['binding'] for b in shader_vk.spirv_bindings(lowered)[0]],[3])
+                else:
+                    with self.assertRaisesRegex(ValueError,'no loads'):
+                        shader_vk.compile_sparse_store(binary.read_bytes(),[{'name':'cp_s0'}],target)
+
+    def test_verified_push_storage_bounds_preserve_the_pointer_offset(self):
+        binding = {'name':'cp_s0', 'type':'ssbo', 'binding':12, 'count':1}
+        resources = {'sbufs':[{'binding':12,'cb_slot':25,'cb_offset':26,'flags':0}]}
+        original = shader_vk.classify('cs',binding,resources)
+        resources['push_storage_extent'] = {'25:104':16}
+        bounded = shader_vk.classify('cs',binding,resources)
+        self.assertEqual(bounded['off'],104)
+        self.assertEqual(struct.unpack_from('<i',shader_vk.refl_bin([original],b'',[]),36),(0,))
+        self.assertEqual(struct.unpack_from('<i',shader_vk.refl_bin([bounded],b'',[]),36),(16,))
+
+    def test_sparse_load_preserves_the_complete_index_expression(self):
+        source = 'r = data.words[uint(u.offsets[slot] + bias)] ^ data.words[1u];'
+        lowered = shader_vk.replace_sparse_loads(source, 'data.words', 'load_word')
+        self.assertEqual(lowered, 'r = load_word(uint(uint(u.offsets[slot] + bias))) ^ load_word(uint(1u));')
+        with self.assertRaisesRegex(ValueError, 'no writes'):
+            shader_vk.replace_sparse_loads('atomicAdd(data.words[slot], 1u);', 'data.words', 'load_word')
+        with self.assertRaisesRegex(ValueError, 'no writes'):
+            shader_vk.replace_sparse_loads('data.words[slot] = 1u;', 'data.words', 'load_word')
+
     def test_2d_upgrade_preserves_reflection_constants_and_trailer(self):
         binding=struct.pack('<BBBBHHhBBii',7,2,1,0,3,1,8,1,0,-1,0)
         original=struct.pack('<5I',1,4,8,2,1)+binding+b'C123'+b'native-trailer'
@@ -68,11 +104,26 @@ class SamplingContract(unittest.TestCase):
             self.assertIn('GL_EXT_texture_shadow_lod',repaired)
 
     def test_rejects_unimplemented_operations_and_arrays(self):
-        for call in ['textureGrad(t,vec3(0),vec2(0),vec2(0))','custom(t)']:
+        for call in ['textureGradOffset(t,vec3(0),vec2(0),vec2(0),ivec2(0))','custom(t)']:
             with self.subTest(call=call), self.assertRaisesRegex(ValueError,'unsupported atlas operation'):
                 atlas_glsl.compose('#version 450\nlayout(binding=0)uniform sampler2DArray t;void main(){vec4 v='+call+';}')
         with self.assertRaisesRegex(ValueError,'descriptor arrays'):
             atlas_glsl.compose('#version 450\nlayout(binding=0)uniform sampler2DArray t[2];void main(){vec4 v=textureLod(t[0],vec3(0),0);}')
+
+    @unittest.skipUnless(shutil.which('glslangValidator') and shutil.which('spirv-val'),'GLSL/SPIR-V tools unavailable')
+    def test_explicit_gradients_preserve_native_and_atlas_sampling(self):
+        with tempfile.TemporaryDirectory(prefix='android-atlas-grad-') as directory:
+            path=Path(directory); source=path/'source.frag'; binary=path/'shader.spv'
+            text='#version 450\nlayout(binding=0)uniform sampler2D t;layout(binding=1)uniform sampler2DArray a;layout(location=0)in vec2 p;layout(location=0)out vec4 o;void main(){o=textureGrad(t,p,vec2(.1),vec2(.2))+textureGrad(a,vec3(p,2),vec2(.3),vec2(.4));}'
+            rewritten,converted=atlas_glsl.compose(text,'ps')
+            self.assertEqual(converted,[0,1])
+            self.assertIn('dm_va_0_grad(vec3(p,0),vec2(.1),vec2(.2))',rewritten)
+            self.assertIn('dm_va_1_grad(vec3(p,2),vec2(.3),vec2(.4))',rewritten)
+            self.assertIn('return textureGrad(t,p,dx,dy)',rewritten)
+            self.assertIn('return dm_va_0_lod(p,.5*log2',rewritten)
+            source.write_text(rewritten)
+            subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',str(source),'-o',str(binary)],check=True,capture_output=True)
+            subprocess.run(['spirv-val','--target-env','vulkan1.2',str(binary)],check=True,capture_output=True)
 
     def test_implicit_operations_require_fragment_stage(self):
         for stage in (None, 'vs', 'cs', 'ts', 'ms'):

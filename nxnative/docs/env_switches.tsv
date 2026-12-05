@@ -1,4 +1,6 @@
 name	class	meaning
+DM_A32_BOOT_SECONDS	switch	Maximum translated guest runtime in seconds. Defaults to 30. Set to 0 for continuous play.
+DM_A32_TRACE_SVC	diagnostic	Trace translated Horizon SVCs and selected filesystem and NVN calls when set.
 DM_AB	diagnostic	`=<frames>` splits the run into phases of that many frames and alternates every switch set to `ab` (on in the odd phases); logs an `[ab]` line per phase with GPU and frame time and attachment traffic
 DM_ALIAS_SIZE	diagnostic	`=<bytes>` gives the guest an alias region of that size instead of the profile's (at least 256 MB, whole host pages; the heap and stacks stay as they are): `0x1000000000`, the Switch's 64 GB, holds what a game reserves unchanged; the NSP script's address region check sets it (Mac only: an iPhone has no room)
 DM_ALIAS_WINDOWS	diagnostic	`=<MB>` logs every 30 s how much of each window of that size in the alias region is mapped (windows aligned to their size in absolute addresses)
@@ -58,6 +60,11 @@ DM_GPU_CAPTURE	diagnostic	`=<frame>[:<frames>]` or `gpu:<ms>[:<after frame>]` wr
 DM_GPU_CAPTURE_DIR	path	Folder for `DM_GPU_CAPTURE`'s traces (default `gpu_captures/` in the working directory)
 DM_GPU_CAPTURE_KEEP	diagnostic	Before each GPU capture, prunes the capture folder's `dm_*.gputrace` entries so that the newest `KEEP - 1` stay (default 2)
 DM_GUEST_SPAWN_TEST	diagnostic	`=1` runs a self-test before `nnMain`: a host-started guest thread does SDK malloc / free and locks an `nn::os` mutex, and the result is logged; `=2` also keeps a resident thread
+DM_GUEST_VK_LEGACY_SPIRV	switch	Enable guest Vulkan compatibility fixes for legacy SPIR-V layouts and dual-source graphics pipelines.
+DM_GUEST_VK_RESOURCE_TRACE	diagnostic	In a debug build, trace guest Vulkan resources through the given frame number.
+DM_GUEST_VK_SPLIT_PASSES	switch	Suspend and resume guest Vulkan render passes around transfers and query resets.
+DM_GUEST_VK_STAGING_BUFFERS	switch	Represent eligible CPU-filled guest linear Vulkan images with staging buffers.
+DM_GUEST_VK_SWAPCHAIN_COPY	switch	Copy guest swapchain images to the Android surface, preserving the image count requested by the guest.
 DM_HID_LOG	diagnostic	`1` logs the HID button usage number of each button pressed on a raw HID gamepad (`pad_hid_mac.h`), to write a `DM_HID_MAP`
 DM_HID_MAP	switch	`=<map>` such as `A=1,B=2,X=4,Y=5`: which HID button usage presses each Switch button on a raw HID gamepad (names A B X Y LS RS L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN; default 8BitDo's D-input numbering by position, `pad_hid.h`); Mac only
 DM_HID_PADS	switch	`0` stops reading raw HID gamepads that GameController does not list, such as an 8BitDo in its own mode (`pad_hid_mac.h`); Mac only
@@ -89,6 +96,7 @@ DM_MOVIE_TRACE	diagnostic	When set, the movie decoder logs every call with its t
 DM_MSL_DIR	path	Parent folder of the shader libraries: NVN loads from `b-<chain version>/` beneath it, Vulkan from `vk/`, GL from `gl/`; the app and the Mac launcher set it
 DM_NICK	switch	The account nickname the game sees (default `Player`)
 DM_NRO	switch	`0` turns off loading of the NRO modules the game's NRR files register (on by default): every `nn::ro::LoadModule` then fails
+DM_NRO_DIR	path	Directory of loose NRO modules to include in shader discovery.
 DM_NVN_ALLOCPROF	diagnostic	`=1` charges Metal allocation growth to each replayed op type and function, and logs command allocator sizes and each new texture (serial, size, format, storage)
 DM_NVN_API	switch	`=<major>.<minor>` overrides the NVN API version `nvnDeviceGetInteger` reports (by default decided by the SDK version or the profile's `device_api`: 55.15 for SDK 11 and later, 53.313 before)
 DM_NVN_BARRIER	switch	How draw passes are ordered: `full` (default) waits for all earlier GPU work, `game` only for the previous pass's fragment stage unless the game set a barrier, `ab` alternates with the `DM_AB` phases
@@ -158,6 +166,7 @@ DM_NVN_SKIP_FS	diagnostic	`=<fragment key>[,…]` (up to 16) drops all draws of 
 DM_NVN_SKIP_SMALL	diagnostic	`=<width>` drops all draws whose target width is at most that, to measure the cost of tiny render passes; the picture is wrong
 DM_NVN_SLICE_MERGE	switch	`0` keeps passes into other layers of one array or cube texture level apart (on by default: they run as one layered pass)
 DM_NVN_SNAPRAW	diagnostic	`=1` makes `DM_NVN_TEXDUMP` also save each target's raw bytes, with a text header line, since converting an HDR target to an 8-bit image truncates
+DM_NVN_SPARSE_MAP_TRACE	diagnostic	Trace sparse texture revision changes at a pool offset or inclusive offset range.
 DM_NVN_STORAGE_FIRST_USE	switch	`0` keeps a sampled block-compressed texture in a CPU-writable pool to the one-time fill instead of making it CPU-written when its storage holds data at first use (on by default; `tex_cpu_content`), to measure it
 DM_NVN_T2T_FROM	diagnostic	`=<frame>`: `DM_NVN_T2T_TRACE` records copies only from that frame on (default 0)
 DM_NVN_T2T_TRACE	diagnostic	`=<W>x<H>:<file>`: after each copy into an RGBA16F texture of that size, copies the result into a trace buffer on the GPU timeline; 240 entries are written to the file
@@ -315,8 +324,30 @@ DM_TOUCH_LOG	diagnostic	`=1` logs each touch-screen read with touch points (samp
 DM_UDC_SELFTEST	diagnostic	`=1` runs a start-up check of DontCare load and store on private depth-stencil and RGBA8 textures (clear, Load + DontCare, read back) and logs one result line
 DM_UE_SHADERS	path	Folder of the Unreal shader code archives decoded by `uepak.py`, for `shader_split.py` (default `ue_shaders` beside the RomFS); needed when the RomFS has Unreal paks
 DM_UE_TEXTURE_POOL	switch	Megabytes Unreal's texture streaming pool (`r.Streaming.PoolSize`) is raised to, overriding the profile's `ue_texture_pool`; `0` keeps the game's own pool. On iOS only this switch turns it on (`Documents/env.txt`)
+DM_VK_B2T_MIRROR	switch	Mirror captured compressed buffer-to-texture uploads into eligible destination backing bytes.
 DM_VK_CAPTURE	path	`=<dir>` (Mac) writes every SPIR-V module the game creates to `<dir>/<key>.spv`; the NSP script's Vulkan shader capture stage sets it
+DM_VK_COARSE_FRAGMENT	switch	Request 2×2 fragment shading for eligible raw vertex materials on supported devices.
+DM_VK_DEBUG_DRIVER	diagnostic	Enable Vulkan debug utilities and log driver messages when available.
+DM_VK_GMEM_SPARSE	switch	Include mapped sparse ranges in the Vulkan shader global-memory atlas.
+DM_VK_INDEX_BATCH_CENSUS	diagnostic	Count consecutive indexed draws that qualify for setup reuse.
+DM_VK_INDEX_REPLAY	switch	Set to 1 to reuse compatible indexed-draw setup across consecutive records.
+DM_VK_LINEAR_WRITEBACK	switch	Set to 0 to disable writeback of eligible linear color attachments to CPU-visible NVN pool memory.
+DM_VK_LOD0	diagnostic	Force Vulkan samplers to read the first mip level of their image views.
 DM_VK_LOG	diagnostic	`=1` logs Vulkan object creation in the Vulkan-on-Metal layer
+DM_VK_LRZ_TOUCH_MASK	diagnostic	Select Adreno low-resolution depth workarounds with a bitmask. Defaults to all supported actions.
+DM_VK_PACE_RECOVERY	switch	Set to 0 to disable recovery from present timestamps scheduled far ahead of the current time.
+DM_VK_PASS_STRIDE	diagnostic	Record Vulkan pass timing for every Nth eligible pass when pass profiling is active. Set to 0 to suppress queries.
+DM_VK_PIPE_NOOPT	diagnostic	Disable pipeline optimization for the given hexadecimal fragment shader key.
+DM_VK_ROBUST	switch	Enable robust Vulkan buffer and image access on supported devices.
+DM_VK_SPARSE_KEEP_MIB	switch	Budget in MiB for retaining large read-only sparse snapshots within a replay epoch.
+DM_VK_SPARSE_VERTEX_DIRECT	switch	Allow direct sparse vertex bindings across qualifying unmapped tails on supported Vulkan devices.
+DM_VK_SPARSE_VERTEX_TRIM	switch	Trim direct sparse vertex ranges to the data referenced by eligible NVN2 draws.
+DM_VK_SYNC_REPLAY_FROM	diagnostic	Log and synchronize selected Vulkan replay operations from the given present number.
+DM_VK_VALIDATE_GPU	diagnostic	Enable GPU-assisted Vulkan validation with DM_VK_VALIDATE. Values above 1 enable safe mode.
+DM_VK_X_CLAMP	diagnostic	Force depth clamp on Vulkan draws to diagnose near- and far-plane clipping.
+DM_VK_X_CLEARPASS	diagnostic	Clear color attachments of the numbered Vulkan pass at its start.
+DM_VK_X_KEEP_DUP_COL	diagnostic	Keep identical Vulkan color attachment views in every submitted slot for comparison.
+DM_VK_X_ZALWAYS	diagnostic	Force Vulkan depth tests to pass to diagnose occluded geometry.
 DM_VSYNC_HZ	switch	`=<Hz>`: rate at which a host thread fires the vi vsync event when the display link does not drive it (default 60)
 DM_WATCH	diagnostic	`=<s>` dumps all threads after that many seconds (SIGALRM) and turns on the stall watchdog; off unless set
 DM_WATCH_SAMPLE	diagnostic	`=<path>` (Mac): when the stall watchdog fires, samples the process for 1 s with `/usr/bin/sample` and writes the thread stacks to that path

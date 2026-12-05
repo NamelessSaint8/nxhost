@@ -1,0 +1,16 @@
+# LEGO Star Wars: The Skywalker Saga 1.10.0 on Lenovo Legion Y700 TB323FU with Adreno 840.
+# Tested December 4, 2026 through a save reload and movement in Boarding Party.
+# Loading hitches and a corridor floor-texture artifact remain. Later levels are unverified.
+status	wip
+tested	1.10.0 Lenovo Legion Y700 TB323FU
+package	org.nx2a.legostarwarstheskywalkersaga
+orientation	landscape
+setting	docked=0
+setting	fps=1
+env	DM_FPS_TARGET=60
+env	DM_FPS_PIN=60
+env	DM_PIN_REPLAY=prime
+env	DM_VK_B2T_SNAP=1
+env	DM_VK_B2T_MIRROR=1
+env	DM_VK_UPLOAD_NOLAYOUT=1
+benchmark	boarding-party v589824 30 Press Enter at the first controllable Boarding Party corridor, then walk and turn the camera.

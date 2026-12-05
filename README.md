@@ -48,6 +48,12 @@ The APK (`NeoTheWorldEndsWithYou.apk`) and the data pack (`NeoTheWorldEndsWithYo
 
 On a Mac with Apple silicon, `python -m porter port "…" --platform mac-app` makes a double-clickable `<App>.app` from the same game folder instead, with Xcode's toolchain and no Android NDK: ad-hoc signed, so it runs on the Mac that built it (docs/ARCHITECTURE.md, "The Mac app").
 
+### Cheats on Android
+
+To preload Atmosphère cheats, put the build's `.txt` file in `cheats/` inside the game folder before porting. Name it with the first 16 hexadecimal digits of the main executable's build ID, for example `cheats/1234567890abcdef.txt`. The Android data pack includes that file and its matching `.meta.tsv`, if present.
+
+Open **Pause → Cheats** in the app and tap a cheat to toggle it. With a controller, open Pause with the Mode button, select a row with the D-pad, confirm with the right face button, and go back with the bottom face button. Use left/right or the shoulder buttons to change pages. The host remembers choices per build. Turning a cheat off stops repeated writes and runs its paired restore code when supplied. If Android ends the app while cheats are on, choose **Restore saved cheats** to reapply them on the next launch.
+
 ## Layout
 
 - `porter/`: the port pipeline (`python -m porter`).

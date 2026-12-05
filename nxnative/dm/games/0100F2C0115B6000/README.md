@@ -24,6 +24,87 @@ Update 1.4.3 (v720896) over the base game, SDK 20.5.22. Nintendo EPD's engine (s
 - **Resolved:** the yield back-off used to start after 200 µs, which caught the main thread waiting for its workers on the frame's critical path: frames ran past 33 ms and the game dropped itself to 20 fps (9 times in 300 s on the Mac; on the iPhone the threads also stayed on efficiency cores). From 2 ms on it never backs off ([development.md, Power](../../../docs/development.md#power)).
 - The spin-wait rewrite finds 843 loops in `main`; 701 of them are one inlined atomic decrement (a compare-and-swap retried after another thread changed the count), which yields only on a second retry in a row.
 
+## Android
+
+The Android profile for update 1.4.3 defaults to a 30 FPS target and 100% render scale in docked mode on the Legion Y700 TB323FU. The game composes a 1920×1080 frame from a 3D scene that can reach 1600×896. The game's dynamic resolution reached 1432×808 in the cave capture. The profile uses asynchronous Vulkan replay on the prime cores and lets Adreno compress eligible images through `DM_VK_UBWC=3`.
+
+### Build on Android
+
+Put your own base game XCI or NSP and update 1.4.3 NSP in one folder. In the desktop app, set your `prod.keys` path on the **Setup** tab. On the **Port** tab, select the folder, select **Android APK** as the target, and click **Port**. From a repository checkout, [set up the porter](../../../../README.md#setup-from-the-repository) and run this command from the repository root.
+
+```sh
+python -m porter port "/path/to/Tears of the Kingdom" \
+  --title-id 0100F2C0115B6000 --benchmark cave-walk -k "/path/to/prod.keys"
+```
+
+The `cave-walk` and `cave-idle` benchmarks both select update 1.4.3 (`v720896`). The porter writes `ZeldaTearsOfTheKingdom.apk` and `ZeldaTearsOfTheKingdom-data/` to the game folder. New installs start docked at `DM_RENDER_SCALE=1.0` with a 30 FPS target. The pack includes `vk_pipeline_seed.ppe` when the executable and shader bundle match the recorded build.
+
+A fresh source build on macOS with NDK r27c from the base XCI and the 1.4.3 update NSP rebuilt all 28,669 shaders and reproduced the shader bundle and pipeline seed byte for byte.
+
+### Android cheats
+
+Open **Pause → Cheats** to toggle entries. Use the on-screen menu button or the controller's Mode button to pause. Use D-pad up/down and the right face button to select and toggle. Left/right or the shoulder buttons change pages. The bottom face button goes back. Cheats start off on a fresh install, and the menu remembers your choices for this build.
+
+The profile includes **Moon Jump (hold X)** and **Glider boost (hold A)** for update 1.4.3. The glider returns to normal speed when you release A or disable the boost.
+
+For the full 72-option set, use the file for build `277178B7DBA1B6D4`. It includes gameplay and resolution overrides. Keep resolution entries off to use the profile's stock docked output. [MyNXCheats 1.4.3 source](https://github.com/Arch9SK7/MyNXCheats/blob/04090eb3f6d9d7297672d53628766fd60c591d48/The%20Legend%20Of%20Zelda%20Tears%20Of%20The%20Kingdom/0100F2C0115B6000/cheats/277178B7DBA1B6D4.txt)
+
+To give instruction patches a restore action, first run the porter to extract the matching `ExeFS/main`. Then import and compile the downloaded cheat file from the repository root. The import keeps pointer codes tied to the original build and can report exit status 2 when it does so.
+
+```sh
+game="/path/to/Tears of the Kingdom"
+main="$game/0100F2C0115B6000_build/extract/v720896/ExeFS/main"
+python nxnative/scripts/cheat_anchor.py import "/path/to/277178B7DBA1B6D4.txt" \
+  --nso "$main" -o "$game/totk-1.4.3.cheats.toml"
+python nxnative/scripts/cheat_anchor.py compile "$game/totk-1.4.3.cheats.toml" \
+  --nso "$main" --restore-fixed-writes -o "$game/cheats"
+```
+
+Run the porter again. The game folder's cheat file and metadata take precedence over the profile entries and are included in the Android data pack. The restore actions put back the original instructions. Turning off a pointer-based cheat stops its writes. Use the pack's default resolution entry for your mode if a resolution override is still applied.
+
+### Repeat the cave benchmark
+
+Use a 120 Hz display setting on the Legion Y700 TB323FU. For an existing install, check that the pause menu is set to Docked. Start a new game to create the Beneath Hyrule Castle autosave. The reference runs used a warm pipeline cache. Walk the route once before measuring, then reload the autosave through **Continue** before each run. The recorder loads the start cue and 25-second duration from the profile. Take screenshots outside the timing windows.
+
+```sh
+python devtools/frame_pacing.py --profile 0100F2C0115B6000 --benchmark cave-idle
+python devtools/frame_pacing.py --profile 0100F2C0115B6000 --benchmark cave-walk
+```
+
+The recorder uses `org.nx2a.totk` by default. Pass `--package` to measure a build with a custom package name. The startup log confirms `3D views rendered at 1.00` and reports how many of the 256 profile pipelines prewarmed. The tablet tests used the debug package `org.nx2a.totk.test`, with the APK and saves on adopted microSD. The RomFS image, shader bundle, logs, and captures were on portable microSD.
+
+The test build reached Beneath Hyrule Castle, created and reloaded an autosave, and accepted movement and camera input. SurfaceFlinger measured these runs on the tablet's 120 Hz display. The 75% rows are earlier performance comparisons.
+
+| 3D render scale | FPS target | Cave sample | Displayed FPS | p99 frame interval |
+|---|---:|---|---:|---:|
+| 75% | 30 | 30 s standing still | 30.00 | 33.34 ms |
+| 75% | 30 | 25 s walking and turning | 30.00 | 33.34 ms |
+| 75% | 60 | 30 s standing still | 36.58 | 41.67 ms |
+| Full | 30 | 35 s standing still | 29.91 | 41.67 ms |
+| Full | 30 | 25 s walking and turning | 28.36 | 50.00 ms |
+| Full | 60 | 35 s standing still | 32.69 | 41.67 ms |
+| Full, current profile | 30 | 25 s standing still | 29.90 | 41.67 ms |
+| Full, current profile | 30 | 25 s with short walks and camera turns | 30.00 | 33.34 ms |
+
+The 75% runs started from the same autosave. The 60 FPS probe used `DM_FPS_HOLD=off` to keep the host from stepping down. The full-scale runs used asynchronous Vulkan replay and `DM_VK_UBWC=3`. Median GPU timestamp spans in the full-scale 60 FPS probe ranged from 21 to 27 ms across 300-frame windows, above the 16.67 ms frame budget. The earlier full-scale walking route included a 450 ms displayed frame interval. Outdoor areas and sustained thermal load still need measurements.
+
+The fixed Vulkan bundle contains all 28,669 shaders. Vertex shader `1eee2726aae7493e` counts visible instances with one atomic increment per passing vertex. The Android translator emits four subgroup ballots for that shader, and the Adreno 840 omits vertex-stage subgroup support. The exact-shader lowering replaces the ballots and lane reads and removes their declarations. Vulkan validation passed for both translator modes. The cave also uses [a 1×1 pass with no render targets](../../../docs/reference/rendering.md#passes-with-no-render-target) for its lighting data.
+
+### Pipeline prewarming and replay tuning
+
+The Android pack prewarms 256 graphics pipelines when the executable and Vulkan shader bundle match the recipe file. The recipes prioritize shader combinations that took at least 50 ms to compile on the title-to-cave route. With empty application caches, all 256 finished prewarming in 2.43–2.44 s.
+
+Each 40-second sample began at the title and included loading the same autosave. The earlier prewarming comparison used identical docked settings at 75% render scale. Compilation counts start at Continue and exclude compute pipelines.
+
+| Run | Graphics compiles ≥50 ms | Longest displayed interval | Display interval p99 |
+|---|---:|---:|---:|
+| First, unseeded | 25 | 1,200 ms | 41.67 ms |
+| First, seeded | 4 | 850 ms | 33.34 ms |
+| Repeat, unseeded | 58 | 2,283 ms | 83.34 ms |
+| Repeat, seeded | 29 | 1,433 ms | 66.67 ms |
+
+At full render scale and a 60 FPS target, two 23-second samples in the same cave view averaged 34.00 and 34.95 displayed FPS. Disabling command-buffer splits fell to 24.35 FPS. Keeping the splits and deferring their submission fell to 24.02 FPS. Smaller splits averaged 33.41 FPS. Binding reuse reached 36.24 FPS in one sample with the same 41.67 ms p99 as the baseline. The profile uses the default split and submission settings.
+
 ## Memory
 
 - **Current (issue #147): confirmed transient upload-memory bug on the Mac; iOS validation pending.** With update 1.4.3, the corrected issue #70 SDK module, shader chain `dec5ee141a9f` and 30 fps, walking from the Great Sky Island save produced 10.70 GiB peak footprint after about 474 s; a shorter repeat reached 12.81 GiB after about 150 s. Live staging peaked at 4.48 / 5.82 GiB and the open batch at 4.41 / 5.75 GiB, then memory fell back near 4 GiB. The shorter burst logged 3,084.2 MB of uploads in one frame. A temporary 50 ms sampler and the kernel footprint-peak ledger caught peaks missed by the periodic reports and the 8 GiB sampled watchdog. With [bounded batches and upload-completion retirement](../../../docs/reference/memory.md#upload-staging-grows-within-one-rendering-submission), the 220 s shortened route with deferred encoding enabled peaked at 4.24 GiB footprint and 216 MiB live staging, without GPU errors. A 520 s replay of the original input timings peaked at 4.23 GiB / 200 MiB, but landed differently and reached Game Over earlier, so it is not an equivalent traversal comparison. These local results do not establish the cause of the reporter's full-device reboot or rule out longer-term cache growth; the requested save/route, full logs and Jetsam/panic reports are still needed for that comparison.

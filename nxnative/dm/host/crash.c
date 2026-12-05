@@ -172,7 +172,7 @@ static void on_crash(int sig, siginfo_t *si, void *uc_) {
         _exit(128 + sig);
     }
     funlockfile(stderr);
-    fprintf(stderr, "[dm] CRASH sig=%d", sig);
+    fprintf(stderr, "[dm] CRASH sig=%d code=%d esr=%#llx", sig, si->si_code, (unsigned long long)DM_UC_ESR(uc));
     off("addr", (uint64_t)si->si_addr); off("pc", DM_UC_SS(uc)->__pc); off("lr", DM_UC_SS(uc)->__lr);
     fprintf(stderr, " sp=%#llx\n", DM_UC_SS(uc)->__sp);
     for (int i = 0; i < 29; i++) fprintf(stderr, "x%d=%#llx%s", i, DM_UC_SS(uc)->__x[i], i % 6 == 5 ? "\n" : " ");

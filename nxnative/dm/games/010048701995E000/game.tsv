@@ -1,0 +1,20 @@
+# Luigi's Mansion 2 HD base build, translated from AArch32 on Android.
+title_id	010048701995E000
+program_id	010048701995E000
+name	Luigi’s Mansion 2 HD
+
+build	v0	1.0.0	main=a71ec0b9ff4f54cb41a5de4cf7472d89	rtld=280c0f18eeb3dade9ff20b91ff392094	subsdk0=858b30ecef7cb7fb0336e40900df1f69	subsdk1=4377f17bc39385ddc4f8d4edad2eaaa5	sdk=3ba78c255c852d696bbc18c221eb9b31
+package	v0
+shader_versions	v0
+modules	main subsdk0 subsdk1 sdk
+romfs_marker	materials/material_new.dict
+
+# The shared Android host uses these sizes. The runner maps the guest modules independently.
+mem_reserve	0x100000000
+mem_alias	0
+mem_stack	0x800000
+app_pool	0x80000000
+present_interval	game
+
+shader_groups	/materials/material_new.dict=material
+shader_note	Luigi's Mansion 2 HD v1.0.0

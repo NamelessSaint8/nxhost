@@ -1,0 +1,4 @@
+# build 277178b7dba1b6d4 1.4.3
+name	kind	pair
+Glider boost (hold A)	patch-on	Restore glider speed
+Restore glider speed	patch-off	Glider boost (hold A)

@@ -1014,9 +1014,10 @@ class Compiler:
     """Compiles the cheats of a source for one build into Atmosphère entries: (name, master, [words], meta row). Warnings
     that do not stop a cheat (rewritten words, Atmosphère's size limit) collect in self.warnings."""
 
-    def __init__(self, src, build, plain):
+    def __init__(self, src, build, plain, restore_fixed_writes=False):
         """Compile src for build; plain writes patches without their guards."""
         self.src, self.b, self.plain, self.warnings = src, build, plain, []
+        self.restore_fixed_writes = restore_fixed_writes
         self.r = Resolver(src.get('anchors', {}), build)
 
     def addr(self, node, cheat):
@@ -1275,6 +1276,29 @@ class Compiler:
                               f'{changed - 1} changed word{"s" if changed > 2 else ""} alone (a partial hook); --plain writes them all')
         return on, off, how
 
+    def code_restore(self, words):
+        """Guarded restores for literal stores into text and rodata. Pointer writes have no fixed original value."""
+        try:
+            instructions = [d for _, d in decode_all(words)]
+        except AnchorError:
+            return []
+        if any(d['regs'] for d in instructions):
+            return []   # a register may offset an otherwise static store
+        undo = []
+        for d in instructions:
+            if d['op'] != 0 or d['mem'] != 0:
+                continue
+            addr, width = d['rel'], d['width']
+            if self.b.where(addr, width) not in ('text', 'ro'):
+                continue
+            for i, new in enumerate(mem_words(width, d['value'])):
+                pos, part = addr + 4 * i, min(width, 4)
+                old = int.from_bytes(self.b.img[pos:pos + part], 'little')
+                if new != old:
+                    op, lo = part << 24 | pos >> 32, pos & 0xffffffff
+                    undo += [op | 0x10050000, lo, new, op, lo, old, 0x20000000]
+        return [0xC1000030] + undo if undo else []   # opcode 0 adds r0 to its address
+
     def cheat(self, c):
         """[(name, master, words, meta)] for one cheat (two for a patch with an off entry, in the source's order)."""
         base = {'section': c.get('section', ''), 'note': c.get('note', '')}
@@ -1283,7 +1307,8 @@ class Compiler:
         if 'patch' in c:
             on, off, how = self.patch(c)
             on_name = c.get('on_name', c['name'])
-            off_name = c.get('off_name') or (f'{c["name"]} - off' if c.get('restore') else '')
+            restore = c.get('restore') or (self.restore_fixed_writes and off and not master)
+            off_name = c.get('off_name') or (f'{c["name"]} - off' if restore else '')
             out = [(on_name, master, on, dict(base, kind='patch', pair=off_name, how=summary(how)))]
             if off_name:
                 out.append((off_name, bool(c.get('off_master')), off, dict(base, kind='patch-off', pair=on_name, how=summary(how))))
@@ -1291,7 +1316,13 @@ class Compiler:
             return out
         if 'code' in c:
             words, how = self.code_words(c['code'], c)
-            return [(c['name'], master, words, dict(base, kind='code', how=summary(how)))]
+            name = c['name']
+            off = self.code_restore(words) if self.restore_fixed_writes and not master else []
+            off_name = f'{name} - off' if off else ''
+            out = [(name, master, words, dict(base, kind='code', pair=off_name, how=summary(how)))]
+            if off:
+                out.append((off_name, False, off, dict(base, kind='patch-off', pair=name)))
+            return out
         if 'target' in c:
             words, how, meta = self.data(c)
             return [(c['name'], master, words, dict(base, kind='data', how=summary({how}), **meta))]
@@ -1303,12 +1334,12 @@ def summary(how):
     return '; '.join(sorted(h for h in how if h)) or 'no anchors'
 
 
-def compile_source(src_path, build, plain=False):
+def compile_source(src_path, build, plain=False, restore_fixed_writes=False):
     """(the source, [(name, master, words or None when skipped, meta)], report lines, skipped count) for one build."""
     try: src = tomllib.loads(Path(src_path).read_text(encoding='utf-8'))
     except (OSError, tomllib.TOMLDecodeError) as e: raise AnchorError(f'{Path(src_path).resolve()}: {e}') from e
     if src.get('format') != FORMAT: raise AnchorError(f'{Path(src_path).resolve()}: format {src.get("format")!r}, this tool reads {FORMAT}')
-    comp = Compiler(src, build, plain)
+    comp = Compiler(src, build, plain, restore_fixed_writes)
     entries, report, skipped = [], [], 0
     for c in src.get('cheats', []):
         if 'name' not in c: raise AnchorError(f'{Path(src_path).resolve()}: a cheat without a name')
@@ -1417,6 +1448,7 @@ def main(argv=None):
         p = sub.add_parser(name, help='the anchored source into <build ID>.txt for the NSO\'s build' if name == 'compile' else 'compile without writing anything')
         p.add_argument('src'); p.add_argument('--nso', required=True, help='ExeFS/main of the target build')
         p.add_argument('--plain', action='store_true', help='patches as plain stores, without "still original?" guards (for build-time baking)')
+        p.add_argument('--restore-fixed-writes', action='store_true', help='pair fixed instruction and read-only data writes with an off action')
         if name == 'compile':
             p.add_argument('-o', required=True, help='the cheats folder')
             p.add_argument('--replace', action='store_true', help='replace a <build>.txt this tool did not write, kept as .orig')
@@ -1429,7 +1461,7 @@ def main(argv=None):
             write_toml(src, a.o, Path(a.txt).name)
             print('\n'.join(report + [f'wrote {Path(a.o).resolve()}']))
             return 2 if bound else 0
-        src, entries, report, skipped = compile_source(a.src, build, a.plain)
+        src, entries, report, skipped = compile_source(a.src, build, a.plain, a.restore_fixed_writes)
         if a.cmd == 'compile': report += write_compiled(a.o, a.src, build, entries, src, a.replace)
         done = sum(1 for e in entries if e[2] is not None and e[3].get('kind') != 'label')
         report.append(f'build {build.build_id}' + (f' ({build.version})' if build.version else '') + f': {done} entries compiled, {skipped} cheats skipped')

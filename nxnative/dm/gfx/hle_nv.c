@@ -1,6 +1,9 @@
 // nv:: (the GPU driver glue layer beneath NVN: creates transfer memory, connects to the nvdrv service). NVN has been replaced wholesale with a host null device, so this layer has nothing to do.
 // The allocator callbacks are recorded in the host global g_nv_alloc; the graphics layer takes them from here later when it needs to allocate memory with the game's allocator.
 #include "../host/hle.h"
+#ifdef DM_AARCH32_BOOT
+#include "../host/aarch32/sdk_init_hooks.h"
+#endif
 
 typedef void *(*nv_alloc_fn)(unsigned long size, unsigned long align, void *user);
 typedef void (*nv_free_fn)(void *p, void *user);
@@ -20,6 +23,10 @@ HLE_FORCE("_ZN2nv18InitializeGraphicsEPvm", WHY "; pool recorded for nv::GetGrap
     LOG("nv::InitializeGraphics: pool %.2f MB, recorded (the host's graphics layer allocates its own)", size / 1048576.0);
 }
 HLE_FORCE("_ZN2nv16FinalizeGraphicsEv", WHY, void, h_nv_Fin, void) { g_nv_pool = (typeof(g_nv_pool)){0}; }
+#ifdef DM_AARCH32_BOOT
+void dm_a32_nv_initialize_graphics(void *host_pool, size_t size) { h_nv_Init(host_pool, size); }
+void dm_a32_nv_finalize_graphics(void) { h_nv_Fin(); }
+#endif
 // nv::InitCheck aborts unless graphics are initialised. Its own implementation tests the SDK's flag, which nv::InitializeGraphics sets, and that runs on the host instead:
 // Donkey Kong Bananza (SDK 20.5.19 Ounce) calls it from main+0xe19d04 once gameplay starts, and aborted at sdk+0x57582c. The host's record of the initialisation answers it
 HLE_FORCE("_ZN2nv9InitCheckEv", WHY "; nv::InitializeGraphics recorded on the host", void, h_nv_InitCheck, void) {

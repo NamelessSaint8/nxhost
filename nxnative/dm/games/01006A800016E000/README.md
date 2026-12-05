@@ -45,7 +45,7 @@ No `pad_layout` key (the iPhone pad starts in the 3D layout).
 The [Android profile](android.tsv) was tested with 13.0.2 (`v1835008`) on a Lenovo Legion Y700 TB323FU with Adreno 840 and Android 16. Put your base game, the 13.0.2 update, and any DLC you own in one folder. After following the [porter setup](../../../../README.md#setup-from-the-repository), build from the repository root.
 
 ```sh
-python -m porter port "/path/to/SSBU" -k "/path/to/prod.keys" --title-id 01006A800016E000 --version v1835008
+python -m porter port "/path/to/SSBU" -k "/path/to/prod.keys" --benchmark garreg-mach
 ```
 
 The default package is `org.nx2a.ssbu`. Install into an existing port made with a different package name by passing its name with `--package`. Add `--device` with the ADB serial when multiple Android devices are connected. The porter includes the DLC it finds for this title. Local keys, game files, caches, and saves stay with the player.
@@ -84,10 +84,10 @@ With that setting, the regular Android APK averaged 59.81 displayed FPS on Garre
 
 1. Set the Y700 to 120 Hz. Record and save a one-minute Smash match on Garreg Mach Monastery with Link versus Joker. Use a one-minute Midgar replay with Link versus Banjo & Kazooie as a control. For the 2:30 Final Destination run, use Sora, Piranha Plant, Enderman, and Byleth. These matchups require the corresponding owned DLC. Open your recordings through **Vault → Replays → Replay Data**.
 2. Train the Vulkan caches by playing each exact replay through on the device under test. Relaunch and wait for `log.txt` to report that prewarm finished. Check for pipeline creation during a practice replay with `DM_VK_PIPE_TIMING=1`. The 1080p reference runs built zero pipelines during Garreg Mach and Final Destination, and one 0.85 ms pipeline during Midgar. Before each A/B run, restore the same warm copies of `vk_pipelines.bin` and `vk_pipeline_cache.bin` while the app is stopped.
-3. From the repository root, start the [frame pacing recorder](../../../../devtools/frame_pacing.py). Press Enter when the replay clock starts counting down. Keep the app in the foreground and take screenshots after timing ends. Use `--seconds 120` for the long replay. With multiple devices, add `--device` followed by the ADB serial.
+3. From the repository root, start the [frame pacing recorder](../../../../devtools/frame_pacing.py). Press Enter when the replay clock starts counting down. Keep the app in the foreground and take screenshots after timing ends. Switch the benchmark name to `midgar` or `final-destination` for those replays. With multiple devices, add `--device` followed by the ADB serial.
 
 ```sh
-python devtools/frame_pacing.py --package org.nx2a.ssbu --seconds 45 > garreg-1080p.json
+python devtools/frame_pacing.py --profile 01006A800016E000 --benchmark garreg-mach > garreg-1080p.json
 ```
 
 4. For the 1080p comparison, run once with `DM_VK_UBWC=0` and once with `DM_VK_UBWC=1` in `env.txt`. Relaunch after each change. Compare displayed FPS, p99 and the 33 ms gap count. Check the same scenes for visual differences. Use a first run with empty caches to measure cold-start behavior.

@@ -3,7 +3,7 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 
-static const uint32_t recipe_header[2] = {PIPE_MAGIC, sizeof(pkey)};
+static const uint32_t recipe_header[2] = {PIPE_MAGIC, PIPE_RECORD_SIZE};
 enum { RECIPE_FILE_OK, RECIPE_FILE_BAD, RECIPE_FILE_IO };
 
 static int read_recipe_file(FILE *file, size_t limit, pkey **keys, size_t *count, int *partial) {
@@ -14,16 +14,18 @@ static int read_recipe_file(FILE *file, size_t limit, pkey **keys, size_t *count
     if (fseek(file, 0, SEEK_END)) return RECIPE_FILE_IO;
     long end = ftell(file);
     if (end < (long)sizeof header || fseek(file, sizeof header, SEEK_SET)) return RECIPE_FILE_IO;
-    size_t bytes = (size_t)end - sizeof header, n = bytes / sizeof(pkey);
-    if (n > limit) return RECIPE_FILE_BAD;
-    pkey *records = n ? malloc(n * sizeof *records) : NULL;
-    if (n && (!records || fread(records, sizeof *records, n, file) != n)) {
-        free(records);
-        return RECIPE_FILE_IO;
-    }
+    size_t bytes = (size_t)end - sizeof header, n = bytes / PIPE_RECORD_SIZE;
+    if (n > limit || n > SIZE_MAX / sizeof(pkey)) return RECIPE_FILE_BAD;
+    pkey *records = n ? calloc(n, sizeof *records) : NULL;
+    if (n && !records) return RECIPE_FILE_IO;
+    for (size_t i = 0; i < n; i++)
+        if (fread(&records[i], 1, PIPE_RECORD_SIZE, file) != PIPE_RECORD_SIZE) {
+            free(records);
+            return RECIPE_FILE_IO;
+        }
     *keys = records;
     *count = n;
-    *partial = bytes % sizeof(pkey) != 0;
+    *partial = bytes % PIPE_RECORD_SIZE != 0;
     return RECIPE_FILE_OK;
 }
 
@@ -35,6 +37,13 @@ static size_t unique_recipes(nvn_hmap *seen, pkey *out, const pkey *keys, size_t
         out[used++] = keys[i];
     }
     return used;
+}
+
+static int write_recipe_file(FILE *file, const pkey *keys, size_t count) {
+    if (fwrite(recipe_header, sizeof recipe_header, 1, file) != 1) return 0;
+    for (size_t i = 0; i < count; i++)
+        if (fwrite(&keys[i], PIPE_RECORD_SIZE, 1, file) != 1) return 0;
+    return 1;
 }
 
 static FILE *open_learned_recipes(const char *path, pkey **keys, size_t *count) {
@@ -74,9 +83,7 @@ static FILE *open_learned_recipes(const char *path, pkey **keys, size_t *count) 
     if (fd < 0) return NULL;
     file = fdopen(fd, "wb");
     if (file) {
-        if (fwrite(recipe_header, sizeof recipe_header, 1, file) == 1 &&
-            (!*count || fwrite(*keys, sizeof(pkey), *count, file) == *count) &&
-            !fflush(file) && !rename(tmp, path)) return file;
+        if (write_recipe_file(file, *keys, *count) && !fflush(file) && !rename(tmp, path)) return file;
         fclose(file);
     } else {
         close(fd);
@@ -90,7 +97,7 @@ static int seed_digest_matches(const pkey *keys, size_t n, const char *expected)
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256_Init(&ctx);
     CC_SHA256_Update(&ctx, recipe_header, sizeof recipe_header);
-    CC_SHA256_Update(&ctx, keys, (CC_LONG)(n * sizeof *keys));
+    for (size_t i = 0; i < n; i++) CC_SHA256_Update(&ctx, &keys[i], PIPE_RECORD_SIZE);
     CC_SHA256_Final(digest, &ctx);
     static const char hex[] = "0123456789abcdef";
     if (!expected || strlen(expected) != 2 * sizeof digest) return 0;

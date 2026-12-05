@@ -54,6 +54,51 @@ Mac repro of both: `DM_OE_SCRIPT=bg=1@20,bg=0@25`. The game froze after switchin
 
 - From a fresh save, `DM_KEYS="f1600:A,f2000:T0.268x0.579,f2400:T0.641x0.778,f2800:T0.128x0.426,f3200:T0.641x0.778,f3600:T0.659x0.366,f4000:T0.8125x0.889,f4500:A*6/300,f6000:LRight+A~1.2*200/100,f6050:Y*200/100"` creates file 1 (Mario icon, Regular Mode), plays the opening and walks the first storybook stage to the spin tutorial and on (about frame 11,000). `DM_KEYS` runs its steps one after another, so a hold blocks the steps after it: walking and jumping go in one step (`LRight+A`).
 
+## Android 1.3.1
+
+Update 1.3.1 reached the playable Star Festival opening on the Lenovo Legion Y700 TB323FU. The test used touch to create a save in Regular Mode, then used gamepad input to move and jump. The APK and save directory were on adopted microSD. The game image, logs and captures were on portable microSD.
+
+A 60-second SurfaceFlinger sample during movement in the 1280×720 handheld opening averaged **59.98 displayed FPS** on the tablet's 120 Hz display. The 95th-percentile interval was 16.67 ms and the longest was 25.00 ms. Later galaxies and sustained play remain untested.
+
+### Reproduce the Star Festival benchmark
+
+Put the base NSP and 1.3.1 update in the same folder. The [Android profile](versions/v327680/0100FD8022DAA000/android.tsv) selects update v327680, handheld mode and the game's native cadence.
+
+```sh
+python -m porter port "<NSP folder>" --experimental --debug --benchmark star-festival
+```
+
+Check the adopted UUID and portable volume ID with `adb shell sm list-volumes all`. Set `out` to the build output folder. Install the APK and check that both the package and app-private data paths start with `/mnt/expand/<adopted-UUID>/`.
+
+```sh
+out="<NSP folder>"
+pkg=org.nx2a.supermariogalaxy2
+adb install -r --force-uuid "<adopted-UUID>" "$out/SuperMarioGalaxy2.apk"
+adb shell pm path "$pkg"
+adb shell dumpsys package "$pkg" | grep -E 'volumeUuid=|dataDir='
+```
+
+Copy the data pack to portable microSD. Transfer the manifest last, then launch the app.
+
+```sh
+files="/storage/<portable-ID>/Android/data/$pkg/files"
+data="$out/SuperMarioGalaxy2-data"
+adb shell "mkdir -p '$files'"
+adb push -Z "$data/mods" "$data/font" "$data/RomFS.img" "$data/env.txt" "$files/"
+adb push -Z "$data/nx2a-data.json" "$files/"
+adb shell ls "$files/RomFS.img"
+adb shell am start -n "$pkg/android.app.NativeActivity"
+```
+
+Use the tablet's 120 Hz display mode. Create a Regular Mode save and advance the storybook until Mario can move. Start the benchmark near the first flower bed, then walk back and forth and jump for one minute.
+
+```sh
+python devtools/frame_pacing.py --profile 0100FD8022DAA000 --benchmark star-festival \
+  --samples galaxy2-star-festival.tsv
+```
+
+The recorder checks the installed version and finds the game's presentation layer. Use `--package` for a custom package or `--layer` if the device's layer list omits the parent IDs.
+
 ## Found on this game
 
 General host changes first needed here; each applies to every game:

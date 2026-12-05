@@ -6,7 +6,7 @@ import importlib.util, sys
 
 from porter.paths import DM, NXNATIVE
 
-for d in (DM / 'games', DM / 'tools', DM / 'android/tools'):
+for d in (DM / 'gfx/tools', DM / 'games', DM / 'tools', DM / 'android/tools'):
     if str(d) not in sys.path: sys.path.insert(0, str(d))
 
 import android_profile   # noqa: E402

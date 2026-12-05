@@ -12,7 +12,12 @@ void nvn_dirty_release(const void *addr, size_t len);              // Make the c
 uint64_t nvn_dirty_released(void);                                 // Cumulative: pages unprotected by nvn_dirty_release
 int nvn_dirty_runs(void);                                          // Runs of protected pages now (each a mapping of the process)
 int nvn_dirty_defrag(int (*remap)(void *mem, size_t len));         // Map the most fragmented ranges again in one piece (remap: read-only, 0 = done); number of ranges done
+void nvn_dirty_gpu_written(const void *addr, size_t len);
 uint64_t nvn_dirty_now(void);                                      // Current generation: take the content's stamp before nvn_dirty_protect and before reading it
+// Replace a tracked pool's backing, keeping each run's current permissions.
+// On failure the callback leaves that run mapped with its original contents.
+typedef int (*nvn_dirty_replace_fn)(void *, size_t offset, size_t size, int read_only);
+int nvn_dirty_replace_mapping(void *address, size_t size, nvn_dirty_replace_fn replace, void *context);
 int nvn_dirty_since(const void *addr, size_t len, uint64_t stamp); // Covered pages were written after the stamp -> 1
 const void *nvn_dirty_span(const void *addr, size_t len);          // The tracked range holding the span (a handle to keep; NULL = untracked)
 int nvn_dirty_since_span(const void *span, const void *addr, size_t len, uint64_t stamp);   // nvn_dirty_since through a kept handle (rechecked, scanned again only if it no longer holds the span)

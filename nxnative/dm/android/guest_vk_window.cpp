@@ -13,6 +13,8 @@
 #include <string.h>
 #include <unistd.h>
 
+extern "C" void dm_vi_layer_crop(int crop[4]);
+
 struct dm_vk_image_source {
     AImageReader *reader;
     unsigned refs;
@@ -27,7 +29,9 @@ struct Output {
     unsigned refs;
     Release *displayed;
     int width, height;
-    int buffer_width, buffer_height, viewport_width, viewport_height;
+    ARect crop;
+    ARect viewport;
+    int viewport_width, viewport_height;
 };
 
 struct Release {
@@ -197,7 +201,21 @@ extern "C" void dm_guest_vk_window_changed(ANativeWindow *next) {
     pthread_mutex_unlock(&lock);
 }
 
-extern "C" void dm_guest_vk_source_present(dm_vk_image_source *source) {
+extern "C" int dm_guest_vk_picture_rect(float picture[4]) {
+    pthread_mutex_lock(&lock);
+    bool valid = output && output->viewport_width > 0 && output->viewport_height > 0;
+    if (valid) {
+        const ARect &rect = output->viewport;
+        picture[0] = static_cast<float>(rect.left) / output->viewport_width;
+        picture[1] = static_cast<float>(rect.top) / output->viewport_height;
+        picture[2] = static_cast<float>(rect.right - rect.left) / output->viewport_width;
+        picture[3] = static_cast<float>(rect.bottom - rect.top) / output->viewport_height;
+    }
+    pthread_mutex_unlock(&lock);
+    return valid;
+}
+
+extern "C" void dm_guest_vk_source_present(dm_vk_image_source *source, const int presented_crop[4]) {
     pthread_mutex_lock(&lock);
     AImage *image = nullptr;
     int fence = -1;
@@ -239,18 +257,37 @@ extern "C" void dm_guest_vk_source_present(dm_vk_image_source *source) {
     AHardwareBuffer_Desc desc;
     AHardwareBuffer_describe(buffer, &desc);
     const int width = static_cast<int>(desc.width), height = static_cast<int>(desc.height);
-    if (!output->buffer_width) {
+    if (!output->crop.right) {
         ASurfaceTransaction_setZOrder(tx, output->layer, 0);
         ASurfaceTransaction_setVisibility(tx, output->layer, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
         ASurfaceTransaction_setBufferTransparency(tx, output->layer, ASURFACE_TRANSACTION_TRANSPARENCY_OPAQUE);
     }
-    if (width != output->buffer_width || height != output->buffer_height ||
+    int current_crop[4];
+    if (!presented_crop) dm_vi_layer_crop(current_crop);
+    const int *crop = presented_crop ? presented_crop : current_crop;
+    ARect src = {0, 0, width, height};
+    bool vi_crop = crop[2] > 0 && crop[3] > 0 && crop[0] + crop[2] <= width && crop[1] + crop[3] <= height;
+    if (vi_crop)
+        src = {crop[0], crop[1], crop[0] + crop[2], crop[1] + crop[3]};
+    if (memcmp(&src, &output->crop, sizeof src) ||
         output->width != output->viewport_width || output->height != output->viewport_height) {
-        const ARect src = {0, 0, width, height};
-        const ARect dst = {0, 0, output->width, output->height};
+        ARect dst = {0, 0, output->width, output->height};
+        if (vi_crop) {
+            int64_t wide = static_cast<int64_t>(output->width) * crop[3];
+            int64_t tall = static_cast<int64_t>(output->height) * crop[2];
+            if (wide < tall) {
+                int fitted = std::max(1, static_cast<int>(wide / crop[2]));
+                dst.top = (output->height - fitted) / 2;
+                dst.bottom = dst.top + fitted;
+            } else {
+                int fitted = std::max(1, static_cast<int>(tall / crop[3]));
+                dst.left = (output->width - fitted) / 2;
+                dst.right = dst.left + fitted;
+            }
+        }
         ASurfaceTransaction_setGeometry(tx, output->layer, src, dst, 0);
-        output->buffer_width = width;
-        output->buffer_height = height;
+        output->crop = src;
+        output->viewport = dst;
         output->viewport_width = output->width;
         output->viewport_height = output->height;
     }

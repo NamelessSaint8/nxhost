@@ -1,23 +1,15 @@
 """Vertex subgroup masks reached through component pointers."""
-import ast
 from pathlib import Path
 import shutil
-import struct
 import subprocess
 import sys
 import tempfile
 import unittest
 
 
-source = Path(__file__).resolve().parents[1] / 'tools/dmsh_build.py'
-sys.path.insert(0, str(source.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
 from dmsh_chain import SPIRV_CROSS  # noqa: E402
-tree = ast.parse(source.read_text())
-nodes = [n for n in tree.body if
-         isinstance(n, ast.FunctionDef) and n.name in ('spv_single_lane', '_ep_drop') or
-         isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id in ('SG_OPS', 'SG_BUILTINS') for t in n.targets)]
-scope = {'struct': struct}
-exec(compile(ast.Module(body=nodes, type_ignores=[]), str(source), 'exec'), scope)
+from dmsh_subgroup import spv_single_lane  # noqa: E402
 
 ASSEMBLY = '''OpCapability Shader
 OpCapability GroupNonUniform
@@ -59,6 +51,22 @@ OpFunctionEnd
 
 @unittest.skipUnless(shutil.which('spirv-as') and shutil.which('spirv-val') and shutil.which(SPIRV_CROSS), 'requires SPIR-V tools')
 class SubgroupTests(unittest.TestCase):
+    def test_ballot_uses_a_scalar_select_in_spirv_13(self):
+        assembly = ASSEMBLY.replace('ACCESS', 'OpAccessChain').replace(
+            '%value = OpLoad %uint %ptr',
+            '%has_vertex = OpINotEqual %bool %vid %three\n'
+            '%ballot = OpGroupNonUniformBallot %v4uint %three %has_vertex\n'
+            '%value = OpCompositeExtract %uint %ballot 0')
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            src, spv = root / 'ballot.spvasm', root / 'ballot.spv'
+            src.write_text(assembly)
+            subprocess.run(['spirv-as', '--target-env', 'spv1.3', str(src), '-o', str(spv)],
+                           check=True, capture_output=True)
+            self.assertTrue(spv_single_lane(spv))
+            subprocess.run(['spirv-val', '--target-env', 'vulkan1.1', str(spv)],
+                           check=True, capture_output=True)
+
     def test_mask_component_pointer_becomes_valid_constant_extraction(self):
         for access in ('OpAccessChain', 'OpInBoundsAccessChain'):
             with self.subTest(access=access), tempfile.TemporaryDirectory() as directory:
@@ -66,13 +74,13 @@ class SubgroupTests(unittest.TestCase):
                 src, spv = root / 'mask.spvasm', root / 'mask.spv'
                 src.write_text(ASSEMBLY.replace('ACCESS', access))
                 subprocess.run(['spirv-as', '--target-env', 'spv1.3', str(src), '-o', str(spv)], check=True, capture_output=True)
-                self.assertTrue(scope['spv_single_lane'](spv))
+                self.assertTrue(spv_single_lane(spv))
                 result = subprocess.run(['spirv-val', '--target-env', 'spv1.3', str(spv)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 result = subprocess.run([SPIRV_CROSS, '--msl', str(spv)], capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertNotIn('simd_', result.stdout)
-                self.assertFalse(scope['spv_single_lane'](spv))
+                self.assertFalse(spv_single_lane(spv))
 
 
 if __name__ == '__main__':

@@ -97,12 +97,12 @@ static const uint32_t *shadow_snapshot(vkpool_t *pool,unsigned reg,VkDeviceSize 
     return mapped;
 }
 static uint32_t g_shadow_words[16][SHADOW_DISTINCT];
-static int shadow_pool_prepare(int stage,const vkshader_t *shader,vkshader_t *const active[3]){
+static int shadow_pool_prepare(int stage,const vkshader_t *shader,vkshader_t *const active[], int stage_count){
     if(!shader || !shader->shadow_map)return 1;
     if(!V.has_shadow_pool || stage!=1)return 0;
     // A vertex stage writing shared storage could change a handle after this
     // snapshot but before the fragment runs. Do not claim support for that case.
-    for(unsigned st=0;st<3;st+=2)if(active[st]){
+    for(int st=0;st<stage_count;st++)if(st!=1 && active[st]){
         const vkshader_t *other=active[st];if(other->raw_writer || other->xfb)return 0;
         for(int b=0;b<other->nbind;b++)if(other->b[b].flags&4)return 0;
     }

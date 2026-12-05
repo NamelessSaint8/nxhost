@@ -156,4 +156,5 @@ static void clear_color_texture(const p_clear_tex *c, vkimg_t *im, VkCommandBuff
     vk_tex_mark_gpu_write(im);
     vk_tex_wrote(im, c->tex, 5, NULL);
     vk_img_barrier_all(cb);
+    if (c->tex->d.flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET) vk_tex_writeback_linear(im, c->tex);
 }

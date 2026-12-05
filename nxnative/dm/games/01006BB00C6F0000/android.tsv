@@ -17,3 +17,6 @@ env	DM_NVN_ASYNC=1
 env	DM_PIN_REPLAY=prime
 env	DM_VK_UBWC=3
 env	DM_VK_PCACHE_DEFER=1
+
+benchmark	sword-pickup v131072 5 Press Enter immediately before picking up the sword on Toronbo Shores.
+benchmark	early-route v131072 1811 Press Enter at the start of the early-game route from Marin and Tarin's house.

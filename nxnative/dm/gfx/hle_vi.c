@@ -2,6 +2,9 @@
 // Host: returns host static objects; when hooking up Metal, the native window corresponds to the front end's CAMetalLayer (front_metal_layer()).
 #include "../host/hle.h"
 #include <stdatomic.h>
+#ifdef DM_AARCH32_BOOT
+#include "../host/aarch32/sdk_init_hooks.h"
+#endif
 
 static struct { uint32_t magic; } g_display = {0x50534944}, g_layer = {0x5259414c};
 static struct { uint32_t magic; void *layer; } g_native = {0x4e49574e, 0};
@@ -32,6 +35,23 @@ HLE_FORCE("_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayEPKNS0_21LayerCreati
 HLE_FORCE("_ZN2nn2vi15GetNativeWindowEPPvPNS0_5LayerE", "native window handle, passed to the NVN window builder; the host returns a static object", Result, h_vi_GetNative, void **out, void *layer) {
     (void)layer; *out = &g_native; return RES_OK;
 }
+#ifdef DM_AARCH32_BOOT
+void dm_a32_vi_initialize(void) { h_vi_Init(); }
+
+uint32_t dm_a32_vi_open_default_display(void **host_out) {
+    return h_vi_OpenDisp(host_out);
+}
+
+uint32_t dm_a32_vi_create_layer(void **host_out, void *host_display) {
+    if (host_display != &g_display) return RES_FAIL;
+    return h_vi_CreateLayer(host_out, host_display);
+}
+
+uint32_t dm_a32_vi_get_native_window(void **host_out, void *host_layer) {
+    if (host_layer != &g_layer) return RES_FAIL;
+    return h_vi_GetNative(host_out, host_layer);
+}
+#endif
 // Link's Awakening also crops its layer and tears the display down on exit; the SDK's versions dereference the vi service objects the host never made (SetLayerCrop: SIGSEGV at +0x64).
 // The crop is kept for the present: the Vulkan present (hle_vk.m), where Super Mario Galaxy keeps a 1920x1080 swapchain in handheld mode, draws into its top-left 1280x720 and
 // crops the layer to that every frame; and the NVN present when the game sets no window crop of its own (nvnWindowSetCrop; present_crop in hle_nvn.c), where Link's Awakening

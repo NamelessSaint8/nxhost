@@ -38,6 +38,7 @@ typedef int VkSampler;
 #define g_tracing 0
 static VkSampler samp_cached(int id) { return id; }
 static VkSampler vk_dummy_sampler(void) { return -1; }
+static VkSampler vk_dummy_compare_sampler(void) { return -2; }
 ''' + helpers + r'''
 int main(void) {
     const dpool_t textures = {.n = 4352}, samplers = {.n = 2304};
@@ -51,7 +52,7 @@ int main(void) {
     S.tex_base = 4352;
     S.samp_base = 2304;
     assert(texture_id(&binding, handle) == 4796);
-    assert(samp_for(1, &binding, handle) == vk_dummy_sampler());
+    assert(samp_for(1, &binding, handle, 0) == vk_dummy_sampler());
     assert(texture_id(&binding, 0) == 0);
     assert(texture_id(&binding, textures.n) == 0);
     binding.kind = RK_IMG_UBO;
@@ -62,16 +63,24 @@ int main(void) {
     // A global sampler can exceed the 12 bits used by a guest sampler ID.
     fragment_ubo[0] = 2050u << 20;
     binding.kind = RK_TEX_UBO;
-    assert(samp_for(1, &binding, handle) == 4354);
+    assert(samp_for(1, &binding, handle, 0) == 4354);
     binding.samp = RS_NONE;  // legacy combined UBO handle
-    assert(samp_for(1, &binding, fragment_ubo[0] | handle) == 4354);
+    assert(samp_for(1, &binding, fragment_ubo[0] | handle, 0) == 4354);
 
     // The command buffer already resolved this combined handle against its pool.
     uint64_t recorded = ((uint64_t)4354 << 20) | 4796;
     binding.kind = RK_TEX;
     binding.samp = RS_TEX;
     assert(texture_id(&binding, recorded) == 4796);
-    assert(samp_for(1, &binding, recorded) == 4354);
+    assert(samp_for(1, &binding, recorded, 0) == 4354);
+
+    // A driver-table array element carries its own sampler, even when
+    // legacy reflection leaves the sampler source unset.
+    binding.kind = RK_TEX_C2A;
+    binding.samp = RS_NONE;
+    assert(texture_id(&binding, recorded) == 4796);
+    assert(samp_for(1, &binding, recorded, 1) == 4354);
+    assert(samp_for(1, &binding, 0, 1) == vk_dummy_compare_sampler());
     return 0;
 }
 '''

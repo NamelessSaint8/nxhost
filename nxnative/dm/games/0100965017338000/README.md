@@ -4,6 +4,33 @@ Update 2.3.0 (`v458752`), SDK 17.5.9. NintendoWare Bezel Engine 2.9 on NVN, by N
 
 On the Mac (headless, docked): from a fresh save the opening movie with sound, the title, the player count and character setup, the Party Plaza with Toad's tour, the island map, and Mario Party on Mega Wiggler's Tree Party with CPU opponents: the turn-order roll, the dice block, moving on the board, the item shop, the 4-player minigame Snag the Flags (rules, practice and the match), its results, the save and turn 2. 60 fps on the board (frame time p99 about 18 ms), no crash, no `[RED]` line beyond those below. A shorter test than usual, at the user's request: one board, one minigame. Not tested on the iPhone: no IPA was built.
 
+## Android 2.0.0
+
+The [Android profile](versions/v196608/0100965017338000/android.tsv) registers update 2.0.0 (`v196608`). New installs start in Docked mode and keep the game's native frame target. The Lenovo Legion Y700 TB323FU test used Android 16, Adreno 840 and a 120 Hz display. The APK and saves were on adopted microSD. The RomFS image, shader bundle, logs and captures were on portable microSD.
+
+```sh
+python -m porter port "<folder with the cartridge and 2.0.0 update>" -k "<prod.keys>" --benchmark mega-wiggler
+python devtools/frame_pacing.py --profile 0100965017338000 --benchmark mega-wiggler
+```
+
+Select Docked in the pause menu on an existing install. On the island map choose **Mario Party**, add three CPU opponents and pick **Mega Wiggler's Tree Party**. Turn off motion minigames when prompted. The `plaza-walk` benchmark starts after Toad's introduction. Run each route once to warm the Vulkan caches before measuring.
+
+On Dec 3, 2026, the regular Android build completed using this profile. Device measurements used its shader bundle in a debug host with Vulkan validation disabled. Both benchmarks used 1920×1080 docked output and the game's original internal render scales.
+
+| 30-second warm benchmark with prime-core replay | Displayed FPS | p95 interval | p99 interval | Longest interval |
+|---|---:|---:|---:|---:|
+| Party Plaza walk | 60.00 | 16.67 ms | 16.67 ms | 16.89 ms |
+| Mega Wiggler turn-order dice, two runs | 59.86–59.95 | 16.67 ms | 16.67 ms | 25.00–33.34 ms |
+
+The profile uses `DM_PIN_REPLAY=prime` and the default Vulkan presentation scheduler. The replay thread was pinned to CPUs 6 and 7. With normal CPU scheduling and the same board and opponents, the turn-order dice had averaged 56.13–56.26 displayed FPS, with one 800–858 ms interval in each run. Turning off Vulkan presentation scheduling without pinning improved the dice runs to 57.78–58.00 FPS. With pinning, turning presentation scheduling off in the Plaza yielded the same 60.00 FPS average and increased the p95 interval to 25.00 ms.
+
+Loading the board with a cold cache compiled hundreds of Vulkan pipelines and caused long stalls. One cold run lost the Vulkan device entering the board with Birdo, Bowser and Waluigi. The warm retry with Waluigi, Shy Guy and Spike reached the board, and Mario rolled and moved to the item shop on turn one. The release installed on this tablet reused its learned cache and prewarmed all 1,012 recorded pipelines at launch. The port built 25,692 of 25,693 shaders. The remaining Bezel material shader (`cc85294e69f36dfa`) was absent from the recorded route. The profile remains a work in progress pending broader board and minigame testing.
+
+Two Android rendering changes came from this route.
+
+- The first board submission lost the Vulkan device in two runs, including one with a warm pipeline cache. Khronos validation reported a vertex-stage ballot on a device that exposes subgroup operations for other stages. The affected shader counts and packs visible board spaces. With the [single-lane lowering](../../../docs/reference/shaders.md#subgroup-operations-rewritten-for-a-one-lane-subgroup), each visible instance reserves one record with an atomic increment and writes its own transform.
+- The instanced board draws need the first instance from their GPU-generated arguments. The Android shader builder reads the [Vulkan draw parameter](../../../docs/reference/shaders.md#graphics-c0--0x644-the-draws-base-instance) for the same driver constant that the Metal backend replaces.
+
 ## What it needs
 
 | Setting | Where | Why |
@@ -55,5 +82,5 @@ General changes first needed here; each applies to every game:
 ## Open
 
 - Only one board and one minigame were played; the other boards, modes (Koopathlon, Bowser Kaboom Squad, Rhythm Kitchen, …) and most minigame NROs were not loaded. Motion minigames were turned off at the prompt.
-- Only the 2.3.0 build (`v458752`) is registered.
+- The Mac test above used 2.3.0 (`v458752`). Android testing used 2.0.0 (`v196608`).
 - iPhone: not built, not installed, not tested.

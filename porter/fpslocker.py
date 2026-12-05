@@ -3,8 +3,9 @@
 #   ALL_FPS write / evaluate_write / compare / evaluate_compare at MAIN addresses → fpslock.tsv in the data pack, which hle_fpslock.c reads at launch (DM_FPS_LOCKS) and
 #     writes into game memory on every present, as it does its own rows. The expressions depend only on the frame rate target, so they are evaluated here for 30 and 60
 #   MASTER_WRITE bytes → CUTS of a patches file for the rewriter (patch_nso.py DM_PATCHES_EXTRA), with the original bytes taken from the game's main
+#   refresh_rate compare forcing 30 fps → a conditional 30-fps hold on the host's 60-Hz display
 #   block timing: dropped (it switches off FPSLocker's own frame delay, which the host does not have)
-# A config that uses anything else (asm_a64, DECLARATIONS, VARIABLE / HEAP / ALIAS addresses, refresh_rate) is refused whole: its entries work together, and half of them
+# A config that uses anything else (asm_a64, DECLARATIONS, VARIABLE / HEAP / ALIAS addresses, other refresh rates) is refused whole: its entries work together, and half of them
 # can leave the game worse off than at 30 fps. Of the 1,462 configs on 2026-10-28, 1,160 convert.
 # Configs come from one warehouse commit pinned in porter/pins.py (FPSLOCKER); a build newer than it falls back to v4's head, which the port log marks untested.
 # The warehouse has no license: its configs are fetched for the player's own build at port time and never kept in the repository.
@@ -56,12 +57,15 @@ def fetch(title_id, build_id, timeout=30):
 
 
 def nso_image(path):
-    """main's memory image (text, ro, data at their offsets; no bss) and its build ID (32 hex digits), as patch_nso.py reads it"""
+    """Main's image and build ID, including BSS where the rewriter stores it in the output."""
     import lz4.block
     d = Path(path).read_bytes()
     if d[:4] != b'NSO0': raise Refused(f'{path} is not an NSO')
     flags = struct.unpack_from('<I', d, 0xc)[0]; segs = [struct.unpack_from('<III', d, 0x10 + i * 0x10) for i in range(3)]; csz = struct.unpack_from('<III', d, 0x60)
-    img = bytearray(segs[2][1] + segs[2][2])
+    data_end = segs[2][1] + segs[2][2]
+    bss_end = data_end + struct.unpack_from('<I', d, 0x3c)[0]
+    near_patch_off = (((bss_end + 0x3fff) & ~0x3fff) + 0x4000 + 0xffff) & ~0xffff
+    img = bytearray(bss_end if near_patch_off <= 0x7000000 else data_end)
     for i, (fo, mo, sz) in enumerate(segs):
         raw = d[fo:fo + csz[i]]
         img[mo:mo + sz] = lz4.block.decompress(raw, uncompressed_size=sz) if flags >> i & 1 else raw
@@ -142,10 +146,8 @@ def convert(text, image, build_id, source=''):
             continue
         if t not in ('write', 'evaluate_write', 'compare', 'evaluate_compare'): raise Refused(f'{what}: type {t!r}')
         kind = e.get('value_type')
-        if kind == 'refresh_rate': raise Refused(f'{what}: it sets the display rate (refresh_rate), which the host keeps at 60 Hz')
-        if kind not in TYPES: raise Refused(f'{what}: value type {kind!r}')
+        if kind not in TYPES and kind != 'refresh_rate': raise Refused(f'{what}: value type {kind!r}')
         ev = t.startswith('evaluate')
-        v = {tg: fmt(values(e.get('value'), kind, tg, ev), kind) for tg in TARGETS}
         cmp = '-'
         if t.endswith('compare'):
             op, ck = e.get('compare_type'), e.get('compare_value_type')
@@ -153,12 +155,18 @@ def convert(text, image, build_id, source=''):
             cv = values(e.get('compare_value'), ck, 60, False)
             if len(cv) != 1: raise Refused(f'{what}: compare value {e.get("compare_value")!r}')
             cmp = f'{ck} {chain(e.get("compare_address"), what)} {op} {fmt(cv, ck)}'
+        if kind == 'refresh_rate':
+            if t != 'compare' or e.get('value') != 30:
+                raise Refused(f'{what}: only a conditional 30 fps display hold is supported')
+            rows.append(f'{what}\trefresh_rate\t-\t30\t30\t{cmp}')
+            continue
+        v = {tg: fmt(values(e.get('value'), kind, tg, ev), kind) for tg in TARGETS}
         rows.append(f'{what}\t{kind}\t{chain(e.get("address"), what)}\t{v[30]}\t{v[60]}\t{cmp}')
     for i, e in enumerate(y.get('MASTER_WRITE') or []):
         what = f'MASTER_WRITE entry {i + 1}'
         if not isinstance(e, dict) or e.get('type') != 'bytes': raise Refused(f'{what}: type {e.get("type") if isinstance(e, dict) else e!r} (only bytes)')
         off, kind = e.get('main_offset'), e.get('value_type')
-        if not isinstance(off, int) or kind not in TYPES: raise Refused(f'{what}: main_offset {off!r}, value type {kind!r}')
+        if not isinstance(off, int) or off < 0 or kind not in TYPES: raise Refused(f'{what}: main_offset {off!r}, value type {kind!r}')
         new = b''.join(struct.pack('<' + TYPES[kind], n) for n in values(e.get('value'), kind, 60, False))
         if off + len(new) > len(image): raise Refused(f'{what}: main+{off:#x} is past main\'s image')
         old = image[off:off + len(new)]

@@ -21,8 +21,11 @@ void main() {
     for (uint i = 0; i < 4 && x + i < copy.dst_width; ++i) {
         uint sx = (2 * (x + i) + 1) * copy.src_width / (2 * copy.dst_width);
         data.words[copy.dst_depth + y * copy.dst_width + x + i] = data.words[sy * copy.src_width + sx];
-        uint packed = data.words[copy.src_stencil + sy * src_stride + sx / 4];
-        stencil |= ((packed >> ((sx % 4) * 8)) & 255) << (i * 8);
+        if (copy.src_stencil != 0) {
+            uint packed = data.words[copy.src_stencil + sy * src_stride + sx / 4];
+            stencil |= ((packed >> ((sx % 4) * 8)) & 255) << (i * 8);
+        }
     }
-    data.words[copy.dst_stencil + y * dst_stride + x / 4] = stencil;
+    if (copy.src_stencil != 0)
+        data.words[copy.dst_stencil + y * dst_stride + x / 4] = stencil;
 }

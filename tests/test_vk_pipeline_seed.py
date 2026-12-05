@@ -34,8 +34,9 @@ class VulkanPipelineSeed(unittest.TestCase):
 #include <unistd.h>
 #include "nvn_hmap.h"
 #include <CommonCrypto/CommonDigest.h>
-typedef struct { unsigned char bytes[1016]; } pkey;
+typedef struct { unsigned char bytes[1016]; unsigned char tess[72]; } pkey;
 #define PIPE_MAGIC 0x33455050u
+#define PIPE_RECORD_SIZE 1016
 #define VKLOG(...) do {} while (0)
 static const char *dm_main_build(void) { return "0123456789abcdef0123456789abcdef"; }
 #include "gfx_vk_recipes.inc"
@@ -46,12 +47,15 @@ int main(int argc, char **argv) {
     if (!f) return 1;
     size_t prefix = prepend_profile_recipes(&keys, &n);
     printf("%zu", prefix);
-    for (size_t i = 0; i < n; i++) printf(" %u", keys[i].bytes[24]);
+    for (size_t i = 0; i < n; i++) {
+        for (size_t j = 0; j < sizeof keys[i].tess; j++) if (keys[i].tess[j]) return 3;
+        printf(" %u", keys[i].bytes[24]);
+    }
     free(keys);
     // Model a different pipeline first drawn after prewarming.
     pkey draw = {0};
     draw.bytes[24] = 42;
-    if (fwrite(&draw, sizeof draw, 1, f) != 1) return 2;
+    if (fwrite(&draw, PIPE_RECORD_SIZE, 1, f) != 1) return 2;
     return fclose(f) != 0;
 }
 ''')

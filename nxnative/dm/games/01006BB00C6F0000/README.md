@@ -68,7 +68,7 @@ The target is the game's Switch cadence, with gameplay up to 60 fps, drops in he
 Build the Android app from your own base game and 1.1.0 update after following the [porter setup](../../../../README.md#setup-from-the-repository).
 
 ```sh
-python -m porter port "/path/to/Links Awakening" -k "/path/to/prod.keys" --title-id 01006BB00C6F0000 --version v131072
+python -m porter port "/path/to/Links Awakening" -k "/path/to/prod.keys" --benchmark sword-pickup
 ```
 
 The [Android profile](android.tsv) sets handheld mode on new installs. The porter attaches `vk_pipeline_seed.ppe` when the game build and shader bundle match.
@@ -78,10 +78,10 @@ The [Android profile](android.tsv) sets handheld mode on new installs. The porte
 1. Use a Legion Y700 TB323FU with Adreno 840 at 120 Hz. The extended run used the device's primary shared storage for game data. Select Handheld if an existing install saved a different mode. If it saved a 60 fps frame-rate override, set `rate60=0` in `settings.txt` while the app is stopped to restore the game's interval choice. Leave audio enabled.
 2. Load a pre-sword save in Marin and Tarin's house. Walk through Mabe Village to Toronbo Shores, take the sword, continue into the Mysterious Forest, and return through the village and the house. For the extended run, repeat the early forest movement and sword attacks. The timings below identify the measured segments.
 3. For a cold-cache check of the shipped seed, confirm `17 of 17 profile pipelines ready` in `log.txt`. To repeat the warm pickup comparison below, keep a pre-sword save, take the sword once to train the device's caches, and relaunch with `DM_VK_PREWARM_SYNC=1` in `env.txt`. Reload the pre-sword save for the timed pickup.
-4. Start the SurfaceFlinger recorder from the repository root and press Enter before taking the sword. Keep the app in the foreground and take screenshots after timing ends. Use `--seconds 1811` from the start of gameplay for the extended run. Add `--debug` at build time if you also want to record Vulkan presentation timestamps with `DM_VK_PACE_TRACE`.
+4. Start the SurfaceFlinger recorder from the repository root and press Enter before taking the sword. Keep the app in the foreground and take screenshots after timing ends. Select `--benchmark early-route` from the start of gameplay for the extended run. Add `--debug` at build time if you also want to record Vulkan presentation timestamps with `DM_VK_PACE_TRACE`.
 
 ```sh
-python devtools/frame_pacing.py --package org.nx2a.t01006bb00c6f0000 --seconds 5 > links-awakening-sword.json
+python devtools/frame_pacing.py --profile 01006BB00C6F0000 --benchmark sword-pickup > links-awakening-sword.json
 ```
 
 The startup fault at `main+0x1c180` comes from `MainCamera_1P` passing actor-table index `0xffff`. The constructor reads `main+0x214c889`, which fell inside `subsdk1` in successful Android boots and outside mapped guest modules in failing boots. The 1.1.0 cut retains the initialized zero for the missing index. Instruction replay at three module bases reproduced the fault in the original, verified the guard, and checked that valid indices still load their metadata byte. The guarded Android build loaded the Mabe Village autosave under both module layouts.

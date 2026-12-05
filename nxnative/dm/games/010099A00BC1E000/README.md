@@ -7,19 +7,25 @@ Update 1.0.2 (v131072), Nintendo SDK 5.4.0. Capcom's engine uses NVN and CRIWARE
 After [setting up nxhost](../../../../README.md#setup-from-the-repository), put your base game and 1.0.2 update dumps in the same folder. Run the following from the repository root.
 
 ```sh
-python -m porter port "/path/to/Resident Evil 4" --title-id 010099A00BC1E000 --version v131072 -k "/path/to/prod.keys"
+python -m porter port "/path/to/Resident Evil 4" --benchmark village -k "/path/to/prod.keys"
 ```
 
-The porter creates `ResidentEvil4.apk` and `ResidentEvil4-data/`. The profile starts new installs in docked mode with a 60 fps presentation target. The data pack includes `vk_pipeline_seed.ppe` when the executable and shader bundle match the recorded recipes. Add `--debug` to build with the same diagnostics as the benchmark APK.
+The `village` preset selects update 1.0.2. The porter creates `ResidentEvil4.apk` and `ResidentEvil4-data/`. The profile starts new installs in docked mode with a 60 fps presentation target. The data pack includes `vk_pipeline_seed.ppe` when the executable and shader bundle match the recorded recipes. Add `--debug` to build with the same diagnostics as the benchmark APK.
 
 ### Repeat the 60 fps measurements
 
 1. Use a Legion Y700 TB323FU with Adreno 840 and a 120 Hz display setting. Select Docked in the app's pause menu if an existing install saved a different mode. Confirm `replay thread on CPUs 6 7` and `256 of 256 profile pipelines ready` in `log.txt`.
 2. Start a new game and skip the opening movie with Minus. At the first Chapter 1-1 forest checkpoint, stand still and measure for 32 seconds. For the 45-second cabin check, follow the path to the first house, enter the ground-floor hallway, and start the sample when the first encounter begins.
-3. Use the SurfaceFlinger recorder from the repository root. Press Enter when the scene is ready. Keep the app in the foreground and take screenshots after timing ends. Change `--seconds` to 45 for the cabin check and `--package` if you built with a package override.
+3. Open the scene and run the SurfaceFlinger recorder from the repository root. Press Enter at the cue. Keep the app in the foreground and take screenshots after timing ends. Select the `cabin` benchmark for the cabin encounter. Pass `--package` if you built with a package override.
 
 ```sh
-python devtools/frame_pacing.py --package org.nx2a.residentevil4 --seconds 32 > re4-forest.json
+python devtools/frame_pacing.py --profile 010099A00BC1E000 --benchmark forest > re4-forest.json
+```
+
+For the 20-minute `village` benchmark, follow the trail from the cabin to the village entrance. Start the capture before triggering the first fight and keep playing until the capture finishes. The village result is pending.
+
+```sh
+python devtools/frame_pacing.py --profile 010099A00BC1E000 --benchmark village --samples re4-village.tsv > re4-village.json
 ```
 
 ## Android baseline

@@ -333,6 +333,13 @@ Android and macOS also conserve physical memory when preloading ordinary patched
 - **Fix:** the host reports each loaded module's real layout and reports other host memory as free (`hle_svc.c`).
 - **Found on:** [Fire Emblem Engage](../../dm/games/0100A6301214E000/README.md) (its note lists it among the host changes first needed there). IL2CPP throws a C++ exception for every managed exception, so Unity games need this; Mario ([Super Mario Bros. Wonder](../../dm/games/010015100B514000/README.md)) never threw.
 
+### `svcQueryMemory` returns contiguous free ranges
+
+- **Symptom:** The game spends about 20 CPU seconds in `nninitStartup`, making over 230 million memory queries.
+- **Cause:** The SDK advances to the end of each returned region. Outside the guest reservation, the host answered with a single 4 KiB free page.
+- **Fix:** The dispatcher bounds each free range by the guest reservation, current thread's stack, loaded images and their front patch areas. A query can step over the entire gap while still visiting each guest region.
+- **Found on:** [Luigi's Mansion 3 on Android](../../dm/games/0100DCA0064A6000/README.md#android-140).
+
 ### `MapPhysicalMemory` in 16 KB host pages
 
 - **Symptom:** `MapPhysicalMemory` faults on part of a page.

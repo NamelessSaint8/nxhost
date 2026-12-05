@@ -116,6 +116,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
         UReg,
         Imm,
         Cbuf,
+        BindlessCbuf,
     }
 
     readonly struct ASrc
@@ -229,7 +230,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
         {
             if (x.Bit(91))
             {
-                throw AFail(context, "constant buffer operand with its bank in a uniform register");
+                return new ASrc(AKind.BindlessCbuf, (int)x.SignedField(38, 54), x.Bits(32, 38), neg, abs);
             }
 
             (int bank, int offset) = AMapC0(context, x.Bits(54, 59), x.Bits(38, 54));
@@ -237,11 +238,9 @@ namespace Ryujinx.Graphics.Shader.Instructions
             return new ASrc(AKind.Cbuf, offset, bank, neg, abs);
         }
 
-        // NVN2 compute shaders lay out their driver constants in c[0] per shader (the control section counts them, QueryAmpereComputeC0Layout): from 0x10, the push
-        // constants, then a 0x10-byte entry per uniform buffer slot, then one per storage buffer slot, then an 8-byte handle per texture slot, then per image slot (all
-        // 205 compute shaders of Donkey Kong Bananza read their c[0] that way). They are mapped to the places the build's reflection and the host know: the push
-        // constants to c[24] (where the graphics stages read theirs), uniform slot r to c[0] + 0x210 + 0x10 r and storage slot s to c[0] + 0x310 + 0x10 s (NVN's
-        // compute tables), texture slot t to c[2] + 0x20 + 8 t and image slot i to c[2] + 0x120 + 8 i (NVN's handle tables). Other offsets stay.
+        // NVN2 compute lays out c[0] per shader. The two padded push blocks
+        // precede the uniform and storage rows and the four handle tables.
+        // Use the same independent push banks as the graphics stages.
         private static (int Bank, int Offset) AMapC0(EmitterContext context, int bank, int offset)
         {
             int[] layout = bank == 0 ? context.TranslatorContext.GpuAccessor.QueryAmpereComputeC0Layout() : null;
@@ -251,15 +250,28 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 return (bank, offset);
             }
 
-            int ubos = layout[0], ssbos = layout[1], textures = layout[2], size = layout[3], push = (layout[4] + 0xf) & ~0xf;
-            int ub = 0x10 + push;
+            int ubos = layout[0], ssbos = layout[1], textures = layout[2], size = layout[3];
+            int push0 = (layout[4] + 0xf) & ~0xf;
+            int push1 = layout.Length >= 9 ? (layout[8] + 0xf) & ~0xf : 0;
+            int sepTex = layout.Length >= 9 ? layout[5] : 0;
+            int sepSamp = layout.Length >= 9 ? layout[6] : 0;
+            int second = 0x10 + push0;
+            int ub = second + push1;
             int sb = ub + 0x10 * ubos;
             int hb = sb + 0x10 * ssbos;
-            int ib = hb + 8 * textures;
+            int tb = hb + 8 * textures;
+            int samp = tb + 8 * sepTex;
+            int ib = samp + 8 * sepSamp;
+            int end = layout.Length >= 9 ? Math.Min(size, ib + 8 * layout[7]) : size;
 
-            if (offset >= 0x10 && offset < ub)
+            if (offset >= 0x10 && offset < second)
             {
                 return (24, offset - 0x10);
+            }
+
+            if (offset >= second && offset < ub)
+            {
+                return (25, offset - second);
             }
 
             if (offset >= ub && offset < sb)
@@ -272,12 +284,22 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 return (0, 0x310 + (offset - sb));
             }
 
-            if (offset >= hb && offset < ib)
+            if (offset >= hb && offset < tb)
             {
                 return (2, 0x20 + (offset - hb));
             }
 
-            if (offset >= ib && offset < size)
+            if (offset >= tb && offset < samp)
+            {
+                return (2, 0x168 + (offset - tb));
+            }
+
+            if (offset >= samp && offset < ib)
+            {
+                return (2, 0x568 + (offset - samp));
+            }
+
+            if (offset >= ib && offset < end)
             {
                 return (2, 0x120 + (offset - ib));
             }
@@ -296,6 +318,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
                     return Register(s.Value, RegisterType.Uniform);
                 case AKind.Imm:
                     return Const(s.Value);
+                case AKind.BindlessCbuf:
+                    return AReadBindlessConstant(context, s.Bank, Const(0), s.Value, LsSize.B32);
                 default:
                     if ((s.Value & 3) != 0)
                     {
@@ -314,6 +338,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 AKind.Reg => s.Value == RegisterConsts.RegisterZeroIndex ? Const(0) : Register(s.Value + 1, RegisterType.Gpr),
                 AKind.UReg => s.Value == RegisterConsts.UniformZeroIndex ? Const(0) : Register(s.Value + 1, RegisterType.Uniform),
                 AKind.Imm => Const(s.Value < 0 ? -1 : 0),
+                AKind.BindlessCbuf => AReadBindlessConstant(context, s.Bank, Const(0), s.Value + 4, LsSize.B32),
                 _ => Cbuf(s.Bank, (s.Value >> 2) + 1),
             };
         }

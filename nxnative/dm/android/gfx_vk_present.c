@@ -290,16 +290,59 @@ static void ov_panel(ov_canvas cv, int st) {   // the pause menu, for menu state
     static const uint8_t bg[4] = {14, 14, 20, 236}, line[4] = {255, 255, 255, 40}, hi[4] = {255, 255, 255, 34}, dim[4] = {200, 200, 210, 255}, off[4] = {80, 80, 92, 255}, knob_off[4] = {215, 215, 222, 255};
     cv_rrect(&cv, 0, 0, W, (float)cv.h, rh * 0.18f, bg);
     int ts = (int)fmaxf(2, roundf(rh * 0.30f / 7)), is = (int)fmaxf(2, roundf(rh * 0.22f / 7));
-    float ty = pad + rh / 2; cv_text(&cv, (W - cv_text_w("PAUSED", ts)) / 2, ty, "PAUSED", ts, C_WHITE);
+    int cheat_menu = st & OV_MENU_CHEATS;
+    int page = OV_MENU_CHEAT_PAGE(st), start = page * OVC_PER_PAGE, safe = 0;
+    dm_cheat_menu_row cheats[OVC_PER_PAGE];
+    int total = cheat_menu ? dm_cheats_menu_view(start, cheats, OVC_PER_PAGE, &safe) : 0;
+    char page_title[32];
+    const char *title = cheat_menu ? "CHEATS" : "PAUSED";
+    if (total > OVC_PER_PAGE) {
+        snprintf(page_title, sizeof page_title, "CHEATS %d/%d", page + 1, (total + OVC_PER_PAGE - 1) / OVC_PER_PAGE);
+        title = page_title;
+    }
+    float ty = pad + rh / 2; cv_text(&cv, (W - cv_text_w(title, ts)) / 2, ty, title, ts, C_WHITE);
     cv_rrect(&cv, pad, pad + rh - 1, W - pad, pad + rh, 0.5f, line);
-    static const char *labels[OVM_N] = {"Controller overlay", "Rumble", "Show FPS", "Mode", "Frame rate", "Console", "Resume"};
+    static const char *labels[OVM_N] = {"Controller overlay", "Rumble", "Show FPS", "Mode", "Frame rate", "Cheats", "Console", "Resume"};
     int sel = (st >> 4 & 15) - 1;
     for (int i = 0; i < OVM_N; i++) {
         float y0 = pad + (i + 1) * rh, cy = y0 + rh / 2;
         if (i == sel) cv_rrect(&cv, pad * 0.6f, y0 + rh * 0.08f, W - pad * 0.6f, y0 + rh * 0.92f, rh * 0.14f, hi);
+        if (cheat_menu) {
+            const char *label = NULL;
+            if (i == OVC_BACK) label = "Back";
+            else if (i == OVC_PREV) label = start > 0 ? "Previous page" : safe ? "Restore saved cheats" : NULL;
+            else if (i == OVC_NEXT && start + OVC_PER_PAGE < total) label = "Next page";
+            else if (!total && i == 0) label = "No cheats for this build";
+            if (label) cv_text(&cv, (W - cv_text_w(label, is)) / 2, cy, label, is, total ? C_ACCENT : dim);
+            if (i < OVC_PER_PAGE && start + i < total) {
+                dm_cheat_menu_row *row = &cheats[i];
+                const char *status = row->disabled ? "Unavailable" : row->once ? (row->on ? "Queued" : "Apply") : row->on ? "ON" : "OFF";
+                float right = W - pad * 1.6f - cv_text_w(status, is);
+                float room = right - pad * 2.6f;
+                char *second = NULL;
+                if (cv_text_w(row->name, is) > room) {
+                    char *split = row->name + strlen(row->name) / 2;
+                    while (split > row->name && *split != ' ') split--;
+                    if (split > row->name) { *split = 0; second = split + 1; }
+                }
+                int size = is;
+                while (size > 1 && (cv_text_w(row->name, size) > room || (second && cv_text_w(second, size) > room))) size--;
+                size_t n = strlen(row->name);
+                while (n && cv_text_w(row->name, size) > room) row->name[--n] = 0;
+                const uint8_t *ink = row->disabled ? dim : C_WHITE;
+                cv_text(&cv, pad * 1.6f, cy - (second ? rh * 0.17f : 0), row->name, size, ink);
+                if (second) {
+                    n = strlen(second);
+                    while (n && cv_text_w(second, size) > room) second[--n] = 0;
+                    cv_text(&cv, pad * 1.6f, cy + rh * 0.17f, second, size, ink);
+                }
+                cv_text(&cv, right, cy, status, is, row->on && !row->disabled ? C_ACCENT : dim);
+            }
+            continue;
+        }
         if (i == OVM_RESUME) { cv_text(&cv, (W - cv_text_w(labels[i], is)) / 2, cy, labels[i], is, C_ACCENT); continue; }
         cv_text(&cv, pad * 1.6f, cy, labels[i], is, i == sel ? C_WHITE : dim);
-        if (i == OVM_CONSOLE) {   // a prompt, not a switch: the word on the right says what picking it does
+        if (i == OVM_CONSOLE || i == OVM_CHEATS) {
             const char *word = "Open";
             cv_text(&cv, W - pad * 1.6f - cv_text_w(word, is), cy, word, is, C_ACCENT);
             continue;
@@ -571,7 +614,7 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
 // it cannot go out early. A frame that would not be ready in time moves the cadence to the first vsync it can make (a "resync": one longer frame, and from then on a vsync of
 // slack). The pause menu's redraws carry no time. DM_VK_PACE=0 (live) presents without times
 static uint64_t g_refresh_ns, g_pace_target, g_pace_anchor, g_pace_n, g_pace_resync, g_pace_slip; static uint32_t g_pace_id; static int g_pace_on = 1;
-static int g_pace_half_guard;
+static int g_pace_half_guard, g_pace_recovery = 1;
 static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 static void pace_reset(void) { g_pace_target = g_pace_anchor = g_refresh_ns = 0; }
 static uint64_t pace_snap(uint64_t t) {   // the first vsync at or after t on the grid through the anchor
@@ -590,6 +633,8 @@ static uint64_t pace_desired(double period, pace_trace *trace) {   // the frame'
     if (g_pace_n % 30 == 0) {
         const char *e = getenv("DM_VK_PACE"); g_pace_on = !(e && !atoi(e));
         const char *guard = getenv("DM_VK_PACE_HALF_GUARD"); g_pace_half_guard = guard && atoi(guard);
+        const char *recovery = getenv("DM_VK_PACE_RECOVERY");
+        g_pace_recovery = !recovery || atoi(recovery);
     }
     if (!g_refresh_ns || g_pace_n % 120 == 0) {
         VkRefreshCycleDurationGOOGLE rc;
@@ -633,7 +678,8 @@ static uint64_t pace_desired(double period, pace_trace *trace) {   // the frame'
     // in 4,200 (5 shown late), and going on until the target was under a vsync away made 54 in 3,600 go out late
     double g = vk_pace_gpu_ms(trace ? &trace->gpu_sample : NULL);
     uint64_t gpu = (uint64_t)((g > 4 ? g : 4) * 1e6) + 3000000;
-    uint64_t now = mono_ns(), t = g_pace_target ? pace_snap(g_pace_target + (uint64_t)(period * 1e9) - g_refresh_ns / 2) : 0;
+    uint64_t period_ns = (uint64_t)(period * 1e9);
+    uint64_t now = mono_ns(), t = g_pace_target ? pace_snap(g_pace_target + period_ns - g_refresh_ns / 2) : 0;
     if (trace) {
         trace->decision_ns = now;
         trace->candidate_ns = t;
@@ -646,6 +692,22 @@ static uint64_t pace_desired(double period, pace_trace *trace) {   // the frame'
         if (trace) trace->reason = g_pace_target ? "deadline" : refresh_changed ? "refresh" : "startup";
         if (g_pace_target) g_pace_resync++;
         t = pace_snap(now + gpu + g_refresh_ns * 3 / 2);
+    }
+    // A timestamp span can contain a stall between GPU submissions. A late frame
+    // gave the next present a target hundreds of milliseconds in the future
+    // in Skywalker Saga, blocking the present queue again after the GPU recovered.
+    // Present as soon as ready when the target is beyond the near-term cadence.
+    // Keep the usual FIFO queue lead (up to 89 ms at 60 FPS on the tablet),
+    // with a six-frame limit and one refresh for vsync rounding.
+    if (g_pace_recovery && t > now + 6 * period_ns + g_refresh_ns) {
+        static unsigned reports;
+        if (reports < 12) {
+            reports++;
+            VKLOG("presentation recovery: dropped a %.1f ms lead after a %.1f ms GPU span", (t - now) / 1e6, g);
+        }
+        g_pace_target = 0;
+        if (trace) trace->reason = "recovery";
+        return 0;
     }
     g_pace_target = t;
     if (trace) trace->target_ns = t;
@@ -819,8 +881,15 @@ static void *present_thread(void *arg) {
 }
 static void present_thread_start(void) { pthread_t t; pthread_create(&t, NULL, present_thread, NULL); pthread_detach(t); }
 static uint64_t present_enqueue(vkimg_t *im, const int crop[4], uint64_t n, double period) {   // im NULL: nothing to show, the ticket still completes in order
-    static int sync = -1; static pthread_once_t once = PTHREAD_ONCE_INIT;
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+#ifdef DM_AARCH32_BOOT
+    // A32 teardown can release the backing immediately after the native queue
+    // finishes. The Android present worker keeps an image for overlay redraws.
+    const int sync = 1;
+#else
+    static int sync = -1;
     if (sync < 0) sync = getenv("DM_VK_SYNC_PRESENT") != NULL;
+#endif
     if (sync || !dm_front_window()) {   // headless: nothing to show; or presenting on this thread
         if (sync && im) { pthread_mutex_lock(&g_present_mu); if (swap_make()) present_window(im, crop, period, n); pthread_mutex_unlock(&g_present_mu); }
         pthread_mutex_lock(&g_pq_mu); if (g_pq_tail == g_pq_head) g_pq_done = n; pthread_mutex_unlock(&g_pq_mu);   // done at once (after any queued ones)
@@ -866,7 +935,10 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
         VKLOG("pipeline cache creation feedback: confirmed application hits %llu, unconfirmed %llu (cumulative successful creations)",
               (unsigned long long)cache_hits, (unsigned long long)cache_unconfirmed);
         void vk_pass_report(void); vk_pass_report();
+        vk_gmem_report(n);
+        void vk_sparse_storage_report(void); vk_sparse_storage_report();
         void vk_mesh_indirect_report(void);vk_mesh_indirect_report();
+        void vk_index_batch_report(void); vk_index_batch_report();
         void vk_counter_metrics_report(void);vk_counter_metrics_report();
         vk_occ_report();
         void vk_texture_expr_report(void);vk_texture_expr_report();
@@ -876,7 +948,7 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     if (im->layout != VK_IMAGE_LAYOUT_GENERAL) { undrawn++; return present_enqueue(NULL, NULL, n, period); }   // never drawn into: nothing to show yet
     shown++; atomic_fetch_add(&g_fps_frames, 1);
     const char *report=getenv("DM_VK_PASS_REPORT");int at=report?atoi(report):0;
-    if(at>0 && (at==1 || n>=(uint64_t)at)){void vk_pass_report(void);vk_pass_report();setenv("DM_VK_PASS_REPORT","0",1);}
+    if(at>0 && (at==1 || n>=(uint64_t)at)){void vk_pass_report(void);vk_pass_report();vk_gmem_report(n);setenv("DM_VK_PASS_REPORT","0",1);}
     if (shot_wanted(n)) shot(im, n);
     { void vk_pass_dump_poll(uint64_t done); uint64_t vk_fence_done(void); vk_pass_dump_poll(vk_fence_done()); void vk_pass_frame(void); vk_pass_frame(); void vk_tex_sweep(void); vk_tex_sweep(); }
     if (n % 1800 == 0) {   // every ~30 s: the pipeline cache to disk on a thread of its own (an Android app can be killed without any exit path)

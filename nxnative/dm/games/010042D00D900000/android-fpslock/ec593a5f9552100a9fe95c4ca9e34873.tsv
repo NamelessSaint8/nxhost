@@ -1,0 +1,4 @@
+# Skywalker Saga 1.10.0. Use the engine swap mode with 12/15.5 ms dynamic-resolution thresholds at 60 FPS.
+# Mode 2 comes from the FPSLocker-Warehouse EC593A5F9552100A configuration.
+build	ec593a5f9552100a9fe95c4ca9e34873
+video swap mode	int32	0xAA62FF0	3	2	-

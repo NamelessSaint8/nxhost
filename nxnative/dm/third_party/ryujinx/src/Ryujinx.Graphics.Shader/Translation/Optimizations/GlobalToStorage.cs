@@ -788,6 +788,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         private const int GmemMapLog2 = 12;
         private const int WideGmemMapLog2 = 13;
         private const int GmemMapEntryWords = 8;
+        private const int GmemBucketLog2 = 10;
         private const int GmemMapNoWriteLog = 1; // dmsh_abi.h: host explicitly does not consume this pool's page log
 
         // nxnative: the write log (dmsh_abi.h DMSH_GMEM_LOG_*), reserved under the same sentinel slot at offset 1: the set of guest pages (address >> 12) the stores and atomics wrote,
@@ -855,12 +856,39 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             }
 
             // The last entry whose start is at or below the address (entry 0 starts at 0, so there always is one)
-            Operand index = Const(0);
-
             int mapLog2 = gpuAccessor.QueryHostSupportsWideGmemMap() ? WideGmemMapLog2 : GmemMapLog2;
-            for (int step = 1 << (mapLog2 - 1); step != 0; step >>= 1)
+            bool indexedMap = gpuAccessor.QueryHostSupportsIndexedGmemMap();
+            Operand index = indexedMap ? Local() : Const(0);
+            Operand lblFound = indexedMap ? Label() : null;
+            if (indexedMap)
             {
-                Operand candidate = context.IAdd(index, Const(step));
+                context.Copy(index, Const(0));
+                Operand lblSearch = Label();
+                int flag = mapLog2 == WideGmemMapLog2 ? 4 : 2;
+                Operand enabled = context.BitwiseAnd(MapWord(Const(0), 6), Const(flag));
+                context.BranchIfFalse(lblSearch, context.ICompareNotEqual(enabled, Const(0)));
+
+                Operand page = context.BitwiseOr(context.ShiftLeft(addrHigh, Const(11)), context.ShiftRightU32(addrLow, Const(21)));
+                Operand hash = context.ShiftRightU32(context.IMultiply(page, Const(unchecked((int)0x9e3779b1))), Const(32 - GmemBucketLog2));
+                Operand bucket = context.IAdd(Const((1 << mapLog2) - (1 << GmemBucketLog2)), hash);
+                Operand cached = MapWord(context.IMultiply(bucket, Const(GmemMapEntryWords)), 6);
+                Operand entry = context.IMultiply(cached, Const(GmemMapEntryWords));
+                Operand loLow = MapWord(entry, 0), loHigh = MapWord(entry, 1);
+                Operand hiLow = MapWord(entry, 2), hiHigh = MapWord(entry, 3);
+                Operand aboveStart = context.BitwiseOr(
+                    context.ICompareLessUnsigned(loHigh, addrHigh),
+                    context.BitwiseAnd(context.ICompareEqual(loHigh, addrHigh), context.ICompareLessOrEqualUnsigned(loLow, addrLow)));
+                Operand belowEnd = context.BitwiseOr(
+                    context.ICompareLessUnsigned(addrHigh, hiHigh),
+                    context.BitwiseAnd(context.ICompareEqual(addrHigh, hiHigh), context.ICompareLessUnsigned(addrLow, hiLow)));
+                context.BranchIfFalse(lblSearch, context.BitwiseAnd(aboveStart, belowEnd));
+                context.Copy(index, cached);
+                context.Branch(lblFound);
+                context.MarkLabel(lblSearch);
+            }
+            Operand Probe(Operand step)
+            {
+                Operand candidate = context.IAdd(index, step);
                 Operand entry = context.IMultiply(candidate, Const(GmemMapEntryWords));
                 Operand startLow = MapWord(entry, 0);
                 Operand startHigh = MapWord(entry, 1);
@@ -869,7 +897,26 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     context.ICompareLessUnsigned(startHigh, addrHigh),
                     context.BitwiseAnd(context.ICompareEqual(startHigh, addrHigh), context.ICompareLessOrEqualUnsigned(startLow, addrLow)));
 
-                index = context.ConditionalSelect(atOrBelow, candidate, index);
+                return context.ConditionalSelect(atOrBelow, candidate, index);
+            }
+            if (indexedMap)
+            {
+                // Keep the slow path compact even when there are dozens of
+                // global loads in the same material.
+                Operand step = Local(), lblProbe = Label();
+                context.Copy(step, Const(1 << (mapLog2 - 1)));
+                context.MarkLabel(lblProbe);
+                context.Copy(index, Probe(step));
+                context.Copy(step, context.ShiftRightU32(step, Const(1)));
+                context.BranchIfTrue(lblProbe, context.ICompareNotEqual(step, Const(0)));
+                context.MarkLabel(lblFound);
+            }
+            else
+            {
+                for (int step = 1 << (mapLog2 - 1); step != 0; step >>= 1)
+                {
+                    index = Probe(Const(step));
+                }
             }
 
             Operand found = context.IMultiply(index, Const(GmemMapEntryWords));

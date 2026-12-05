@@ -69,7 +69,7 @@ static int draw_mesh_indirect_gpu(const uint8_t *op,uint64_t args,VkBuffer sourc
     // mesh bit 1 selects the device-argument module variant, while bit 0
     // retains the native task/mesh pipeline and its original eight-byte ABI.
     int iso=isolate_select(mesh,S.sh[1]);
-    if(!prepare_draw(4,0,3)){if(iso)isolate_finish_draw(0);return 1;}
+    if(!prepare_draw(4,0,3,NULL,NULL)){if(iso)isolate_finish_draw(0);return 1;}
     int issued=0;
     int allowed=draw_allowed();if(!(dbg_draw()&1) && allowed){
         uint64_t snapshot=entry->snapshot;

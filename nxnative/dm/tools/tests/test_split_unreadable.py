@@ -37,6 +37,51 @@ class NlgLayout(unittest.TestCase):
                 ss.nlg_dict(d, '/a.dict')
 
 
+class NlgHsog(unittest.TestCase):
+    def program(self):
+        header = bytearray(0x80)
+        struct.pack_into('<4sIII', header, 0, b'HSOG', 3 << 16, 0x200, 0x1100)
+        struct.pack_into('<2I', header, 0x10, 0x100, 0)
+        struct.pack_into('<2I', header, 0x28, 0, 0x880)
+        code = bytearray(0x200)
+        for offset, sph_stage in ((0, 5), (0x100, 1)):
+            code[offset:offset + 4] = ss.GFX_MAGIC
+            struct.pack_into('<I', code, offset + 0x30, sph_stage << 10)
+        ctl = bytearray(0x880)
+        ctl[:4] = ss.CTL_MAGIC
+        struct.pack_into('<I', ctl, 0x20, len(ctl))
+        struct.pack_into('<I', ctl, 0x704, 0x100)
+        return header + code + ctl + ctl
+
+    def test_raw_archive_pairs_stages_by_explicit_offsets(self):
+        program = self.program()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            index = bytearray(0x34)
+            index[:8] = ss.NLG_DICT + b'\1\1\0\0'
+            struct.pack_into('<I', index, 8, 7)
+            struct.pack_into('<HBB', index, 0x10, 1, 2, 2)
+            struct.pack_into('<4H', index, 0x2c, 1, 0, 1, 1)
+            for offset, size, file in ((0, 12, 0), (0, 0, 1), (0, 0, 0), (12, len(program), 0), *((0, 0, 0),) * 3):
+                index += struct.pack('<IIIHBB', offset, size, 0, 0, file, 0)
+            (root / 'a.dict').write_bytes(index + b'.data\0.debug\0')
+            (root / 'a.data').write_bytes(struct.pack('<3I', ss.NLG_HSOG_LEAF, len(program), 0) + program)
+            _, keys, pairs, extra = ss.scan_file((str(root / 'a.dict'), 'a.dict'))
+        self.assertEqual({shader[1] for shader in keys.values()}, {'vs', 'ps'})
+        self.assertEqual(len(pairs), 1)
+        self.assertEqual(extra, {})
+
+    def test_program_rejects_a_length_outside_its_code_section(self):
+        program = self.program()
+        struct.pack_into('<I', program, 0x280 + 0x704, 0x200)
+        with self.assertRaisesRegex(SystemExit, 'HSOG vs data crosses'):
+            ss.nlg_hsog_program(program, 'synthetic#var')
+
+    def test_resource_walk_rejects_cycles(self):
+        with self.assertRaisesRegex(SystemExit, 'duplicate resource table entry'):
+            list(ss.nlg_hsog_leaves(struct.pack('<3I', 1 << 31, 1, 0), 1, 'synthetic'))
+
+
 class ScanFile(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()); self.addCleanup(lambda: __import__('shutil').rmtree(self.tmp))

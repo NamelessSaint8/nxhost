@@ -131,6 +131,9 @@ class DeriveProfile(Base):
         self.assertIn('frame step stubs for other builds only', (self.pdir / 'game.tsv').read_text())
         (self.src / 'patches.py').write_text(f'FRAME_STEP = {{"{BID}": 1, "{BID2}": 2}}\n')   # the derived main has stubs too
         self.derive(); self.assertEqual(game.Game(self.pdir).get('fps_target'), '60')
+        (self.src / 'patches.py').write_text('def render_only(ctx):\n    ctx.render_scale = 1\n    ctx.frame_step = False\n'
+                                          f'FRAME_STEP = {{"{BID}": 1, "{BID2}": render_only}}\n')
+        self.derive(); self.assertEqual(game.Game(self.pdir).get('fps_target'), '0')
         (self.src / 'patches.py').write_text('CUTS = {}\n'); self.derive()   # no frame step in the profile
         self.assertEqual(game.Game(self.pdir).get('fps_target'), '60')
         (self.src / 'patches.py').write_text(f'FRAME_STEP = {{"{BID}": 1}}\n'); self.derive()

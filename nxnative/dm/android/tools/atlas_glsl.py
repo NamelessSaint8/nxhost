@@ -97,6 +97,7 @@ def compose(source, stage=None):
         if not calls: continue
         if decl['descriptors']: raise ValueError(f'{name}: atlas descriptor arrays are not supported yet')
         allowed = {'textureSize':'size', 'textureQueryLevels':'levels', 'texelFetch':'fetch', 'textureLod':'lod',
+                   'textureGrad':'grad',
                    'textureLodOffset':'lod_offset', 'texelFetchOffset':'fetch_offset',
                    'textureGather':'gather', 'textureGatherOffset':'gather_offset', 'textureGatherOffsets':'gather_offsets'}
         fragment = any(call[1] in ('texture', 'textureQueryLod', 'textureOffset') for call in calls)
@@ -130,6 +131,7 @@ def compose(source, stage=None):
 
 def _advanced_prototypes(tag, operations):
     text = 'uint TAG_word(uint i);\n'
+    if 'textureGrad' in operations: text += 'vec4 TAG_grad(vec3 p,vec2 dx,vec2 dy);\n'
     if operations & {'textureLodOffset', 'textureOffset'}:
         text += 'vec4 TAG_lod_offset(vec3 p,float lod,ivec2 offset);\n'
     if 'texelFetchOffset' in operations: text += 'vec4 TAG_fetch_offset(ivec3 p,int level,ivec2 offset);\n'
@@ -199,6 +201,18 @@ vec4 TAG_lod(vec3 p,float lod){
     if(minFilter<4u)return TAG_filter(p.xy,layer,int(floor(lambda+.5)),linearFilter);
     int low=int(floor(lambda)),high=min(low+1,int(TAG_word(1))-1);
     return mix(TAG_filter(p.xy,layer,low,linearFilter),TAG_filter(p.xy,layer,high,linearFilter),fract(lambda));
+}
+'''
+    if 'textureGrad' in operations:
+        # The atlas rejects anisotropic samplers for directional operations.
+        # For isotropic filtering the major footprint axis selects the mip.
+        text += r'''
+vec4 TAG_grad(vec3 p,vec2 dx,vec2 dy){
+    if(TAG_word(0)==0u)return textureGrad(SAMPLER,p,dx,dy);
+    vec2 size=vec2(TAG_size(0).xy);
+    dx*=size;dy*=size;
+    float footprint=max(dot(dx,dx),dot(dy,dy));
+    return TAG_lod(p,.5*log2(max(footprint,1e-30)));
 }
 '''
     if fragment:

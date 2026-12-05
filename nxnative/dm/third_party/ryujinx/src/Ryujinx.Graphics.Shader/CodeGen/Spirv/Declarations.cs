@@ -178,6 +178,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                         _ => throw new InvalidOperationException($"Invalid sampler type \"{sampler.Type & SamplerType.Mask}\"."),
                     };
 
+                    if (dim == Dim.Dim1D)
+                    {
+                        context.AddCapability(Capability.Sampled1D);
+                    }
+
                     imageType = context.TypeImage(
                         context.TypeFP32(),
                         dim,
@@ -233,6 +238,11 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 int setIndex = context.TargetApi == TargetApi.Vulkan ? image.Set : 0;
 
                 Dim dim = GetDim(image.Type);
+
+                if (GetDim(image.Type) == Dim.Dim1D)
+                {
+                    context.AddCapability(Capability.Image1D);
+                }
 
                 SpvInstruction imageType = context.TypeImage(
                     context.GetType(image.Format.GetComponentType()),
@@ -359,7 +369,10 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                     IoVariable ioVariable = ioDefinition.IoVariable;
                     if (ioVariable == IoVariable.UserDefined)
                     {
-                        iq = context.Definitions.ImapTypes[ioDefinition.Location].GetFirstUsedType();
+                        int location = ioDefinition.Location;
+                        iq = location < AttributeConsts.RawVertexLocation
+                            ? context.Definitions.ImapTypes[location].GetFirstUsedType()
+                            : location == AttributeConsts.WeightedBarycentricLocation ? PixelImap.ScreenLinear : PixelImap.Constant;
                     }
                     else
                     {

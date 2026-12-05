@@ -43,7 +43,7 @@ HLE_FORCE("_ZN2nn7account8OpenUserEPNS0_10UserHandleERKNS0_3UidE", "open user; t
     h->v[0] = uid->v[0]; h->v[1] = uid->v[1]; h->v[2] = HANDLE_MAGIC; return RES_OK;
 }
 HLE_FORCE("_ZN2nn7account9GetUserIdEPNS0_3UidERKNS0_10UserHandleE", "gets the Uid from the handle", Result, h_acc_GetUserId, Uid *out, const UserHandle *h) {
-    if (h->v[2] != HANDLE_MAGIC) die("account::GetUserId: the handle was not issued by the host (%#llx)", h->v[2]);
+    if (h->v[2] != HANDLE_MAGIC) die("account::GetUserId: the handle was not issued by the host (%#llx)", (unsigned long long)h->v[2]);
     out->v[0] = h->v[0]; out->v[1] = h->v[1]; return RES_OK;
 }
 // nn::account::Nickname = struct { char name[33]; }, UTF-8
@@ -111,3 +111,68 @@ HLE_FORCE("_ZN2nn7account12AsyncContext6CancelEv", "async context cancel; no req
 HLE_FORCE("_ZN2nn7account12AsyncContext7HasDoneEPb", "async context: always done", Result, h_acc_AcHasDone, void *self, uint8_t *done) { (void)self; *done = 1; return RES_OK; }
 HLE_FORCE("_ZN2nn7account12AsyncContextD1Ev", "async context destructor; no session to close", void, h_acc_AcDtor, void *self) { (void)self; }
 HLE_FORCE("_ZN2nn7account12AsyncContextaSEOS1_", "async context move assignment; the object holds no host state", void *, h_acc_AcMove, void *self, void *other) { (void)other; return self; }
+
+#ifdef DM_AARCH32_BOOT
+#include "aarch32/sdk_init_hooks.h"
+
+_Static_assert(sizeof(dm_a32_account_uid) == sizeof(Uid), "A32 Uid");
+_Static_assert(sizeof(dm_a32_account_user) == sizeof(UserHandle), "A32 UserHandle");
+
+void dm_a32_account_initialize(void) { h_acc_Init(); }
+
+unsigned dm_a32_account_try_open_preselected(dm_a32_account_user *out) {
+    UserHandle user;
+    unsigned opened = h_acc_TryOpenPre(&user);
+    if (opened) memcpy(out, &user, sizeof user);
+    return opened;
+}
+
+uint32_t dm_a32_account_get_last_opened(dm_a32_account_uid *out) {
+    Uid uid;
+    Result result = h_acc_LastOpened(&uid);
+    if (!result) memcpy(out, &uid, sizeof uid);
+    return result;
+}
+
+uint32_t dm_a32_account_open_user(dm_a32_account_user *out, const dm_a32_account_uid *input) {
+    Uid uid;
+    UserHandle user;
+    memcpy(&uid, input, sizeof uid);
+    Result result = h_acc_OpenUser(&user, &uid);
+    if (!result) memcpy(out, &user, sizeof user);
+    return result;
+}
+
+uint32_t dm_a32_account_get_user_id(dm_a32_account_uid *out, const dm_a32_account_user *input) {
+    UserHandle user;
+    Uid uid;
+    memcpy(&user, input, sizeof user);
+    if (user.v[2] != HANDLE_MAGIC) return RES_FAIL;
+    Result result = h_acc_GetUserId(&uid, &user);
+    if (!result) memcpy(out, &uid, sizeof uid);
+    return result;
+}
+
+uint32_t dm_a32_account_list_open(int32_t *out_count, dm_a32_account_uid *out) {
+    Uid uid;
+    int count;
+    Result result = h_acc_ListOpen(&count, &uid, 1);
+    if (!result) {
+        *out_count = count;
+        if (count) memcpy(out, &uid, sizeof uid);
+    }
+    return result;
+}
+
+uint32_t dm_a32_account_get_nickname(char *out, const dm_a32_account_uid *input) {
+    Uid uid;
+    memcpy(&uid, input, sizeof uid);
+    return h_acc_GetNick(out, &uid);
+}
+
+void dm_a32_account_close_user(const dm_a32_account_user *input) {
+    UserHandle user;
+    memcpy(&user, input, sizeof user);
+    h_acc_CloseUser(&user);
+}
+#endif

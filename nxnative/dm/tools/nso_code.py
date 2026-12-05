@@ -105,6 +105,18 @@ def data_blocks(img, text_end, md):
     return out
 
 
+def branch_padding(img, text_end):
+    """Zero instruction words between unwind ranges, after a return and before the next function."""
+    last = 0
+    for start, end in fde_ranges(img):
+        if start >= text_end: break
+        if last and last % 4 == start % 4 == 0 and 0 < start - last <= 0x1c:
+            ret, = struct.unpack_from('<I', img, last - 4)
+            if ret & 0xfffffc1f == 0xd65f0000 and not any(img[last:start]):
+                yield from range(last, start, 4)
+        last = max(last, end)
+
+
 if __name__ == '__main__':
     import sys
     from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM

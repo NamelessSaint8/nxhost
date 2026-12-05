@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Collect the NRO modules a game registers (nn::ro): every SHA-256 its NRR files list (RomFS .nrr/*.nrr), found as loose files or inside the RomFS's archives.
-Usage: nro_collect.py <RomFS> <out dir> [<nrr name>]
+Usage: nro_collect.py <RomFS> <out dir> [<nrr name>] [--boot-main <ExeFS main>]
 Writes <out dir>/<name>.nro for each registered NRO found and <out dir>/nro.tsv (name, SHA-256, size, NRR, where it was found); exits 1 when a registered hash is not found.
 An online SDK (ONLINE_SDKS: Epic Online Services, by its export EOS_Platform_Create) is listed with the name 'refused' and not written: the host refuses to load it.
 <nrr name> picks one NRR (default: every NRR; Super Smash Bros. Ultimate 13.0.5 ships 14, one per release, cross2_130004.nrr the newest, with the 98 current hashes).
+--boot-main checks a known boot executable for embedded modules and keeps only hashes registered in the NRR.
 The game passes nn::ro::LoadModule the NRO's bytes; the host finds the rewritten copy by that SHA-256 (hle_ro.c), so the names here are only labels: nro<index> in hash order.
 Where: a loose file whose bytes at +0x10 are NRO0 (Hades and Hades II ship their EOS SDK so); the .nro files among the current files of an archive with an index (Super Smash Bros. Ultimate's data.arc,
 read by dm/gfx/tools/smash_arc.py: 98 NROs, while the NRRs of every older release also register 666 superseded copies the archive still holds, which are left out); else a scan of the
 other RomFS files for stored NROs and zstd frames that inflate to one (on data.arc: all 764 registered hashes in 7 minutes)."""
+import argparse
 import hashlib, struct, sys
 from multiprocessing import Pool
 from romfs import os, open, mmap
@@ -28,7 +30,8 @@ def nrr_hashes(romfs, only=None):
     for dp, _, fs in os.walk(romfs):
         for f in sorted(fs):
             if not f.endswith('.nrr') or (only and f != only): continue
-            d = open(os.path.join(dp, f), 'rb').read()
+            with open(os.path.join(dp, f), 'rb') as stream:
+                d = stream.read()
             if d[:4] != b'NRR0': continue
             off, cnt = struct.unpack_from('<II', d, 0x340)
             for i in range(cnt): out.setdefault(d[off + 32 * i:off + 32 * i + 32], f)
@@ -90,8 +93,14 @@ def online_sdk(body):   # the online SDK an NRO is (by its exports), or None
 
 
 def main():
-    romfs, out = sys.argv[1], sys.argv[2]
-    want = nrr_hashes(romfs, sys.argv[3] if len(sys.argv) > 3 else None)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('romfs')
+    parser.add_argument('out')
+    parser.add_argument('nrr', nargs='?')
+    parser.add_argument('--boot-main', help='ExeFS main to check for an embedded registered NRO')
+    args = parser.parse_args()
+    romfs, out = args.romfs, args.out
+    want = nrr_hashes(romfs, args.nrr)
     if not want: sys.exit(f'no NRR file with hashes in {romfs}')
     os.makedirs(out, exist_ok=True)
     found, big, indexed = {}, [], 0
@@ -119,7 +128,18 @@ def main():
     if indexed:   # the NROs a game loads are the current files of its archives: the hashes not among them belong to superseded copies
         print(f'{len(found)} NROs among the current files of {indexed} indexed archive(s); {len(want) - len(found)} registered hashes are superseded copies, left out')
         want = {h: n for h, n in want.items() if h in found}
-    left = {h for h in want if h not in found}
+    left = want.keys() - found.keys()
+    if left and args.boot_main:
+        import boot_nro
+        with open(args.boot_main, 'rb') as f:
+            header = f.read(0x60)
+            if boot_nro.recognizes(header):
+                f.seek(0)
+                for label, body in boot_nro.nros(f.read(), args.boot_main):
+                    digest = hashlib.sha256(body).digest()
+                    if digest in left and nro_size(body[:0x40]) == len(body):
+                        found[digest] = (label, 'boot', body)
+        left = want.keys() - found.keys()
     if left and big:
         jobs = []
         for p, sz in big:
@@ -137,10 +157,12 @@ def main():
         if what:   # listed, not written: the host refuses to load it (hle_ro.c)
             rows.append(f'refused\t{h.hex()}\t{len(body)}\t{want[h]}\t{how} {where} ({what})'); refused += 1; continue
         name = f'nro{i}'; i += 1
-        open(os.path.join(out, name + '.nro'), 'wb').write(body)
+        with open(os.path.join(out, name + '.nro'), 'wb') as stream:
+            stream.write(body)
         rows.append(f'{name}\t{h.hex()}\t{len(body)}\t{want[h]}\t{how} {where}')
     if refused: print(f'{refused} NRO(s) of an online SDK refused, not rewritten (listed as refused in nro.tsv)')
-    open(os.path.join(out, 'nro.tsv'), 'w').write('# name\tsha256\tsize\tnrr\twhere\n' + '\n'.join(rows) + '\n')
+    with open(os.path.join(out, 'nro.tsv'), 'w', encoding='utf-8') as stream:
+        stream.write('# name\tsha256\tsize\tnrr\twhere\n' + '\n'.join(rows) + '\n')
     miss = [h.hex() for h in want if h not in found]
     print(f'{len(found)} of {len(want)} registered NROs found ({sum(len(found[h][2]) for h in found) / 2**20:.1f} MB) → {out}')
     if miss: print(f'[RED] {len(miss)} registered NROs not found, first {miss[0]}'); sys.exit(1)

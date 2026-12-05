@@ -10,6 +10,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -18,6 +19,10 @@
 #include <sys/xattr.h>
 #include "romfs_image.h"
 #include "save_sync.h"
+#ifdef DM_AARCH32_BOOT
+#include "aarch32/aarch32_fs.h"
+#include "aarch32/sdk_init_hooks.h"
+#endif
 
 // Every take-over in this file runs on the big host stack (hle_bigstack.c): path buffers are sized by PATH_MAX and one file open takes 6-7 KB of stack, while a game's save thread can have as little as 8 KB (Super Mario 3D World + Bowser's Fury)
 #undef HLE_FORCE
@@ -468,9 +473,18 @@ static Result err_res(const char *op, const char *path) {
 
 // ---------- Mount ----------
 HLE_FORCE("_ZN2nn2fs22QueryMountRomCacheSizeEPm", "fsp-srv; rom reads the host directory directly, the cache gets only the minimum size", Result, h_fs_QueryRomCache, size_t *out) { *out = 0x1000; return RES_OK; }
-HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", Result, h_fs_MountRom, const char *name, void *cache, size_t sz) { dm_thread_service_request();
-    (void)cache; (void)sz; char b[1024];
-    Result r = mount_ex(name, envdir("DM_ROMFS", "romfs", b, sizeof b), 1, MOUNT_ROM);
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_query_rom_cache(uint32_t *host_out) {
+    size_t size = 0;
+    Result result = h_fs_QueryRomCache(&size);
+    if (result != RES_OK) return result;
+    if (size > UINT32_MAX) return RES_FAIL;
+    *host_out = (uint32_t)size;
+    return RES_OK;
+}
+#endif
+static Result mount_game_rom(const char *name, const char *path) {
+    Result r = mount_ex(name, path, 1, MOUNT_ROM);
     if (r == RES_OK && getenv("DM_ROMFS_OVERLAY")) {
         PATH_LOCK();
         for (int i = 0; i < g_nmnt; i++) if (!strcmp(g_mnt[i].name, name)) {
@@ -479,6 +493,21 @@ HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", 
     }
     return r;
 }
+HLE_FORCE("_ZN2nn2fs8MountRomEPKcPvm", "fsp-srv; rom → host RomFS directory", Result, h_fs_MountRom, const char *name, void *cache, size_t sz) {
+    dm_thread_service_request();
+    (void)cache; (void)sz;
+    char path[1024];
+    return mount_game_rom(name, envdir("DM_ROMFS", "romfs", path, sizeof path));
+}
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_mount_rom(const char *host_name) {
+    const char *path = getenv("DM_ROMFS");
+    struct stat st;
+    if (!path || !*path || stat(path, &st) || !(S_ISDIR(st.st_mode) || S_ISREG(st.st_mode)))
+        return RES_TARGET_NOT_FOUND;
+    return mount_game_rom(host_name, path);
+}
+#endif
 // The indexed overload uses a different fsp-srv request. Its index is explicit even when it is zero.
 HLE_FORCE("_ZN2nn2fs8MountRomEPKciPvm", "fsp-srv; mount the requested program's read-only RomFS", Result, h_fs_MountRomIndex, const char *name, int index, void *cache, size_t sz) {
     if (index < 0 || index > UINT8_MAX) return RES_TARGET_NOT_FOUND;
@@ -650,6 +679,47 @@ HLE_FORCE("_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE", "fsp-srv; save data 
     save_sync_mount(dd, DM_GAME_ID);   // DM_SAVE_SYNC: the cloud's save comes in before the work directory is cloned from the committed one (save_sync.h)
     return mount_ex(name, dd, 0, MOUNT_TRANSACTION);
 }
+#ifdef DM_AARCH32_BOOT
+static Result a32_save_directory(char directory[1024]) {
+    const char *configured = getenv("DM_SAVE");
+    if (!configured || configured[0] != '/' || strlcpy(directory, configured, 1024) >= 1024) {
+        LOG("[RED] AArch32 save requires an absolute DM_SAVE directory");
+        return RES_FAIL;
+    }
+    size_t length = strlen(directory);
+    while (length > 1 && directory[length - 1] == '/') directory[--length] = '\0';
+    const char *leaf = strrchr(directory, '/') + 1;
+    if (!*leaf || !strcmp(leaf, ".") || !strcmp(leaf, "..")) return RES_FAIL;
+    if (mkdir(directory, 0700) && errno != EEXIST) return err_res("create save directory", directory);
+    struct stat st;
+    if (lstat(directory, &st)) return err_res("check save directory", directory);
+    return S_ISDIR(st.st_mode) ? RES_OK : RES_FAIL;
+}
+
+uint32_t dm_a32_fs_ensure_save(void) {
+    char directory[1024];
+    return a32_save_directory(directory);
+}
+
+uint32_t dm_a32_fs_mount_save(const char *name) {
+    char directory[1024];
+    Result result = a32_save_directory(directory);
+    if (result) return result;
+    result = mount_ex(name, directory, 0, MOUNT_TRANSACTION);
+    if (result) return result;
+
+    // The native mount table can contain a name already bound to ROM or a
+    // read-only directory when transaction setup failed. Check the published
+    // entry before the translated guest is allowed to use it as its save.
+    PATH_LOCK();
+    for (int i = 0; i < g_nmnt; ++i) {
+        const mount_t *entry = &g_mnt[i];
+        if (!strcmp(entry->name, name))
+            return !entry->ro && entry->txn_root >= 0 && !strcmp(entry->commit, directory) ? RES_OK : RES_FAIL;
+    }
+    return RES_PATH_NOT_FOUND;
+}
+#endif
 // Device save data: one save for the console instead of one per user. Animal Crossing: New Horizons keeps its island there (3.0.3's main mounts no account save data at all); the host
 // has one player, so it is the host save directory with its transaction, as the account save. Its size and extension follow the account save's.
 // A game that mounts both is given two saves, as on Horizon: the device save is <DM_SAVE>_device, a transaction of its own. Mario Kart 8 Deluxe mounts CommonSave (device) and then
@@ -726,15 +796,26 @@ static Result commit_mount_locked(int i, int *notify_error) {
     }
     return r;
 }
-HLE_FORCE("_ZN2nn2fs6CommitEPKc", "fsp-srv; transactional save: the whole work directory tree is cloned, then swapped atomically with the committed directory (renamex_np RENAME_SWAP)", Result, h_fs_Commit, const char *name) { dm_thread_service_request();
+static Result fs_commit(const char *name, int require_save) {
     PATH_LOCK(); pthread_mutex_lock(&g_lock);
     int i = 0; while (i < g_nmnt && strcmp(g_mnt[i].name, name)) i++;
-    if (i == g_nmnt || !g_mnt[i].commit[0]) { pthread_mutex_unlock(&g_lock); return RES_OK; }   // non-transactional mount: nothing to commit
+    if (i == g_nmnt || !g_mnt[i].commit[0]) {
+        pthread_mutex_unlock(&g_lock);
+        if (require_save) return i == g_nmnt ? RES_PATH_NOT_FOUND : RES_FAIL;
+        return RES_OK;
+    }
     int notify_error = 0; Result r = commit_mount_locked(i, &notify_error);
     pthread_mutex_unlock(&g_lock);
     if (notify_error) front_save_failed(notify_error);
     return r;
 }
+HLE_FORCE("_ZN2nn2fs6CommitEPKc", "fsp-srv; transactional save: the whole work directory tree is cloned, then swapped atomically with the committed directory (renamex_np RENAME_SWAP)", Result, h_fs_Commit, const char *name) {
+    dm_thread_service_request();
+    return fs_commit(name, 0);
+}
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_commit_save(const char *name) { return fs_commit(name, 1); }
+#endif
 // A mount list is atomic only when every name addresses the same host backing
 // transaction. Validate the whole list first. Independent save trees cannot be
 // swapped atomically together, so refuse them without publishing either tree.
@@ -769,10 +850,26 @@ HLE_FORCE("_ZN2nn2fs14CommitSaveDataEPKc", "fsp-srv; same as Commit (SDK 11's ol
 HLE_FORCE("_ZN2nn2fs7UnmountEPKc", "fsp-srv; the mount table is permanent, unmounting is a no-op", void, h_fs_Unmount, const char *name) { (void)name; }
 
 // ---------- Files ----------
-HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Result, h_fs_OpenFile, uint64_t *out, const char *path, int mode) { dm_thread_service_request();
+enum fs_access { FS_ANY, FS_READ_ONLY, FS_SAVE_ONLY };
+
+static int fs_save_path(const char *path, int txn) {
+    char root[PATH_MAX], target[PATH_MAX];
+    if (txn < 0 || !realpath(g_mnt[txn].dir, root) || !realpath(path, target)) return 0;
+    const size_t length = strlen(root);
+    return !strncmp(root, target, length) && (target[length] == '/' || !target[length]);
+}
+
+static int fs_path_allowed(const char *path, int ro, enum fs_access access) {
+    if (access == FS_READ_ONLY) return ro;
+    if (access == FS_SAVE_ONLY) return !ro && fs_save_path(path, in_txn_dir(path));
+    return 1;
+}
+
+static Result fs_open_file(uint64_t *out, const char *path, int mode, enum fs_access access) {
     int mi; int64_t k;
     if (img_path(path, &mi, &k)) {
         if (k < 0) return err_res("open", path);
+        if (access == FS_SAVE_ONLY || (access == FS_READ_ONLY && !g_mnt[mi].ro)) return RES_FAIL;
         if (!g_mnt[mi].img->e[k].type) return RES_PATH_NOT_FOUND;
         if (mode & (MODE_WRITE | MODE_APPEND)) { LOG("fs write to a read-only mount: %s", path); return RES_FAIL; }
         img_ent *ent = &g_mnt[mi].img->e[k];   // a damaged file is named once, at its first open
@@ -783,10 +880,20 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
         return RES_OK;
     }
     HP(path);
+    if (!fs_path_allowed(hp, ro, access)) return RES_FAIL;
     if (mode & (MODE_WRITE | MODE_APPEND)) RW();
-    int fd = open(hp, (mode & (MODE_WRITE | MODE_APPEND)) ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY);
+    int flags = (mode & (MODE_WRITE | MODE_APPEND)) ? ((mode & MODE_READ) ? O_RDWR : O_WRONLY) : O_RDONLY;
+    int fd = open(hp, flags | (access == FS_SAVE_ONLY ? O_NOFOLLOW : 0));
     if (fd < 0) return err_res("open", hp);
-    struct stat st; fstat(fd, &st);
+    if (access != FS_ANY && fd == 0) {
+        // The HLE represents a failed open as zero, even if stdin was closed.
+        fd = fcntl(0, F_DUPFD_CLOEXEC, 1);
+        int error = errno;
+        close(0);
+        if (fd < 0) { errno = error; return err_res("open", hp); }
+    }
+    struct stat st;
+    if (fstat(fd, &st)) { int error = errno; close(fd); errno = error; return err_res("fstat", hp); }
     if (S_ISDIR(st.st_mode)) { close(fd); return RES_PATH_NOT_FOUND; }
     if (fd >= (int)sizeof g_fmode) die("fd beyond the table");
     g_fmode[fd] = (uint8_t)mode; *out = FH_OUT(fd);
@@ -798,6 +905,21 @@ HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Re
     if (g_flag.fs) LOG("fs open [%.2fs] %s mode=%d → fd %d", (now_ns() - g_t0_ns) / 1e9, path, mode, fd);
     return RES_OK;
 }
+HLE_FORCE("_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci", "fsp-srv → open(2)", Result, h_fs_OpenFile, uint64_t *out, const char *path, int mode) {
+    dm_thread_service_request();
+    return fs_open_file(out, path, mode, FS_ANY);
+}
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_open_file(uint64_t *host_out, const char *host_path, int32_t mode) {
+    if (mode != MODE_READ) return RES_FAIL;
+    return fs_open_file(host_out, host_path, mode, FS_READ_ONLY);
+}
+uint32_t dm_a32_fs_open_save_file(uint64_t *host_out, const char *host_path, int32_t mode) {
+    if (!(mode & (MODE_READ | MODE_WRITE)) || (mode & ~(MODE_READ | MODE_WRITE | MODE_APPEND)) ||
+        ((mode & MODE_APPEND) && !(mode & MODE_WRITE))) return RES_FAIL;
+    return fs_open_file(host_out, host_path, mode, FS_SAVE_ONLY);
+}
+#endif
 // DM_FADVISE=<bytes> (0 = off, the default; 262144 is the window to try): after a read, tell the kernel that the bytes after it will be needed
 // (POSIX_FADV_WILLNEED / F_RDADVISE). A cell load in Skyrim reads 100-260 MB from the data pack in a second or two, and the fslog shows the
 // shape: 78.7% of 34,864 reads were 4-16 KB and 67% of them continued within 4 KB of the previous read's end -- small sequential reads, where
@@ -895,7 +1017,8 @@ static ssize_t fs_read_at(uint64_t h, int fd, void *dst, size_t n, int64_t off, 
     errno = err;
     return r;
 }
-HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", Result, h_fs_ReadFile, size_t *out, uint64_t h, int64_t off, void *buf, size_t sz) { dm_thread_service_request(); h = FH_IN(h);
+static Result fs_read_file(size_t *out, uint64_t h, int64_t off, void *buf, size_t sz) {
+    h = FH_IN(h);
     if (!h) { *out = 0; return RES_FAIL; }   // a file handle is an fd; 0 is stdin and never a file the game opened: the null handle the game keeps using after a failed open
     size_t got = 0; int reprep = 0, fd = (int)h; int64_t base = 0;
     if (IMG_H(h)) {   // an image entry: read the image's descriptor at the entry's offset, never past its end
@@ -938,13 +1061,24 @@ HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", 
     }
     return RES_OK;
 }
-HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp-srv → pwrite(2)", Result, h_fs_WriteFile, uint64_t h, int64_t off, const void *buf, size_t sz, const void *opt) { dm_thread_service_request(); h = FH_IN(h);
+HLE_FORCE("_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm", "fsp-srv → pread(2)", Result, h_fs_ReadFile, size_t *out, uint64_t h, int64_t off, void *buf, size_t sz) {
+    dm_thread_service_request();
+    return fs_read_file(out, h, off, buf, sz);
+}
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_read_file(size_t *host_out, uint64_t handle, int64_t off, void *host_buffer, size_t size) {
+    if (off < 0 || size > (uint64_t)(INT64_MAX - off)) return RES_FAIL;
+    return fs_read_file(host_out, handle, off, host_buffer, size);
+}
+#endif
+static Result fs_write_file(uint64_t h, int64_t off, const void *buf, size_t sz) {
+    h = FH_IN(h);
     if (!h || IMG_H(h)) return RES_FAIL;
     int fd = (int)h & 0xffff; uint16_t token = atomic_load(&g_ftxn[fd]); int txn = token ? token - 1 : -1;
     rw_drop(fd);   // DM_READWINDOW: a read after this must not be served from what the file held before the write
     pthread_rwlock_t *txn_guard __attribute__((cleanup(txn_unlock))) = NULL;
     if (txn >= 0) { txn_guard = &g_txn_lock[txn]; pthread_rwlock_rdlock(txn_guard); }
-    (void)opt; size_t put = 0;
+    size_t put = 0;
     if (txn >= 0) {                                                     // Save write injection point (for deterministic regression; only writes on the save mount are counted)
         pthread_once(&g_save_test_once, save_test_init);
         int n = atomic_fetch_add(&g_save_writes, 1) + 1;
@@ -960,13 +1094,29 @@ HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp
     }
     return RES_OK;
 }
-HLE_FORCE("_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE", "fsp-srv → fstat(2)", Result, h_fs_GetFileSize, int64_t *out, uint64_t h) { dm_thread_service_request(); h = FH_IN(h);
+HLE_FORCE("_ZN2nn2fs9WriteFileENS0_10FileHandleElPKvmRKNS0_11WriteOptionE", "fsp-srv → pwrite(2)", Result, h_fs_WriteFile, uint64_t h, int64_t off, const void *buf, size_t sz, const void *opt) {
+    dm_thread_service_request();
+    (void)opt;
+    return fs_write_file(h, off, buf, sz);
+}
+static Result fs_get_file_size(int64_t *out, uint64_t h) {
+    h = FH_IN(h);
     if (!h) return RES_FAIL;
     if (IMG_H(h)) { *out = (int64_t)g_mnt[IMG_M(h)].img->e[IMG_K(h)].b; return RES_OK; }
     struct stat st; if (fstat((int)h, &st)) return err_res("fstat", "fd");
     *out = st.st_size; return RES_OK;
 }
-HLE_FORCE("_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl", "fsp-srv → ftruncate(2)", Result, h_fs_SetFileSize, uint64_t h, int64_t sz) { dm_thread_service_request(); h = FH_IN(h);
+HLE_FORCE("_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE", "fsp-srv → fstat(2)", Result, h_fs_GetFileSize, int64_t *out, uint64_t h) {
+    dm_thread_service_request();
+    return fs_get_file_size(out, h);
+}
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_get_file_size(int64_t *host_out, uint64_t handle) {
+    return fs_get_file_size(host_out, handle);
+}
+#endif
+static Result fs_set_file_size(uint64_t h, int64_t sz) {
+    h = FH_IN(h);
     if (!h || IMG_H(h)) return RES_FAIL;
     int fd = (int)h & 0xffff; uint16_t token = atomic_load(&g_ftxn[fd]); int txn = token ? token - 1 : -1;
     pthread_rwlock_t *txn_guard __attribute__((cleanup(txn_unlock))) = NULL;
@@ -975,25 +1125,96 @@ HLE_FORCE("_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl", "fsp-srv → ftruncate(2)
     if (txn >= 0) save_poison_txn(txn, errno);
     return err_res("ftruncate", "fd");
 }
+HLE_FORCE("_ZN2nn2fs11SetFileSizeENS0_10FileHandleEl", "fsp-srv → ftruncate(2)", Result, h_fs_SetFileSize, uint64_t h, int64_t sz) {
+    dm_thread_service_request();
+    return fs_set_file_size(h, sz);
+}
 HLE_FORCE("_ZN2nn2fs9FlushFileENS0_10FileHandleE", "fsp-srv; host writes are already in the page cache, flushing is a no-op", Result, h_fs_FlushFile, uint64_t h) { dm_thread_service_request(); (void)h; return RES_OK; }
-HLE_FORCE("_ZN2nn2fs9CloseFileENS0_10FileHandleE", "fsp-srv → close(2)", void, h_fs_CloseFile, uint64_t h) { dm_thread_service_request(); h = FH_IN(h);
+#ifdef DM_AARCH32_BOOT
+static int a32_writable_save_fd(uint64_t handle) {
+    const uint64_t fd = FH_IN(handle);
+    if (!fd || fd >= sizeof g_fmode || !(g_fmode[fd] & MODE_WRITE) || !atomic_load(&g_ftxn[fd]))
+        return -1;
+    return (int)fd;
+}
+
+uint32_t dm_a32_fs_flush_save(uint64_t handle) {
+    int fd = a32_writable_save_fd(handle);
+    if (fd < 0) return RES_FAIL;
+    const int txn = atomic_load(&g_ftxn[fd]) - 1;
+    pthread_rwlock_t *guard __attribute__((cleanup(txn_unlock))) = &g_txn_lock[txn];
+    pthread_rwlock_rdlock(guard);
+    while (fsync(fd)) {
+        if (errno == EINTR) continue;
+        save_poison_txn(txn, errno);
+        return err_res("fsync", "fd");
+    }
+    return RES_OK;
+}
+
+uint32_t dm_a32_fs_write_save(uint64_t handle, int64_t off, const void *buf, size_t size, uint32_t option) {
+    if (a32_writable_save_fd(handle) < 0 || off < 0 || size > (uint64_t)(INT64_MAX - off) ||
+        (size && !buf) || option > 1) return RES_FAIL;
+    const Result rc = size ? fs_write_file(handle, off, buf, size) : RES_OK;
+    return !rc && option ? dm_a32_fs_flush_save(handle) : rc;
+}
+
+uint32_t dm_a32_fs_set_save_size(uint64_t handle, int64_t size) {
+    return a32_writable_save_fd(handle) >= 0 && size >= 0 ? fs_set_file_size(handle, size) : RES_FAIL;
+}
+#endif
+static void fs_close_file(uint64_t h) {
+    h = FH_IN(h);
     if (!h || IMG_H(h)) return;   // the null handle after a failed open (see ReadFile): do not touch fd 0; an image entry holds no descriptor
     rw_drop((int)h & 0xffff);   // a later open may reuse the number for another file
     g_fmode[(int)h & 0xffff] = 0; atomic_store(&g_ftxn[(int)h & 0xffff], 0);
-    close((int)h); }
+    close((int)h);
+}
+HLE_FORCE("_ZN2nn2fs9CloseFileENS0_10FileHandleE", "fsp-srv → close(2)", void, h_fs_CloseFile, uint64_t h) {
+    dm_thread_service_request();
+    fs_close_file(h);
+}
+#ifdef DM_AARCH32_BOOT
+void dm_a32_fs_close_file(uint64_t handle) { fs_close_file(handle); }
+#endif
 HLE_FORCE("_ZN2nn2fs15GetFileOpenModeENS0_10FileHandleE", "fsp-srv; the open mode is recorded by the host", int, h_fs_GetFileOpenMode, uint64_t h) { h = FH_IN(h); return IMG_H(h) ? MODE_READ : g_fmode[(int)h & 0xffff]; }
 
 // ---------- Path operations ----------
-HLE_FORCE("_ZN2nn2fs10CreateFileEPKcl", "fsp-srv → open(O_CREAT|O_EXCL)+ftruncate", Result, h_fs_CreateFile, const char *path, int64_t sz) { dm_thread_service_request();
-    int mi; int64_t k; if (img_path(path, &mi, &k)) return k >= 0 ? RES_PATH_EXISTS : RES_FAIL;   // as RW_CREATE answers on a read-only folder
+static Result fs_create_file(const char *path, int64_t sz, enum fs_access scope) {
+    int mi; int64_t k;
+    if (img_path(path, &mi, &k)) return scope != FS_SAVE_ONLY && k >= 0 ? RES_PATH_EXISTS : RES_FAIL;
     HP_EX(path, 1); RW_CREATE();
+    const int txn = scope == FS_SAVE_ONLY ? in_txn_dir(hp) : -1;
+    if (scope == FS_SAVE_ONLY) {
+        char parent[sizeof hp];
+        strlcpy(parent, hp, sizeof parent);
+        char *leaf = strrchr(parent, '/');
+        if (!leaf || leaf == parent) return RES_FAIL;
+        *leaf = '\0';
+        if (!fs_save_path(parent, txn)) return RES_FAIL;
+    }
     int fd = open(hp, O_WRONLY | O_CREAT | O_EXCL, 0644);
-    if (fd < 0) return err_res("create", hp);
+    if (fd < 0) {
+        if (txn >= 0 && errno != EEXIST) save_poison_txn(txn, errno);
+        return err_res("create", hp);
+    }
     int rc = ftruncate(fd, sz); int e = errno; close(fd);
     if (!rc && set_guest_name(hp, path)) { rc = -1; e = errno; }
-    if (rc) unlink(hp);
+    if (rc) {
+        unlink(hp);
+        if (txn >= 0) save_poison_txn(txn, e);
+    }
     errno = e; return rc ? err_res("create", hp) : RES_OK;
 }
+HLE_FORCE("_ZN2nn2fs10CreateFileEPKcl", "fsp-srv → open(O_CREAT|O_EXCL)+ftruncate", Result, h_fs_CreateFile, const char *path, int64_t sz) {
+    dm_thread_service_request();
+    return fs_create_file(path, sz, FS_ANY);
+}
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_create_save_file(const char *path, int64_t size) {
+    return size < 0 ? RES_FAIL : fs_create_file(path, size, FS_SAVE_ONLY);
+}
+#endif
 HLE_FORCE("_ZN2nn2fs10DeleteFileEPKc", "fsp-srv → unlink(2)", Result, h_fs_DeleteFile, const char *path) { dm_thread_service_request(); HP(path); RW(); return unlink(hp) ? err_res("unlink", hp) : RES_OK; }
 HLE_FORCE("_ZN2nn2fs15CreateDirectoryEPKc", "fsp-srv → mkdir(2)", Result, h_fs_CreateDirectory, const char *path) { dm_thread_service_request();
     int mi; int64_t k; if (img_path(path, &mi, &k)) return k >= 0 ? RES_PATH_EXISTS : RES_FAIL;
@@ -1037,6 +1258,9 @@ HLE_FORCE("_ZN2nn2fs25CleanDirectoryRecursivelyEPKc", "fsp-srv → recursively d
 }
 // file data cache (a global read cache in the fs process): the host reads through the page cache and leaves the buffer unused
 HLE_FORCE("_ZN2nn2fs25EnableGlobalFileDataCacheEPvm", "fsp-srv global read cache; unused by the host", void, h_fs_EnableGlobalCache, void *buf, size_t sz) { (void)buf; (void)sz; }
+#ifdef DM_AARCH32_BOOT
+void dm_a32_fs_enable_cache(void *buffer, size_t size) { h_fs_EnableGlobalCache(buffer, size); }
+#endif
 // The SDK's default cache stays enabled until process exit. The public query observes this even though the host does not need the guest's backing buffer.
 static _Atomic int g_default_file_cache;
 HLE_FORCE("_ZN2nn2fs32EnableDefaultGlobalFileDataCacheEPvm", "default global read cache; host file I/O uses the page cache", void, h_fs_EnableDefaultGlobalCache, void *buf, size_t sz) {
@@ -1071,13 +1295,39 @@ static Result rename_entry(const char *from, const char *to) {
 HLE_FORCE("_ZN2nn2fs10RenameFileEPKcS2_", "fsp-srv → rename(2)", Result, h_fs_RenameFile, const char *from, const char *to) { dm_thread_service_request(); return rename_entry(from, to); }
 // The Great Ace Attorney Chronicles (SDK 10) imports it; a directory carries its guest name the same way as a file
 HLE_FORCE("_ZN2nn2fs15RenameDirectoryEPKcS2_", "fsp-srv → rename(2) of a directory", Result, h_fs_RenameDir, const char *from, const char *to) { dm_thread_service_request(); return rename_entry(from, to); }
-HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → stat(2)", Result, h_fs_GetEntryType, int32_t *out, const char *path) { dm_thread_service_request();
+static Result fs_get_entry_type(int32_t *out, const char *path, enum fs_access access) {
     int mi; int64_t k;
-    if (img_path(path, &mi, &k)) { if (k < 0) return err_res("stat", path); *out = g_mnt[mi].img->e[k].type ? ENT_FILE : ENT_DIR; return RES_OK; }
-    HP(path); struct stat st;
+    if (img_path(path, &mi, &k)) {
+        if (k < 0) return err_res("stat", path);
+        if (access == FS_SAVE_ONLY || (access == FS_READ_ONLY && !g_mnt[mi].ro)) return RES_FAIL;
+        *out = g_mnt[mi].img->e[k].type ? ENT_FILE : ENT_DIR;
+        return RES_OK;
+    }
+    HP(path);
+    if (!fs_path_allowed(hp, ro, access)) return RES_FAIL;
+    struct stat st;
     if (stat(hp, &st)) return err_res("stat", hp);
     *out = S_ISDIR(st.st_mode) ? ENT_DIR : ENT_FILE; return RES_OK;
 }
+HLE_FORCE("_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc", "fsp-srv → stat(2)", Result, h_fs_GetEntryType, int32_t *out, const char *path) {
+    dm_thread_service_request();
+    return fs_get_entry_type(out, path, FS_ANY);
+}
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_get_entry_type(int32_t *host_out, const char *host_path) {
+    const Result rc = fs_get_entry_type(host_out, host_path, FS_READ_ONLY);
+    static unsigned traced;
+    if (traced < 12 && getenv("DM_A32_TRACE_SVC")) {
+        ++traced;
+        LOG("[aarch32] fs GetEntryType %.128s result=%#x type=%d",
+            host_path, rc, rc == RES_OK ? *host_out : -1);
+    }
+    return rc;
+}
+uint32_t dm_a32_fs_save_entry_type(int32_t *host_out, const char *host_path) {
+    return fs_get_entry_type(host_out, host_path, FS_SAVE_ONLY);
+}
+#endif
 
 // ---------- Directories ----------
 typedef struct { DIR *d; char path[1024]; DIR *od; char opath[1024]; DirectoryEntry *snap; int64_t nsnap, psnap; int mode; } dirh_t;

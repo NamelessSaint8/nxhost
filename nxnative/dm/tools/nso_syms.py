@@ -8,20 +8,23 @@ def load(path):   # the module's image without bss (its dynamic tables lie in ro
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import nso
     return bytes(nso.read(path).image)
 
-def dynsyms(img):
+def dynsyms(img, *, arm32=False):
     mod0 = struct.unpack_from('<I', img, 4)[0]
     assert img[mod0:mod0 + 4] == b'MOD0', 'no MOD0'
     dyn = mod0 + struct.unpack_from('<i', img, mod0 + 4)[0]
+    dynamic = struct.Struct('<iI' if arm32 else '<qQ')
+    symbol = struct.Struct('<IIIBBH' if arm32 else '<IBBHQQ')
     tags = {}
     for i in range(4096):
-        t, v = struct.unpack_from('<qQ', img, dyn + i * 16)
+        t, v = dynamic.unpack_from(img, dyn + i * dynamic.size)
         if t == 0: break
         tags.setdefault(t, v)
     symtab, strtab = tags[6], tags[5]
-    n = struct.unpack_from('<I', img, tags[4] + 4)[0] if 4 in tags else (strtab - symtab) // 24
+    n = struct.unpack_from('<I', img, tags[4] + 4)[0] if 4 in tags else (strtab - symtab) // symbol.size
     out = []
     for i in range(1, n):
-        name, info, other, shndx, value, size = struct.unpack_from('<IBBHQQ', img, symtab + i * 24)
+        fields = symbol.unpack_from(img, symtab + i * symbol.size)
+        name, info, shndx = (fields[0], fields[3], fields[5]) if arm32 else (fields[0], fields[1], fields[3])
         s = img[strtab + name:img.index(b'\0', strtab + name)].decode('latin1')
         if s: out.append((s, shndx != 0, info >> 4))
     return out

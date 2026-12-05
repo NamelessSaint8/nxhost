@@ -37,6 +37,7 @@ struct dm_flags g_flag;
 // Link the dispatcher's unused IPC branch; memory tests must not enter it.
 pthread_key_t g_keytlr;
 uint32_t dm_sf_new(const char *name) { (void)name;assert(0 && "memory fixture does not issue service IPC");return 0; }
+int dm_sf_close_object(uint32_t handle) { (void)handle; assert(0 && "memory fixture does not close service objects"); return 0; }
 void hlecount_svc(int num) { (void)num; }
 int svc_thread(int num, uint64_t *regs) { (void)num; (void)regs; return 0; }
 void dm_backtrace(uint64_t fp) { (void)fp; }
@@ -53,7 +54,8 @@ module_t *module_of(const void *p) {
     for (int i = 0; i < g_nmod; ++i) {
         uintptr_t b = (uintptr_t)g_mod[i].base;
         if (a >= b && a - b < g_mod[i].size) return &g_mod[i];
-        if (g_mod[i].patch_off < 0 && a >= b + g_mod[i].patch_off && a < b) return &g_mod[i];
+        uintptr_t patch = b + g_mod[i].patch_off;
+        if (g_mod[i].patch_off < 0 && a >= patch && a - patch < g_mod[i].patch_len) return &g_mod[i];
     }
     return NULL;
 }
@@ -134,6 +136,20 @@ static memory_info query(uintptr_t a) {
 static void expect(uintptr_t a, uintptr_t base, size_t size, unsigned state, unsigned attr, unsigned perm) {
     memory_info m = query(a);
     assert(m.base == base && m.size == size && m.state == state && m.attr == attr && m.perm == perm);
+}
+static void query_gap(void) {
+    uint8_t *span = mmap(NULL, 0xc000, PROT_NONE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    assert(span != MAP_FAILED);
+    uintptr_t base = (uintptr_t)span;
+    g_mod[0] = (module_t){.base=span + 0x8000, .size=0x4000, .text_end=0x4000, .patch_off=-0x8000, .patch_len=0x4000};
+    g_nmod = 1;
+    expect(base, base, 0x4000, 4, 0, 5);
+    expect(base + 0x4001, base + 0x4000, 0x4000, 0, 0, 0);
+    expect(base + 0x7fff, base + 0x4000, 0x4000, 0, 0, 0);
+    expect(base + 0x8000, base + 0x8000, 0x4000, 3, 0, 5);
+    g_nmod = 0;
+    memset(g_mod, 0, sizeof test_modules);
+    assert(!munmap(span, 0xc000));
 }
 static void fatal(unsigned svc, uint64_t x0, uint64_t x1, uint64_t x2) {
     fflush(NULL); pid_t pid = fork(); assert(pid >= 0);
@@ -545,6 +561,11 @@ static void guest_helper(void) {
 }
 static void *init_worker(void *arg) { *(uint64_t *)arg = info(I_AliasAddr); return NULL; }
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--query-gap-probe")) {
+        query_gap();
+        puts("memory QueryMemory gap probe passed");
+        return 0;
+    }
     if(argc==2 && !strcmp(argv[1],"--info-probe")) {
         // Exercise GetInfo independently of the full allocator suite's
         // sub-native-page protection cases. Use real, native-aligned backing.
@@ -570,7 +591,7 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 8; ++i) assert(!pthread_create(&threads[i], NULL, init_worker, &addresses[i]));
     for (unsigned i = 0; i < 8; ++i) { assert(!pthread_join(threads[i], NULL)); assert(addresses[i] == addresses[0]); }
     alias = addresses[0]; stack = info(I_StackAddr); heap = info(I_HeapAddr);
-    lazy_commit(); alias_lifecycle(); diagnostic_read(); ownership(); module_sources(); module_back_patch(); failures(); release_fallback(); concurrency(); fragmented_queries();
+    query_gap(); lazy_commit(); alias_lifecycle(); diagnostic_read(); ownership(); module_sources(); module_back_patch(); failures(); release_fallback(); concurrency(); fragmented_queries();
     guest_helper();
     if (!DM_GAME_MEM_MAP_LIMIT) metadata_limit();
 #ifdef TEST_REAL_DIRTY

@@ -1,0 +1,12 @@
+# Mario Kart 8 Deluxe 4.0.1 on the Lenovo Legion Y700 TB323FU with Adreno 840.
+status	wip
+tested	4.0.1 Lenovo Legion Y700 TB323FU
+package	org.nx2a.mariokart8deluxe
+orientation	landscape
+requires	bcn
+setting	docked=1
+# Keep portable-card cache snapshots out of gameplay and ignore GPU samples that include a compile stall.
+env	DM_VK_PCACHE_DEFER=1
+env	DM_VK_PACE_SKIP_COMPILE=1
+benchmark	paris-promenade v1507328 45 Press Enter when Mario starts driving in the 50cc Paris Promenade race.
+benchmark	mario-kart-stadium v1507328 45 Press Enter when Mario starts driving in the 50cc Mario Kart Stadium race.

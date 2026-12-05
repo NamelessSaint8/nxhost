@@ -3,7 +3,8 @@ import ast, re, subprocess, sys
 from pathlib import Path
 
 R = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent).resolve()
-files = subprocess.run(['git', '-C', str(R), 'ls-files'], capture_output=True, text=True, check=True).stdout.splitlines()
+tracked = subprocess.run(['git', '-C', str(R), 'ls-files', '-z'], capture_output=True, text=True, check=True).stdout.split('\0')
+files = [f for f in tracked if f and (R / f).exists()]
 fails, notes = [], []
 def check(name, ok, detail=''):
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f": {detail}" if detail else ''))

@@ -7,6 +7,8 @@
 typedef struct { uint32_t id; float x, y; } dm_touch;
 void dm_touch_set(const dm_touch *t, int n);
 int gesture_fill(void *out, int n, uint64_t now_ns);
+void gesture_set_size(int width, int height);
+int dm_opmode(void) { return 0; }
 typedef struct { int64_t samp, ctx; int32_t type, dir, x, y, dx, dy; float vx, vy; uint32_t attr; float scale, rot; int32_t npt, pt[4][2]; } gesture_state;
 enum { IDLE, COMPLETE, CANCEL, TOUCH, PRESS, TAP, PAN, SWIPE, PINCH, ROTATE };
 enum { NEW = 1u << 4, DOUBLE = 1u << 8 };
@@ -82,6 +84,10 @@ int main(void) {
     rd(7 * S + 50 * MS); one(0.5f, 0.5f); up();
     rd(8 * S); newest("between reads: Touch", 35, 18, TOUCH, 640, 360, 0, 0, NEW, 0, 1);
     rd(8 * S + 16 * MS); newest("between reads: Tap", 36, 18, TAP, 640, 360, 0, 0, 0, 0, 1);
+    rd(8 * S + 33 * MS); rd(8 * S + 50 * MS);
+    gesture_set_size(1920, 1080);
+    one(0.5f, 0.5f); rd(9 * S);
+    newest("configured screen: Touch at (960,540)", 39, 20, TOUCH, 960, 540, 0, 0, NEW, 0, 1);
     printf("== %d checks, %d failed ==\n", cases, fails);
     return fails != 0;
 }

@@ -128,7 +128,7 @@ static void go_background(void) { if (!atomic_load(&g_running) || atomic_exchang
 static void go_foreground(void) { if (!atomic_load(&g_running) || !atomic_exchange(&g_bg, 0)) return; dm_gfx_suspend(0); hold_sync(); dm_focus_set(2); }
 static void on_pause(ANativeActivity *a) { (void)a; go_background(); }
 static void on_resume(ANativeActivity *a) { (void)a; go_foreground(); }
-static void on_destroy(ANativeActivity *a) { (void)a; _exit(0); }   // one game per process
+static void on_destroy(ANativeActivity *a) { (void)a; dm_cheats_exit(); _exit(0); }   // one game per process
 
 // ---- input ----
 static pthread_mutex_t g_queue_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -141,7 +141,7 @@ static android_pad g_attached[16];
 static int g_attached_count;
 static int32_t g_pad_device = NO_PAD;
 static uint64_t g_btn;
-static float g_ax[8], g_menu_hat;   // lx ly rx ry lt rt hatx haty
+static float g_ax[8], g_menu_hat_x, g_menu_hat_y;   // lx ly rx ry lt rt hatx haty
 // Android reports the face buttons by the letter printed on them, so the same key code sits at a different place from one pad to another: an
 // Xbox-style pad (GameSir, 8BitDo in X-input) prints A at the bottom, a Switch Pro Controller prints A on the right. The Switch UI wants the
 // Nintendo positions, so the default swaps (the bottom button becomes B), and a pad whose own layout is already Nintendo must not be swapped:
@@ -172,7 +172,7 @@ static void pad_clear_locked(void) {
     g_pad_device = NO_PAD;
     g_btn = 0;
     memset(g_ax, 0, sizeof g_ax);
-    g_menu_hat = 0;
+    g_menu_hat_x = g_menu_hat_y = 0;
     dm_pad_clear();
     dm_haptics_android_device(-1);
 }
@@ -361,9 +361,12 @@ static void *pad_watch(void *a) {
 static _Atomic int g_menu_hi = -1;   // the highlighted item (a controller's selection, or the row a finger is on), -1 none
 static int g_menu_ptr = -1, g_menu_row = -2;   // the pointer pressing in the menu, and the row it went down on (-3 the menu button)
 static _Atomic int g_tx_ver;   // the text entry's edit count: the panel is drawn again when it changes
+static _Atomic int g_cheat_page = -1, g_cheat_revision;
 int dm_menu_state(void) {
     if (atomic_load(&g_tx_on)) return 1 << 16 | (atomic_load(&g_tx_ver) & 0xffff);   // the text entry's panel (gfx_vk_present.c ov_text_panel)
     if (!atomic_load(&g_menu)) return -1;
+    int cheat_page = atomic_load(&g_cheat_page);
+    if (cheat_page >= 0) return OV_MENU_CHEATS | (cheat_page << 10) | ((atomic_load(&g_cheat_revision) & 0x1fff) << 17) | ((atomic_load(&g_menu_hi) + 1) << 4);
     return atomic_load(&g_set_overlay) | atomic_load(&g_set_rumble) << 1 | (dm_opmode() != 0) << 2 | atomic_load(&g_set_fps) << 3 | (atomic_load(&g_menu_hi) + 1) << 4 | (atomic_load(&g_set_rate60) != 0) << 8;
 }
 int dm_overlay_fps(void) { return atomic_load(&g_set_fps) && !atomic_load(&g_menu); }   // gfx_vk_present.c draws the counter (not while the menu holds the game)
@@ -381,10 +384,33 @@ static void menu_open(int hi) {
 }
 static void menu_close(void) {
     if (!atomic_exchange(&g_menu, 0)) return;
+    atomic_store(&g_cheat_page, -1);
     g_menu_ptr = -1; atomic_store(&g_menu_t, 0);
     hold_sync(); dm_haptics_suspend(4, 0); dm_overlay_redraw();
     LOG("[menu] closed: the game goes on (gamepad %s, rumble %s, frame rate %s, %s)", atomic_load(&g_set_overlay) ? "on" : "off", atomic_load(&g_set_rumble) ? "on" : "off",
         atomic_load(&g_set_fps) ? "shown" : "hidden", dm_opmode() ? "docked" : "handheld");
+}
+static void menu_back(void) {
+    if (atomic_exchange(&g_cheat_page, -1) < 0) { menu_close(); return; }
+    atomic_store(&g_menu_hi, OVM_CHEATS);
+    dm_overlay_redraw();
+}
+
+static void menu_cheat_do(int item, int page) {
+    if (item == OVC_BACK) { menu_back(); return; }
+    dm_cheat_menu_row rows[OVC_PER_PAGE];
+    int safe, start = page * OVC_PER_PAGE;
+    int total = dm_cheats_menu_view(start, rows, OVC_PER_PAGE, &safe);
+    if (item == OVC_PREV && page > 0) atomic_store(&g_cheat_page, page - 1);
+    else if (item == OVC_PREV && safe) dm_cheats_safe_restore();
+    else if (item == OVC_NEXT && start + OVC_PER_PAGE < total) atomic_store(&g_cheat_page, page + 1);
+    else if (item >= 0 && item < OVC_PER_PAGE && start + item < total && !rows[item].disabled && !(rows[item].once && rows[item].on)) {
+        dm_cheat_toggle(rows[item].index);
+        LOG("[cheats] %s: %s", rows[item].name, rows[item].once ? "apply queued" : rows[item].on ? "off" : "on");
+    }
+    atomic_fetch_add(&g_cheat_revision, 1);
+    dm_haptics_android_tap();
+    dm_overlay_redraw();
 }
 // ---- the console: DM_CTL's grammar typed on the overlay's keyboard, so a device without adb can still be driven and inspected ----
 // It runs on a thread of its own: front_text_input waits for the input thread to finish the entry, so calling it from the input thread would deadlock. The game
@@ -410,10 +436,13 @@ static void console_open(void) {
     pthread_detach(th); LOG("[console] open: one command per line, DM_CTL's grammar");
 }
 static void menu_do(int item) {
+    int page = atomic_load(&g_cheat_page);
+    if (page >= 0) { menu_cheat_do(item, page); return; }
     if (item == OVM_OVERLAY) { atomic_store(&g_set_overlay, !atomic_load(&g_set_overlay)); atomic_store(&g_overlay, 1); settings_save(); }
     else if (item == OVM_RUMBLE) { int on = !atomic_load(&g_set_rumble); atomic_store(&g_set_rumble, on); dm_haptics_android_set(on); settings_save(); }
     else if (item == OVM_FPS) { atomic_store(&g_set_fps, !atomic_load(&g_set_fps)); settings_save(); }
     else if (item == OVM_MODE) { dm_set_opmode(dm_opmode() ? 0 : 1); settings_save(); }   // the game takes it when it goes on
+    else if (item == OVM_CHEATS) { atomic_store(&g_cheat_page, 0); atomic_store(&g_menu_hi, -1); }
     else if (item == OVM_CONSOLE) { menu_close(); console_open(); return; }   // the prompt runs with the game going, so a command can act on frames
     else if (item == OVM_RATE) {   // 60 fps: one frame per display tick, the game's present interval 2 ignored; 30: the game's own interval (hle_nvn.c nvn_present_set_display)
 #ifdef DM_GUEST_VULKAN
@@ -452,9 +481,31 @@ static void menu_touch(AInputEvent *e, float W, float H) {   // a press on a row
 }
 static void menu_key(uint64_t bit) {   // a controller key pressed while the menu is open
     int hi = atomic_load(&g_menu_hi);
-    if (bit == DM_BTN_UP || bit == DM_BTN_DOWN) { hi = hi < 0 ? 0 : (hi + (bit == DM_BTN_UP ? OVM_N - 1 : 1)) % OVM_N; atomic_store(&g_menu_hi, hi); dm_overlay_redraw(); }
+    int page = atomic_load(&g_cheat_page);
+    if (page >= 0 && (bit == DM_BTN_LEFT || bit == DM_BTN_RIGHT || bit == DM_BTN_L || bit == DM_BTN_R)) {
+        int next = bit == DM_BTN_RIGHT || bit == DM_BTN_R;
+        if (next || page > 0) menu_cheat_do(next ? OVC_NEXT : OVC_PREV, page);
+        return;
+    }
+    if (bit == DM_BTN_UP || bit == DM_BTN_DOWN) {
+        int step = bit == DM_BTN_UP ? OVM_N - 1 : 1;
+        if (page < 0) hi = hi < 0 ? 0 : (hi + step) % OVM_N;
+        else {
+            dm_cheat_menu_row rows[OVC_PER_PAGE];
+            int safe, start = page * OVC_PER_PAGE;
+            int total = dm_cheats_menu_view(start, rows, OVC_PER_PAGE, &safe);
+            for (int i = 0; i < OVM_N; i++) {
+                hi = hi < 0 ? (bit == DM_BTN_UP ? OVC_BACK : 0) : (hi + step) % OVM_N;
+                if (hi == OVC_BACK || (hi == OVC_PREV && (page > 0 || safe)) || (hi == OVC_NEXT && start + OVC_PER_PAGE < total)) break;
+                if (hi < OVC_PER_PAGE && start + hi < total && !rows[hi].disabled && !(rows[hi].once && rows[hi].on)) break;
+            }
+        }
+        atomic_store(&g_menu_hi, hi);
+        dm_overlay_redraw();
+    }
     else if (bit == DM_BTN_A) menu_do(hi < 0 ? OVM_RESUME : hi);
-    else if (bit == DM_BTN_B || bit == DM_BTN_PLUS) menu_close();
+    else if (bit == DM_BTN_B) menu_back();
+    else if (bit == DM_BTN_PLUS) menu_close();
 }
 
 // ---- text entry: the game's software keyboard (nn::swkbd, hle_swkbd.c → front_text_input), as an on-screen keyboard of the overlay ----
@@ -561,6 +612,7 @@ int front_text_input(const char *title, const char *sub, const char *guide, cons
 }
 
 __attribute__((weak)) void dm_picture_rect(float r[4]);   // gfx_vk_present.c
+__attribute__((weak)) int dm_guest_vk_picture_rect(float r[4]);
 static void touch_event(AInputEvent *e) {
     ANativeWindow *w = dm_front_window(); float W = w ? (float)ANativeWindow_getWidth(w) : 1, H = w ? (float)ANativeWindow_getHeight(w) : 1;
     if (atomic_load(&g_tx_on)) { tx_touch(e, W, H); return; }   // the text entry's keys
@@ -576,7 +628,9 @@ static void touch_event(AInputEvent *e) {
     }
     uint64_t btn = 0; int32_t lx = 0, ly = 0, rx = 0, ry = 0; float kn[2][2] = {{0, 0}, {0, 0}}; int open = 0;
     dm_touch t[16]; int n = 0;
-    float pic[4] = {0, 0, 1, 1}; if (dm_picture_rect) dm_picture_rect(pic); if (pic[2] <= 0 || pic[3] <= 0) pic[2] = pic[3] = 1;   // gfx_vk_present.c: the picture inside the window
+    float pic[4] = {0, 0, 1, 1};
+    if ((!dm_guest_vk_picture_rect || !dm_guest_vk_picture_rect(pic)) && dm_picture_rect) dm_picture_rect(pic);
+    if (pic[2] <= 0 || pic[3] <= 0) pic[2] = pic[3] = 1;
     for (size_t i = 0; i < pc; i++) {
         int id = AMotionEvent_getPointerId(e, i) & 31;
         int lifted = act == AMOTION_EVENT_ACTION_UP || act == AMOTION_EVENT_ACTION_CANCEL || (act == AMOTION_EVENT_ACTION_POINTER_UP && (int)i == ai);
@@ -623,7 +677,7 @@ static int handle_event(AInputEvent *e) {
         if (atomic_load(&g_tx_on)) return tx_key(e);   // the text entry takes every key while it is open
         int32_t k = AKeyEvent_getKeyCode(e), down = AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN;
         if (k == AKEYCODE_BACK || k == AKEYCODE_BUTTON_MODE || k == AKEYCODE_MENU) {   // the menu, both ways (Back would otherwise finish the activity, and the game with it)
-            if (down && AKeyEvent_getRepeatCount(e) == 0) { if (atomic_load(&g_menu)) menu_close(); else menu_open(k == AKEYCODE_BACK ? -1 : 0); }
+            if (down && AKeyEvent_getRepeatCount(e) == 0) { if (atomic_load(&g_menu)) menu_back(); else menu_open(k == AKEYCODE_BACK ? -1 : 0); }
             return 1;
         }
         uint64_t bit = key_bit(k, device);
@@ -651,14 +705,18 @@ static int handle_event(AInputEvent *e) {
     }
     if (pad_source && type == AINPUT_EVENT_TYPE_MOTION) {
         if (atomic_load(&g_tx_on)) return 1;
+        float hat_x = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_X, 0);
         float hat_y = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_Y, 0);
         if (atomic_load(&g_menu)) {   // the hat moves the selection
             pthread_mutex_lock(&g_pad_mu);
-            float prev = g_menu_hat;
-            g_menu_hat = hat_y;
+            float prev_x = g_menu_hat_x, prev_y = g_menu_hat_y;
+            g_menu_hat_x = hat_x;
+            g_menu_hat_y = hat_y;
             pthread_mutex_unlock(&g_pad_mu);
-            if (hat_y < -0.5f && prev >= -0.5f) menu_key(DM_BTN_UP);
-            else if (hat_y > 0.5f && prev <= 0.5f) menu_key(DM_BTN_DOWN);
+            if (hat_x < -0.5f && prev_x >= -0.5f) menu_key(DM_BTN_LEFT);
+            else if (hat_x > 0.5f && prev_x <= 0.5f) menu_key(DM_BTN_RIGHT);
+            else if (hat_y < -0.5f && prev_y >= -0.5f) menu_key(DM_BTN_UP);
+            else if (hat_y > 0.5f && prev_y <= 0.5f) menu_key(DM_BTN_DOWN);
             return 1;
         }
         int rxry = pad_info(device).right_rxry;
@@ -667,7 +725,7 @@ static int handle_event(AInputEvent *e) {
             AMotionEvent_getAxisValue(e, rxry ? AMOTION_EVENT_AXIS_RX : AMOTION_EVENT_AXIS_Z, 0),
             AMotionEvent_getAxisValue(e, rxry ? AMOTION_EVENT_AXIS_RY : AMOTION_EVENT_AXIS_RZ, 0),
             AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_LTRIGGER, 0), AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RTRIGGER, 0),
-            AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_X, 0), hat_y,
+            hat_x, hat_y,
         };
         if (axes[4] == 0) axes[4] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_BRAKE, 0);
         if (axes[5] == 0) axes[5] = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_GAS, 0);

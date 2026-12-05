@@ -35,5 +35,24 @@ int main(void){
     uint32_t close_message[2]={2,0};CHECK(dm_sf_send(manager,close_message,sizeof close_message)==RES_OK);
     uint32_t short_message[2]={4,0};CHECK(dm_sf_send(manager,short_message,sizeof short_message)!=RES_OK);
     CHECK(h_sf_PtrBuf(&budget,0xdeadbeef)!=RES_OK);
+    // Closing a HIPC message leaves the kernel handle alone. Polling services
+    // can open and close thousands of managers while holding another one.
+    unsigned recycled = 0;
+    for (unsigned i = 0; i < 5000; i++) {
+        request(message,0,NULL,0,0);
+        if (dm_sf_send(h,message,sizeof message)!=RES_OK) break;
+        uint32_t transient=message[3];
+        if (!transient || transient==manager) break;
+        if (i%128==0 && h_sf_PtrBuf(&budget,transient)!=RES_OK) break;
+        if (i%2) h_sf_Close(transient);
+        else if (!dm_sf_close_object(transient)) break;
+        if (h_sf_PtrBuf(&budget,transient)==RES_OK) break;
+        recycled++;
+    }
+    CHECK(recycled==5000);
+    dm_sf_send(manager,close_message,sizeof close_message);
+    CHECK(h_sf_PtrBuf(&budget,manager)==RES_OK);
+    h_sf_Close(manager);
+    CHECK(h_sf_PtrBuf(&budget,manager)!=RES_OK);
     printf("HIPC dispatch: %u checks, %u failed\n",checks,failed);return failed!=0;
 }

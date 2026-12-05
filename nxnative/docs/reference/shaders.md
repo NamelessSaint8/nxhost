@@ -418,6 +418,12 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Reader:** `uepak.py` `inline_shaders` tells such a pak from one with archives by its directory index (cooked packages and no `.ushaderbytecode`; an encrypted index is taken for one with archives), and `shader_split.py` `ue_legacy_jobs` reads it file by file, Zlib and LZ4 blocks decoded in Python (`Pak.read`), so no host runs. `ue_inline_shaders` finds each LZ4 block by its first literals, the record's `LSLG`, with the token and literal length bytes in front of it, and takes it when it decodes to exactly the raw size after the block.
 - **Found on:** [OCTOPATH TRAVELER II](../../dm/games/0100A3501946E000/README.md): 13,980 unique shaders (1,910 vertex, 11,346 pixel, 694 compute, 30 geometry) from the 3.3 GB pak in 13 s.
 
+### Unreal version 8 paks with inline shaders
+
+Bravely Default II 1.0.0 stores its shaders in cooked packages and the global shader cache inside a version 8 pak. The shader split found 33,335 unique shaders across the pak's 158,818 entries.
+
+Version 8 keeps a separate index record for each file and stores compression block offsets relative to its entry. A four-slot footer uses one byte for the compression method number. A five-slot footer uses four bytes. The pak reader handles both layouts and decodes the game's Zstd and Zlib blocks in Python. [Repak entry reader](https://github.com/trumank/repak/blob/master/repak/src/entry.rs)
+
 ### Unreal Engine 3 shader caches (Oodle packages)
 
 - **Symptom:** `the shader split found no shaders in main or the RomFS`; the survey lists the RomFS as cooked packages (`.xxx`) and `.usm` movies only.
@@ -631,6 +637,7 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Symptom:** `SPIRV-Cross threw an exception: Subgroup builtins are not available in this type of function`.
 - **Cause:** Metal has no SIMD-group functions in vertex functions, and SPIRV-Cross's own subgroup emulation covers only `Elect`. RE Engine scalarizes uniform loads: ballot the active lanes, shuffle the first lane's value to all and take a fast path when all agree.
 - **Fix:** with a one-lane subgroup that is exact, so `dmsh_build.py` rewrites the vertex shaders' SPIR-V that way before SPIRV-Cross (`spv_single_lane`: the ballot is the lane's own bit, shuffles and broadcasts return its own value, all / any are the predicate, all-equal and elect are true, lane ID 0, size 1). A mask component read through `OpAccessChain` / `OpInBoundsAccessChain` becomes an extraction from the constant mask, preserving the index.
+- On Android, shader keys in `shader_vertex_single_lane` opt into the same lowering. The ballot first selects one scalar bit, then constructs the vector mask. This keeps modules valid on SPIR-V 1.3. Jamboree's board-space compactor uses an atomic increment per visible instance with this lowering. [Android 2.0.0 bring-up](../../dm/games/0100965017338000/README.md#android-200)
 - **Found on:** [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md) (about 4 % of its vertex shaders); [Xenoblade Chronicles 3](../../dm/games/010074F013262000/README.md) (vertex `4b98320a0f512efe`, a prefix ballot that reads `SubgroupLtMask` through a component pointer).
 - **Note:** the rewrite covers vertex shaders only: two of Bayonetta 3's domain shaders still fail this way ([Tessellation stages are not drawn](#tessellation-stages-are-not-drawn)).
 
@@ -814,6 +821,12 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Found on:** [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md): 15 hull and 18 domain shaders. Two tessellated programs (vertex `28a39709d0adfcfa` / hull `51d2d156bb12c260` / domain `0b95742e863bec50`, and `d4d89931b5a9a514` / `8aa6feeb7d33e9f6` / `f254b4dce2d6c012`) draw twice a frame for about 30 frames, in the title scene behind the file select as it slides out before a new game. [Bayonetta 3](../../dm/games/01004A4010FEA000/README.md): two domain shaders do not build (`DS_Vanish05_*.dso`: `SPIRV-Cross threw an exception: Subgroup builtins are not available in this type of function`); the one-lane rewrite (`spv_single_lane`, [Subgroup operations rewritten for a one-lane subgroup](#subgroup-operations-rewritten-for-a-one-lane-subgroup)) covers vertex shaders only, and tessellated draws are skipped anyway.
 - **Note:** the vertex shaders that feed a hull or geometry shader can be found from the shader headers (SPH): the generic attribute map at +0x18 of the consumer's header (inputs) equals the one at +0x36 of the vertex shader's (outputs). In Luigi's Mansion 3, 40 vertex shaders match a hull shader and 49 a geometry shader.
 
+- **Android:** the Vulkan replay records the NVN patch size and attaches the control and evaluation stages to a patch-list pipeline. The shader build reads the NVN1 domain primitive, spacing, and winding from the control section. The Witcher 3 cartridge uses quad domains with fractional-even spacing.
+
+### Large Vulkan shader modules
+
+The Witcher 3 cartridge produced 29 GiB of raw SPIR-V, above the DMSV bundle's 32-bit offset limit. With `shader_vk.py --optimize-large`, SPIRV-Tools optimizes modules of 256 KiB or larger. The builder accepts a smaller module after Vulkan 1.2 validation and a reflection comparison. The 411-shader test bundle went from 119 MiB to 8.6 MiB with the same keys, stages, bindings and reflection. For a local rebuild, `--reuse-translated` accepts the raw output directory from the same shader package, translator and build settings.
+
 ### Ampere shader code (Switch 2)
 
 - **Symptom:** a Switch 2 game's shaders do not translate (the translator reads Maxwell: 64-bit instructions behind scheduling words, a 0x50-byte SPH), or, rewritten as Maxwell code, UI text draws as solid boxes or not at all.
@@ -996,6 +1009,7 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Symptom:** flat grey or background-coloured triangles with straight edges across part of the scene, changing shape from frame to frame while the camera stands still; dropping the colour pass's fragment shaders in groups (`DM_NVN_SKIP_FS`) did not remove them, as the instances are misplaced in the depth pre-pass too, whose depth the colour pass tests for equality.
 - **Cause:** for an indirect draw (`DrawElementsIndirect` / `DrawArraysIndirect`) the base instance is in the argument record, which the game's GPU culling writes earlier in the same submission; `encode_args` could only write the command's base instance into `c0 + 0x644`, 0 for an indirect draw. A vertex shader whose instance is (instance index − base instance) + `c0[0x644]` then read its transforms from the first records for every indirect draw.
 - **Fix:** the translation reads the word from Metal's `[[base_instance]]`, which holds every draw's base instance, direct, indirect or masked (`dmsh_build.py` `vs_base_instance`: in vertex functions `c0[100].y` becomes the base instance's bits, and `main0` gets the parameter when it lacks it). `encode_args` still writes the word for the other stages.
+- In the Android bundle, `vertex_base_instance` lowers the same driver word to the Vulkan `BaseInstance` builtin. Vulkan supplies it from the draw's `firstInstance`, including for GPU-written indirect arguments.
 - **Found on:** [Super Mario Party Jamboree](../../dm/games/0100965017338000/README.md): every board. Its culling (`2b5485a2a731a231`, 62 points with rasterization off) writes 80-byte transforms per visible instance into a 30 KB buffer and counts them, `276504dc5c987ecf` writes nine indirect records from the count, and the instanced draws (`5a805bbb08421b86` in the depth pre-pass, `4b05556737e9535f` and `eaa3a44ba28f0744` in the colour pass) draws them, both reading record = instance + `c0[0x644]`. 5,249 of its vertex shaders read the word.
 
 ### Pixel `c0 + 0x620`: the sample index and GLSLC's sample position table
@@ -1154,6 +1168,14 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Cause:** Ryujinx's texture array from a buffer, as Paper Mario's uniform-buffer arrays ([An array of handles in a uniform buffer](#an-array-of-handles-in-a-uniform-buffer)), but over the driver table c2, indexed by (0x80 + a cascade offset) ÷ 8.
 - **Fix:** `dmsh_build.py` `c2_array` names it `tex_c2a` / `samp_c2a` with the c2 byte offset of element 0; the replay fills element k from the slot whose c2 word is at that offset + 8k (combined, else separate), and the dummy elsewhere (`NVN_RB_TEXA` / `NVN_RB_SAMPA`, `c2_handle`).
 - **Found on:** [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md) (586 pixel shaders, the shadow cascades).
+
+#### Vulkan depth comparison arrays keep their sampler and image types
+
+Vulkan replay reads the sampler ID from each combined `RK_TEX_C2A` handle. Older bundles leave the sampler source unset. The replay used a non-comparison dummy sampler for these handles, including slots with a registered comparison sampler.
+
+A c2 array includes the rest of the driver's texture table. Vulkan replay uses the SPIR-V image type to identify depth comparison arrays and binds dummy depth views for unrelated color entries. An integer texture in one of those entries previously selected an integer variant for the entire array. Prewarm strips that obsolete variant bit from recorded pipeline keys.
+
+On Luigi's Mansion 3, the shader `01c43369af02ad16` kept its ordinary integer binding and stopped selecting an integer variant for its shadow array. A lobby trace bound sampler 501 with depth comparison enabled for the four cascade textures.
 
 ### Arrays of c2 handles cover the whole table, with a separate sampler word
 

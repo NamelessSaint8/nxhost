@@ -6,7 +6,7 @@ static int pass_keys_on(void) {
     static int on=-1;if(on<0){const char *e=getenv("DM_VK_PASS_KEYS");on=e?atoi(e):0;if(on<0)on=0;}return on;   // N > 1: the report lists the N costliest (24 otherwise)
 }
 void vk_pass_program(const uint64_t keys[3]) {
-    if(!pass_keys_on() || !memcmp(keys,g_pass_previous,sizeof g_pass_previous))return;
+    if(!g_pass_selected || !pass_keys_on() || !memcmp(keys,g_pass_previous,sizeof g_pass_previous))return;
     if(!g_pass_sequence){memcpy(g_pass_first,keys,sizeof g_pass_first);g_pass_sequence=1469598103934665603ull;}
     for(unsigned i=0;i<3;i++){g_pass_sequence^=keys[i];g_pass_sequence*=1099511628211ull;}
     memcpy(g_pass_previous,keys,sizeof g_pass_previous);

@@ -15,7 +15,7 @@ static int expr_word_at(uint64_t address,uint32_t *value) {
 }
 static int expr_load(void *opaque,uint32_t kind,uint32_t reg,uint32_t extra,uint32_t offset,uint32_t *value) {
     expr_context *c=opaque;int st=c->stage;
-    if(kind==RK_DRV){if(reg!=0 && reg!=2 && reg!=DMSH_PUSH_BANK)return 0;if(offset>sizeof c->driver-4)return 0;
+    if(kind==RK_DRV){if(reg!=0 && reg!=2 && ((unsigned)reg - DMSH_PUSH_BANK >= DMSH_PUSH_BANKS))return 0;if(offset>sizeof c->driver-4)return 0;
         if(c->driver_bank!=(int)reg){drv_segment(st,(int)reg,c->driver);c->driver_bank=(int)reg;}memcpy(value,c->driver+offset,4);return 1;}
     if(reg>=16)return 0;
     if(kind==RK_CBUF){p_bind_buf u=S.ubo[st][reg];if(!u.addr || (uint64_t)offset+4>(u.size?u.size:4) || !vk_pool_of(u.addr+offset,4)){*value=0;return 1;}return expr_word_at(u.addr+offset,value);}

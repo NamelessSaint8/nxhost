@@ -50,6 +50,7 @@ static class SwshXlate
         public int QueryConstantBuffer1Size() => _c1.Length;
         public int[] QueryAmpereComputeC0Layout() => _job["nvn2_cs"] is JsonArray l ? l.Select(v => (int)v).ToArray() : null;
         public int[] QueryAmpereStageBuffers() => _job["nvn2_stage"] is JsonArray l ? l.Select(v => (int)v).ToArray() : null;
+        public bool QueryAmpereAttributeBridge() => _job["ampere_attribute_bridge"] is JsonNode n && (bool)n;
         public uint ConstantBuffer1Read(int offset) { if (offset >= 0 && offset + 4 <= _c1.Length) return BitConverter.ToUInt32(_c1, offset); Notes.Add($"c1 read out of bounds +{offset:X} (c1 length {_c1.Length})"); return 0; }
         // All resources go into set 0, each with a distinct binding number (spirv-cross emits them as one argument buffer); the translator's convention of giving the buffer of constant segment number index binding = index+1 is not relied on
         // The translator's own messages (a bindless read it resolved, or could not and removed, its result 0; an invalid encoding) go into the notes, marked, which dmsh_build.py counts apart
@@ -149,6 +150,7 @@ static class SwshXlate
         // early, over the game's malloc chunks in the same pool, and the heap broke (a crash in dlmalloc after the opening movie). With an alignment given, every access takes the form
         public int QueryHostStorageBufferOffsetAlignment() => _job["sb_align"] is JsonNode n ? (int)n : 16;
         public bool QueryHostSupportsWideGmemMap() => _job["wide_gmem_map"] is JsonNode n && (bool)n;
+        public bool QueryHostSupportsIndexedGmemMap() => _job["indexed_gmem_map"] is JsonNode n && (bool)n;
         public bool QueryHasUnalignedStorageBuffer() => _job["sb_align"] != null;
         // Job "gs_passthrough" = false (the Android chain): passthrough geometry shaders (Maxwell's fast GS) are written out as ordinary ones. VK_NV_geometry_shader_passthrough is NVIDIA's
         // alone; with its capability declared, Adreno refused every pipeline of Xenoblade Chronicles 3's effect geometry shaders (VK_ERROR_UNKNOWN)
@@ -223,7 +225,10 @@ static class SwshXlate
                     var reader = Translator.CreateContext(0, new Accessor(code, job, imageTypes), new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags));
                     File.WriteAllBytes(Path.Combine(outDir, key + ".reader.spv"), reader.GenerateVertexPassthroughForCompute().BinaryCode);
                 }
-                File.WriteAllBytes(Path.Combine(outDir, key + ".spv"), VertexCounterLowering.Apply(code, (string)job["stage"], p.BinaryCode, acc.Notes));
+                string stage = (string)job["stage"];
+                byte[] spirv = VertexCounterLowering.Apply(code, stage, p.BinaryCode, acc.Notes);
+                spirv = VertexUniformLoads.Apply(code, stage, spirv, acc.Notes);
+                File.WriteAllBytes(Path.Combine(outDir, key + ".spv"), spirv);
                 var res = new JsonObject
                 {
                     ["key"] = key, ["stage"] = (string)job["stage"], ["notes"] = new JsonArray(acc.Notes.ConvertAll(n => (JsonNode)n).ToArray()),
@@ -247,10 +252,98 @@ static class SwshXlate
     }
 }
 
+// These RE4 NVN2 vertex shaders use SHFL.IDX only to broadcast the first
+// active lane's load index. VOTE.ALL selects the broadcast path when every
+// lane has that index. Both paths load the same data for each vertex, so
+// evaluating each vertex as a singleton preserves the memory addresses.
+static class VertexUniformLoads
+{
+    internal static byte[] Apply(byte[] code, string stage, byte[] spirv, List<string> notes)
+    {
+        if (stage != "vs") return spirv;
+        string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(code));
+        int expectedBallots = hash switch
+        {
+            "31C5D3934583B5E7B83897A78752850F6A029E34C67786A2FB70BAD33AC1A547" => 32,
+            "2B905F46B1B303DD3E9654689E1ED724AA28641D48FAC8BF852BA9A2D952B2BA" => 32,
+            "131658CCF5CF65E918B2DC1841C9687AB828B97E59BEE09457E3017784EA67C3" => 12,
+            _ => 0,
+        };
+        if (expectedBallots == 0) return spirv;
+
+        uint[] words = MemoryMarshal.Cast<byte, uint>(spirv).ToArray();
+        uint lane = 0, uintType = 0;
+        int ballots = 0, shuffles = 0;
+        for (int i = 5; i < words.Length; i += (int)(words[i] >> 16))
+        {
+            uint op = words[i] & 65535;
+            if (op == 71 && words[i] >> 16 == 4 && words[i + 2] == 11 && words[i + 3] == 41)
+                lane = words[i + 1];   // OpDecorate BuiltIn SubgroupLocalInvocationId
+            if (op == 21 && words[i + 2] == 32 && words[i + 3] == 0)
+                uintType = words[i + 1];   // OpTypeInt 32 unsigned
+            if (op == 339) ballots++;
+            else if (op == 345) shuffles++;
+            else if (op >= 333 && op <= 366) throw new InvalidOperationException("unexpected vertex subgroup operation");
+        }
+        if (lane == 0 || uintType == 0 || ballots != expectedBallots || shuffles != 1)
+            throw new InvalidOperationException("vertex load subgroup shape changed");
+
+        uint zero = words[3]++, one = words[3]++;
+        var output = new List<uint>(words.Length + ballots * 6);
+        output.AddRange(words.AsSpan(0, 5).ToArray());
+        bool constants = false;
+        for (int i = 5; i < words.Length; i += (int)(words[i] >> 16))
+        {
+            int n = (int)(words[i] >> 16);
+            uint op = words[i] & 65535;
+            if (op == 54 && !constants)
+            {
+                output.AddRange(new uint[] { (4u << 16) | 43, uintType, zero, 0, (4u << 16) | 43, uintType, one, 1 });
+                constants = true;
+            }
+            if ((op == 5 || op == 71) && words[i + 1] == lane || op == 59 && words[i + 2] == lane)
+                continue;   // Remove the lane input, its decoration and its name.
+            if (op == 17 && words[i + 1] is >= 61 and <= 68)
+                continue;   // GroupNonUniform and its subgroup capabilities.
+            if (op == 15)
+            {
+                int first = i + 3;   // Skip the null-terminated OpEntryPoint name.
+                ReadOnlySpan<byte> name = MemoryMarshal.AsBytes(words.AsSpan(first, i + n - first));
+                first += name.IndexOf((byte)0) / 4 + 1;
+                output.Add(((uint)(n - 1) << 16) | op);
+                output.AddRange(words.AsSpan(i + 1, first - i - 1).ToArray());
+                for (int j = first; j < i + n; j++)
+                    if (words[j] != lane) output.Add(words[j]);
+            }
+            else if (op == 61 && words[i + 3] == lane)
+            {
+                output.AddRange(new uint[] { (4u << 16) | 83, words[i + 1], words[i + 2], zero });
+            }
+            else if (op == 339)
+            {
+                uint mask = words[3]++;
+                output.AddRange(new uint[] { (6u << 16) | 169, uintType, mask, words[i + 4], one, zero });
+                output.AddRange(new uint[] { (7u << 16) | 80, words[i + 1], words[i + 2], mask, zero, zero, zero });
+            }
+            else if (op == 345)
+            {
+                output.AddRange(new uint[] { (4u << 16) | 83, words[i + 1], words[i + 2], words[i + 4] });
+            }
+            else
+            {
+                output.AddRange(words.AsSpan(i, n).ToArray());
+            }
+        }
+        output[3] = words[3];
+        notes.Add("RE4 vertex uniform-read optimization lowered to independent vertex loads");
+        return MemoryMarshal.AsBytes(output.ToArray().AsSpan()).ToArray();
+    }
+}
+
 // Tears of the Kingdom 1.4.3 visibility counter (one vertex shader, exact code SHA-256 below): each invocation that passes its test joins a subgroup ballot, and the
-// highest active lane adds popcount(ballot) to s1[0]. SPIRV-Cross cannot give a Metal vertex function the subgroup builtins ("Subgroup builtins are not available in
-// this type of function"), so the shader never built and its draws were skipped. Lowered to singleton groups: lane id 0 and ballot(true) = (1, 0, 0, 0), so every passing
-// invocation adds one; the atomic's result is unused, so the final sum (mod 2^32) is the same. Not a general subgroup fallback: it runs only on these analysed bytes.
+// highest active lane adds popcount(ballot) to s1[0]. Metal and the Adreno 840 do not expose subgroup operations in vertex shaders. Lowered to singleton groups:
+// lane id 0 and ballot(true) = (1, 0, 0, 0), so every passing invocation adds one. The atomic's result is unused and the final sum (mod 2^32) is the same.
+// The wide-subgroup translator path ballots once per mask word and selects the word from the lane ID. With lane zero it always selects the first word.
 // Adapted from MacNativeGames (games/totk/tools/totk_xlate/VertexCounterLowering.cs, https://github.com/ly05010419/MacNativeGames), MIT License: dm/third_party/macnativegames/LICENSE.
 static class VertexCounterLowering
 {
@@ -267,25 +360,43 @@ static class VertexCounterLowering
             if (op == 71 && w[i + 2] == 11 && w[i + 3] == 41) lane = w[i + 1];   // OpDecorate BuiltIn SubgroupLocalInvocationId
             if (op == 21 && w[i + 2] == 32 && w[i + 3] == 0) uintType = w[i + 1];   // OpTypeInt 32 unsigned
             if (op == 41) trueId = w[i + 2];   // OpConstantTrue
-            if (op == 339) { vectorType = w[i + 1]; ballots++; if (w[i + 4] != trueId) throw new InvalidOperationException("visibility counter: ballot predicate changed"); }   // OpGroupNonUniformBallot
+            if (op == 339)   // OpGroupNonUniformBallot
+            {
+                if (w[i + 4] != trueId || (ballots != 0 && w[i + 1] != vectorType))
+                    throw new InvalidOperationException("visibility counter: ballot operands changed");
+                vectorType = w[i + 1]; ballots++;
+            }
+            else if (op is >= 333 and <= 366) throw new InvalidOperationException("visibility counter: unexpected subgroup operation");
         }
-        if (lane == 0 || uintType == 0 || vectorType == 0 || ballots != 1) throw new InvalidOperationException("visibility counter: SPIR-V shape changed");
+        if (lane == 0 || uintType == 0 || vectorType == 0 || ballots is not (1 or 4)) throw new InvalidOperationException("visibility counter: SPIR-V shape changed");
         uint zero = w[3]++, one = w[3]++, mask = w[3]++;   // new ids past the bound
         var result = new List<uint>(w.Length + 16); result.AddRange(w.AsSpan(0, 5).ToArray());
         bool constants = false;
         for (int i = 5; i < w.Length; i += (int)(w[i] >> 16))
         {
-            uint op = w[i] & 65535;
+            uint op = w[i] & 65535; int n = (int)(w[i] >> 16);
+            if ((op is 5 or 71 && w[i + 1] == lane) || (op == 59 && w[i + 2] == lane)) continue;
+            if (op == 17 && w[i + 1] is >= 61 and <= 68) continue;
             if (op == 54 && !constants)   // before the first OpFunction: uint 0, uint 1, uvec4(1, 0, 0, 0)
             {
                 result.AddRange(new uint[] { (4u << 16) | 43, uintType, zero, 0, (4u << 16) | 43, uintType, one, 1, (7u << 16) | 44, vectorType, mask, one, zero, zero, zero });
                 constants = true;
             }
-            if (op == 61 && w[i + 3] == lane) { result.AddRange(new uint[] { (4u << 16) | 83, w[i + 1], w[i + 2], zero }); loads++; }   // OpLoad lane id -> OpCopyObject 0
+            if (op == 15)   // Remove the lane input from the OpEntryPoint interface after its name.
+            {
+                int first = i + 3;
+                ReadOnlySpan<byte> name = MemoryMarshal.AsBytes(w.AsSpan(first, i + n - first));
+                first += name.IndexOf((byte)0) / 4 + 1;
+                result.Add(((uint)(n - 1) << 16) | op);
+                result.AddRange(w.AsSpan(i + 1, first - i - 1).ToArray());
+                for (int j = first; j < i + n; j++)
+                    if (w[j] != lane) result.Add(w[j]);
+            }
+            else if (op == 61 && w[i + 3] == lane) { result.AddRange(new uint[] { (4u << 16) | 83, w[i + 1], w[i + 2], zero }); loads++; }   // OpLoad lane id -> OpCopyObject 0
             else if (op == 339) result.AddRange(new uint[] { (4u << 16) | 83, w[i + 1], w[i + 2], mask });   // ballot(true) -> OpCopyObject (1, 0, 0, 0)
-            else result.AddRange(w.AsSpan(i, (int)(w[i] >> 16)).ToArray());
+            else result.AddRange(w.AsSpan(i, n).ToArray());
         }
-        if (loads != 1 || !constants) throw new InvalidOperationException("visibility counter: lane id use changed");
+        if (loads != (ballots == 1 ? 1 : 2) || !constants) throw new InvalidOperationException("visibility counter: lane id use changed");
         notes.Add("visibility counter lowered to singleton groups (one atomic add per passing vertex)");
         byte[] output = new byte[result.Count * 4]; Buffer.BlockCopy(result.ToArray(), 0, output, 0, output.Length);
         return output;

@@ -37,7 +37,10 @@ REGISTRY_CODE = compile(ast.Module(body=tree.body[start:end], type_ignores=[]), 
 
 
 def builds_of(g):   # {build ID: module name} of a profile's build rows (a profile or its title ID)
-    return {bid: m for row in (game.load(g) if isinstance(g, str) else g).builds().values() for m, bid in row.items() if m != 'display'}
+    g = game.load(g) if isinstance(g, str) else g
+    variants = (game.Game(path.parent) for path in g.dir.glob(f'versions/v[0-9]*/{g.id}/game.tsv'))
+    return {bid: m for profile in (g, *variants) for row in profile.builds().values()
+            for m, bid in row.items() if m != 'display'}
 
 
 class Registry(unittest.TestCase):

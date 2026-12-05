@@ -1,4 +1,6 @@
 # Patches for The Legend of Zelda: Ocarina of Time (Switch 2), update 1.1.1.
+from nso_asm import ADRP, B
+
 #
 # Diagnostics, all read-only (dm/host/hle_svc.c).
 #
@@ -26,7 +28,34 @@ OBS = {
     ],
 }
 
+
+def render_scale(ctx):
+    # The scene view update has selected and clamped its scale in s1, before it rounds
+    # the view dimensions. Apply the host factor here so the game's resolution controller
+    # still owns the base scale. x9 and s2 are scratch here, and the next tst sets the flags.
+    site = 0x31d3ff0
+    ctx.site(site, '0a6d40f909a4805248314039')
+    start = ctx.here()
+    ctx.emit(ADRP(9, start, ctx.state))
+    for word in (
+        0xb9401129,  # ldr w9, [x9, #0x10]   host scale
+        0x34000069,  # cbz w9, original        state not initialized
+        0x1e270122,  # fmov s2, w9
+        0x1e220821,  # fmul s1, s1, s2
+        0xf9406d0a,  # original: ldr x10, [x8, #0xd8]
+    ):
+        ctx.emit(word)
+    ctx.emit(B(ctx.here(), site + 4))
+    ctx.put(site, [B(site, start)], 'multiply the scene view scale by DM_RENDER_SCALE')
+    ctx.render_scale = 1
+    ctx.frame_step = False
+
+
+FRAME_STEP = {'e0f3ccfaf50065ae4ea01eb5aeb13b1a': render_scale}
+
 BINDING = [
     {'what': 'Read-only allocator and gRPC observation gates', 'now': 'build', 'goal': 'build', 'purpose': 'runtime',
      'why': 'diagnostics at exact instructions in main 1.1.1; SDK observations live in sdk_patches.py'},
+    {'what': 'Scene render scale', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
+     'why': 'the scene scale and scratch registers at the view resize site in main 1.1.1'},
 ]

@@ -1,0 +1,21 @@
+# Super Mario Galaxy 2 update 1.3.1 (v327680), SDK 18.3.5.
+title_id	0100FD8022DAA000
+program_id	0100FD8022DAA000
+name	Super Mario Galaxy 2
+ipa	SuperMarioGalaxy2.ipa
+app_category	public.app-category.action-games
+pad_layout	full
+# Handheld mode uses touch for the pointer and file selection.
+op_mode	handheld
+
+build	v327680	1.3.1	main=7ff9f6fe1d509c76153e927e2a6cf8cc	subsdk0=8a72a4dcbfd375d2952288284259da94	sdk=6075151627016eef437c1312f2e3ed56
+package	v327680
+shader_versions	v327680
+
+# The Android bridge runs Hagi's Vulkan commands and runtime SPIR-V.
+modules	main subsdk0 sdk
+romfs_marker	hagi.config
+mem_reserve	0x50000000
+mem_alias	0x20000000
+mem_stack	0x10000000
+app_pool	0xCD500000

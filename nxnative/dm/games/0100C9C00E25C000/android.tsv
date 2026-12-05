@@ -1,0 +1,16 @@
+# Mario Golf: Super Rush 4.0.0, SDK 11.4.0, NVN.
+# 2026-12-02: opening movie, title, and a drive on Rookie Course hole 1 at 1080p.
+# Uses the Vulkan sparse pool path and the D32 depth-copy fallback.
+status	wip
+tested	4.0.0 Lenovo Legion Y700 TB323FU
+package	org.nx2a.mariogolf
+orientation	landscape
+requires	bcn
+setting	docked=1
+env	DM_VK_ATLAS=1
+# With the sparse lookup cache, the tuned build averaged 58.3 displayed FPS at the tee.
+env	DM_PIN_REPLAY=prime
+env	DM_VK_UBWC=1
+benchmark	rookie-tee v262144 35 Press Enter once Mario is ready to swing on the first tee.
+benchmark	rookie-drive v262144 25 Press Enter at the first tee. Wait four seconds, press A to start the swing, then press A again to set its power.
+benchmark	rookie-second-shot v262144 25 Press Enter once Mario settles over the ball for his second shot.

@@ -23,29 +23,65 @@ static const char *const sf_served[] = {"olsc:u", "chat:u", "auddmg:u", "audsmx:
 // Services whose command 0 opens an object (a manager or a user session the guest then sends on): the reply must carry a handle, not zeros.
 static int sf_opens_object(const char *n) { return !strncmp(n, "auddmg:u", 8) || !strncmp(n, "audsmx:u", 8); }
 #define SF_OBJ_H0 0x20000u    // object handles: outside the kernel table (0x1000+slot) and the host's session handles (0xd0000+slot)
-static char g_obj_name[0x1000][10];   // handle - SF_OBJ_H0 → the service whose command 0 returned it, so an adopted session keeps its identity
-static unsigned g_obj_n;              // objects handed out so far: a handle is never reused while its name is here (a title holds several at once)
+#define SF_OBJ_MAX 0x1000u
+static char g_obj_name[SF_OBJ_MAX][10];   // handle - SF_OBJ_H0 → the service whose command 0 returned it
+static unsigned g_obj_hint;             // first slot that may be free
 static uint32_t sf_obj_new(const char *name) {
-    while (g_obj_n < 0x1000 && g_obj_name[g_obj_n][0]) g_obj_n++;
-    if (g_obj_n == 0x1000) die("sf: more than 4096 service objects");
-    snprintf(g_obj_name[g_obj_n], sizeof g_obj_name[0], "%.8s", name);
-    return SF_OBJ_H0 + g_obj_n++;
+    pthread_mutex_lock(&g_sf_mu);
+    while (g_obj_hint < SF_OBJ_MAX && g_obj_name[g_obj_hint][0]) g_obj_hint++;
+    uint32_t handle = 0;
+    if (g_obj_hint < SF_OBJ_MAX) {
+        snprintf(g_obj_name[g_obj_hint], sizeof g_obj_name[0], "%.8s", name);
+        handle = SF_OBJ_H0 + g_obj_hint++;
+    }
+    pthread_mutex_unlock(&g_sf_mu);
+    return handle;
 }
 
-static int sf_slot(uint32_t h) {
+static int sf_slot_locked(uint32_t h) {
     unsigned i = h - SF_H0;
     if (i < SF_MAX && g_sf[i].used && !g_sf[i].anon && g_sf[i].handle == h) return (int)i;   // the handles the host issued: slot = handle - SF_H0
     for (unsigned k = 0; k < SF_MAX; k++) if (g_sf[k].used && g_sf[k].anon && g_sf[k].handle == h) return (int)k;   // adopted ones, by the handle they came in on
     return -1;
 }
+static int sf_slot(uint32_t h) {
+    pthread_mutex_lock(&g_sf_mu);
+    int slot = sf_slot_locked(h);
+    pthread_mutex_unlock(&g_sf_mu);
+    return slot;
+}
+static int sf_close_locked(uint32_t h) {
+    unsigned object = h - SF_OBJ_H0;
+    int slot = sf_slot_locked(h);
+    if (slot >= 0) g_sf[slot].used = 0;
+    if (object >= SF_OBJ_MAX || !g_obj_name[object][0]) return slot >= 0;
+    g_obj_name[object][0] = 0;
+    if (object < g_obj_hint) g_obj_hint = object;
+    return 1;
+}
+int dm_sf_close_object(uint32_t h) {
+    if (h - SF_OBJ_H0 >= SF_OBJ_MAX) return 0;
+    pthread_mutex_lock(&g_sf_mu);
+    int closed = sf_close_locked(h);
+    pthread_mutex_unlock(&g_sf_mu);
+    return closed;
+}
 // A handle the host never issued: the guest's own (the SDK builds requests against client objects whose +4 is a kernel handle, and on Horizon that is a
 // small number). The host serves every service generically, so it answers this one under a name of its own rather than refusing it.
-static int sf_adopt(uint32_t h) {
+static int sf_adopt(uint32_t h, int object_only) {
     pthread_mutex_lock(&g_sf_mu);
+    int existing = sf_slot_locked(h);
+    if (existing >= 0) { pthread_mutex_unlock(&g_sf_mu); return existing; }
+    unsigned object = h - SF_OBJ_H0;
+    if ((object < SF_OBJ_MAX && !g_obj_name[object][0]) ||
+        (object_only && object >= SF_OBJ_MAX)) {
+        pthread_mutex_unlock(&g_sf_mu);
+        return -1;
+    }
     unsigned i = 0; while (i < SF_MAX && g_sf[i].used) i++;
     if (i == SF_MAX) { pthread_mutex_unlock(&g_sf_mu); return -1; }
-    if (h >= SF_OBJ_H0 && h < SF_OBJ_H0 + 0x1000 && g_obj_name[h - SF_OBJ_H0][0])
-        snprintf(g_sf[i].name, sizeof g_sf[i].name, "%.8s-mgr", g_obj_name[h - SF_OBJ_H0]);   // an object a service handed out keeps its origin
+    if (object < SF_OBJ_MAX)
+        snprintf(g_sf[i].name, sizeof g_sf[i].name, "%.8s-mgr", g_obj_name[object]);
     else snprintf(g_sf[i].name, sizeof g_sf[i].name, "svc:%#x", h);
     g_sf[i].used = 1; g_sf[i].domain = 0; g_sf[i].anon = 1; g_sf[i].handle = h;
     g_sf[i].seen = 0; g_sf[i].next_obj = 2;
@@ -72,9 +108,10 @@ HLE_FORCE("_ZN2nn2sf4hipc20ConnectToHipcServiceEPNS_3svc6HandleEPKc", "connect t
     return 0xe15u;   // sm ResultNotRegistered
 }
 HLE_FORCE("_ZN2nn2sf4hipc24CloseClientSessionHandleENS_3svc6HandleE", "close a session (kernel handle) → the host session", void, h_sf_Close, uint32_t h) {
-    int i = sf_slot(h);
-    if (i < 0) { LOG("[RED] sf: CloseClientSessionHandle on %#x, not a host session", h); return; }
-    pthread_mutex_lock(&g_sf_mu); g_sf[i].used = 0; pthread_mutex_unlock(&g_sf_mu);
+    pthread_mutex_lock(&g_sf_mu);
+    int closed = sf_close_locked(h);
+    pthread_mutex_unlock(&g_sf_mu);
+    if (!closed) LOG("[RED] sf: CloseClientSessionHandle on %#x, not a host session", h);
 }
 // The in-process server writes client output lists directly, with a 4 KiB
 // pointer-transfer budget. Reporting zero rejects mandatory HipcPointer outputs
@@ -83,7 +120,7 @@ HLE_FORCE("_ZN2nn2sf4hipc24CloseClientSessionHandleENS_3svc6HandleE", "close a s
 // is a new session to the same object
 HLE_FORCE("_ZN2nn2sf4hipc6client22QueryPointerBufferSizeEPtNS_3svc6HandleE", "control request: in-process server pointer-transfer budget", Result, h_sf_PtrBuf, uint16_t *out, uint32_t h) {
     int i=sf_slot(h);
-    if(i<0 && h>=SF_OBJ_H0 && h<SF_OBJ_H0+0x1000 && g_obj_name[h-SF_OBJ_H0][0])i=sf_adopt(h);
+    if (i < 0) i = sf_adopt(h, 1);
     if (i < 0) { LOG("[RED] sf: QueryPointerBufferSize on %#x, not a host session", h); return RES_FAIL; }
     *out = 4096; return RES_OK;
 }
@@ -115,9 +152,12 @@ static int sf_output_valid(uint64_t address,uint64_t bytes,void *context) {
 }
 static Result sf_send(uint32_t h, uint32_t *m, uint64_t size) {
     if(!m || size<8)return 0xe401u;
+    unsigned type = m[0] & 0xffff;
+    // HIPC Close has no CMIF body. CloseHandle releases the handle.
+    if (type == 2) return RES_OK;
     int i = sf_slot(h);
     if (i < 0) {
-        if (size < 0x40 || (i = sf_adopt(h)) < 0) { LOG("[RED] sf: SendSyncRequest on %#x (%llu bytes) with no room to serve it", h, (unsigned long long)size); return 0xe401u; }
+        if (size < 0x40 || (i = sf_adopt(h, 0)) < 0) { LOG("[RED] sf: SendSyncRequest on %#x (%llu bytes) with no room to serve it", h, (unsigned long long)size); return 0xe401u; }
         module_t *mod = module_of(__builtin_return_address(0));
         LOG("sf: SendSyncRequest on %#x, a handle the host never issued -- served as %s (from %s+%#llx, header %08x %08x)", h, g_sf[i].name,
             mod ? mod->name : "?", mod ? (unsigned long long)((uintptr_t)__builtin_return_address(0) - (uintptr_t)mod->base) : 0, m[0], m[1]);
@@ -125,8 +165,7 @@ static Result sf_send(uint32_t h, uint32_t *m, uint64_t size) {
     uint8_t *base = (uint8_t *)m;
     sf_out_buffer output[28];int noutput=sf_output_buffers(m,(size_t)size,output);
     if(noutput<0){LOG("[RED] sf: invalid output descriptor layout");return 0xe401u;}
-    unsigned type = m[0] & 0xffff, nx = m[0] >> 16 & 15, na = m[0] >> 20 & 15, nb = m[0] >> 24 & 15;
-    if(type==2)return RES_OK; // Close has no CMIF body.
+    unsigned nx = m[0] >> 16 & 15, na = m[0] >> 20 & 15, nb = m[0] >> 24 & 15;
     unsigned nabw = na + nb + (m[0] >> 28 & 15), ndw = m[1] & 0x3ff;
     uint32_t *p = m + 2;
     if (m[1] >> 31) { uint32_t sh = *p++; p += (sh & 1 ? 2 : 0) + (sh >> 1 & 15) + (sh >> 5 & 15); }   // special header: process ID, copy and move handles
@@ -142,10 +181,6 @@ static Result sf_send(uint32_t h, uint32_t *m, uint64_t size) {
     uint32_t magic = *(uint32_t *)(base + hin), ver = *(uint32_t *)(base + hin + 4), cmd = *(uint32_t *)(base + hin + 8);
     static int trace = -1; if (trace < 0) trace = getenv("DM_SF_TRACE") && atoi(getenv("DM_SF_TRACE"));
     if (trace) { char hx[3 * 0x80 + 1] = ""; for (unsigned k = 0; k < 0x80 && k < size; k++) snprintf(hx + 3 * k, 4, "%02x ", base[k]); LOG("sf: %s request: %s", g_sf[i].name, hx); }
-    // HIPC type 2 is Close, not a request: the guest is done with the session and expects success with no reply body. Refusing it left the SDK's client
-    // dereferencing a null result (Ocarina of Time's auddmg:u: SIGSEGV at sdk+0x2ace08 after "message type 2 not served"). The session itself stays until
-    // the guest closes the kernel handle (CloseClientSessionHandle), which is the call that frees the slot.
-    if (type == 2) return RES_OK;
     if (type != 4 && type != 6) { LOG("[RED] sf: %s: HIPC message type %u not served", g_sf[i].name, type); return 0xe401u; }
     if (dtype == 2) { memset(base, 0, 16); return RES_OK; }   // a domain object closed: nothing to answer
     if (magic != 0x49434653) { LOG("[RED] sf: %s: request without SFCI (%#x)", g_sf[i].name, magic); return 0xe401u; }
@@ -173,6 +208,11 @@ static Result sf_send(uint32_t h, uint32_t *m, uint64_t size) {
             return RES_OK;
         }
         uint32_t handle = sf_obj_new(g_sf[i].name);
+        if (!handle) {
+            m[1] = 6;
+            m[4] = 0x4f434653; m[5] = ver; m[6] = RES_FAIL;
+            return RES_OK;
+        }
         m[1] = 0x80000000u | (uint32_t)((end - 8) / 4 < 0x3ff ? (end - 8) / 4 : 0x3ff);   // a special header follows
         uint32_t *sp = (uint32_t *)(base + 8);
         sp[0] = 1u << 5;   // one move handle, no process id

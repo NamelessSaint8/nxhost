@@ -52,6 +52,40 @@ The game builds Mii heads from the console's MiiModel system data, starting at b
 
 - The spin-wait search with the lock, test and store rules finds `main` 25 → 26 loops (a state setter like Breath of the Wild's, `main+0x715df8`) and one loop wider in `subsdk0` (the movie library's thread loop, `0x24118`) ([development.md, Power](../../../docs/development.md#power)).
 
+## Android 4.0.1
+
+The Android profile targets update 4.0.1 on the Lenovo Legion Y700 TB323FU with Adreno 840. Updates 1.7.1 and 3.0.1 use AArch32. The Android host runs AArch64 guest code.
+
+For the reference build, put the base game, update 4.0.1 (v1507328), and Booster Course Pass DLC (0100152000023001) in one folder. The reference folder held a single update so the porter derived the shader tables from 4.0.1. Run from the nxhost repository root.
+
+```sh
+python -m porter port "<NSP folder>" --benchmark paris-promenade --debug
+```
+
+Install the resulting APK and copy the data folder's contents according to the [Android install guide](../../../../packaging/INSTALL.md).
+
+The exact build has main build ID `158c0c7399aabd7bf83795c2ef3484c7`. The filename of the [pipeline recipe file](android-pipelines/158c0c7399aabd7bf83795c2ef3484c7/bc3a12d791b707b6631c12dea9ad230d45d6cdc6c404f739d1cf349a2bb359b7.ppe) gives the Vulkan shader bundle's SHA-256. When both match, the porter includes `vk_pipeline_seed.ppe`, and the runtime prewarms the 256 recorded states. The profile defers periodic Vulkan cache writes and filters out GPU timing samples that overlap a pipeline compile when choosing display deadlines. Backgrounding the game drains graphics work and saves the driver cache.
+
+The reference device ran Android 16 with driver `0x8034a01f` and a 120 Hz display. The game ran docked at 1920×1080. The APK and saves used adopted microSD. Game data, logs and captures used portable microSD. From a fresh save, press L+R at the title and choose a default Mii. Choose Single Player, then Grand Prix at 50cc. Use Mario's default kart with Smart Steering enabled. Mushroom Cup starts with Mario Kart Stadium. Press R on the cup grid to reach Golden Dash Cup, which starts with Paris Promenade.
+
+Start the capture as Mario begins driving and hold A through the sample.
+
+```sh
+python devtools/frame_pacing.py --profile 0100152000022000 --benchmark paris-promenade --samples paris.tsv
+python devtools/frame_pacing.py --profile 0100152000022000 --benchmark mario-kart-stadium --samples stadium.tsv
+```
+
+For a first run with empty application caches, back up `vk_pipeline_cache.bin` and `vk_pipelines.bin` from the app's game-data folder while it is closed, then launch with both files absent and the packaged seed present. Look for the runtime's `256 of 256 profile pipelines ready` line. For a warmed replay, finish the race, quit back to the main menu, and enter the same course again without closing the app. The first Stadium test reused the learned Paris caches and used `--seconds 90`. These runs used the default adaptive frame rate and presentation timing.
+
+| Run | Capture | Displayed FPS | 99th percentile | Longest gap |
+|---|---:|---:|---:|---:|
+| Paris Promenade, empty application caches | 45 s | 58.37 | 16.67 ms | 908 ms |
+| Paris Promenade, same-process replay | 45 s | 60.00 | 16.67 ms | 16.67 ms |
+| Mario Kart Stadium, first race after Paris cache training | 90 s | 57.97 | 16.67 ms | 975 ms |
+| Mario Kart Stadium, same-process replay | 45 s | 59.89 | 16.67 ms | 92 ms |
+
+The cup can draw different opponents on each run. First-use pipelines can still interrupt gameplay.
+
 ## Mac routes
 
 - The work folder's `run/ctl.sh` drives a run started with `DM_CTL`.

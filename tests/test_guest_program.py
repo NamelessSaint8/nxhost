@@ -1,4 +1,5 @@
 """Program selection and the Android guest Vulkan gate, without a game or a device."""
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -76,7 +77,7 @@ class ComponentOutputs(unittest.TestCase):
     def port(self, index):
         port = pipeline.Port(pipeline.Options(folder=self.root, out=self.root, program_index=index))
         port.begin()
-        port.g = Mock(id=f'{port.app:016X}', title_id=port.app)
+        port.g = Mock(id=f'{port.app:016X}', title_id=port.app, dir=self.root / 'profile')
         port.g.get.side_effect = {'ipa': 'Collection.ipa', 'name': 'Collection'}.get
         port.app_name = 'Collection'
         return port
@@ -108,6 +109,28 @@ class ComponentOutputs(unittest.TestCase):
                     port.o.app_name = 'Same Name'
                     self.assertEqual(port.android_stem(), f'SameName-p{index}')
 
+    def test_derived_profile_pack_uses_matching_recipe_from_input_profile(self):
+        port = self.port(0)
+        port.input_profile_dir = self.root / 'registered'
+        port.g.dir = self.root / 'derived'
+        port.package, port.pkg_ver, port.display, port.lang = 'org.test.collection', 'v0', '1.0', 'en-US'
+        port.fps_env, port.fps_files, port.ap = [], {}, SimpleNamespace(landscape=True)
+        port.game, port.patched, port.aoc = self.root / 'game', self.root / 'patched', None
+        port.dmsv = self.root / 'shaders.dmsv'
+        port.dmsv.write_bytes(b'DMSV')
+        main = port.game / 'ExeFS/main'
+        main.parent.mkdir(parents=True)
+        build_id = '0123456789abcdef' * 2
+        main.write_bytes(bytes(0x40) + bytes.fromhex(build_id))
+        digest = hashlib.sha256(port.dmsv.read_bytes()).hexdigest()
+        recipe = port.input_profile_dir / 'android-pipelines' / build_id / f'{digest}.ppe'
+        recipe.parent.mkdir(parents=True)
+        recipe.touch()
+
+        pack = self.enterContext(patch.object(pipeline.datapack, 'build', return_value={'files': 0, 'bytes': 0}))
+        port.data()
+        self.assertEqual(pack.call_args.kwargs['pipeline_seed'], (build_id, recipe))
+
     def test_extract_reads_program_from_parent_and_mounts_parents_dlc(self):
         port = self.port(2)
         port.pkg_ver, port.versions, port.have = 'v0', ['v0'], {'v0': None}
@@ -120,7 +143,8 @@ class ComponentOutputs(unittest.TestCase):
             port.extract()
         extract.assert_called_once_with('nx', None, port.work / 'extract', 'v0', self.family['base'], None, None,
                                         port.logs, port.g, self.app + 2, env=port.env, parent_app=self.app)
-        dlc.assert_called_once_with('nx', None, pipeline.NXNATIVE, port.work, self.app, self.family, port.logs, env=port.env)
+        dlc.assert_called_once_with('nx', None, pipeline.NXNATIVE, port.work, self.app, self.family, port.logs,
+                                    env=port.env, game=port.work / 'extract/v0')
 
 
 if __name__ == '__main__':

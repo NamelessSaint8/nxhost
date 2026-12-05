@@ -83,6 +83,39 @@ class RawGuard(unittest.TestCase):
             subprocess.run(['spirv-val','--target-env','vulkan1.2',str(target)],check=True,capture_output=True)
             self.assertEqual(gmem_cache_spv.cache_lookup(original,0,require_mixed=True,map_log2=13),(original,0))
 
+    def test_direct_sparse_load_keeps_other_memory_operations(self):
+        import gmem_cache_spv
+        import hmma_spv
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            source = folder/'sparse.comp'
+            target = folder/'sparse.spv'
+            source.write_text('''#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+layout(local_size_x = 1) in;
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Raw { uint word; };
+layout(std430, binding = 0) readonly buffer Input { uint words[]; } input_data;
+layout(std430, binding = 1) buffer Output { uint words[]; } output_data;
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    output_data.words[i] = input_data.words[i] ^ Raw(uint64_t(output_data.words[0])).word;
+}
+''')
+            subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',str(source),'-o',str(target)],
+                           check=True, capture_output=True)
+            original = target.read_bytes()
+            dump = subprocess.check_output(['spirv-dis','--raw-id','--no-header',str(target)], text=True)
+            with self.assertRaisesRegex(ValueError, 'escapes'):
+                gmem_cache_spv.lower_sparse_loads(original, [1], dump)
+            updated = gmem_cache_spv.lower_sparse_loads(original, [0], dump)
+            target.write_bytes(updated)
+            subprocess.run(['spirv-val','--target-env','vulkan1.2',str(target)], check=True, capture_output=True)
+            ops = hmma_spv.Module(updated).ins
+            stores_before = sum(op[0] & 65535 == hmma_spv.OP_STORE for op in hmma_spv.Module(original).ins)
+            self.assertEqual(sum(op[0] & 65535 == hmma_spv.OP_STORE for op in ops), stores_before)
+            self.assertTrue(any(op[0] & 65535 == hmma_spv.OP_FUNCTION and op[3] == 2 for op in ops))
+
     def test_supported_physical_atomics_keep_their_return_values(self):
         with tempfile.TemporaryDirectory() as directory:
             folder = Path(directory)

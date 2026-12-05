@@ -70,10 +70,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
             alu(0x0be, InstName.Flo, ABrev, uniform: true);
             alu(0x01a, InstName.Bfe, ASgxt);
             alu(0x09a, InstName.Bfe, ASgxt, uniform: true);
+            alu(0x01b, InstName.Bfi, ABmsk);
+            alu(0x09b, InstName.Bfi, ABmsk, uniform: true);
 
             x(0x882, InstName.Mov, AUMov, N, uniform: true);
             x(0xc82, InstName.Mov, AUMov, N, uniform: true);
             x(0x805, InstName.Cs2r, ACs2r, N);
+            x(0x80d, InstName.Nop, AGuardCull, N, writesRd: false);
             x(0x919, InstName.S2r, AS2r, N);
             x(0x9c3, InstName.S2r, AS2r, N, uniform: true);
             x(0x3c2, InstName.Mov, AR2ur, N);
@@ -599,7 +602,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             if (x.Opcode == 0xab9 && x.Bit(91))
             {
-                throw AFail(context, "ULDC with its bank in a uniform register");
+                ALoadBindlessConstant(context, x, Const(0), uniform: true);
+                return;
             }
 
             if (x.Opcode == 0xabb)
@@ -618,6 +622,12 @@ namespace Ryujinx.Graphics.Shader.Instructions
         {
             AmpereOp x = new(context.CurrOp);
 
+            if (x.Opcode == 0x582 && x.Bit(91) && x.Bits(78, 80) == 0)
+            {
+                ALoadBindlessConstant(context, x, Register(x.Rc, RegisterType.Gpr), uniform: false);
+                return;
+            }
+
             if (x.Bit(91) || x.Bits(78, 80) != 0)
             {
                 throw AFail(context, "LDC with a bindless bank or an address mode");
@@ -632,6 +642,62 @@ namespace Ryujinx.Graphics.Shader.Instructions
             {
                 ALoadConstant(context, x, x.Bits(54, 59), Register(x.Ra, RegisterType.Gpr), (int)x.SignedField(38, 54), uniform: false);
             }
+        }
+
+        private static void ALoadBindlessConstant(EmitterContext context, AmpereOp x, Operand index, bool uniform)
+        {
+            int size = x.Bits(73, 76);
+            int ur = x.Bits(24, 30);
+            if (size > 5)
+            {
+                throw AFail(context, $"invalid bindless constant size {size}");
+            }
+            int offset = (int)x.SignedField(38, 54);
+            int dest = ARd(x, uniform);
+            int zero = uniform ? RegisterConsts.UniformZeroIndex : RegisterConsts.RegisterZeroIndex;
+            int count = System.Math.Min(size == 5 ? 2 : 1, zero - dest);
+            Operand[] values = new Operand[count];
+            for (int k = 0; k < count; k++)
+            {
+                values[k] = AReadBindlessConstant(context, ur, index, offset + k * 4, (LsSize)size);
+            }
+            for (int k = 0; k < count; k++)
+            {
+                context.Copy(ADestReg(dest + k, uniform), values[k]);
+            }
+        }
+
+        private static Operand AReadBindlessConstant(EmitterContext context, int ur, Operand index, int displacement, LsSize size)
+        {
+            if (ur >= RegisterConsts.UniformZeroIndex - 1)
+            {
+                throw AFail(context, $"invalid bindless constant register pair UR{ur}");
+            }
+            Operand wordLo = Register(ur, RegisterType.Uniform);
+            Operand wordHi = Register(ur + 1, RegisterType.Uniform);
+            // Hardware descriptors allocate 45 bits to address / 16 and 19
+            // to size / 16. The host's synthesized driver table also supplies
+            // plain guest addresses, which have zero in those size bits.
+            Operand packedSize = context.ShiftLeft(context.ShiftRightU32(wordHi, Const(13)), Const(4));
+            Operand isPacked = context.ICompareNotEqual(packedSize, Const(0));
+            Operand lo = context.ConditionalSelect(isPacked, context.ShiftLeft(wordLo, Const(4)), wordLo);
+            Operand hi = context.ConditionalSelect(isPacked,
+                context.BitwiseOr(context.ShiftLeft(context.BitwiseAnd(wordHi, Const(0x1fff)), Const(4)),
+                    context.ShiftRightU32(wordLo, Const(28))), wordHi);
+            Operand width = Const((int)size >= 4 ? 4 : (int)size >= 2 ? 2 : 1);
+            Operand relative = context.IAdd(index, Const(displacement));
+            Operand upper = context.ConditionalSelect(
+                displacement < 0 ? context.ICompareLessUnsigned(index, Const(-displacement)) : context.ICompareLessUnsigned(relative, index),
+                Const(displacement < 0 ? -1 : 1), Const(0));
+            Operand addr = context.IAdd(lo, relative);
+            Operand carry = context.ConditionalSelect(context.ICompareLessUnsigned(addr, lo), Const(1), Const(0));
+            Operand addrHi = context.IAdd(hi, context.IAdd(upper, carry));
+            Operand inRange = context.BitwiseAnd(context.ICompareEqual(upper, Const(0)),
+                context.ICompareLessOrEqualUnsigned(relative, context.ISubtract(packedSize, width)));
+            Operand valid = context.BitwiseOr(context.BitwiseNot(isPacked), inRange);
+            return context.Load(GetStorageKind(size),
+                context.ConditionalSelect(valid, addr, Const(0)),
+                context.ConditionalSelect(valid, addrHi, Const(0)));
         }
 
         private static void ALoadConstant(EmitterContext context, AmpereOp x, int bank, Operand index, int offset, bool uniform)
@@ -650,7 +716,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             for (int k = 0; k < (size == 5 ? 2 : 1) && rd + k < zero; k++)
             {
-                Operand value = EmitLoadConstant(context, Const(bank), context.IAdd(wordOffset, Const(k)));
+                // Retain the constant-buffer origin of an aligned immediate
+                // address so the global-memory pass can bind its destination.
+                Operand value = bank >= 24 && size >= 4 && index.Type == OperandType.Constant && index.Value == 0 && (offset & 3) == 0
+                    ? Cbuf(bank, (offset >> 2) + k)
+                    : EmitLoadConstant(context, Const(bank), context.IAdd(wordOffset, Const(k)));
 
                 if (size < 4)
                 {
@@ -1238,6 +1308,46 @@ namespace Ryujinx.Graphics.Shader.Instructions
             res = context.ConditionalSelect(context.ICompareEqual(n, Const(0)), Const(0), res);
 
             ASet(context, x, res, u);
+        }
+
+        // BMSK: a run of width set bits starting at position, truncated at bit 32.
+        public static void ABmsk(EmitterContext context)
+        {
+            AmpereOp x = new(context.CurrOp);
+            bool uniform = AUniform(context);
+            bool wrap = x.Bit(75);
+            (ASrc a, ASrc b) = ASecond(context, x, uniform, neg: false, abs: false);
+            Operand position = AGet(context, a);
+            Operand width = AGet(context, b);
+            width = wrap ? context.BitwiseAnd(width, Const(31)) : context.IMinimumU32(width, Const(32));
+            Operand mask = context.BitfieldExtractU32(Const(-1), Const(0), width);
+            Operand result = context.ShiftLeft(mask, context.BitwiseAnd(position, Const(31)));
+
+            if (!wrap)
+            {
+                result = context.ConditionalSelect(context.ICompareLessUnsigned(position, Const(32)), result, Const(0));
+            }
+
+            ASet(context, x, result, uniform);
+        }
+
+        // CSMTEST guard-band shortcut. Vulkan clips the exported vertices.
+        public static void AGuardCull(EmitterContext context)
+        {
+            AmpereOp x = new(context.CurrOp);
+            if (x.Lo == 0xc43211110000780d && x.Field(64, 96) == 0x03fe0000)
+            {
+                return;
+            }
+
+            if (x.Lo == 0x800000000000780d && (x.Field(64, 96) & ~0x000e0000u) == 0x03f06000 &&
+                context.TranslatorContext.Definitions.Stage == ShaderStage.Vertex)
+            {
+                ASetPred(context, x.Bits(81, 84), Const(0));
+                return;
+            }
+
+            throw AFail(context, "unsupported CSMTEST mode");
         }
 
         // ---- predicates ----

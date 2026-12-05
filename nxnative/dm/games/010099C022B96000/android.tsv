@@ -1,0 +1,9 @@
+# Super Mario Galaxy 1.3.1 on the Legion Y700 TB323FU.
+status	experimental
+package	org.nx2a.supermariogalaxy
+orientation	landscape
+# Hagi requires exactly two images. The Android compositor uses a separate queue.
+env	DM_GUEST_VK_SWAPCHAIN_COPY=1
+env	DM_GUEST_VK_LEGACY_SPIRV=1
+env	DM_GUEST_VK_STAGING_BUFFERS=1
+env	DM_GUEST_VK_SPLIT_PASSES=1

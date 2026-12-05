@@ -4,6 +4,10 @@
 #include "hle.h"
 #include <stdatomic.h>
 #include <time.h>
+#ifdef DM_AARCH32_BOOT
+#include "aarch32/aarch32_time.h"
+#include "aarch32/sdk_init_hooks.h"
+#endif
 
 typedef struct { int16_t year; int8_t month, day, hour, minute, second; int8_t pad; } CalendarTime;
 typedef struct { uint32_t wday, yday; char tzname[8]; uint32_t dst; int32_t offset; } CalendarAdditionalInfo;
@@ -16,6 +20,9 @@ static int64_t fixed_time(void) {
     return v;
 }
 HLE_FORCE("_ZN2nn4time10InitializeEv", "connect to the time service; clocks come from the host system time instead", Result, h_time_Initialize, void) { return RES_OK; }
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_time_initialize(void) { return h_time_Initialize(); }
+#endif
 HLE_FORCE("_ZN2nn4time13IsInitializedEv", "the time service is taken over, always initialized", int, h_time_IsInitialized, void) { return 1; }
 // Steady clock (seconds since boot + a clock source ID, a 16-byte UUID): the host's monotonic seconds with a fixed source ID. GetSpanBetween runs as is in sdk: it subtracts only when the source IDs match
 HLE_FORCE("_ZN2nn4time19StandardSteadyClock19GetCurrentTimePointEPNS0_20SteadyClockTimePointE", "steady clock → host monotonic clock (seconds), fixed source ID", Result, h_time_SteadyNow, uint8_t *out) {
@@ -58,7 +65,8 @@ HLE_FORCE("_ZN2nn4time23StandardUserSystemClock21GetSystemClockContextEPNS0_18Sy
     int64_t d = now - (int64_t)(guest_ns() / 1000000000ull);
     pthread_mutex_lock(&mu);
     if (!made || (fixed_time() < 0 && llabs(d - drift) > 1)) {
-        int64_t off = now - *(const int64_t *)tp; memcpy(ctx, &off, 8); memcpy(ctx + 8, tp, 0x18);
+        int64_t steady; memcpy(&steady, tp, sizeof steady);
+        int64_t off = now - steady; memcpy(ctx, &off, 8); memcpy(ctx + 8, tp, 0x18);
         if (made) LOG("time: host clock moved %+lld s against the guest ticks, new user clock context", (long long)(d - drift));
         drift = d; made = 1;
     }
@@ -128,8 +136,23 @@ HLE_FORCE("_ZN2nn4time20CalculateSpanBetweenEPNS_8TimeSpanERKNS0_13ClockSnapshot
 HLE_FORCE("_ZN2nn4time48CalculateStandardUserSystemClockDifferenceByUserERKNS0_13ClockSnapshotES3_", "user clock change between two snapshots (time service): from their user clock offsets",
           int64_t, h_time_UserDiff, const uint8_t *a, const uint8_t *b) {
     if (!same_source(a, b, 0x08) || (a[0xcc] && b[0xcc])) return 0;
-    return (snap64(b, 0x00) - snap64(a, 0x00)) * 1000000000;
+    int64_t seconds, nanoseconds;
+    if (__builtin_sub_overflow(snap64(b, 0x00), snap64(a, 0x00), &seconds) ||
+        __builtin_mul_overflow(seconds, INT64_C(1000000000), &nanoseconds)) return 0;
+    return nanoseconds;
 }
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_time_host_snapshot(uint8_t snapshot[DM_A32_CLOCK_SNAPSHOT_SIZE]) {
+    return h_time_Snapshot(snapshot);
+}
+uint32_t dm_a32_time_host_current(int64_t *seconds) {
+    return h_time_GetCurrentTime(seconds);
+}
+int64_t dm_a32_time_host_user_diff(const uint8_t earlier[DM_A32_CLOCK_SNAPSHOT_SIZE],
+                                 const uint8_t later[DM_A32_CLOCK_SNAPSHOT_SIZE]) {
+    return h_time_UserDiff(earlier, later);
+}
+#endif
 // The reverse: local calendar → absolute seconds (13 Sentinels). Around a daylight-saving switch one local time maps to 0 or 2 absolute seconds; the host's mktime gives one
 HLE_FORCE("_ZN2nn4time11ToPosixTimeEPiPNS0_9PosixTimeEiRKNS0_12CalendarTimeE",
           "time zone rules of the time service; uses the host mktime instead", Result, h_time_ToPosixTime, int *count, int64_t *out, int n, const CalendarTime *ct) {

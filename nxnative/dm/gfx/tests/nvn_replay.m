@@ -237,7 +237,14 @@ int main(int argc, char **argv) { @autoreleasepool {
     head_get(head, hn, "frame", frame, sizeof frame); head_get(head, hn, "build", build, sizeof build);
     uint64_t mtl_frame = head_get(head, hn, "mtl_frame", v, sizeof v) ? strtoull(v, NULL, 10) : 0;
     if (strcmp(title, DM_GAME_ID)) RFAIL("the capture is of %s, this replayer is built for %s (make GAME=%s nvn_replay)", title, DM_GAME_ID, title);
-    if (ln != strlen(cap_layout()) || memcmp(lay, cap_layout(), ln)) RFAIL("the capture's record layout differs from this build's (nvn_obj.h changed since the capture): capture again");
+    const char *layout = cap_layout();
+    const char old_ops[] = "format 1\nops 58\n", new_ops[] = "format 1\nops 59\n";
+    size_t op_header = sizeof old_ops - 1;
+    // SetPatchSize was appended. All earlier record numbers and payloads are identical.
+    if (ln != strlen(layout) || (memcmp(lay, layout, ln) &&
+        (ln < op_header || memcmp(layout, new_ops, op_header) || memcmp(lay, old_ops, op_header) ||
+         memcmp(lay + op_header, layout + op_header, ln - op_header))))
+        RFAIL("the capture's record layout differs from this build's (nvn_obj.h changed since the capture): capture again");
     if (!head_get(head, hn, "iface", v, sizeof v) || atoi(v) != CAP_IFACE)   // the shader interface hashes check_programs compares (nvn_capture.inc cap_iface)
         RFAIL("the capture's shader interface hashes are of another kind (%s, this build %d: before 2 they hashed nvn_refl.h's struct bytes): capture again", head_get(head, hn, "iface", v, sizeof v) ? v : "none", CAP_IFACE);
     printf("capture %s: %s frame %s, build %s, host %s, chain %s (this build: chain %s)\n", path, title, frame, build, commit, chain, DMSH_CHAIN);

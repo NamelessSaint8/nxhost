@@ -1,0 +1,24 @@
+# Mario Golf: Super Rush 4.0.0, Camelot's engine on NintendoWare and SDK 11.4.0.
+title_id	0100C9C00E25C000
+program_id	0100C9C00E25C000
+name	Mario Golf: Super Rush
+ipa	MarioGolfSuperRush.ipa
+app_category	public.app-category.sports-games
+
+# The embedded NRO imports the movie API from subsdk0.
+build	v262144	4.0.0	main=c83882f4352bc4d9bba8e0907a414c46	sdk=b39add63421be525d352e576dab438d3	subsdk0=535249a546887cac875a099e9c8ef367
+package	v262144
+shader_versions	v262144
+modules	main subsdk0 sdk
+romfs_marker	42
+zip_store	.metallib
+
+# The NPDM declares 16 MiB of system resource. The game maps memory in the alias region.
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x1000000
+
+shader_groups	/.nrr/=nrr
+shader_note	Mario Golf: Super Rush shaders

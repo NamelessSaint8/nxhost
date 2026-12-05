@@ -1,0 +1,18 @@
+# Breath of the Wild 1.6.0, Lenovo Legion Y700 TB323FU (Adreno 840).
+# Boot, both DLC, early Great Plateau and Shrine of Resurrection, save reload,
+# and cheat menu checked on 2026-12-01. About 41–42 displayed fps with --fps60.
+# Use the game's dynamic resolution. Later areas still need coverage.
+status	wip
+tested	1.6.0 Lenovo Legion Y700 TB323FU
+package	org.nx2a.t01007ef00011e000
+orientation	landscape
+env	DM_NVN_ASYNC=1
+env	DM_PIN_REPLAY=prime
+env	DM_VK_UBWC=3
+env	DM_VK_PASS_SPLIT=80
+env	DM_VK_PASS_SPLIT_DEPTH=1
+env	DM_FPS_PIN=60
+env	DM_VK_FDZ=0
+env	DM_VK_CB_DRAWS=96
+env	DM_VK_LRZ_TOUCH_MASK=5
+env	DM_VK_INDEX_REPLAY=1

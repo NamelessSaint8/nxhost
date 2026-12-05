@@ -1,6 +1,6 @@
 # The Elder Scrolls V: Skyrim (`01000A10041EA000`)
 
-Base game v0 and update **v262144** (1.1.177.3285177, SDK 14.3.0, `main` build `771bdfb65f8d0af7203ad4dfeeb548fa`); the profile packs v262144, plus the licence-only Anniversary DLC NSP (`…EB009`, no content). Bethesda's Creation Engine on NVN with Havok; modules `main` and `sdk`. Plays on the Y700 (Android) at **60 fps**: walking, combat, magic, fast travel, building interiors, saves and the GameSir G8+ pad were all played on it in one session on 2026-11-03.
+The profile packs update **v262144** (1.1.177.3285177, SDK 14.3.0, `main` build `771bdfb65f8d0af7203ad4dfeeb548fa`). Bethesda's Creation Engine uses NVN and Havok with `main` and `sdk` modules. Plays on the Y700 (Android) at **60 fps**. Walking, combat, fast travel, interiors and saves were tested with a GameSir G8+ on 2026-11-03. A Mac build also loaded and saved the game on 2026-11-30.
 
 Started as the survey's provisional profile (the this-repo path never had Skyrim), and finished by measurement — the numbers below are what the device said, not guesses.
 
@@ -33,6 +33,24 @@ Footprint settles near 1.6–1.7 GB and stays flat; the alias region maps 2.00 G
 
 `porter port <game folder> --experimental --install` produces the release APK (**1.85 MB**, `lib/arm64-v8a` only) and the 12.9 GB data pack; adding `--debug` gives the 8.2 MB development build with `DM_CTL` (key presses and screenshots from a shell). The release build was verified on the Y700 on 2026-11-03: 60 fps, 0 dropped frames, the pause menu's Frame rate row present, `DM_CTL` stripped from `env.txt`, and the saves taken in a debug session still listed under `CONTINUE` after the swap — the same package and signer keep the app's data.
 
+## Bundled add-ons
+
+The Switch game image includes `Dawnguard.esm`, `HearthFires.esm`, `Dragonborn.esm` and `Hyrule.esm`. The first three are the official expansions. `Hyrule.esm` supplies the Switch-exclusive Zelda crossover content. Stock `Skyrim.ini` lists all four as `sTestFile1` through `sTestFile4`, so the game loads them independently of the Anniversary Upgrade NSP.
+
+A Mac quicksave from the unmodified rebuild recorded all four plugins alongside `Skyrim.esm` and `Update.esm`. A separate boot trace with `DM_AOC_OWNED=0` showed the game opening all four masters.
+
+## Anniversary Creations
+
+The same game image includes 75 Creation Club plugins and their archives. The supplied Anniversary Upgrade at index `9` has a `Skyrim_aoc.ccc` marker that contains the literal text `Skyrim.ccc`. Skyrim expects a plugin list in that file. For this build and marker, the [packer](../../tools/skyrim_aoc.py) generates the list from the selected game image and keeps the four entries from `Data/Skyrim.ccc` first.
+
+On macOS, Skyrim loaded a copied save and wrote a new quicksave with all four bundled add-ons and all 75 Creation plugins active. The same manifest is included in new Android data packs. Android gameplay with the generated manifest is still unverified.
+
+## In-game console
+
+The Switch control map binds both stick clicks to `Console`. On v262144 the game recognizes the chord, then reaches the `ConsoleOpenHandler` action at `main+0x92704c`, which returns false. A Mac scratch host posted a show message to Skyrim's UI queue at that point and displayed the console with its input caret.
+
+The game did not poll the injected USB keyboard state or call `ExecuteCommand`. The Switch input thread initializes the physical keyboard pointer to null at `main+0xad7b24`. Its device factory at `main+0xad7e1c` creates a gamepad or software keyboard. Command entry still needs a path from host text input to Skyrim's command handler.
+
 ## Audio
 
 The game opens a 6-channel `DeviceSink`; its centre and LFE channels are silent and its rear pair is **exactly half the front pair**, so the stereo fold is duplicate-aware (a rear that is a scaled copy of its front is not added a second time). The plain ITU fold added 0.354 × the front (+2.6 dB) of the same music and the player heard it as overdrive/static on both platforms; front-pair-only was clean. `DM_AUDREN_DOWNMIX=all` restores the old fold for an A/B and `=front` plays the front pair alone. `DM_AUDREN_PCM6=<file>` writes the six channels before the fold.
@@ -43,4 +61,4 @@ The first sound (the publisher logo/loading music) had whole 5 ms blocks of digi
 
 - **Saves live inside the app** (`files/save/Saves`, about 2.6 MB each). On the debug build they can be copied out with `run-as`; on the release build that is refused (`run-as: package not debuggable`), and an uninstall or Clear data deletes them. The manifest carries `ALLOW_BACKUP`, so `adb backup -f saves.ab org.nx2a.t01000a10041ea000` is the only export path the port offers today — a real export/import in the host is still missing.
 - **The unexplained crash** was the `DM_VK_PROF` sampling profiler's SIGPROF frame landing on guest registers (fixed in `android/gfx_vk_exec.c`); no crash has recurred since, and a guest store into read-only text is now reported and dropped rather than fatal.
-- **No iOS/macOS chain**: the Metal shader libraries for this game have never been built, and the translation chain's tool lock wants a newer Metal than the development Mac has.
+- **iOS** has no gameplay validation. macOS gameplay and save tests used the existing packaged Metal libraries.

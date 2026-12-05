@@ -13,6 +13,7 @@
 // What a field holds: the frame rate as a float, double or int32, vsyncs per frame (60 / frame rate) as an int32, or the frame time in milliseconds as a float. Copies: consecutive copies of the
 // value (Unreal keeps one for the game thread, one for the render thread). A row with no pointer (ptr_off 0) has its field at main + field: a constant in main's read-only data, which the loader
 #include "hle.h"
+#include <stdatomic.h>
 // leaves writable (the image's data block on iOS too, loader.c map_image).
 // At 60 a frame time gets MS_MARGIN less than the vsync: such a limiter counts from the frame's start, and the work after it (the GPU fence wait, the next frame's start) adds to the
 // period, so frames at exactly 16.667 ms came 0.11 ms late each on the Mac (59.6 fps, every 150th frame shown two vsyncs). Slightly shorter, the host's present pacing sets the pace
@@ -72,13 +73,14 @@ static int rd(uint64_t a, void *out, size_t n) { return dm_guest_read(a, out, n)
 // a pointer), the values at 30 and at 60 (consecutive copies), and a compare that must hold for the write (type, offsets, operator, value; "-" = always). As FPSLocker does, every
 // row is written on every present whatever the field holds (when it differs: no plausibility window, the configs are made for that); a pointer that is 0 or unreadable skips the
 // row this time. The rows above win for their builds
-enum { T_I8, T_I16, T_I32, T_I64, T_U8, T_U16, T_U32, T_U64, T_F32, T_F64, T_N };
+enum { T_I8, T_I16, T_I32, T_I64, T_U8, T_U16, T_U32, T_U64, T_F32, T_F64, T_N, T_REFRESH = T_N };
 static const char *const k_tname[T_N] = {"int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float", "double"};
 static const uint8_t k_tsize[T_N] = {1, 2, 4, 8, 1, 2, 4, 8, 4, 8};
 enum { IMP_MAX = 64, IMP_CHAIN = 8, IMP_COPIES = 16 };
 typedef struct { int n; int64_t off[IMP_CHAIN]; } imp_chain;
 static struct { char what[32]; uint8_t type, ncopy, ctype, cop; imp_chain a, c; uint64_t v[2][IMP_COPIES], cv; } g_imp[IMP_MAX];   // v[0]: at 30 fps, v[1]: at 60; cop 0 = no compare
 static int g_nimp;
+static _Atomic int g_imp_hold30;
 static int imp_type(const char *s) { for (int t = 0; t < T_N; t++) if (!strcmp(s, k_tname[t])) return t; return -1; }
 static int imp_chain_parse(char *s, imp_chain *c) {   // "0x7a642d8" or "0x1ba1a90,0x80,-0x4"
     c->n = 0;
@@ -111,8 +113,11 @@ static void imp_load(const char *build) {
         while (nf < 6 && (fld[nf] = strsep(&s, "\t"))) nf++;
         typeof(g_imp[0]) *r = &g_imp[g_nimp]; memset(r, 0, sizeof *r);
         int t = nf == 6 && !s ? imp_type(fld[1]) : -1, n30 = 0, n60 = 0;
+        int refresh = nf == 6 && !s && !strcmp(fld[1], "refresh_rate");
         if (t >= 0) { r->type = (uint8_t)t; n30 = imp_values(fld[3], t, r->v[0]); n60 = imp_values(fld[4], t, r->v[1]); }
-        int good = t >= 0 && imp_chain_parse(fld[2], &r->a) && n30 && n30 == n60;
+        if (refresh) r->type = T_REFRESH;
+        int good = refresh ? !strcmp(fld[2], "-") && !strcmp(fld[3], "30") && !strcmp(fld[4], "30") && strcmp(fld[5], "-")
+                           : t >= 0 && imp_chain_parse(fld[2], &r->a) && n30 && n30 == n60;
         if (good && strcmp(fld[5], "-")) {   // "<type> <offsets> <operator> <value>"
             static const char *const ops[] = {"<", "<=", ">", ">=", "==", "!="}; char *c = fld[5], *ct = strsep(&c, " "), *co = strsep(&c, " "), *op = strsep(&c, " "), *cv = c;
             int ctp = ct ? imp_type(ct) : -1; good = ctp >= 0 && co && op && cv && imp_chain_parse(co, &r->c) && imp_value(cv, ctp, &r->cv);
@@ -141,8 +146,16 @@ static int imp_holds(uint8_t *base, int i) {
 }
 static void imp_tick(uint8_t *base, int target) {
     static int nlog[IMP_MAX];
+    int hold30 = 0;
+    if (target == 60) for (int i = 0; i < g_nimp; i++) {
+        if (g_imp[i].type == T_REFRESH && imp_holds(base, i)) { hold30 = 1; break; }
+    }
+    if (atomic_exchange(&g_imp_hold30, hold30) != hold30) LOG("main: FPSLocker scene target %d fps", hold30 ? 30 : target);
+    if (hold30) target = 30;
     for (int i = 0; i < g_nimp; i++) {
-        typeof(g_imp[0]) *r = &g_imp[i]; int sz = k_tsize[r->type];
+        typeof(g_imp[0]) *r = &g_imp[i];
+        if (r->type == T_REFRESH) continue;
+        int sz = k_tsize[r->type];
         if (!imp_holds(base, i)) continue;
         uint64_t a = imp_addr(base, &r->a); if (!a) continue;
         for (int c = 0; c < r->ncopy; c++) {
@@ -155,6 +168,8 @@ static void imp_tick(uint8_t *base, int target) {
         }
     }
 }
+
+int dm_fps_lock_pace(int target) { return target == 60 && atomic_load(&g_imp_hold30) ? 30 : target; }
 
 // NieR 1.0.3 exposes its preset minimum but ships fixed mode-specific fallbacks.
 // Keep the native current-scale and UV controller intact; only select its

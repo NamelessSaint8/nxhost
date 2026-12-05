@@ -37,6 +37,8 @@ namespace Ryujinx.Graphics.Shader
         /// NVN2 (Switch 2) compute shaders: the counts of the shader's own driver constant layout in c[0] (uniform buffer entries, storage buffer entries, texture
         /// handles), its size and the bytes of its push constants, from the control section; null for other shaders.
         /// </summary>
+        bool QueryAmpereAttributeBridge() => false;
+
         int[] QueryAmpereComputeC0Layout()
         {
             return null;
@@ -236,6 +238,8 @@ namespace Ryujinx.Graphics.Shader
         }
 
         bool QueryHostSupportsWideGmemMap() => false;
+
+        bool QueryHostSupportsIndexedGmemMap() => false;
 
         /// <summary>
         /// Queries host shader subgroup size.

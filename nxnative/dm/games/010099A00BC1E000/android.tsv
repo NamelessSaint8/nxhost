@@ -9,3 +9,7 @@ requires	bcn
 setting	docked=1
 env	DM_FPS_PIN=60
 env	DM_PIN_REPLAY=prime
+
+benchmark	forest v131072 32 Press Enter at the first playable forest checkpoint after the opening.
+benchmark	cabin v131072 45 Press Enter when the first cabin encounter begins.
+benchmark	village v131072 1200 Press Enter before triggering the first village fight. Continue playing through the 20-minute window.

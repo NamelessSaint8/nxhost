@@ -2,11 +2,17 @@
 // Only entry points that go to a service are hooked; library functions that only read and write the game's own buffers (prepo Add / Array / Struct, err ErrorResultVariant, friends getters, socket byte-order conversion) keep running in the SDK.
 // Return convention as in hle_friends.c: Result returns RES_FAIL ("saved / submitted" kinds return RES_OK so the game does not retry); bool returns false; events get a bound SystemEvent that never fires.
 #include "hle.h"
+#ifdef DM_AARCH32_BOOT
+#include "aarch32/sdk_init_hooks.h"
+#endif
 
 static _Alignas(16) uint8_t g_ev_ldn[0x100];
 
 // ---------- prepo: telemetry reports. Saving / submitting all report success; nothing is sent ----------
 HLE_FORCE("_ZN2nn5prepo10PlayReport4SaveERKNS_7account3UidE", "telemetry report save (user); nothing is sent, reports success", Result, h_prepo_SaveU, void *self, const void *uid) { (void)self; (void)uid; return RES_OK; }
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_prepo_save_user(void) { return h_prepo_SaveU(NULL, NULL); }
+#endif
 HLE_FORCE("_ZN2nn5prepo10PlayReport4SaveEv", "telemetry report save; nothing is sent, reports success", Result, h_prepo_Save, void *self) { (void)self; return RES_OK; }
 
 static void __attribute__((used)) h_prepo_complete_send(void *context) {

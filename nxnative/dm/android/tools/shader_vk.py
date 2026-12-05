@@ -7,7 +7,7 @@
 # --capture: shaders whose code no game file holds, saved on the device by the Vulkan backend (gfx_vk_shader.c vk_shader_missing: <key>.bin = "DMSC", u32 control length, u32 code length,
 #   control section, code area), translated beside the package's; a file whose content does not hash to its name, or whose key the package has, is left out
 # Bundle (read by the Vulkan backend, dm/android/gfx_vk_shader.c): "DMSV" u32 version, u32 count, then count entries {u64 key, u32 stage, u32 spv_off, u32 spv_len,
-#   u32 refl_off, u32 refl_len, u32 pad} sorted by key, then the blobs. refl is compact JSON: bindings, c1, local size, notes.
+#   u32 refl_off, u32 refl_len, u32 pad} sorted by key, then the blobs. Reflection is binary: bindings, c1, local size, and optional trailers.
 import argparse, collections, concurrent.futures as cf, hashlib, json, os, re, struct, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -15,11 +15,14 @@ HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent.parent / 'gfx/tools'
 sys.path.insert(0, str(TOOLS))
 import dmsh_chain, dmsh_ampere   # noqa: E402  (DM_GAME picks the profile; dmsh_ampere reads an NVN2 control section's lengths)
+from dmsh_subgroup import spv_single_lane   # noqa: E402
 import dmsv_pad   # noqa: E402  (the SPIR-V side of dmsh_build.py vs_pad: outputs a pixel stage reads that its vertex stage does not write)
 import dmsh_nvn2_mesh, nvn2_mesh   # noqa: E402
 import atlas_glsl   # noqa: E402
+import hmma_spv   # noqa: E402
 import texture_expr   # noqa: E402
 import shadow_pool   # noqa: E402
+import ampere_attribute_bridge   # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('pkg'); ap.add_argument('out')
@@ -29,6 +32,11 @@ ap.add_argument('--dotnet', default=os.environ.get('DOTNET', 'dotnet'))
 ap.add_argument('--capture', help='a folder of shaders captured at run time on the device (<key>.bin)')
 ap.add_argument('--xlate', help="the translator (dmsh_xlate.dll) to run (default: the iOS chain's dm/gfx/tools/dmsh_xlate_bin; the porter builds one from the in-repo source)")
 ap.add_argument('--virtual-atlas', action='store_true', help='opt-in checked 2D-array atlas sampling, including fragment implicit LOD and queries; unsupported accesses fail')
+ap.add_argument('--ampere-attribute-bridge', action='store_true', help='carry NVN2 raw per-vertex attributes through a Vulkan geometry stage')
+ap.add_argument('--indexed-gmem-map', action='store_true', help='try bounds-checked host address buckets before the raw pool search')
+ap.add_argument('--sparse-load-ir', action='store_true', help='lower verified read-only sparse bindings without recompiling the rest of the shader')
+ap.add_argument('--optimize-large', action='store_true', help='optimize large translated SPIR-V modules while retaining their bindings and stage interfaces')
+ap.add_argument('--reuse-translated', type=Path, help='reuse this build’s raw translator output directory')
 STAGES = {'vs': 0, 'ps': 1, 'gs': 2, 'hs': 3, 'ds': 4, 'cs': 5, 'ts': 6, 'ms': 7}   # NVN stage numbers
 DMSV_WIDE_GMEM_MAP = 16
 # Storage buffers are bound from a 256-byte boundary below their address (gfx_vk_exec.c SB_ALIGN, the same number): Vulkan's largest minStorageBufferOffsetAlignment, so a multiple of
@@ -38,6 +46,47 @@ SB_ALIGN = 256
 def records(d):
     r = [m.start() for m in re.finditer(b'BTCDBTCD', d)]
     return [d[x:(r[k + 1] if k + 1 < len(r) else len(d))] for k, x in enumerate(r)]
+
+
+def vertex_base_instance(binary):
+    """Use the actual draw's base instance for reads of NVN's c0 + 0x644."""
+    if b'vp_c0\0' not in binary:
+        return binary
+    module = hmma_spv.Module(binary)
+    c0 = next((var for var, name in module.names.items() if name == 'vp_c0'), None)
+    if c0 is None or module.entry[1] != 0:
+        return binary
+    pointers = {x[2] for x in module.ins if x[0] & 65535 in (65, 66) and len(x) == 7 and x[3] == c0
+                and [module.consts.get(index, (None, []))[1] for index in x[4:]] == [[0], [100], [1]]}
+    reads = [x for x in module.ins if x[0] & 65535 == 61 and len(x) == 4 and x[3] in pointers
+             and module.op(x[1]) == 22 and module.types[x[1]][2] == 32]
+    if not reads:
+        return binary
+
+    instruction = texture_expr.instruction
+    base = next((var for var, deco in module.decos.items() if deco.get(11) == [4425]), None)  # BuiltIn BaseInstance
+    if base is None:
+        int_type = module.add_type(21, 32, 1)
+        pointer = module.add_type(32, 1, int_type)
+        base = module.new_id()
+        module._insert_decl(instruction(59, pointer, base, 1))
+        first_type = next(i for i, x in enumerate(module.ins) if 19 <= x[0] & 65535 <= 39)
+        module.ins.insert(first_type, instruction(71, base, 11, 4425))
+        module.entry.append(base)
+        module.entry[0] += 1 << 16
+    else:
+        int_type = module.pointee(module.vars[base][0])[1]
+    if 4427 not in module.caps:   # DrawParameters
+        module.ins.insert(0, instruction(17, 4427))
+
+    replacements = {}
+    for read in reads:
+        value = module.new_id()
+        replacements[read[2]] = (instruction(61, int_type, value, base),
+                                 instruction(124, read[1], read[2], value))
+    module.ins = [part for x in module.ins
+                  for part in (replacements.get(x[2], (x,)) if x[0] & 65535 == 61 else (x,))]
+    return module.data()
 
 SPH_STAGE = {1: 'vs', 2: 'hs', 3: 'ds', 4: 'gs', 5: 'ps'}   # SPH word 0 bits 10..13 (shader_split.py sph_stage)
 def captured(d):
@@ -114,7 +163,7 @@ def job_for(key, stage, rec, w):   # dmsh_build.py job_for; transform feedback i
             extra.update(nvn2_mesh=mesh, nvn2_stage=[mesh['kind'], mesh['input_words'], mesh['attr_words'], mesh['map_words']], local=[mesh['threads'], 1, 1], shared=mesh['shared'])
         elif stage == 'cs':
             extra.update(dmsh_ampere.compute_state(rec[ci:]))
-            extra['nvn2_cs'] = [rec[ci + 0xb1], rec[ci + 0xb2], rec[ci + 0xb3], struct.unpack_from('<H', rec, ci + 0xba)[0], rec[ci + 0xa9] * 4]
+            extra['nvn2_cs'] = dmsh_ampere.compute_c0_layout(rec[ci:])
         xfb = None
     else:
         c1o, c1t = struct.unpack_from('<2I', rec, ci + 0x700)
@@ -124,6 +173,8 @@ def job_for(key, stage, rec, w):   # dmsh_build.py job_for; transform feedback i
         if stage != 'cs': code = code[0x30:]
         elif code[:4] == bytes.fromhex('79563412'): code = code[0x100:]
         xfb = xfb_layout(key, rec[ci:]) if stage == 'vs' else None
+        if stage == 'ds':
+            extra['tess_modes'] = tessellation_modes(rec[ci:])
     cp = os.path.join(w, key + '.bin'); Path(cp).write_bytes(code)
     # A logical NVIDIA warp is 32 lanes. The wide path selects its ballot word
     # and shuffle base from the physical lane, also working on wave32 devices.
@@ -136,6 +187,42 @@ def job_for(key, stage, rec, w):   # dmsh_build.py job_for; transform feedback i
 OP_NAME, OP_DECORATE, OP_VARIABLE, OP_TYPE_POINTER, OP_TYPE_ARRAY, OP_TYPE_RUNTIME_ARRAY, OP_TYPE_IMAGE, OP_TYPE_SAMPLED_IMAGE, OP_TYPE_SAMPLER, OP_TYPE_STRUCT, OP_CONSTANT, OP_EXECUTION_MODE = 5, 71, 59, 32, 28, 29, 25, 27, 26, 30, 43, 16
 DEC_BINDING, DEC_SET, DEC_BLOCK, DEC_BUFFER_BLOCK, DEC_NONWRITABLE = 33, 34, 2, 3, 24
 SC_UNIFORM_CONSTANT, SC_UNIFORM, SC_STORAGE_BUFFER = 0, 2, 12
+
+
+def tessellation_modes(control):
+    """Read an NVN1 domain shader's primitive, spacing, and winding from its GLSLC control section."""
+    if len(control) < 0x748:
+        raise ValueError('truncated tessellation evaluation control section')
+    primitive, spacing, _, winding = struct.unpack_from('<4I', control, 0x738)
+    try:
+        # The control section uses GL enums. Vulkan's origin is upper left, reversing the domain winding.
+        return {4: 22, 7: 24, 0x8e7a: 25}[primitive], {0x202: 1, 0x8e7b: 3, 0x8e7c: 2}[spacing], {0x900: 5, 0x901: 4}[winding]
+    except KeyError:
+        raise ValueError(f'unknown tessellation evaluation mode {primitive:#x}/{spacing:#x}/{winding:#x}') from None
+
+
+def set_tessellation_modes(spv, modes):
+    """Replace the standalone translator's default execution modes, which do not affect its shader body."""
+    words = list(struct.unpack(f'<{len(spv) // 4}I', spv))
+    groups = {22: 0, 24: 0, 25: 0, 1: 1, 2: 1, 3: 1, 4: 2, 5: 2}
+    seen = set()
+    offset = 5
+    while offset < len(words):
+        size, opcode = words[offset] >> 16, words[offset] & 0xffff
+        if not size or offset + size > len(words):
+            raise ValueError('invalid tessellation evaluation SPIR-V')
+        if opcode == OP_EXECUTION_MODE and size == 3 and words[offset + 2] in groups:
+            group = groups[words[offset + 2]]
+            words[offset + 2] = modes[group]
+            seen.add(group)
+        if opcode == 54:   # OpFunction: execution modes precede the function declarations
+            break
+        offset += size
+    if len(seen) != 3:
+        raise ValueError('missing primitive, spacing, or winding in tessellation evaluation SPIR-V')
+    return struct.pack(f'<{len(words)}I', *words)
+
+
 def formatless_image_capabilities(spv):
     """Declare capabilities required by actual Unknown-format image accesses."""
     if len(spv)<20 or len(spv)%4: raise ValueError('malformed SPIR-V length')
@@ -165,11 +252,13 @@ def formatless_image_capabilities(spv):
     return struct.pack(f'<{len(w)}I',*w),added
 
 def spirv_bindings(spv):
-    w = struct.unpack(f'<{len(spv) // 4}I', spv)
+    w = memoryview(spv).cast('I') if sys.byteorder == 'little' else struct.unpack(f'<{len(spv) // 4}I', spv)
     names, deco, types, consts, vars_ = {}, collections.defaultdict(dict), {}, {}, []
+    local, scalars = None, {}
     i = 5
     while i < len(w):
         n, op = w[i] >> 16, w[i] & 0xffff; ins = w[i:i + n]
+        if op == 54: break   # OpFunction: descriptors, stage interfaces and their types are all global
         if op == OP_NAME: names[ins[1]] = bytes(struct.pack(f'<{n - 2}I', *ins[2:])).split(b'\0')[0].decode()
         elif op == OP_DECORATE: deco[ins[1]][ins[2]] = ins[3] if n > 3 else 1
         elif op in (OP_TYPE_POINTER,): types[ins[1]] = ('ptr', ins[2], ins[3])
@@ -181,6 +270,10 @@ def spirv_bindings(spv):
         elif op == OP_TYPE_STRUCT: types[ins[1]] = ('struct',)
         elif op == OP_CONSTANT and n == 4: consts[ins[2]] = ins[3]
         elif op == OP_VARIABLE: vars_.append((ins[2], ins[1], ins[3]))   # id, pointer type, storage class
+        elif op == OP_EXECUTION_MODE and ins[2] == 17: local = list(ins[3:6])   # LocalSize
+        elif op == 21: scalars[ins[1]] = 'i' if ins[3] else 'u'      # OpTypeInt
+        elif op == 22: scalars[ins[1]] = 'f'                        # OpTypeFloat
+        elif op == 23: scalars[ins[1]] = scalars.get(ins[2], 'f')   # OpTypeVector
         i += n
     out = []
     for vid, pt, sc in vars_:
@@ -203,16 +296,6 @@ def spirv_bindings(spv):
         if dt in ('ubo', 'ssbo') and re.fullmatch(r'[a-z]+_[cs]\d+|support_buffer|dm_shadow_map', names.get(tid, '')): name = names[tid]
         out.append({'name': name, 'set': d.get(DEC_SET, 0), 'binding': d[DEC_BINDING], 'type': dt, 'count': count,
                     'dim': img[1] if img else None, 'arrayed': img[3] if img else 0, 'ms': img[4] if img else 0, 'fmt': img[5] if img else 0})
-    local = None
-    i = 5
-    scalars = {}   # type id → ('f' | 'i' | 'u')
-    while i < len(w):
-        n, op = w[i] >> 16, w[i] & 0xffff
-        if op == OP_EXECUTION_MODE and w[i + 2] == 17: local = list(w[i + 3:i + 6])   # LocalSize
-        elif op == 21: scalars[w[i + 1]] = 'i' if w[i + 3] else 'u'                  # OpTypeInt width signedness
-        elif op == 22: scalars[w[i + 1]] = 'f'                                        # OpTypeFloat
-        elif op == 23: scalars[w[i + 1]] = scalars.get(w[i + 2], 'f')                 # OpTypeVector: its component's kind
-        i += n
     # the stage's interface: Input (1) / Output (3) variables with a Location → masks of all, signed integer and unsigned integer locations
     io = {1: [0, 0, 0], 3: [0, 0, 0]}
     for vid, pt, sc in vars_:
@@ -226,6 +309,14 @@ def spirv_bindings(spv):
         if k == 'i': io[sc][1] |= 1 << loc
         if k == 'u': io[sc][2] |= 1 << loc
     return out, local, io
+
+
+def optimize_spirv(source, target):
+    subprocess.run(['spirv-opt', '-O', '--preserve-bindings', '--preserve-interface', '--preserve-spec-constants',
+                    str(source), '-o', str(target)], check=True, capture_output=True, timeout=180)
+    subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(target)], check=True, capture_output=True, timeout=60)
+    if spirv_bindings(source.read_bytes()) != spirv_bindings(target.read_bytes()):
+        raise ValueError('optimizer changed shader reflection')
 
 # Handle decoding: as dmsh_build.py decode_tex / decode_ubo_tex / reflect (names: <stage>_t<type>_cb<slot>_<handle>, <stage>_c<n>, <stage>_s<n>, <stage>_i…)
 TEX_BASE, IMG_BASE, IMG_SLOTS, SEPTEX_BASE, SEPTEX_SLOT0, SAMP_BASE = 0x20, 0x120, 8, 0x168, 128, 0x568
@@ -250,11 +341,18 @@ def classify(stage, b, res):
     if m:
         idx = int(m.group(1)); sb = sorted(res.get('sbufs', []), key=lambda x: x['binding'])
         s = sb[idx] if idx < len(sb) else None; off = s['cb_offset'] * 4 if s and s['cb_slot'] == 0 else None; base = SSBO.get(stage)
-        e.update(kind='sbuf', rw=bool(s and s['flags'] & 2))
+        e.update(kind='sbuf', rw=bool(s and s['flags'] & 1))   # BufferUsageFlags.Write
         if s and s['cb_slot'] == 0xff:
             if s['cb_offset'] not in (0, 1): raise ValueError('unknown reserved global-memory descriptor offset')
             e.update(kind='gmem_log' if s['cb_offset'] else 'gmem_map', reg=None)
         elif stage == 'cs' and off is not None and 0x210 <= off < 0x310 and (off - 0x210) % 16 == 0: e.update(kind='ubo_ptr', reg=(off - 0x210) // 16)
+        elif s and 24 <= s['cb_slot'] < 32:
+            e.update(kind='sbuf_push', reg=s['cb_slot'], off=s['cb_offset'] * 4)
+            minimum = res.get('push_storage_extent', {}).get(f"{e['reg']}:{e['off']}")
+            if minimum is not None:
+                if type(minimum) is not int or not 4 <= minimum <= 0x7ffffffc or minimum % 4:
+                    raise ValueError('invalid verified push storage extent')
+                e['push_storage_extent'] = minimum
         elif s and s['cb_slot'] >= 3: e.update(kind='sbuf_ubo', reg=s['cb_slot'] - 3, off=s['cb_offset'] * 4)
         else: e['reg'] = (off - base) // 16 if off is not None and base is not None and 0 <= off - base < 0x100 and (off - base) % 16 == 0 else None
         return e
@@ -297,7 +395,7 @@ def classify(stage, b, res):
 #          i16 reg, u8 samp (sampler source), u8 fmt (SPIR-V image format), i32 off, i32 samp_arg
 KIND = {'support': 0, 'cbuf': 1, 'c1': 2, 'drvcb': 3, 'sbuf': 4, 'ubo_ptr': 5, 'sbuf_ubo': 6, 'tex': 7, 'tbuf': 8, 'img': 9, 'img_tbuf': 10, 'tex_c2a': 11,
         'tex_ubo': 12, 'tbuf_ubo': 13, 'img_ubo': 14, 'atlas_meta': 15, 'gmem_map': 17, 'gmem_log': 18, 'tex_expr': 19,
-        'shadow_map': 20, 'shadow_images': 21, 'shadow_samplers': 22, '?': 255}
+        'shadow_map': 20, 'shadow_images': 21, 'shadow_samplers': 22, 'sbuf_push': 23, '?': 255}
 DESC = {'ubo': 0, 'ssbo': 1, 'sampled': 2, 'storage': 3, 'tbuf': 4, 'storage_tbuf': 5, 'image': 6, 'sampler': 7, '?': 255}
 SAMP_NONE, SAMP_TEX, SAMP_SLOT, SAMP_ID, SAMP_UBO = 0, 1, 2, 3, 4
 kinds_all = collections.Counter()
@@ -314,7 +412,8 @@ def refl_bin(binds, c1, local):
         elif e.get('samp_id') is not None: samp, sarg = SAMP_ID, e['samp_id']
         elif e.get('samp_ubo'): samp, sarg = SAMP_UBO, e['samp_ubo'][0] | e['samp_ubo'][1] << 8
         if e['kind'] in ('tex_expr', 'shadow_map'): sarg = e['expression_length']
-        flags = (1 if e.get('arrayed') else 0) | (2 if e.get('ms') else 0) | (4 if e.get('rw') else 0) | (8 if e.get('fetch1d') else 0) | (16 if e.get('atlas') else 0)
+        if e['kind'] == 'sbuf_push': sarg = e.get('push_storage_extent', 0)
+        flags = (1 if e.get('arrayed') else 0) | (2 if e.get('ms') else 0) | (4 if e.get('rw') else 0) | (8 if e.get('fetch1d') else 0) | (16 if e.get('atlas') else 0) | (32 if e.get('sparse_store') else 0)
         out.append(struct.pack('<BBBBHHhBBii', kind, DESC.get(e['type'], 255), 0xff if e.get('dim') is None else e['dim'], flags, e['binding'], e['count'],
                                reg, samp, e.get('fmt') or 0, off, sarg))
     return b''.join(out) + bytes(c1)
@@ -343,10 +442,108 @@ def compile_atlas(spv, stage, path, reuse=False):
     subprocess.run(['spirv-val','--target-env','vulkan1.2',str(path)],check=True,capture_output=True)
     return path.read_bytes(), bindings
 
+
+def replace_sparse_loads(source, access, function):
+    pattern = re.compile(r'\b' + re.escape(access) + r'\[')
+    parts, end = [], 0
+    for match in pattern.finditer(source):
+        if match.start() < end:
+            raise ValueError('nested sparse loads are unsupported')
+        depth = 1
+        for close in range(match.end(), len(source)):
+            depth += (source[close] == '[') - (source[close] == ']')
+            if not depth:
+                break
+        else:
+            raise ValueError('unterminated sparse storage access')
+        before = source[source.rfind('\n', 0, match.start()) + 1:match.start()]
+        after = source[close + 1:].lstrip(' \t')
+        if re.search(r'\batomic\w*\s*\(', before) or re.match(r'(?:[+*/%&|^-]?=(?!=)|\+\+|--)', after):
+            raise ValueError('sparse reader needs scalar loads and no writes')
+        parts.extend((source[end:match.start()], function + '(uint(' + source[match.end():close] + '))'))
+        end = close + 1
+    if not parts:
+        raise ValueError('sparse reader has no scalar loads')
+    return ''.join(parts) + source[end:]
+
+
+def compile_sparse_store(spv, bindings, path, stage='cs', loads=()):
+    """Route verified scalar storage accesses through their mapped segments."""
+    path = Path(path)
+    original = path.with_suffix('.input.spv')
+    original.write_bytes(spv)
+    command = [str(TOOLS/'spirv_cross_bin/spirv-cross'), str(original), '--vulkan-semantics', '--version', '460']
+    source = subprocess.run(command, check=True, capture_output=True, text=True).stdout
+    for index, binding in enumerate([*bindings, *loads]):
+        writable = index < len(bindings)
+        block = re.escape(binding['name'])
+        declaration = re.compile(r'layout\(([^\n]*)\)\s+(?:(?:readonly|writeonly)\s+)?buffer\s+'+block+
+                                 r'\s*\{\s*uint (\w+)\[\];\s*\}\s*(\w+)\s*;')
+        match = declaration.search(source)
+        if not match:
+            raise ValueError('sparse access needs a scalar u32 storage array')
+        layout, member, name = match.groups()
+        access = f'{name}.{member}'
+        function = f'dm_sparse_access_{index}'
+        if writable:
+            store = re.compile(r'^(\s*)'+re.escape(access)+r'\[(.*)\]\s*=\s*(.*);[ \t]*$', re.MULTILINE)
+            source, count = store.subn(r'\1'+function+r'(uint(\2),\3);', source)
+            if not count:
+                raise ValueError('sparse scatter needs scalar stores and no loads')
+            signature = f'void {function}(uint index, uint value)'
+            missing, access_word = 'return;', 'word.value = value; return;'
+        else:
+            source = replace_sparse_loads(source, access, function)
+            signature = f'uint {function}(uint index)'
+            missing, access_word = 'return 0u;', 'return word.value;'
+        if re.search(r'\b'+re.escape(name)+r'\s*\.', source):
+            raise ValueError('sparse scatter needs scalar stores and no loads' if writable else
+                             'sparse storage binding has an unsupported access')
+        replacement = f'''layout({layout}) readonly buffer {binding['name']} {{
+    uvec4 header;
+    DmSparseSegment segments[];
+}} {name};
+{signature} {{
+    if (index > 0x3fffffffu) {missing}
+    uint offset = index * 4u;
+    for (uint i = 0; i < {name}.header.x; ++i) {{
+        DmSparseSegment segment = {name}.segments[i];
+        if (offset < segment.lo) {missing}
+        if (offset < segment.hi) {{
+            DmSparseWord word = DmSparseWord(segment.address + uint64_t(offset - segment.lo));
+            {access_word}
+        }}
+    }}
+    {missing}
+}}
+'''
+        source = declaration.sub(lambda _: replacement, source, count=1)
+    first_line = source.index('\n') + 1
+    prefix = ('#extension GL_EXT_buffer_reference : require\n'
+              '#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require\n')
+    source = source[:first_line] + prefix + source[first_line:]
+    first_declaration = re.search(r'\blayout\(', source).start()
+    source = (source[:first_declaration] +
+              'struct DmSparseSegment { uint64_t address; uint lo; uint hi; };\n'
+              'layout(buffer_reference, std430, buffer_reference_align=4) buffer DmSparseWord { uint value; };\n' +
+              source[first_declaration:])
+    extension = {'cs': 'comp', 'vs': 'vert', 'ps': 'frag'}[stage]
+    glsl = path.with_suffix('.' + extension)
+    glsl.write_text(source)
+    # Keep the large fragment address lookup out of line. Inlining it into
+    # every translated load can exhaust the Adreno compiler's heap.
+    optimization = '-Od' if stage == 'ps' else '-Os'
+    subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',optimization,'-S',extension,str(glsl),'-o',str(path)],
+                   check=True, capture_output=True)
+    subprocess.run(['spirv-val','--target-env','vulkan1.2',str(path)],check=True,capture_output=True)
+    return path.read_bytes()
+
 def main():
     global a, GAME, FACTS, MAP, XLATE_DLL
     import dmsh_facts   # reads DM_GAME when the CLI runs; reflection helpers can be imported without a profile
     a = ap.parse_args()
+    if a.reuse_translated and not a.reuse_translated.is_dir():
+        ap.error(f'raw translation directory does not exist: {a.reuse_translated}')
     GAME = dmsh_chain.load_game(); FACTS = dmsh_facts.load()
     MAP = str(GAME.table('shader_map.tsv'))
     XLATE_DLL = a.xlate or str(TOOLS / 'dmsh_xlate_bin/dmsh_xlate.dll')
@@ -377,24 +574,54 @@ def main():
     keys = [k for k in keys if k in jobs]
     for job in jobs.values():
         job['wide_gmem_map'] = True
+        if a.indexed_gmem_map:
+            job['indexed_gmem_map'] = True
+        if a.ampere_attribute_bridge and job.get('arch') == 'sm86' and job['stage'] == 'ps':
+            job['ampere_attribute_bridge'] = True
     chunks = [keys[i::a.jobs] for i in range(a.jobs) if keys[i::a.jobs]]
     def xl(ch):
         jp = os.path.join(w, f'job_{abs(hash(ch[0]))}.json'); json.dump([jobs[k] for k in ch], open(jp, 'w'))
         return subprocess.run([a.dotnet, XLATE_DLL, jp, w], capture_output=True, text=True, errors='replace')
-    print(f'translating {len(keys)} shaders in {len(chunks)} batches ...', flush=True)
-    with cf.ThreadPoolExecutor(len(chunks)) as ex: rs = list(ex.map(xl, chunks))
+    translated = a.reuse_translated or Path(w)
+    if a.reuse_translated:
+        print(f'reusing raw translation from {translated}', flush=True)
+        rs = []
+    elif chunks:
+        print(f'translating {len(keys)} shaders in {len(chunks)} batches ...', flush=True)
+        with cf.ThreadPoolExecutor(len(chunks)) as ex: rs = list(ex.map(xl, chunks))
+    else:
+        ap.error('no shader records match the requested keys')
     errs = collections.Counter()
     for r in rs:
         for ln in r.stderr.splitlines():
             if ln.strip(): errs[ln.strip()[:120]] += 1
     entries, fails = [], collections.Counter()
     spvs, virtual_bindings = {}, {}
-    import hmma_spv
+    raw_spv = {k: translated / (k + '.spv') for k in keys if (translated / (k + '.spv')).is_file()}
+    if a.optimize_large:
+        large = [k for k, path in raw_spv.items() if path.stat().st_size >= 256 << 10]
+        print(f'optimizing {len(large)} large modules while preserving their bindings and interfaces ...', flush=True)
+        def optimize(k):
+            source, target = raw_spv[k], Path(w) / (k + '.opt.spv')
+            try:
+                optimize_spirv(source, target)
+            except (ValueError, subprocess.SubprocessError) as error:
+                return k, source, str(error)
+            return k, target if target.stat().st_size < source.stat().st_size else source, None
+        rejected = []
+        with cf.ThreadPoolExecutor(a.jobs) as ex:
+            for k, path, error in ex.map(optimize, large):
+                raw_spv[k] = path
+                if error: rejected.append((k, error))
+        print(f'optimized {sum(path.name.endswith(".opt.spv") for path in raw_spv.values())} of {len(large)} large modules '
+              f'({len(rejected)} rejected)', flush=True)
+        for k, error in rejected[:8]: print(f'[RED] {k}: optimization skipped ({error})', flush=True)
     hmma_modules = hmma_calls = 0
     for k in keys:
-        spv_p = os.path.join(w, k + '.spv')
-        if not os.path.exists(spv_p): fails['no output'] += 1; continue
-        spvs[k] = formatless_image_capabilities(open(spv_p, 'rb').read())[0]
+        if k not in raw_spv: fails['no output'] += 1; continue
+        spvs[k] = formatless_image_capabilities(raw_spv[k].read_bytes())[0]
+        if 'tess_modes' in jobs[k]:
+            spvs[k] = set_tessellation_modes(spvs[k], jobs[k]['tess_modes'])
         if stages[k] == 'cs':
             optimized, count = hmma_spv.lower(spvs[k])
             if count:
@@ -420,7 +647,7 @@ def main():
             written = {(x-32)//4 for x in info['vertex_lines'] + info['primitive_lines'] if x >= 32}
             info['extra_outputs'] = [x for x in range(32) if read_mask >> x & 1 and x not in written]
         try:
-            source = subprocess.run([str(TOOLS/'spirv_cross_bin/spirv-cross'), str(Path(w)/(k+'.spv')), '--vulkan-semantics', '--version', '460'], check=True, capture_output=True, text=True).stdout
+            source = subprocess.run([str(TOOLS/'spirv_cross_bin/spirv-cross'), str(raw_spv[k]), '--vulkan-semantics', '--version', '460'], check=True, capture_output=True, text=True).stdout
             if a.virtual_atlas: source, virtual_bindings[k] = atlas_glsl.compose(source, stages[k])
             source = nvn2_mesh.compose(source, info, 0 if info['kind'] == 6 else 2)
             glsl = Path(w)/(k+('.task' if info['kind'] == 6 else '.mesh')); glsl.write_text(source)
@@ -444,18 +671,45 @@ def main():
                 if data is None: spvs.pop(k, None)
                 else: spvs[k] = data
     padded, added, skipped = 0, 0, 0
+    attribute_bridges = {}
     for k in list(spvs):
-        if stages[k] != 'vs' or k not in pairs: continue
-        new, plus, skip = dmsv_pad.pad(spvs[k], [spvs[p] for p in pairs[k] if p in spvs])
+        if not jobs[k].get('ampere_attribute_bridge'): continue
+        try:
+            spvs[k], geometry = ampere_attribute_bridge.build(spvs[k], Path(w)/(k+'.bridge.spv'))
+        except (ValueError, subprocess.CalledProcessError) as error:
+            fails['raw vertex bridge'] += 1
+            print(f'[RED] {k}: raw vertex bridge rejected ({error})', flush=True)
+            del spvs[k]
+            continue
+        if geometry: attribute_bridges[k] = geometry
+    if attribute_bridges: print(f'generated {len(attribute_bridges)} raw vertex geometry stages', flush=True)
+    # Some devices expose no vertex subgroups. Only use singleton execution
+    # where the profile has verified that the algorithm works with one lane.
+    single_lane = set(GAME.words('shader_vertex_single_lane', ''))
+    for k in sorted(single_lane.intersection(keys)):
+        if stages.get(k) != 'vs' or k not in spvs:
+            raise SystemExit(f'[RED] {k}: missing vertex shader for single-lane subgroup lowering')
+        shader = Path(w) / (k + '.single-lane.spv')
+        shader.write_bytes(spvs[k])
+        if not spv_single_lane(shader):
+            raise SystemExit(f'[RED] {k}: unsupported single-lane subgroup lowering')
+        subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(shader)], check=True)
+        spvs[k] = shader.read_bytes()
+        print(f'{k}: lowered vertex subgroup operations to single lanes', flush=True)
+    for k in list(spvs):
+        if stages[k] != 'vs': continue
+        spvs[k] = vertex_base_instance(spvs[k])
+        if k not in pairs: continue
+        new, plus, skip = dmsv_pad.pad(spvs[k], [spvs[p] for p in pairs[k] if p in spvs and p not in attribute_bridges])
         if plus: spvs[k] = new; padded += 1; added += len(plus); skipped += len(skip)
     if padded: print(f'padded {padded} vertex shaders with {added} outputs their pixel stages read ({skipped} locations of a type not padded)', flush=True)
     expression_blobs, expression_offsets = {}, {}
     for k in list(spvs):
-        res_path=Path(w)/(k+'.res.json')
+        res_path=translated/(k+'.res.json')
         res=json.loads(res_path.read_text()) if res_path.exists() else {}
         resources={b['binding']:classify(stages[k],b,res) for b in spirv_bindings(spvs[k])[0]}
         try:
-            writable=any(x['flags']&2 for x in res.get('sbufs',[]))
+            writable=any(x['flags']&1 for x in res.get('sbufs',[]))
             try:
                 lowered,recipes=texture_expr.lower(spvs[k],resources,writable)
             except ValueError:
@@ -474,15 +728,46 @@ def main():
     if a.virtual_atlas:
         for k in list(spvs):
             if 'nvn2_mesh' not in jobs[k] and any(b['type']=='sampled' and b['dim']==1 for b in spirv_bindings(spvs[k])[0]):
-                spvs[k], virtual_bindings[k] = compile_atlas(spvs[k], stages[k], Path(w)/(k+'.atlas.spv'))
+                try:
+                    spvs[k], virtual_bindings[k] = compile_atlas(spvs[k], stages[k], Path(w)/(k+'.atlas.spv'))
+                except (ValueError, subprocess.CalledProcessError) as error:
+                    fails['atlas wrap: '+str(error)] += 1
+                    print(f'[RED] {k}: atlas wrap rejected ({error})', flush=True)
+                    del spvs[k]
     for k in keys:
         if k not in spvs: continue
-        spv = formatless_image_capabilities(spvs[k])[0]; res_p = os.path.join(w, k + '.res.json')
+        spv = formatless_image_capabilities(spvs.pop(k))[0]; res_p = translated / (k + '.res.json')
         res = json.load(open(res_p)) if os.path.exists(res_p) else {}
+        res['push_storage_extent'] = FACTS.get(k, {}).get('push_storage_extent', {})
         res['texture_expressions']=expression_offsets.get(k,{})
         binds, local, io = spirv_bindings(spv)
         st = stages[k]
         cl = [classify(st, b, res) for b in binds]
+        sparse_targets = []
+        for kind, writable in [('push_sparse_store', True), ('push_sparse_load', False)]:
+            configured = FACTS.get(k, {}).get(kind, [])
+            offsets = {configured} if isinstance(configured, str) else set(configured)
+            targets = [b for b in cl if b['kind'] == 'sbuf_push' and bool(b['rw']) == writable and
+                       f"{b['reg']}:{b['off']}" in offsets and (b['off'] % 16 == 0 or b.get('push_storage_extent'))]
+            if len(targets) != len(offsets):
+                raise ValueError(f'{k}: verified sparse access binding is unavailable')
+            sparse_targets.append(targets)
+        stores, loads = sparse_targets
+        if stores or loads:
+            target = Path(w)/(k+'.sparse-store.spv')
+            if a.sparse_load_ir and loads and not stores:
+                import gmem_cache_spv
+                target.write_bytes(spv)
+                dump = subprocess.check_output(['spirv-dis', '--raw-id', '--no-header', str(target)], text=True)
+                spv = gmem_cache_spv.lower_sparse_loads(spv, [b['binding'] for b in loads], dump)
+                target.write_bytes(spv)
+                subprocess.run(['spirv-val','--target-env','vulkan1.2',str(target)],check=True,capture_output=True)
+            else:
+                spv = compile_sparse_store(spv, stores, target, st, loads)
+            if spirv_bindings(spv)[2] != io:
+                raise ValueError(f'{k}: sparse access changed the stage interface')
+            for target in stores + loads:
+                target['sparse_store'] = True
         wide_gmem = res.get('wide_gmem_map', False) and any(b['kind']=='gmem_map' for b in cl)
         if st=='cs':
             import gmem_cache_spv
@@ -508,8 +793,10 @@ def main():
         if wide_gmem: flags |= DMSV_WIDE_GMEM_MAP
         if k in expression_blobs: flags |= texture_expr.ENTRY_FLAG
         if any(e['kind']=='shadow_map' for e in cl): flags |= shadow_pool.ENTRY_FLAG
+        if k in attribute_bridges: flags |= ampere_attribute_bridge.ENTRY_FLAG
+        if stores or loads: flags |= 256  # direct sparse storage descriptor ABI
         try:
-            refl = refl_bin(cl, c1s[k], hdr3) + trailer + expression_blobs.get(k,b'')
+            refl = refl_bin(cl, c1s[k], hdr3) + trailer + expression_blobs.get(k,b'') + attribute_bridges.get(k,b'')
         except struct.error as e:
             fails[f'reflection does not fit the bundle ABI: {e}'] += 1
             print(f'[RED] {k}: reflection does not fit the bundle ABI ({e})', flush=True)
@@ -517,10 +804,15 @@ def main():
         entries.append((int(k, 16), STAGES[st], spv, refl, flags))
     entries.sort(key=lambda e: e[0])
     hdr = struct.pack('<4sII', b'DMSV', 1, len(entries)); ent_sz = 32
+    size = len(hdr) + ent_sz * len(entries) + sum(len(spv) + len(refl) for _, _, spv, refl, _ in entries)
+    if size >= 1 << 32:
+        raise ValueError(f'shader bundle requires {size / 2**30:.2f} GiB, exceeding the 32-bit DMSV limit')
     off = len(hdr) + ent_sz * len(entries); table, blobs = [], []
     for key, st, spv, refl, flags in entries:
         table.append(struct.pack('<QIIIIII', key, st, off, len(spv), off + len(spv), len(refl), flags)); blobs += [spv, refl]; off += len(spv) + len(refl)
-    with open(a.out, 'wb') as f: f.write(hdr + b''.join(table) + b''.join(blobs))
+    with open(a.out, 'wb') as f:
+        f.write(hdr + b''.join(table))
+        f.writelines(blobs)
     print(f'{len(entries)} of {len(keys)} shaders → {a.out} ({off / 2**20:.1f} MB); failed: {dict(fails)}; unparseable: {dict(unparseable)}; binding kinds: {dict(kinds_all)}')
     for e, n in errs.most_common(8): print(f'  translator: {n:5d}  {e}')
 

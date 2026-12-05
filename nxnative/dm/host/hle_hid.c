@@ -15,6 +15,7 @@
 #include <time.h>
 #include <math.h>
 #include "motion_fusion.h"
+#include "aarch32/sdk_init_hooks.h"
 
 enum { NPAD_NO1 = 0, NPAD_HANDHELD = 0x20 };
 enum { STYLE_FULLKEY = 1u << 0, STYLE_HANDHELD = 1u << 1, STYLE_JOYDUAL = 1u << 2, STYLE_JOYLEFT = 1u << 3, STYLE_JOYRIGHT = 1u << 4 };
@@ -310,7 +311,17 @@ static int32_t pick(int32_t a, int32_t b) { return (a < 0 ? -a : a) >= (b < 0 ? 
 // Style update events bound per npad (BindNpadStyleSetUpdateEvent, No1..No8 by id): signalled when a player's controller comes or goes, as the hid
 // service does. The front end reports from its own thread, where an event cannot be bound, so only a bound one is signalled (one the game destroyed is not bound any more)
 static void *_Atomic g_style_ev[DM_PLAYERS];
-static void style_changed(uint32_t id) { void *ev = id < DM_PLAYERS ? atomic_load(&g_style_ev[id]) : NULL; if (ev) hle_signal_bound_system_event(ev); }
+#ifdef DM_AARCH32_BOOT
+static _Atomic uint32_t g_style_revision[DM_PLAYERS];
+#endif
+static void style_changed(uint32_t id) {
+    if (id >= DM_PLAYERS) return;
+#ifdef DM_AARCH32_BOOT
+    atomic_fetch_add(&g_style_revision[id], 1);
+#endif
+    void *ev = atomic_load(&g_style_ev[id]);
+    if (ev) hle_signal_bound_system_event(ev);
+}
 static void note_merged(void) {   // logs the players whose npad the game does not support, when that changes
     static _Atomic uint32_t last; uint32_t m = unsupported_players(), one = (uint32_t)one_player();
     if (atomic_exchange(&last, m | one << 31) == (m | one << 31)) return;
@@ -842,9 +853,66 @@ HLE_FORCE("_ZN2nn3hid21InitializeTouchScreenEii", "connect to the hid touch scre
     HLE_FORCE("_ZN2nn3hid19GetTouchScreenStateILm" #N "EEEvPNS0_16TouchScreenStateIXT_EEE", "touch screen current state (touch points only in handheld mode)", void, h_hid_Touch1_##N, void *s) { touch_read(s, N); } \
     HLE_FORCE("_ZN2nn3hid20GetTouchScreenStatesILm" #N "EEEiPNS0_16TouchScreenStateIXT_EEEi", "touch screen states: 1 entry (touch points only in handheld mode)", int, h_hid_TouchN_##N, void *s, int n) { if (n <= 0) return 0; touch_read(s, N); return 1; }
 TOUCH(1) TOUCH(2) TOUCH(3) TOUCH(4) TOUCH(5) TOUCH(6) TOUCH(7) TOUCH(8) TOUCH(9) TOUCH(10) TOUCH(11) TOUCH(12) TOUCH(13) TOUCH(14) TOUCH(15) TOUCH(16)
+
+#ifdef DM_AARCH32_BOOT
+void dm_a32_hid_initialize_npad(void) { h_hid_InitNpad(); }
+void dm_a32_hid_initialize_touch(void) { h_hid_InitTouch(); }
+void dm_a32_hid_set_npad_ids(const uint32_t *host_ids, uint32_t count) { h_hid_SetIds(host_ids, count); }
+void dm_a32_hid_set_npad_styles(uint32_t styles) { h_hid_SetStyles(styles); }
+uint32_t dm_a32_hid_get_npad_styles(void) { return h_hid_GetStyles(); }
+uint32_t dm_a32_hid_get_npad_style(uint32_t id) { return h_hid_GetStyle(&id); }
+uint32_t dm_a32_hid_get_npad_style_revision(uint32_t id)
+{
+    // Secondary player slots only change on controller transitions. Player 1
+    // and Handheld also follow the operation mode.
+    return id > NPAD_NO1 && id < DM_PLAYERS ?
+        atomic_load(&g_style_revision[id]) : style_of(id);
+}
+void dm_a32_hid_set_joy_hold(int32_t type) { h_hid_HoldType(type); }
+
+void dm_a32_hid_get_npad_state(void *host_out, uint32_t id, enum dm_a32_hid_npad_style style)
+{
+    _Static_assert(sizeof(NpadState) == DM_A32_HID_NPAD_STATE_SIZE, "A32 NpadState");
+    NpadState state;
+    fill(&state, id, (uint32_t)style);
+    memcpy(host_out, &state, sizeof state);
+}
+
+void dm_a32_hid_get_touch_state(void *host_out)
+{
+    touch_read(host_out, 16);
+}
+int dm_a32_hid_get_six_axis_states(void *host_out, int count, uint32_t handle)
+{
+    _Static_assert(sizeof(SixAxisState) == DM_A32_HID_SIX_AXIS_STATE_SIZE, "A32 SixAxisSensorState");
+    SixAxisState states[DM_A32_HID_SIX_AXIS_HISTORY_CAPACITY];
+    if (count <= 0 || count > DM_A32_HID_SIX_AXIS_HISTORY_CAPACITY) return 0;
+    const int sampled = h_hid_SixStates(states, count, &handle);
+    memcpy(host_out, states, (size_t)count * sizeof *states);
+    return sampled;
+}
+int dm_a32_hid_get_six_axis_handles(uint32_t *host_out, int count, uint32_t id, uint32_t style)
+{
+    return h_hid_SixHandles(host_out, count, &id, style);
+}
+int dm_a32_hid_get_vibration_handles(uint32_t *host_out, int count, uint32_t id, uint32_t style)
+{
+    return h_hid_VibHandles(host_out, count, &id, style);
+}
+void dm_a32_hid_initialize_vibration_device(uint32_t handle) { h_hid_InitVib(&handle); }
+uint32_t dm_a32_hid_send_vibration_values(const uint32_t *handles, const dm_vibration *values, int count)
+{
+    return h_hid_SendVibs(handles, values, count);
+}
+#endif
+
 // Gestures: recognized from the same touch points (hle_touch.c gesture_fill), so only in handheld mode too
 int gesture_fill(void *out, int n, uint64_t now_ns);
+void gesture_set_size(int width, int height);
 HLE_FORCE("_ZN2nn3hid17InitializeGestureEv", "connect to the hid gesture recognizer; the host recognizes gestures from the touch points", void, h_hid_InitGesture, void) {}
+HLE_FORCE("_ZN2nn3hid17InitializeGestureEii", "recognize gestures in the requested screen coordinate space", void, h_hid_InitGestureSize, int width, int height) {
+    gesture_set_size(width, height);
+}
 HLE_FORCE("_ZN2nn3hid16GetGestureStatesEPNS0_12GestureStateEi", "gesture states, newest first (handheld mode: recognized from the touch points; console mode: none)", int, h_hid_Gestures, void *out, int n) {
     keys_sync();
     return touch_on() ? gesture_fill(out, n, now_ns()) : 0;
@@ -852,6 +920,13 @@ HLE_FORCE("_ZN2nn3hid16GetGestureStatesEPNS0_12GestureStateEi", "gesture states,
 
 // Six-axis details: the current state, at rest unless shaking, fusion off
 HLE_FORCE("_ZN2nn3hid17StopSixAxisSensorERKNS0_19SixAxisSensorHandleE", "six-axis sensor; always sampling on the host", void, h_hid_SixStop, const uint32_t *h) { (void)h; }
+#ifdef DM_AARCH32_BOOT
+void dm_a32_hid_set_six_axis_sampling(uint32_t handle, int enabled)
+{
+    if (enabled) h_hid_SixStart(&handle);
+    else h_hid_SixStop(&handle);
+}
+#endif
 HLE_FORCE("_ZN2nn3hid21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE", "six-axis sensor current state", void, h_hid_SixState, SixAxisState *s, const uint32_t *h) { six_states(s, 1, *h); }
 HLE_FORCE("_ZN2nn3hid21IsSixAxisSensorAtRestERKNS0_19SixAxisSensorHandleE", "six-axis sensor at rest: yes unless player 1's is shaking or a live controller is turning", unsigned, h_hid_SixRest, const uint32_t *h) {
     int pl = player_of(*h >> 8 & 0xff); motion_state ms;
@@ -884,6 +959,17 @@ HLE_FORCE("_ZN2nn3hid32SetSixAxisSensorFusionParametersERKNS0_19SixAxisSensorHan
 HLE_FORCE("_ZN2nn3hid34ResetSixAxisSensorFusionParametersERKNS0_19SixAxisSensorHandleE", "six-axis sensor fusion parameters; ignored by the host", void, h_hid_FusionReset, const uint32_t *h) { (void)h; }
 HLE_FORCE("_ZN2nn3hid41IsFirmwareUpdateAvailableForSixAxisSensorERKNS0_19SixAxisSensorHandleE", "six-axis sensor firmware update: none", unsigned, h_hid_SixFw, const uint32_t *h) { (void)h; return 0; }
 // GetActual returns the sanitized guest value accepted by the host, before output-device adaptation.
+#ifdef DM_AARCH32_BOOT
+void dm_a32_hid_set_gyro_drift_mode(uint32_t handle, int32_t mode)
+{
+    h_hid_GyroSet(&handle, &mode);
+}
+void dm_a32_hid_enable_six_axis_fusion(uint32_t handle, unsigned enabled)
+{
+    h_hid_SixFusionOn(&handle, enabled);
+}
+#endif
+
 HLE_FORCE("_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE", "vibration: linear resonant actuator, left or right", void, h_hid_VibInfo, uint32_t *info, const uint32_t *h) {
     int on = h && vib_targets(*h); info[0] = on ? 1 : 0; info[1] = on ? 1 + (*h >> 16 & 1) : 0;
 }

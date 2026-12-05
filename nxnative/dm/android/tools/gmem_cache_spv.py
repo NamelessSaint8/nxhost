@@ -12,6 +12,110 @@ def ins(op,*args):
     return [((len(args)+1)<<16)|op,*args]
 
 
+def lower_sparse_loads(binary, bindings, disassembly):
+    """Keep the original material IR and replace only verified u32 loads."""
+    import re
+
+    module = spv.Module(binary)
+    if 5347 not in module.caps:
+        raise ValueError('sparse load lowering requires an existing physical pointer ABI')
+    if not any(line[0] & 65535 == 14 and line[1] == 5348 for line in module.ins):
+        raise ValueError('sparse load lowering requires physical storage addressing')
+    u32 = module.add_type(spv.OP_TYPE_INT, 32, 0)
+    u64 = module.add_type(spv.OP_TYPE_INT, 64, 0)
+    boolean = module.add_type(spv.OP_TYPE_BOOL)
+    ptr = module.add_type(spv.OP_TYPE_POINTER, 5349, u32)
+    signature = module.add_type(spv.OP_TYPE_FUNCTION_, u32, u32)
+    zero, one, two, three, four = [module.add_const(u32, i) for i in range(5)]
+    max_index = module.add_const(u32, 0x3fffffff)
+    shift64 = module.new_id()
+    module._insert_decl(ins(spv.OP_CONSTANT, u64, shift64, 32, 0))
+    helpers, replacements, chains = [], {}, set()
+
+    def uses(identifier):
+        return re.findall(rf'^.*(?<!\w)%{identifier}(?!\d).*$', disassembly, re.MULTILINE)
+
+    for binding in bindings:
+        variables = [v for v, d in module.decos.items() if v in module.vars and d.get(33) == [binding]]
+        if len(variables) != 1:
+            raise ValueError(f'expected one sparse load descriptor at binding {binding}')
+        var = variables[0]
+        storage, block = module.pointee(module.vars[var][0])
+        decoration = {spv.SC_UNIFORM: 3, spv.SC_STORAGE_BUFFER: 2}.get(storage)
+        fields = module.types[block]
+        array = module.types.get(fields[2], []) if len(fields) == 3 and module.op(block) == spv.OP_TYPE_STRUCT else []
+        if decoration not in module.decos.get(block, {}) or len(array) != 3 or array[0] & 65535 != spv.OP_TYPE_RUNTIME_ARRAY or \
+                array[2] != u32 or module.decos.get(array[1], {}).get(6) != [4]:
+            raise ValueError('sparse load descriptor must contain a tightly packed u32 runtime array')
+        access = {x[2]: x for x in module.ins if x[0] & 65535 in (65, 66) and x[3] == var}
+        if not access or any(not re.search(r'\bOp(?:Name|Decorate|EntryPoint|AccessChain|InBoundsAccessChain|Variable)\b', s) for s in uses(var)):
+            raise ValueError(f'binding {binding} is not a scalar sparse read')
+        for ident, x in access.items():
+            if len(x) != 6 or module.consts.get(x[4], (None, []))[1] != [0] or module.pointee(x[1]) != (storage, u32):
+                raise ValueError('sparse load needs a single u32 runtime array')
+            if any(not re.search(r'\bOp(?:Name|Decorate|Load|AccessChain|InBoundsAccessChain)\b', s) for s in uses(ident)):
+                raise ValueError('sparse load pointer escapes its access chain')
+            if any(re.search(rf'\bOp(?:AccessChain|InBoundsAccessChain)\b.*%{ident}(?!\d)', s) for s in uses(ident)):
+                raise ValueError('sparse load pointer is used as another base')
+
+        storage_ptr = next(iter(access.values()))[1]
+        function, parameter, entry, search, done, loop, body, next_step, hit, miss, finished = [module.new_id() for _ in range(11)]
+        cursor, following = module.new_id(), module.new_id()
+        code = [ins(54, u32, function, 2, signature), ins(55, u32, parameter), ins(248, entry)]
+
+        def emit(op, ty, *args):
+            result = module.new_id()
+            code.append(ins(op, ty, result, *args))
+            return result
+
+        def word(index):
+            location = emit(65, storage_ptr, var, zero, index)
+            return emit(61, u32, location)
+
+        offset = emit(132, u32, parameter, four)
+        valid = emit(178, boolean, parameter, max_index)
+        code.extend([ins(247, done, 0), ins(250, valid, search, done), ins(248, search)])
+        count = word(zero)
+        code.extend([ins(249, loop), ins(248, loop), ins(245, u32, cursor, zero, search, following, next_step)])
+        more = emit(176, boolean, cursor, count)
+        code.extend([ins(246, finished, next_step, 0), ins(250, more, body, finished), ins(248, body)])
+        base = emit(128, u32, four, emit(132, u32, cursor, four))
+        low = word(emit(128, u32, base, two))
+        high = word(emit(128, u32, base, three))
+        within = emit(167, boolean, emit(174, boolean, offset, low), emit(176, boolean, offset, high))
+        code.extend([ins(247, miss, 0), ins(250, within, hit, miss), ins(248, hit)])
+        address_lo = emit(113, u64, word(base))
+        address_hi = emit(113, u64, word(emit(128, u32, base, one)))
+        address = emit(197, u64, address_lo, emit(196, u64, address_hi, shift64))
+        relative = emit(113, u64, emit(130, u32, offset, low))
+        destination = emit(120, ptr, emit(128, u64, address, relative))
+        result = emit(61, u32, destination, 2, 4)  # Aligned 4
+        code.extend([ins(254, result), ins(248, miss), ins(249, next_step),
+                     ins(248, next_step), ins(128, u32, following, cursor, one), ins(249, loop),
+                     ins(248, finished), ins(249, done), ins(248, done), ins(254, zero), ins(56)])
+        helpers.extend(code)
+        for x in module.ins:
+            if x[0] & 65535 != 61 or x[3] not in access:
+                continue
+            if x[1] != u32 or len(x) != 4:
+                raise ValueError('sparse load pointer carries non-scalar or ordered memory semantics')
+            index = access[x[3]][5]
+            cast = module.new_id()
+            replacements[x[2]] = [ins(124, u32, cast, index), ins(57, u32, x[2], function, cast)]
+        if not any(x[2] in replacements for x in module.ins if x[0] & 65535 == 61 and x[3] in access):
+            raise ValueError('sparse descriptor has no loads')
+        chains.update(access)
+
+    output = []
+    for x in module.ins:
+        op = x[0] & 65535
+        if (op in (65, 66) and x[2] in chains) or (op in (5, 71) and x[1] in chains):
+            continue
+        output.extend(replacements.get(x[2], [x]) if op == 61 else [x])
+    module.ins = output + helpers
+    return module.data()
+
+
 def cache_lookup(binary, map_binding=None, require_mixed=False, map_log2=12):
     m = spv.Module(binary)
     functions = [x[2] for x in m.ins if x[0]&65535==54]

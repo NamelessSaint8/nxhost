@@ -132,10 +132,52 @@ def matching_pipeline_seed(profile_dir, main_nso, shaders):
     return (build, seed) if seed.is_file() else None
 
 
+def matching_fpslock(main_nso, *profile_dirs):
+    """Find the profile's verified frame-rate settings for this exact executable."""
+    roots = [p / 'android-fpslock' for p in dict.fromkeys(profile_dirs) if p is not None]
+    roots = [root for root in roots if root.is_dir()]
+    if not roots:
+        return None
+    from porter.upstream import nsp
+
+    build = nsp.build_id(main_nso)
+    if not re.fullmatch(r'[0-9a-f]{32}', build):
+        return None
+    return next((path for root in roots if (path := root / f'{build}.tsv').is_file()), None)
+
+
+def matching_cheat_files(game_folder, main_nso, *profile_dirs):
+    from porter.upstream import BuildError, nsp
+
+    folders = [root / 'cheats' for root in dict.fromkeys((game_folder, *profile_dirs)) if root is not None]
+    folders = [folder for folder in folders if folder.is_dir()]
+    if not folders:
+        return {}
+    build = nsp.build_id(main_nso)[:16].lower()
+    if not re.fullmatch(r'[0-9a-f]{16}', build):
+        return {}
+
+    # A player's file replaces the profile's file and metadata as a pair.
+    for folder in folders:
+        matches = {}
+        for path in sorted(folder.iterdir()):
+            name = path.name.lower()
+            if name not in (f'{build}.txt', f'{build}.meta.tsv') or not path.is_file():
+                continue
+            if name in matches:
+                raise BuildError(f'duplicate cheat file for build {build}: {path}')
+            if path.stat().st_size > 4 * 1024 * 1024:
+                raise BuildError(f'cheat file exceeds 4 MB: {path}')
+            matches[name] = path
+        if f'{build}.txt' in matches:
+            return {f'cheats/{name}': path for name, path in matches.items()}
+    return {}
+
+
 def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, language='en-US', package=None, build=None, env=(), files=None, progress=None, fonts=(), pipeline_seed=None, program_images=None, guest_vulkan_shaders=()):
     romfs = Path(romfs) if romfs else romfs   # romfs.py's Path subclass answers is_file() with False; a real pathlib.Path here
     """Write the pack to dst (replacing it). profile: the AndroidProfile; package: the app's, when not the profile's; build: the build folder, named in the sidecar;
-    env: more env.txt rows, after the profile's; files: {name in the pack: source} (the 60 fps memory writes, fpslock.tsv). Returns the manifest"""
+    env: more env.txt rows, after the profile's; files: {relative path in the pack: source}. Returns the manifest"""
     package = package or profile.package
     recover(dst)
     tmp = dst.with_name(dst.name + '.partial')
@@ -164,7 +206,12 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
             b += len(data)
     for f in fonts:   # the shared-font stand-ins the host needs on Android (the device's own Roboto is Latin-only: a game that measures JIS text dies on it, dm/font/)
         if Path(f).is_file(): link_or_copy(f, tmp / 'font' / Path(f).name); n += 1; b += Path(f).stat().st_size
-    for name, src in (files or {}).items(): shutil.copyfile(src, tmp / name); n += 1; b += Path(src).stat().st_size
+    for name, src in (files or {}).items():
+        target = tmp / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(src, target)
+        n += 1
+        b += target.stat().st_size
     rows = [f'# Written by nx2android\'s porter for {profile.name} ({profile.id}); KEY=VALUE per line, read by the app at launch',
             f'DM_LANG={language}']
     if pipeline_seed:

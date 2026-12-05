@@ -103,7 +103,7 @@ int touch_fill(void *out, uint64_t now_ns) { return touch_fill_n(out, 16, now_ns
 // put until a finger has moved GESTURE_SLOP pixels from where it went down: a fingertip on a phone wobbles a pixel or two, and every tap would have come out a Pan.
 // Sampled at each read (the games read once or twice a frame). GestureState (0x60 bytes, = libnx HidGestureState): +0 sampling number, +8 context number (gestures detected),
 // +0x10 type, +0x14 direction, +0x18 x, +0x1c y (the fingers' mid point), +0x20 delta x, +0x24 delta y, +0x28 velocity x, +0x2c velocity y (px/s), +0x30 attributes (bit 4 IsNewTouch,
-// bit 8 IsDoubleTap), +0x34 scale, +0x38 rotation angle, +0x3c point count, +0x40 four points (x, y); coordinates on the 1280x720 panel as the touch states
+// bit 8 IsDoubleTap), +0x34 scale, +0x38 rotation angle, +0x3c point count, +0x40 four points (x, y). Gesture coordinates default to the 1280x720 panel.
 enum { GT_IDLE, GT_COMPLETE, GT_CANCEL, GT_TOUCH, GT_PRESS, GT_TAP, GT_PAN, GT_SWIPE, GT_PINCH, GT_ROTATE };
 enum { GD_NONE, GD_LEFT, GD_UP, GD_RIGHT, GD_DOWN };
 #define GESTURE_SLOP 8
@@ -114,11 +114,20 @@ static gesture_state g_gr[16]; static uint64_t g_gw;   // history: g_gr[(g_gw - 
 static gesture_props g_glast, g_gdown;                  // the fingers of the last entry; where the gesture's fingers went down
 static int64_t g_gctx; static int g_gforce, g_gtap_ok, g_gslop;
 static uint64_t g_gupd_ns, g_gtap_ns; static float g_gpan_dt;
+static int g_gwidth = 1280, g_gheight = 720;
+
+void gesture_set_size(int width, int height) {
+    if (width <= 0 || height <= 0) return;
+    pthread_mutex_lock(&g_tl);
+    g_gwidth = width;
+    g_gheight = height;
+    pthread_mutex_unlock(&g_tl);
+}
 
 static void gesture_read(gesture_props *g) {   // the fingers down now (or pressed since the last sample), in finger id order, at most 4
     memset(g, 0, sizeof *g);
     for (int id = 0; id < 16; id++) {
-        if ((g_gf[id].down || g_gf[id].pend) && g->n < 4) { g->pt[g->n][0] = clampi(g_gf[id].x, 1279); g->pt[g->n][1] = clampi(g_gf[id].y, 719); g->n++; }
+        if ((g_gf[id].down || g_gf[id].pend) && g->n < 4) { g->pt[g->n][0] = clampi(g_gf[id].x, g_gwidth - 1); g->pt[g->n][1] = clampi(g_gf[id].y, g_gheight - 1); g->n++; }
         g_gf[id].pend = 0;
     }
     for (int i = 0; i < g->n; i++) { g->mx += g->pt[i][0] / g->n; g->my += g->pt[i][1] / g->n; }

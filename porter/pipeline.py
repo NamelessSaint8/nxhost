@@ -46,7 +46,7 @@ class Options:
     program_index: int = 0             # program within the application selected by title_id
     program_romfs: tuple = ()          # repeatable INDEX=IMAGE entries for sibling program data on Android
     guest_vulkan_shaders: Path = None  # original-module SHA-256 names for replacements in direct Vulkan debug builds
-    benchmark: str = ''                # select a registered Android update
+    benchmark: str = ''                # a named Android benchmark selects the version from the registered profile
 
 
 def app_stem(g, name):   # the file name of the APK and the data pack: the profile's iOS IPA name without .ipa (NeoTheWorldEndsWithYou)
@@ -56,6 +56,11 @@ def app_stem(g, name):   # the file name of the APK and the data pack: the profi
 
 def version_code(ver):   # the APK's versionCode: the Switch version number (v196608 → 196609), so an update of the game installs over the base game's port
     return nsp.vnum(ver) + 1
+
+
+def translated_builder_reason(profile):
+    return (f'{profile.name} uses devtools/aarch32_boot.py for its translated Android build. '
+            f'See nxnative/dm/games/{profile.id}/README.md for the build inputs.')
 
 
 def inspect(folder, title_id=''):
@@ -79,12 +84,20 @@ def inspect(folder, title_id=''):
     builds = g.builds()
     have = nsp.nsp_versions(fam, builds)
     pack = max(have, key=nsp.vnum)
+    variant, variant_android = profiles.by_version(g, pack)
+    if variant:
+        g, ap = variant, variant_android
+        builds = g.builds()
+        info['experimental'] = not ap
     info.update(profile=g.id, name=g.get('name', g.id), versions=sorted(have, key=nsp.vnum), pack=pack,
                 registered={v: b.get('display', '') for v, b in builds.items()}, derived=pack not in builds)
     if not ap:
         info['reason'] = f'{g.get("name", g.id)} has a game profile (iOS) but is not ported to Android yet (an experimental port tries it with that profile)'
         return info
     info.update(android=profiles.entry(g, ap).as_dict(), supported=True)
+    if ap.runtime == 'aarch32':
+        info.update(supported=False, reason=translated_builder_reason(ap))
+        return info
     if ap.status == 'wip': info['reason'] = f'{g.get("name", g.id)} is a work in progress: it plays, but parts of it are missing (docs/PORT_STATUS.md says which)'
     if pack not in builds:
         info['reason'] = (info['reason'] + '; ' if info['reason'] else '') + f'{pack} is not a version the profile was brought up on ({", ".join(builds)}): it is packed from a derived profile, without that version\'s fixes'
@@ -104,6 +117,8 @@ class Port:
         self.shader_overrides = ()
         self.guest_vulkan = False
         self.multi_target = False     # a both run's target: a profile with no android.tsv is a skip for it, not a failure (D-07)
+        self.versioned_profile = False
+        self.input_profile_dir = None
 
     def _preflight(self):   # the folder, the prod.keys and the output folder, resolved and checked before any tool is probed (a both run's children inherit them)
         o = self.o
@@ -236,6 +251,32 @@ class Port:
         if profiles.switch2_program(self.app):   # both targets: the Mac host replays NVN too, and --experimental has nothing to survey it with
             raise BuildError(f'{tid} {profiles.SWITCH2} (a Switch 2 dump: devtools/nvn2_shader_census.py measures one)')
         g, ap = profiles.by_title(self.app)
+        if o.benchmark:
+            try:
+                benchmark_profile = ap or (profiles.versioned_android(g) if g else None)
+                if benchmark_profile is None:
+                    raise BuildError(f'{tid} has no Android benchmark profile')
+                benchmark = benchmark_profile.benchmark(o.benchmark)
+            except android_profile.ProfileError as error:
+                raise BuildError(str(error)) from error
+            if o.version and o.version != benchmark.version:
+                raise BuildError(f'benchmark {o.benchmark!r} requires {benchmark.version}, but --version selects {o.version}')
+            o.version = benchmark.version
+            say(f'Android benchmark {o.benchmark}: building {o.version}')
+        available = None
+        if g:
+            available = nsp.nsp_versions(self.fam, g.builds())
+            version = o.version or max(available, key=nsp.vnum)
+            if version not in available:
+                raise BuildError(f'the version to pack ({version}) is not in the folder, which holds {", ".join(sorted(available, key=nsp.vnum))}')
+            variant, variant_android = profiles.by_version(g, version)
+            if variant:
+                g, ap = variant, variant_android
+                self.versioned_profile = True
+                self.use_profile_dir(g.dir.parent, first=True)
+        if ap and ap.runtime == 'aarch32':
+            if self.multi_target: raise TargetSkipped(translated_builder_reason(ap))
+            raise BuildError(translated_builder_reason(ap))
         self.provisional = False
         if self.mac:   # a Mac app needs the game profile only: the 52 iOS profiles port as they are, and there is no package (the app is its own bundle)
             if g is None:
@@ -253,20 +294,12 @@ class Port:
                 if not o.experimental: raise BuildError(f'{what}: --experimental tries it anyway (profiles: `porter profiles`)')
                 g, ap = self.experimental_profile(g, tid)
             self.g, self.ap = g, ap
+            self.input_profile_dir = g.dir
             self.package = o.package or ap.package
             if not re.fullmatch(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+', self.package): raise BuildError(f'not a package name: {self.package}')
             say(f'game profile: {g.id} {g.get("name", "")} (Android: {ap.status}' + (f', tested on {ap.tested}' if ap.tested else '') + ')')
-        if o.benchmark:
-            try:
-                benchmark = self.ap.benchmark(o.benchmark)
-            except android_profile.ProfileError as error:
-                raise BuildError(str(error)) from error
-            if o.version and o.version != benchmark.version:
-                raise BuildError(f'benchmark {o.benchmark!r} requires {benchmark.version}, but --version selects {o.version}')
-            o.version = benchmark.version
-            say(f'Android benchmark {o.benchmark}: building {o.version}')
         builds, need = g.builds(), g.words('shader_versions')
-        have = nsp.nsp_versions(self.fam, builds)
+        have = available if available is not None and not self.provisional else nsp.nsp_versions(self.fam, builds)
         self.derived = ''
         if self.provisional:   # the version the survey saw
             self.pkg_ver = o.version or g.get('package')
@@ -353,7 +386,8 @@ class Port:
         PROG.end()
         self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g, self.app, env=self.env, parent_app=self.parent_app) for ver in self.versions}
         bad = [] if self.derived else [f'{v}: {x}' for v in self.versions for x in nsp.build_mismatch(self.dirs[v], v, g)]
-        if bad and self.provisional: raise BuildError(f'not the builds the provisional profile registers: {"; ".join(bad)}')
+        if bad and (self.provisional or self.versioned_profile):
+            raise BuildError(f'not the builds this profile registers: {"; ".join(bad)}')
         if bad:
             self.derived = f'not the builds game profile {g.id} registers: {"; ".join(bad)}'
             say(f'{self.derived}: packing {self.pkg_ver} from a profile derived from it')
@@ -365,7 +399,7 @@ class Port:
             self.use_profile_dir(pdir, first=True)
             self.g = game.load(str(pdir / g.id)); self.ap = android_profile.AndroidProfile(self.g)
             say(f'derived game profile for {self.pkg_ver} ({disp}): {self.g.dir}')
-        self.aoc = nsp.extract_aoc(nx, o.keys, NXNATIVE, self.work, self.parent_app or self.app, self.fam, self.logs, env=self.env)
+        self.aoc = nsp.extract_aoc(nx, o.keys, NXNATIVE, self.work, self.parent_app or self.app, self.fam, self.logs, env=self.env, game=self.game)
         self.base = next((self.dirs[v] for v in self.versions if picks[v][1] is None), self.dirs[self.versions[0]])
         self.app_name = o.app_name or nacp.name(self.base / 'control.nacp') or self.g.get('name', self.g.id)
         self.display = nacp.version(self.game / 'control.nacp') or nacp.version(self.base / 'control.nacp') or '1.0'
@@ -447,7 +481,8 @@ class Port:
     # ---- rewrite: patch_nso.py for this host's thread slots (DM_TARGET; the rewrite's reuse key does not include the target, so each has its own folder) ----
     def rewrite(self):
         self.patched = self.aw / f'patched_{self.pkg_ver}'   # beside, not over, an iOS build's or the other platform's patched_<version>
-        nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', self.patched, dict(self.env, DM_TARGET='apple' if self.mac else 'android'), self.logs, self.g)
+        self.g = nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', self.patched, dict(self.env, DM_TARGET='apple' if self.mac else 'android'), self.logs, self.g,
+                             provisional=self.provisional)
         if self.derived or self.provisional:   # the keys that need the rewritten modules (upstream's provisional steps)
             nsp.provisional_prep(PY, NXNATIVE, self.env, self.logs, self.g)
             self.g = nsp.refine_after_rewrite(self.g, self.game, self.patched)
@@ -457,15 +492,37 @@ class Port:
     # ---- shaders: upstream's split, then this platform's libraries (SPIR-V for Android's Vulkan backend, MSL for the Mac) ----
     def split(self):
         """Upstream's shader split, one package for both platforms (it reads the game's files, not the target). Returns the package's content key"""
+        import ttdat
+
         sv = self.versions
         pkg = self.work / 'shader' / 'pkg'
-        return nsp.split_shaders(PY, NXNATIVE, [nsp.rfs.source(self.dirs[v]) for v in sv], [self.dirs[v] / 'ExeFS/main' for v in sv], pkg, self.env, self.logs, self.g, bool(self.derived or self.provisional),
-                                 dlc_roms=(sorted(p for p in self.aoc.iterdir() if p.is_dir() or p.suffix == '.img') if self.aoc else ()))   # DLC with shaders of its own (Xenoblade Chronicles 3's archives)
+        env = nsp.boot_nro_env(self.env, self.patched)
+        roms = [nsp.rfs.source(self.dirs[v]) for v in sv]
+        dlc_roms = sorted(p for p in self.aoc.iterdir() if p.is_dir() or p.suffix == '.img') if self.aoc else []
+        oodle = None
+        if ttdat.archives_need_oodle(roms + dlc_roms):
+            if not self.mac:
+                PROG.add(1)
+            decoder = self.ttdat_decoder()
+            oodle = lambda: decoder
+        return nsp.split_shaders(PY, NXNATIVE, roms, [self.dirs[v] / 'ExeFS/main' for v in sv], pkg, env, self.logs, self.g,
+                                 bool(self.derived or self.provisional), oodle=oodle, dlc_roms=dlc_roms)
+
+    def ttdat_decoder(self):
+        if sys.platform != 'darwin' or not nsp.apple_silicon():
+            raise BuildError('TT Games shader extraction uses the game’s Oodle decoder in the Mac host and requires Apple silicon')
+        modules = self.patched
+        if not self.mac:
+            modules = self.work / 'mac' / f'patched_{self.pkg_ver}'
+            nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', modules, dict(self.env, DM_TARGET='apple'), self.logs, self.g)
+        host = nsp.build_mac_host(NXNATIVE, self.work / 'tools/dmhost', self.env, self.logs, self.g)
+        return {'DM_OODLE_HOST': str(host), 'DM_OODLE_MODULES': str(modules)}
 
     def shaders(self):
         pkg = self.work / 'shader' / 'pkg'
         if self.mac:   # the Mac's libraries: dmsh_build.py compiles the Metal the host loads, into <shader>/cache/b-<chain>
             nsp.check_metal(PY, NXNATIVE, self.env)   # seconds, where the split and the build take minutes: a Mac with another Xcode stops here
+            nsp.chain_header(PY, NXNATIVE, self.env, self.logs)   # the shader builder, host and app launcher use the same chain
             pkey = self.split()
             self.msl = nsp.build_shaders(PY, NXNATIVE, self.work / 'shader', NXNATIVE / 'dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate', self.env, self.logs, self.g, pkey, mac=True)   # the shipped binary: dmsh_chain.lock fingerprints it
             return
@@ -524,7 +581,6 @@ class Port:
     # ---- host: the Android host built with the player's NDK, or the Mac host Xcode builds (upstream's mac_host) ----
     def host(self):
         if self.mac:
-            nsp.chain_header(PY, NXNATIVE, self.env, self.logs)   # dmsh_chain.h before any host is built: the host and the app's launcher read it
             self.host_bin, self.font = nsp.mac_host(PY, NXNATIVE, self.work, self.env, self.logs, self.g)
             return
         PROG.stage('host', step=f'NDK {self.tools["ndk"].name}')
@@ -568,9 +624,21 @@ class Port:
     def data(self):
         PROG.stage('data pack', step='linking')
         dst = self.o.out / f'{self.android_stem()}-data'
-        seed = datapack.matching_pipeline_seed(self.g.dir, self.game / 'ExeFS/main', self.dmsv)
+        main = self.game / 'ExeFS/main'
+        seed = datapack.matching_pipeline_seed(self.g.dir, main, self.dmsv)
+        if seed is None and self.input_profile_dir and self.input_profile_dir != self.g.dir:
+            # A derived profile rebuilds the shader tables. The original recipes
+            # still apply when the executable and rebuilt bundle both match.
+            seed = datapack.matching_pipeline_seed(self.input_profile_dir, main, self.dmsv)
+        cheats = datapack.matching_cheat_files(self.o.folder, main, self.g.dir, self.input_profile_dir)
+        if cheats:
+            say(f'preloaded cheats: {next(name for name in cheats if name.endswith(".txt"))}')
+        fps_files, fps_env = dict(self.fps_files), list(self.fps_env)
+        if 'fpslock.tsv' not in fps_files and (fpslock := datapack.matching_fpslock(main, self.g.dir, self.input_profile_dir)):
+            fps_files['fpslock.tsv'] = fpslock
+            fps_env.append(f'DM_FPS_LOCKS={datapack.files_folder(self.package)}/fpslock.tsv')
         man = datapack.build(dst, profile=self.ap, version=self.pkg_ver, display=self.display, patched=self.patched, romfs=Path(nsp.rfs.source(self.game)), shaders=self.dmsv, fonts=(NXNATIVE / 'dm/font/standard.ttf', NXNATIVE / 'dm/font/nintendo_ext.ttf'),
-                             aoc=self.aoc, language=self.lang, package=self.package, build=self.work, env=self.fps_env, files=self.fps_files, pipeline_seed=seed, program_images=self.program_images,
+                             aoc=self.aoc, language=self.lang, package=self.package, build=self.work, env=fps_env, files={**fps_files, **cheats}, pipeline_seed=seed, program_images=self.program_images,
                              guest_vulkan_shaders=self.shader_overrides, progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)
         PROG.end(f'{man["files"]:,} files, {man["bytes"] / 2**30:.1f} GB')

@@ -47,6 +47,7 @@ BIG_TEXT = FAR and MOD.text_end + FRONT > 0x8000000 - 0x10000
 # two (TWO): the front area before the base takes the sites below SPLIT, the back area right after the image (after bss, the key page and the frame step page, at BACK_OFF) takes
 # the others. A site's stubs, and their branches back to it, stay in the area it belongs to; SPLIT keeps 1 MB of margin for a stub's exits past its site (a window's targets, a
 # switch's cases). The front area starts at 16 MB; when its sites need more, the rewriter runs again with exactly that size (DM_PATCH_FRONT), and B() checks every branch
+# If the initialized data and BSS leave a gap in reach between the two areas, B() relays an out-of-range branch through word-aligned padding between functions.
 TWO = BIG_TEXT and MOD.text_end > 0x8000000 - 0x10000
 if TWO: FRONT = int(os.environ.get('DM_PATCH_FRONT', '0'), 0) or 0x1000000
 elif BIG_TEXT: FRONT = int(os.environ.get('DM_PATCH_FRONT', '0'), 0) or (0x8000000 - 0x10000 - MOD.text_end) & ~0xFFFF
@@ -61,6 +62,8 @@ if FAR:
     KEY_PAGE_OFF = (len(IMG) + bss + 0x3FFF) & ~0x3FFF
     IMAGE_SIZE, PATCH_OFF = KEY_PAGE_OFF + 0x4000, -FRONT
     BACK_OFF = (KEY_PAGE_OFF + 0x8000 + 0xFFFF) & ~0xFFFF if TWO else 0   # after the key page and the frame step page FRAME_STEP may take
+    if TWO and BACK_OFF - 0x8000000 > SPLIT:
+        SPLIT = (SPLIT + BACK_OFF - 0x8000000) // 2 & ~3
 else:
     KEY_PAGE_OFF = (len(IMG) + 0x3FFF) & ~0x3FFF
     IMG.extend(bytes(0x4000))
@@ -1259,6 +1262,34 @@ if far_into:   # functions analysed in pieces (pieces above): their far b / bl, 
     for at, to in far_into: assert to not in win_mid and to not in rmid_all, f'far branch into a window or retry block {at:x}'
     for at, tgt in tabjumps.items(): assert not any(t in win_mid or t in rmid_all for t in tgt), f'jump table target into a window or retry block {at:x}'
 
+relay_words = {}
+relay_targets = {}
+relay_slots = None
+
+def B(frm, to):
+    """Direct B, or two direct branches via padding when neither patch area reaches a site."""
+    global relay_slots
+    reach = 1 << 27
+    if -reach <= to - frm < reach or not TWO:
+        return nso_asm.B(frm, to)
+    low = max(frm - reach, to - reach + 4)
+    high = min(frm + reach - 4, to + reach)
+    for at in relay_targets.get(to, ()):
+        if low <= at <= high:
+            return nso_asm.B(frm, at)
+    if relay_slots is None:
+        switch_targets = {a for targets in tabjumps.values() for a in targets}
+        switch_targets.update(a for base, count in jumps.values() for a in range(base, base + 4 * count, 4))
+        relay_slots = [a for a in nso_code.branch_padding(IMG, TEXT_END) if a not in switch_targets]
+    index = bisect.bisect_left(relay_slots, low)
+    if index == len(relay_slots) or relay_slots[index] > high:
+        sys.exit(f'[RED] {NAME}: no branch relay between {frm:#x} and {to:#x}')
+    at = relay_slots.pop(index)
+    relay_words[at] = nso_asm.B(at, to)
+    relay_targets.setdefault(to, []).append(at)
+    stat('branch_relay')
+    return nso_asm.B(frm, at)
+
 def put_branch(at, to): struct.pack_into('<I', IMG, at, B(at, to))
 for wseg in windows:
     use_area(wseg[0].address); st, lo, hi = site_window(wseg); stat('window'); put_branch(lo, st)
@@ -1364,9 +1395,11 @@ obs += region_obs
 # +0x20 u32 step in vsyncs (host; 0 = not decided yet), +0x24 u32 a step the game fixes itself (BotW's VFR override; 0 = none), +0x28 u32 AoC's vsyncs per update, marked by
 # its first stub (0 = off), +0x30 u64 vsyncs stepped (the stubs; logged by the host to check the game's speed). Stub bodies assembled with clang
 # A build's stubs are FRAME_STEP[build ID](ctx) in its patches.py: ctx.here() / ctx.emit(word) assemble into the patch area, ctx.site(offset, original bytes) asserts a site and that it is
-# no rewrite site, ctx.put(offset, words, reason) writes it (listed with the cuts), ctx.state is the state page's offset, and ctx.render_scale = 1 marks a render-scale stub
+# no rewrite site, ctx.put(offset, words, reason) writes it (listed with the cuts), ctx.state is the state page's offset, and ctx.render_scale = 1 marks a render-scale stub.
+# A stub that only reads render scale sets ctx.frame_step = False to keep presentation pacing independent of the page.
 FRAME_STEP = PATCHES['FRAME_STEP']
 FS_STATE_OFF = 0
+HAS_FRAME_STEP = False
 RENDER_SCALE = 0   # 1 = the build has a render-scale stub (state +0x10): the fixups table says so (RENDER_SCALE), and the iOS launcher offers the setting (dm/games/settings.tsv)
 if BUILD_ID in FRAME_STEP and NAME == 'main':
     FS_STATE_OFF = KEY_PAGE_OFF + 0x4000
@@ -1385,8 +1418,10 @@ if BUILD_ID in FRAME_STEP and NAME == 'main':
         for i, w in enumerate(words): struct.pack_into('<I', IMG, off + 4 * i, w)
         cuts.append((off, old.hex(), bytes(IMG[off:off + 4 * len(words)]).hex(), why)); stat('frame_step')
 if FS_STATE_OFF:   # the build's stubs (FRAME_STEP of its patches.py)
-    use_area(0); fs = types.SimpleNamespace(here=here, emit=emit, site=fs_site, put=fs_put, state=FS_STATE_OFF, render_scale=0)
-    FRAME_STEP[BUILD_ID](fs); RENDER_SCALE = fs.render_scale
+    use_area(0); fs = types.SimpleNamespace(here=here, emit=emit, site=fs_site, put=fs_put, state=FS_STATE_OFF, render_scale=0, frame_step=True)
+    FRAME_STEP[BUILD_ID](fs)
+    RENDER_SCALE = fs.render_scale
+    HAS_FRAME_STEP = fs.frame_step
 
 # ---- Spin waits (every module) ----
 # A guest loop that polls memory until another thread changes it fills only its own core on the Switch, where any higher-priority thread pinned there preempts it, so the
@@ -1687,6 +1722,9 @@ def find_spin_regions():
 spin_regions = find_spin_regions()   # all found on the unchanged image first: emitting patches back-edges
 spin_sites = [(g['T'], sorted(g['valid']), sum(len(g['nodes'][a]['ins']) for a in g['R'])) for g in spin_regions]
 for g in spin_regions: spin_emit(g)
+for at, word in relay_words.items():
+    assert struct.unpack_from('<I', IMG, at)[0] == 0, f'branch relay overlaps guest code at {at:#x}'
+    struct.pack_into('<I', IMG, at, word)
 if os.environ.get('DM_SPIN_LIST'):
     for T, bes, n in spin_sites: print(f'{NAME} spin wait {T:#x} ({n} instructions), back-edges ' + ' '.join(f'{b:#x}' for b in bes))
 
@@ -1715,7 +1753,9 @@ with open(P('fixups.tsv'), 'w') as f:
     if FAR: f.write(f'# IMAGE_SIZE\t{IMAGE_SIZE:#x}\n# FILE_IMAGE_LEN\t{FILE_IMAGE_LEN:#x}\n')   # patch area before the base (negative PATCH_OFF): whole image size, length of the image part of the file
     if TWO: f.write(f'# BACK_OFF\t{BACK_OFF:#x}\n# BACK_LEN\t{BACK_LEN:#x}\n')   # the back patch area (TWO): its offset in the image, and its length, the last bytes of the file
     for k in KEY_INDEX: f.write(f'# KEY_{k}_IDX\t{KEY_INDEX[k]}\n')
-    if FS_STATE_OFF: f.write(f'# FPS_STATE_OFF\t{FS_STATE_OFF:#x}\n')   # frame step state page (FRAME_STEP): the loader writes the target fps there
+    if FS_STATE_OFF:
+        state_key = 'FPS_STATE_OFF' if HAS_FRAME_STEP else 'RENDER_STATE_OFF'
+        f.write(f'# {state_key}\t{FS_STATE_OFF:#x}\n')
     if UE_CALL is not None: f.write(f'# UE_MALLOC_VT\t{UE_VT:#x}\n# UE_MALLOC_SLOT\t{UE_SLOT:#x}\n')   # Unreal's FMallocBinned3 (ue_malloc.py): its vtable and the slot of its name getter, which names the slot layout
     for n, o in UE_CVARS.items(): f.write(f'# UE_CVAR:{n}\t{o:#x}\n')   # Unreal console variables (ue_cvar.py): the TAutoConsoleVariable registered under each name
     if RENDER_SCALE: f.write('# RENDER_SCALE\t1\n')   # a render-scale stub reads state +0x10 (the loader ignores the key; dm/games/settings.py offers the setting by it)

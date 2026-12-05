@@ -2,6 +2,19 @@
 
 Update 1.4.1 (v393216) over the base game, SDK 7.3.2. Nintendo EPD's sead / agl engine with NintendoWare (G3d / Ui2d / Vfx), on NVN. Modules `main`, `subsdk0` (the movie module) and `sdk`; DRAGON QUEST XI S 1.0.4 runs the same `sdk` build. Plays on the iPhone. The README lists its IPA at about 6 GB.
 
+## Android 1.3.0
+
+The [Android profile](versions/v262144/0100000000010000/android.tsv) selects update 1.3.0 (`v262144`). It starts in Handheld mode and uses the game's native 60 FPS interval. The Android build translated all 27,984 shaders found in this update.
+
+```sh
+python -m porter port "<folder with the base NSP and 1.3.0 update>" --benchmark cap-kingdom
+python -m devtools.frame_pacing --profile 0100000000010000 --benchmark cap-kingdom
+```
+
+In Cap Kingdom, use the right stick to look around, then jump to wake Mario. Walk forward for two seconds and hold the right stick to the right for eight seconds to warm the scene. Start the 45-second SurfaceFlinger capture while holding the right stick to the right again. On an existing install, select Handheld in the host pause menu before running the benchmark.
+
+On December 4, 2026, a debug build completed the opening and reloaded the Cap Kingdom save on a Lenovo Legion Y700 TB323FU (Adreno 840, Android 16, 120 Hz). The warm handheld run at 1280×720 averaged 60.00 displayed FPS with 2,700 displayed frames. The median, p95, p99, and longest frame intervals each rounded to 16.67 ms. At 1600×900 docked, the default settings averaged 58.44 FPS and the tuned settings averaged 58.52 FPS. First-use Vulkan pipeline compilation caused hitches during the opening. Later kingdoms and motion controls remain untested on Android.
+
 ## What it needs
 
 | Setting | Where | Why |

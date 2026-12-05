@@ -23,15 +23,27 @@ typedef struct guest_acquire {
 typedef struct guest_queue {
     VkDevice device;
     VkQueue queue;
+    uint32_t family;
     struct guest_queue *next;
 } guest_queue;
 
+typedef struct guest_wsi_device {
+    VkDevice device;
+    VkPhysicalDevice physical;
+    struct guest_wsi_device *next;
+} guest_wsi_device;
+
+typedef struct guest_swapchain_copy guest_swapchain_copy;
+enum wsi_image_state {
+    WSI_IMAGE_UNTRACKED, WSI_IMAGE_READY, WSI_IMAGE_ACQUIRED, WSI_IMAGE_PRESENTED, WSI_IMAGE_ACQUIRING,
+};
 typedef struct guest_swapchain {
     VkDevice device;
     VkSwapchainKHR chain;
     dm_vk_image_source *source;
     uint32_t count;
-    struct guest_swapchain_image { VkImage image; int state; } *images;
+    struct guest_swapchain_image { VkImage image; enum wsi_image_state state; uint32_t native_index; } *images;
+    guest_swapchain_copy *copy;
     struct guest_swapchain *next;
 } guest_swapchain;
 
@@ -46,6 +58,7 @@ static pthread_cond_t wsi_enqueued = PTHREAD_COND_INITIALIZER;
 static guest_wsi_event *wsi_events;
 static guest_acquire *wsi_acquires;
 static guest_queue *wsi_queues;
+static guest_wsi_device *wsi_devices;
 static guest_swapchain *wsi_chains;
 static guest_surface *wsi_surfaces;
 
@@ -116,14 +129,20 @@ static guest_acquire *wsi_acquire(VkDevice device, VkSemaphore semaphore) {
     return NULL;
 }
 
-static VkDevice wsi_queue_device(VkQueue queue) {
+static VkDevice wsi_queue_device(VkQueue queue, uint32_t *family) {
     VkDevice device = VK_NULL_HANDLE;
     pthread_mutex_lock(&wsi_mutex);
     for (guest_queue *q = wsi_queues; q; q = q->next)
-        if (q->queue == queue) { device = q->device; break; }
+        if (q->queue == queue) {
+            device = q->device;
+            if (family) *family = q->family;
+            break;
+        }
     pthread_mutex_unlock(&wsi_mutex);
     return device;
 }
+
+#include "guest_vk_swapchain_copy.inc"
 
 static VkResult wsi_event_create_locked(VkDevice device, size_t capacity, VkSwapchainKHR swapchain, guest_wsi_event **out) {
     VkResult result = VK_SUCCESS;
@@ -240,10 +259,26 @@ static void bridge_vkGetDeviceQueue(VkDevice device, uint32_t family, uint32_t i
     if (!q) {
         q = malloc(sizeof(*q));
         if (!q) die("guest Vulkan: cannot track a device queue");
-        *q = (guest_queue){device, *out, wsi_queues};
+        *q = (guest_queue){device, *out, family, wsi_queues};
         wsi_queues = q;
     }
     pthread_mutex_unlock(&wsi_mutex);
+}
+
+static VkResult bridge_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice physical, VkSurfaceKHR surface,
+                                                                VkSurfaceCapabilitiesKHR *caps) {
+    VkResult result = host_vkGetPhysicalDeviceSurfaceCapabilitiesKHR(physical, surface, caps);
+    if (result == VK_SUCCESS && wsi_trace())
+        LOG("[guest-vk] VI caps image count %u..%u extent %ux%u range %ux%u..%ux%u transform %#x current %#x alpha %#x",
+            caps->minImageCount, caps->maxImageCount, caps->currentExtent.width, caps->currentExtent.height,
+            caps->minImageExtent.width, caps->minImageExtent.height, caps->maxImageExtent.width,
+            caps->maxImageExtent.height, caps->supportedTransforms, caps->currentTransform, caps->supportedCompositeAlpha);
+    if (result == VK_SUCCESS && wsi_copy_surface(surface) && (caps->supportedUsageFlags & VK_IMAGE_USAGE_TRANSFER_DST_BIT)) {
+        if (caps->minImageCount > 2) caps->minImageCount = 2;
+        if (caps->supportedCompositeAlpha & VK_COMPOSITE_ALPHA_INHERIT_BIT_KHR)
+            caps->supportedCompositeAlpha |= VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
+    }
+    return result;
 }
 
 static VkResult bridge_vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCreateInfoKHR *info,
@@ -251,12 +286,21 @@ static VkResult bridge_vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCr
     if (allocator) return unsupported_allocator();
     guest_swapchain *chain = calloc(1, sizeof(*chain));
     if (!chain) return VK_ERROR_OUT_OF_HOST_MEMORY;
-    VkResult result = host_vkCreateSwapchainKHR(device, info, NULL, out);
-    if (result != VK_SUCCESS) { free(chain); return result; }
+    chain->device = device;
     pthread_mutex_lock(&wsi_mutex);
-    *chain = (guest_swapchain){.device = device, .chain = *out, .next = wsi_chains};
     for (guest_surface *s = wsi_surfaces; s; s = s->next)
         if (s->handle == info->surface) { chain->source = s->source; break; }
+    pthread_mutex_unlock(&wsi_mutex);
+    VkResult result = wsi_copy_enabled() && chain->source ?
+        wsi_create_copy_swapchain(chain, info, out) : host_vkCreateSwapchainKHR(device, info, NULL, out);
+    if (wsi_trace())
+        LOG("[guest-vk] create swapchain: %d (images=%u, format=%d, extent=%ux%u, mode=%d, transform=%#x)",
+            result, info->minImageCount, info->imageFormat, info->imageExtent.width, info->imageExtent.height,
+            info->presentMode, info->preTransform);
+    if (result != VK_SUCCESS) { free(chain); return result; }
+    pthread_mutex_lock(&wsi_mutex);
+    chain->chain = *out;
+    chain->next = wsi_chains;
     wsi_chains = chain;
     pthread_mutex_unlock(&wsi_mutex);
     if (dm_guest_overlay_buffer_extent)
@@ -267,10 +311,21 @@ static VkResult bridge_vkCreateSwapchainKHR(VkDevice device, const VkSwapchainCr
 
 static VkResult bridge_vkGetSwapchainImagesKHR(VkDevice device, VkSwapchainKHR chain,
                                                uint32_t *count, VkImage *images) {
+    pthread_mutex_lock(&wsi_mutex);
+    guest_swapchain *s = wsi_chain(device, chain);
+    if (s && s->copy) {
+        uint32_t n = images && *count < s->count ? *count : s->count;
+        for (uint32_t i = 0; images && i < n; i++) images[i] = s->images[i].image;
+        *count = n;
+        VkResult result = n < s->count ? VK_INCOMPLETE : VK_SUCCESS;
+        pthread_mutex_unlock(&wsi_mutex);
+        return result;
+    }
+    pthread_mutex_unlock(&wsi_mutex);
     VkResult result = host_vkGetSwapchainImagesKHR(device, chain, count, images);
     if (!images || (result != VK_SUCCESS && result != VK_INCOMPLETE)) return result;
     pthread_mutex_lock(&wsi_mutex);
-    guest_swapchain *s = wsi_chain(device, chain);
+    s = wsi_chain(device, chain);
     if (s && s->count < *count) {
         struct guest_swapchain_image *entries = realloc(s->images, *count * sizeof(*entries));
         if (!entries) { pthread_mutex_unlock(&wsi_mutex); return VK_ERROR_OUT_OF_HOST_MEMORY; }
@@ -281,7 +336,7 @@ static VkResult bridge_vkGetSwapchainImagesKHR(VkDevice device, VkSwapchainKHR c
     if (s)
         for (uint32_t i = 0; i < *count; i++) {
             s->images[i].image = images[i];
-            if (!s->images[i].state) s->images[i].state = 1;
+            if (!s->images[i].state) s->images[i].state = WSI_IMAGE_READY;
         }
     pthread_mutex_unlock(&wsi_mutex);
     return result;
@@ -305,11 +360,16 @@ static VkResult bridge_vkAcquireNextImageKHR(VkDevice device, VkSwapchainKHR cha
         uint64_t elapsed = now_ns() - start;
         if (timeout != UINT64_MAX) timeout = timeout > elapsed ? timeout - elapsed : 0;
     }
-    VkResult result = host_vkAcquireNextImageKHR(device, chain, timeout, semaphore, fence, index);
+    pthread_mutex_lock(&wsi_mutex);
+    guest_swapchain *swapchain = wsi_chain(device, chain);
+    pthread_mutex_unlock(&wsi_mutex);
+    VkResult result = swapchain && swapchain->copy ?
+        wsi_acquire_copy(swapchain, timeout, semaphore, fence, index) :
+        host_vkAcquireNextImageKHR(device, chain, timeout, semaphore, fence, index);
     if (wsi_succeeded(result)) {
         pthread_mutex_lock(&wsi_mutex);
         guest_swapchain *s = wsi_chain(device, chain);
-        if (s && *index < s->count) s->images[*index].state = 2;
+        if (s && *index < s->count) s->images[*index].state = WSI_IMAGE_ACQUIRED;
         guest_acquire *a = semaphore ? wsi_acquire(device, semaphore) : NULL;
         if (a) a->unconsumed = 1;
         if (wsi_trace()) LOG("[guest-wsi] acquire %p image %u (%p) semaphore %p fence %p",
@@ -321,8 +381,18 @@ static VkResult bridge_vkAcquireNextImageKHR(VkDevice device, VkSwapchainKHR cha
 }
 
 static VkResult wsi_submit(VkQueue queue, uint32_t count, const VkSubmitInfo *submits, VkFence fence) {
-    VkDevice device = wsi_queue_device(queue);
+    uint32_t family = 0;
+    VkDevice device = wsi_queue_device(queue, &family);
     if (!device) return host_vkQueueSubmit(queue, count, submits, fence);
+    if (wsi_copy_enabled()) {
+        pthread_mutex_lock(&wsi_mutex);
+        VkResult result = VK_SUCCESS;
+        for (guest_swapchain *s = wsi_chains; s && result == VK_SUCCESS; s = s->next)
+            if (s->device == device && s->copy && !s->copy->initialized)
+                result = wsi_initialize_copy_images(s, queue, family);
+        pthread_mutex_unlock(&wsi_mutex);
+        if (result != VK_SUCCESS) return result;
+    }
     size_t waits = 0;
     for (uint32_t i = 0; i < count; i++)
         for (uint32_t j = 0; j < submits[i].signalSemaphoreCount; j++) {
@@ -377,9 +447,25 @@ static VkResult wsi_submit(VkQueue queue, uint32_t count, const VkSubmitInfo *su
 }
 
 static VkResult wsi_present(VkQueue queue, const VkPresentInfoKHR *info) {
-    VkDevice device = wsi_queue_device(queue);
-    int track = device && info->waitSemaphoreCount && info->swapchainCount;
-    int present_fence = track && guest_wsi_has_present_fences(device);
+    uint32_t family = 0;
+    VkDevice device = wsi_queue_device(queue, &family);
+    guest_swapchain *staged = NULL;
+    if (wsi_copy_enabled()) {
+        pthread_mutex_lock(&wsi_mutex);
+        for (uint32_t i = 0; i < info->swapchainCount; i++) {
+            guest_swapchain *s = wsi_chain(device, info->pSwapchains[i]);
+            if (s && s->copy) { staged = s; break; }
+        }
+        pthread_mutex_unlock(&wsi_mutex);
+    }
+    if (staged && (info->swapchainCount != 1 || info->pNext || info->pImageIndices[0] >= staged->count ||
+                   staged->images[info->pImageIndices[0]].state != WSI_IMAGE_ACQUIRED))
+        return VK_ERROR_INITIALIZATION_FAILED;
+    uint32_t native_index = 0;
+    int crop[4] = {0};
+    if (staged) dm_vi_layer_crop(crop);
+    int track = staged || (device && info->waitSemaphoreCount && info->swapchainCount);
+    int present_fence = track && !staged && guest_wsi_has_present_fences(device);
     const VkPresentInfoKHR *host_info = info;
     VkPresentInfoKHR copy;
     VkSwapchainPresentFenceInfoEXT fence_info;
@@ -390,7 +476,8 @@ static VkResult wsi_present(VkQueue queue, const VkPresentInfoKHR *info) {
         pthread_mutex_lock(&wsi_mutex);
         VkResult result = wsi_event_create_locked(device, info->waitSemaphoreCount, info->pSwapchains[0], &primary);
         if (result != VK_SUCCESS) { pthread_mutex_unlock(&wsi_mutex); return result; }
-        memcpy(primary->semaphores, info->pWaitSemaphores, info->waitSemaphoreCount * sizeof(*primary->semaphores));
+        if (info->waitSemaphoreCount)
+            memcpy(primary->semaphores, info->pWaitSemaphores, info->waitSemaphoreCount * sizeof(*primary->semaphores));
         primary->count = info->waitSemaphoreCount;
         pthread_mutex_unlock(&wsi_mutex);
     }
@@ -419,10 +506,15 @@ static VkResult wsi_present(VkQueue queue, const VkPresentInfoKHR *info) {
             if (!stages) { wsi_event_finish(primary, 0, 0); return VK_ERROR_OUT_OF_HOST_MEMORY; }
         }
         for (uint32_t i = 0; i < info->waitSemaphoreCount; i++) stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-        const VkSubmitInfo consume = {
+        VkSubmitInfo consume = {
             .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = info->waitSemaphoreCount,
             .pWaitSemaphores = info->pWaitSemaphores, .pWaitDstStageMask = stages};
-        VkResult result = host_vkQueueSubmit(queue, 1, &consume, one_fence);
+        VkResult result;
+        if (staged) {
+            uint32_t index = info->pImageIndices[0];
+            native_index = staged->images[index].native_index;
+            result = wsi_submit_copy(staged, queue, family, index, crop, &consume, one_fence);
+        } else result = host_vkQueueSubmit(queue, 1, &consume, one_fence);
         if (stages != stages_on_stack) free(stages);
         if (result != VK_SUCCESS) { wsi_event_finish(primary, 0, 0); return result; }
         result = host_vkWaitForFences(device, 1, &one_fence, VK_TRUE, UINT64_MAX);
@@ -433,6 +525,7 @@ static VkResult wsi_present(VkQueue queue, const VkPresentInfoKHR *info) {
         copy = *info;
         copy.waitSemaphoreCount = 0;
         copy.pWaitSemaphores = NULL;
+        if (staged) copy.pImageIndices = &native_index;
         host_info = &copy;
     }
     VkResult result = host_vkQueuePresentKHR(queue, host_info);
@@ -457,11 +550,12 @@ static VkResult wsi_present(VkQueue queue, const VkPresentInfoKHR *info) {
     for (uint32_t i = 0; i < info->swapchainCount; i++) {
         guest_swapchain *s = wsi_chain(device, info->pSwapchains[i]);
         uint32_t index = info->pImageIndices[i];
-        if (enqueued && s && index < s->count) s->images[index].state = 3;
+        if (enqueued && s && index < s->count) s->images[index].state = WSI_IMAGE_PRESENTED;
         if (wsi_trace()) LOG("[guest-wsi] present queue %p chain %p image %u (%p) wait %u result %d",
                              (void *)queue, (void *)info->pSwapchains[i], index,
                              s && index < s->count ? (void *)s->images[index].image : NULL, info->waitSemaphoreCount, result);
     }
+    if (staged && enqueued) pthread_cond_broadcast(&wsi_enqueued);
     if (wsi_trace())
         for (uint32_t i = 0; i < info->waitSemaphoreCount; i++)
             LOG("[guest-wsi] present wait %p", (void *)info->pWaitSemaphores[i]);
@@ -473,7 +567,7 @@ static VkResult wsi_present(VkQueue queue, const VkPresentInfoKHR *info) {
             dm_vk_image_source *source = s ? s->source : NULL;
             pthread_mutex_unlock(&wsi_mutex);
             if (source && (info->pResults ? wsi_succeeded(info->pResults[i]) : wsi_succeeded(result)))
-                dm_guest_vk_source_present(source);
+                dm_guest_vk_source_present(source, staged ? crop : NULL);
         }
     return result;
 }
@@ -498,6 +592,7 @@ static void bridge_vkDestroySwapchainKHR(VkDevice device, VkSwapchainKHR chain,
         guest_swapchain *s = *slot;
         *slot = s->next;
         for (uint32_t i = 0; i < s->count; i++) guest_layout_forget_swap_image(s->images[i].image);
+        wsi_destroy_copy(s);
         free(s->images);
         free(s);
     }
@@ -547,12 +642,21 @@ static int guest_wsi_forget_device(VkDevice device) {
         *queue = q->next;
         free(q);
     }
+    guest_wsi_device **dev = &wsi_devices;
+    while (*dev && (*dev)->device != device) dev = &(*dev)->next;
+    if (*dev) {
+        guest_wsi_device *wsi = *dev;
+        *dev = wsi->next;
+        free(wsi);
+    }
     guest_swapchain **chain = &wsi_chains;
     while (*chain) {
         guest_swapchain *s = *chain;
         if (s->device != device) { chain = &s->next; continue; }
         *chain = s->next;
         for (uint32_t i = 0; i < s->count; i++) guest_layout_forget_swap_image(s->images[i].image);
+        if (s->copy) host_vkDestroySwapchainKHR(device, s->chain, NULL);
+        wsi_destroy_copy(s);
         free(s->images);
         free(s);
     }

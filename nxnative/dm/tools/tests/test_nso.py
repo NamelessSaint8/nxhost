@@ -8,12 +8,14 @@ import sys
 import tempfile
 import tracemalloc
 import unittest
+from unittest.mock import patch
 
 import lz4.block
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / 'dm/tools'))
 import nso
+import nso_code
 
 TEXT, RO, DATA = bytes(range(256)) * 20, b'read-only ' * 300, b'\x01\x02' * 0x900
 
@@ -58,6 +60,15 @@ def flags(d, set_=0, clear=0):
 
 
 class Load(unittest.TestCase):
+    def test_branch_padding_requires_zero_words_after_a_return(self):
+        text = bytearray(44)
+        ret = 0xd65f03c0
+        struct.pack_into('<I', text, 4, ret)
+        struct.pack_into('<I', text, 28, ret)
+        struct.pack_into('<I', text, 36, 0xd503201f)
+        with patch.object(nso_code, 'fde_ranges', return_value=[(4, 8), (16, 20), (24, 32), (40, 44)]):
+            self.assertEqual(list(nso_code.branch_padding(text, len(text))), [8, 12])
+
     def test_nso(self):
         m = nso.load(make_nso())
         ro, data = page(len(TEXT)), page(page(len(TEXT)) + len(RO))

@@ -1445,6 +1445,30 @@ namespace Ryujinx.Graphics.Shader.CodeGen.Spirv
                 ];
             }
 
+            // Vulkan texel fetch requires a constant offset unless maintenance8 is enabled.
+            // Add a runtime offset to the spatial coordinates and preserve any array layer.
+            if (context.TargetApi == TargetApi.Vulkan && intCoords && hasOffset && !offsetsConst)
+            {
+                SpvInstruction scalar = context.TypeS32();
+                if (isArray)
+                {
+                    SpvInstruction[] coords = new SpvInstruction[pCount];
+                    for (int i = 0; i < coordsCount; i++)
+                    {
+                        SpvInstruction offset = coordsCount == 1 ? offsets[0] : context.CompositeExtract(scalar, offsets[0], i);
+                        coords[i] = context.IAdd(scalar, context.CompositeExtract(scalar, pCoords, i), offset);
+                    }
+                    coords[arrayIndexElem] = context.CompositeExtract(scalar, pCoords, arrayIndexElem);
+                    pCoords = context.CompositeConstruct(context.TypeVector(scalar, pCount), coords);
+                }
+                else
+                {
+                    SpvInstruction type = pCount == 1 ? scalar : context.TypeVector(scalar, pCount);
+                    pCoords = context.IAdd(type, pCoords, offsets[0]);
+                }
+                hasOffset = false;
+            }
+
             SpvInstruction lodBias = null;
 
             if (hasLodBias)

@@ -288,6 +288,66 @@ void nvn_dirty_protect(const void *addr, size_t len) {
     }
     pthread_mutex_unlock(&g_slot_mu);
 }
+int nvn_dirty_replace_mapping(void *address, size_t size, nvn_dirty_replace_fn replace, void *context) {
+    uintptr_t lo = (uintptr_t)address, hi = lo + size;
+    if (!g_pg || !size || hi < lo || ((lo | size) & (g_pg - 1))) return -1;
+    pthread_mutex_lock(&g_slot_mu);
+    range_t *r = NULL;
+    int n = atomic_load(&g_nr);
+    for (int i = 0; i < n; i++) {
+        range_t *candidate = rg(i);
+        if (!live_at(i) || hi <= candidate->base || lo >= candidate->end) continue;
+        if (r || lo < candidate->base || hi > candidate->end) {
+            pthread_mutex_unlock(&g_slot_mu);
+            return -1;
+        }
+        r = candidate;
+    }
+    if (!r) { pthread_mutex_unlock(&g_slot_mu); return -1; }
+    size_t count = size >> g_shift, start = (lo - r->base) >> g_shift;
+    uint8_t *was = malloc(count);
+    if (!was) { pthread_mutex_unlock(&g_slot_mu); return -1; }
+    size_t acquired = 0;
+    while (acquired < count) {
+        size_t p = start + acquired;
+        uint8_t state = atomic_load(&r->state[p]);
+        if (state == PG_BUSY) {
+            if (!busy_wait(r, p)) break;
+            continue;
+        }
+        if (atomic_compare_exchange_strong(&r->state[p], &state, PG_BUSY)) was[acquired++] = state;
+    }
+    int result = acquired == count ? 0 : -1;
+    for (size_t p = 0; !result && p < count;) {
+        size_t end = p + 1;
+        while (end < count && was[end] == was[p]) end++;
+        result = replace(context, p << g_shift, (end - p) << g_shift, was[p] == PG_PROT);
+        p = end;
+    }
+    for (size_t p = 0; p < acquired; p++) atomic_store(&r->state[start + p], was[p]);
+    free(was);
+    pthread_mutex_unlock(&g_slot_mu);
+    return result;
+}
+// Buffer copies on the GPU do not fault on CPU-protected texture pages.
+void nvn_dirty_gpu_written(const void *address, size_t size) {
+    uintptr_t lo = (uintptr_t)address, hi = lo + size;
+    if (!size || hi < lo || !g_pg) return;
+    pthread_mutex_lock(&g_slot_mu);
+    int count = atomic_load(&g_nr);
+    for (int i = 0; i < count; i++) {
+        range_t *r = rg(i);
+        if (!live_at(i) || lo >= r->end || hi <= r->base) continue;
+        uintptr_t from = lo > r->base ? lo : r->base;
+        uintptr_t to = hi < r->end ? hi : r->end;
+        uintptr_t first = (from - r->base) >> g_shift;
+        uintptr_t last = (to - 1 - r->base) >> g_shift;
+        for (uintptr_t page = first; page <= last; page++) {
+            if (atomic_load(&r->state[page]) == PG_PROT) stamp_page(r, page);
+        }
+    }
+    pthread_mutex_unlock(&g_slot_mu);
+}
 uint64_t nvn_dirty_now(void) { return atomic_load(&g_now); }
 int nvn_dirty_since_span(const void *span, const void *addr, size_t len, uint64_t stamp) {
     if (!len) return 0;

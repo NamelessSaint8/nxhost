@@ -38,6 +38,16 @@ def compute_state(ctl):
     return {'local': [x, y, z], 'shared': shared}
 
 
+def compute_c0_layout(ctl):
+    """NVN2 compute's c[0]: push blocks, buffer rows, then handle tables."""
+    if not is_nvn2(ctl) or len(ctl) < 0xbc:
+        raise ValueError('truncated or invalid NVN2 compute c[0] layout')
+    uniform, storage, textures, separate, samplers, images = ctl[0xb1:0xb7]
+    total = struct.unpack_from('<H', ctl, 0xba)[0]
+    return [uniform, storage, textures, total, ctl[0xa9] * 4,
+            separate, samplers, images, ctl[0xaa] * 4]
+
+
 def c1_segment(ctl, code):   # the c1 constant segment at the end of the code area
     a, e = struct.unpack_from('<II', ctl, 0x40)
     return code[a:e] if a <= e <= len(code) else b''

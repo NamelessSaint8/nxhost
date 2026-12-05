@@ -40,7 +40,8 @@ class Translated(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix='ampere_nvn2_') as d:
             work = Path(d); (work / 'k.bin').write_bytes(code)
             job = dict(key='k', stage='cs', arch='sm86', code=str(work / 'k.bin'), tex={}, img={}, attr={}, fout={}, debug=True,
-                       local=[32, 1, 1], nvn2_cs=[0, 0, 2, 0x40, 0], **extra)
+                       local=[32, 1, 1], nvn2_cs=[0, 0, 2, 0x40, 0])
+            job.update(extra)
             r = self.run_jobs([job], work)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertTrue((work / 'out/k.spv').exists(), r.stdout + r.stderr)
@@ -83,6 +84,21 @@ class TaskMesh(Translated):
         r = self.refusal(inst(*ISBEWR) + inst(*EXIT))
         self.assertEqual(r.returncode, 1)
         self.assertIn('task/mesh program (ISBERD/ISBEWR)', r.stderr)
+
+
+class ComputePushLayout(Translated):
+    def test_second_push_block_precedes_driver_buffer_and_handle_entries(self):
+        # Read one word from each push block and the first uniform-buffer row.
+        def mov_c0(register, offset):
+            return inst(0x000fe20000000f00, 0x7a02 | register << 16 | offset << 38)
+
+        code = (mov_c0(5, 0x10) + sts(0, 5) + mov_c0(5, 0x20) + sts(4, 5) +
+                mov_c0(5, 0x30) + sts(8, 5) + inst(*EXIT))
+        msl = self.translate(code, nvn2_cs=[1, 0, 1, 0x60, 4, 1, 1, 1, 4])
+        self.assertIn('cp_c24', msl)
+        self.assertIn('cp_c25', msl)
+        self.assertIn('cp_c0', msl)
+        self.assertNotIn('cp_c2 ', msl)
 
 
 if __name__ == '__main__':

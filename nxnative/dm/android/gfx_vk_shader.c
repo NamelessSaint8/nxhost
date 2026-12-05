@@ -161,6 +161,73 @@ static void spv_io_locs(const uint32_t *w, uint32_t nw, uint32_t *in, uint32_t *
                 j += m; } }
         i += n; }
 }
+// The c2 array covers the whole driver table, including unrelated colour
+// and integer textures. Its declared depth type determines which slots fit.
+static uint64_t spv_compare_arrays(const vkshader_t *s, const uint32_t *w, uint32_t nw) {
+    uint64_t candidates = 0;
+    for (int i = 0; i < s->nbind && i < 64; i++)
+        if (s->b[i].kind == RK_TEX_C2A && s->b[i].dim == 1 && (s->b[i].flags & 1)) candidates |= 1ull << i;
+    if (!candidates || nw < 5 || !w[3] || w[3] > 1u << 24) return 0;
+    uint8_t *depth = calloc(w[3], sizeof *depth);
+    if (!depth) die("[RED] cannot allocate SPIR-V image type index");
+    uint64_t mask = 0;
+    uint32_t end = 5;
+    for (; end < nw;) {
+        uint32_t n = w[end] >> 16, op = w[end] & 0xffff;
+        if (!n || n > nw - end || op == 54) break;
+        uint32_t id = 0, type = 0;
+        if (op == 25 && n >= 9 && w[end + 1] < w[3]) depth[w[end + 1]] = w[end + 4] == 1; // OpTypeImage Depth
+        if ((op == 27 && n == 3) || (op == 28 && n == 4)) { id = w[end + 1]; type = w[end + 2]; } // sampled image, array
+        else if (op == 32 && n == 4) { id = w[end + 1]; type = w[end + 3]; } // pointer
+        else if (op == 59 && n >= 4) { id = w[end + 2]; type = w[end + 1]; } // variable
+        if (id && id < w[3] && type < w[3]) depth[id] = depth[type];
+        end += n;
+    }
+    for (uint32_t p = 5; p < end; p += w[p] >> 16) {
+        if (w[p] != (4u << 16 | 71) || w[p + 2] != 33 || w[p + 1] >= w[3] || !depth[w[p + 1]]) continue; // Binding
+        for (uint64_t bits = candidates; bits; bits &= bits - 1) {
+            int i = __builtin_ctzll(bits);
+            if (s->b[i].binding == w[p + 3]) mask |= 1ull << i;
+        }
+    }
+    free(depth);
+    return mask;
+}
+// NVN buffer images may expose the same words as unsigned atomics and
+// floating-point loads. Vulkan descriptors have to match each shader's type.
+static uint64_t spv_float_storage_texels(const vkshader_t *s, const uint32_t *w, uint32_t nw) {
+    uint64_t candidates = 0;
+    for (int b = 0; b < s->nbind && b < 64; b++)
+        if (s->b[b].kind == RK_IMG_TBUF) candidates |= 1ull << b;
+    if (!candidates || nw < 5 || !w[3] || w[3] > 1u << 24) return 0;
+    uint8_t *type = calloc(w[3], sizeof *type);
+    if (!type) die("[RED] cannot allocate SPIR-V texel type index");
+    uint32_t end = 5;
+    while (end < nw) {
+        uint32_t size = w[end] >> 16, op = w[end] & 0xffff;
+        if (!size || size > nw - end || op == 54) break;
+        const uint32_t *ins = w + end;
+        uint32_t id = 0, source = 0;
+        if (op == 22 && size == 3 && ins[1] < w[3] && ins[2] == 32) type[ins[1]] = 1;
+        else if (op == 25 && size >= 9 && ins[1] < w[3] && ins[2] < w[3] &&
+                 ins[3] == 5 && ins[7] == 2 && (ins[8] == 0 || ins[8] == 3))
+            type[ins[1]] = type[ins[2]];
+        else if (op == 32 && size == 4) { id = ins[1]; source = ins[3]; }
+        else if (op == 59 && size >= 4) { id = ins[2]; source = ins[1]; }
+        if (id && id < w[3] && source < w[3]) type[id] = type[source];
+        end += size;
+    }
+    uint64_t result = 0;
+    for (uint32_t p = 5; p < end; p += w[p] >> 16) {
+        if (w[p] != (4u << 16 | 71) || w[p + 2] != 33 || w[p + 1] >= w[3] || !type[w[p + 1]]) continue;
+        for (uint64_t bits = candidates; bits; bits &= bits - 1) {
+            unsigned b = __builtin_ctzll(bits);
+            if (s->b[b].binding == w[p + 3]) result |= 1ull << b;
+        }
+    }
+    free(type);
+    return result;
+}
 static uint32_t *spv_add_outputs(const uint32_t *w, uint32_t nw, uint32_t mask, uint32_t *onw) {
     uint32_t fn = nw, ep = 0, lastdec = 0, bound = w[3], f32 = 0, v4 = 0, pv4 = 0;
     for (uint32_t i = 5; i < nw;) { uint32_t n = w[i] >> 16, op = w[i] & 0xffff; if (!n) return NULL; if (op == 54) { fn = i; break; }
@@ -207,6 +274,52 @@ static VkDescriptorSetLayout shader_layout(const VkDescriptorSetLayoutBinding *b
     }
     return layout;
 }
+enum { DMSV_ATTRIBUTE_BRIDGE = 128 };
+static vkshader_t *attribute_geometry(uint64_t key, const uint8_t *bytes, size_t length) {
+    vkshader_t *shader = calloc(1, sizeof *shader);
+    if (!shader) die("attribute geometry shader allocation failed");
+    shader->spv = malloc(length);
+    if (!shader->spv) die("attribute geometry SPIR-V allocation failed");
+    memcpy(shader->spv, bytes, length);
+    shader->nspv = (uint32_t)(length / 4);
+    shader->key = key;
+    shader->stage = 2;
+    shader->set = set_of(2);
+    spv_io_locs(shader->spv, shader->nspv, &shader->in_locs, &shader->out_locs);
+    const VkPhysicalDeviceLimits *limits = &V.props.limits;
+    unsigned input_components = shader->in_locs ? (32u - __builtin_clz(shader->in_locs)) * 4 : 0;
+    unsigned output_components = shader->out_locs ? (32u - __builtin_clz(shader->out_locs)) * 4 : 0;
+    if (input_components > limits->maxGeometryInputComponents ||
+        output_components > limits->maxGeometryOutputComponents ||
+        output_components > limits->maxFragmentInputComponents ||
+        3 * (4 + 1 + 4 * (unsigned)__builtin_popcount(shader->out_locs)) > limits->maxGeometryTotalOutputComponents) {
+        VKLOG("[RED] shader %016llx: raw vertex geometry exceeds stage interface limits", (unsigned long long)key);
+        free(shader->spv); free(shader);
+        return NULL;
+    }
+    VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, length, shader->spv};
+    VkResult result = vkCreateShaderModule(V.dev, &ci, NULL, &shader->mod);
+    if (result) {
+        VKLOG("[RED] shader %016llx: raw vertex geometry module failed (%d)", (unsigned long long)key, result);
+        free(shader->spv); free(shader);
+        return NULL;
+    }
+    shader->dsl = shader_layout(NULL, 0);
+    return shader;
+}
+static int vertex_needs_builtins(const uint32_t *words, uint32_t count) {
+    for (uint32_t i = 5; i < count;) {
+        uint32_t size = words[i] >> 16, opcode = words[i] & 0xffff;
+        if (!size || size > count - i) break;
+        // The vertex loader already strips unreferenced clip/cull members.
+        if (opcode == 72 && size == 5 && words[i + 3] == 11 &&
+            (words[i + 4] == 3 || words[i + 4] == 4)) return 1;
+        if (opcode == 71 && size == 4 && words[i + 2] == 11 &&
+            (words[i + 3] == 9 || words[i + 3] == 10)) return 1;
+        i += size;
+    }
+    return 0;
+}
 vkshader_t *vk_shader(uint64_t key, int stage) {
     bundle_auto();
     struct { uint64_t key; uint64_t stage; } hk = {key, (uint64_t)stage};
@@ -216,24 +329,60 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
     const bent *e = g_bundle ? find(key) : NULL;
     if (!e) { nvn_hm_put(&g_shaders, &hk, (void *)1); pthread_mutex_unlock(&g_sh_mu);
               static int n; if (n++ < 16) VKLOG("[RED] shader %016llx (stage %d) is not in the bundle", (unsigned long long)key, stage); return NULL; }
+    if (stage == 2 && e->stage == 1 && (e->pad & DMSV_ATTRIBUTE_BRIDGE)) {
+        pthread_mutex_unlock(&g_sh_mu);
+        vkshader_t *fragment = vk_shader(key, 1);
+        return fragment ? fragment->attribute_bridge : NULL;
+    }
     if ((uint32_t)stage != e->stage || stage < 0 || stage > 7) { pthread_mutex_unlock(&g_sh_mu); return NULL; }
     // Entry flags: bit0 native trailer, bit1 NVN2 ABI, bit2 fragment atlas
     // metadata, bit3 workgroup spill, bit4 wide raw pool lookup,
-    // bit5 expression tapes, bit6 compact per-fragment shadow pools.
+    // bit5 expression tapes, bit6 compact per-fragment shadow pools,
+    // bit7 a geometry stage carrying raw vertex attributes to the fragment.
     // Old loaders reject new bundle entries that use the new bits.
     // Older native entries used bit0 only; ordinary older entries remain classic.
-    if((e->pad & ~(15u|32u|64u|DMSV_WIDE_GMEM_MAP)) || (stage<6 && (e->pad&1)) || (stage!=1 && (e->pad&(4u|64u))) || (stage!=5 && (e->pad&8)) || ((e->pad&64u) && !V.has_shadow_pool)){VKLOG("[RED] shader %016llx: unsupported entry flags %#x or shadow-pool feature",(unsigned long long)key,e->pad);pthread_mutex_unlock(&g_sh_mu);return NULL;}
+    if((e->pad & ~(15u|32u|64u|DMSV_WIDE_GMEM_MAP|DMSV_ATTRIBUTE_BRIDGE|DMSV_DIRECT_SPARSE_STORE)) || (stage<6 && (e->pad&1)) ||
+       (stage!=1 && (e->pad&(4u|64u|DMSV_ATTRIBUTE_BRIDGE))) || (stage!=5 && (e->pad&8)) ||
+       ((e->pad&64u) && !V.has_shadow_pool) || ((e->pad&DMSV_ATTRIBUTE_BRIDGE) && !V.has_gs) ||
+       ((e->pad&DMSV_DIRECT_SPARSE_STORE) && ((stage != 0 && stage != 1 && stage != 5) || !V.has_bda))){
+        VKLOG("[RED] shader %016llx: unsupported entry flags %#x or device feature",(unsigned long long)key,e->pad);pthread_mutex_unlock(&g_sh_mu);return NULL;}
     s = calloc(1, sizeof *s); s->key = key; s->stage = stage; s->set = set_of(stage);
     s->nvn2=stage>=6 || (e->pad&2);
     // reflection
     const uint8_t *r = g_bundle + e->refl_off; uint32_t hdr[5]; memcpy(hdr, r, 20);
     s->nbind = (int)hdr[0]; s->c1_len = hdr[1]; memcpy(s->local, hdr + 2, 12);
     s->b = (const dmsv_bind *)(r + 20); s->c1 = r + 20 + 20 * s->nbind;
+    s->direct_reuse = stage <= 1 && !s->nvn2;
+    uint32_t reflection_length = e->refl_len, geometry_length = 0;
+    if (e->pad & DMSV_ATTRIBUTE_BRIDGE) {
+        uint32_t footer[2];
+        if (reflection_length < sizeof footer) die("truncated raw vertex geometry footer");
+        memcpy(footer, r + reflection_length - sizeof footer, sizeof footer);
+        geometry_length = footer[1];
+        uint64_t prefix = 20ull + 20ull * hdr[0] + s->c1_len;
+        if (footer[0] != 0x314d5254u || geometry_length < 20 || (geometry_length & 3) ||
+            prefix + geometry_length + sizeof footer > reflection_length) die("invalid raw vertex geometry footer");
+        reflection_length -= geometry_length + sizeof footer;
+    }
     if(e->pad&32){uint64_t offset=20ull+20ull*s->nbind+s->c1_len+(stage>=6?sizeof(dmsv_mesh):0);
-        if(offset>e->refl_len)die("[RED] truncated texture expression reflection");s->expressions=r+offset;s->expression_bytes=e->refl_len-(uint32_t)offset;}
+        if(offset>reflection_length)die("[RED] truncated texture expression reflection");s->expressions=r+offset;s->expression_bytes=reflection_length-(uint32_t)offset;}
     unsigned shadow_images=0,shadow_array_images=0,shadow_samplers=0;
     for(int i=0;i<s->nbind;i++){
         const dmsv_bind *b=&s->b[i];
+        switch (b->kind) {
+        case RK_SUPPORT: case RK_C1: case RK_CBUF: case RK_DRV:
+            s->direct_reuse &= b->desc == RD_UBO;
+            break;
+        case RK_TEX: case RK_TEX_C2A:
+            s->direct_reuse &= b->desc == RD_SAMPLED && !(b->flags & 16);
+            break;
+        case RK_TBUF:
+            s->direct_reuse &= b->desc == RD_TBUF;
+            break;
+        default:
+            s->direct_reuse = 0;
+            break;
+        }
         if(b->kind==RK_TEX_EXPR){uint32_t h[4];
             if(!s->expressions || b->off<0 || b->samp_arg<16 || (uint64_t)(uint32_t)b->off+(uint32_t)b->samp_arg>s->expression_bytes || b->desc!=RD_SAMPLED || b->count!=1)die("[RED] invalid texture expression binding");
             memcpy(h,s->expressions+b->off,sizeof h);if(h[0]!=0x31505845u || !h[1] || h[1]>512 || h[2]>=h[1] || h[3]>=h[1] || (uint32_t)b->samp_arg!=16+24*h[1])die("[RED] invalid texture expression tape");}
@@ -252,8 +401,21 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
         if(b->kind==RK_GMEM_LOG)s->raw_writer=1;
         if(b->kind==RK_GMEM_MAP)s->gmem_entries=(e->pad&DMSV_WIDE_GMEM_MAP)?VK_GMEM_WIDE_ENTRIES:DMSH_GMEM_MAP_ENTRIES;
         if(b->kind==RK_SBUF_UBO && b->reg==252)die("[RED] obsolete raw global-memory reflection: rebuild the Android shader bundle");
+        if (b->flags & DMSV_BIND_DIRECT_SPARSE_STORE) {
+            if (!(e->pad & DMSV_DIRECT_SPARSE_STORE) || b->kind != RK_SBUF_PUSH ||
+                b->off < 0 || (b->samp_arg ? b->off > DMSH_PUSH_SIZE - 12 : b->off > DMSH_PUSH_SIZE - 16 || b->off % 16) ||
+                (unsigned)b->reg - DMSH_PUSH_BANK >= DMSH_PUSH_BANKS || b->desc != RD_SSBO || b->count != 1)
+                die("[RED] invalid direct sparse storage binding");
+            s->direct_sparse_store = 1;
+        }
+        if (b->kind == RK_SBUF_PUSH && b->samp_arg &&
+            (b->samp_arg < 4 || b->samp_arg % 4 || b->off < 0 || b->off > DMSH_PUSH_SIZE - 12 ||
+             (unsigned)b->reg - DMSH_PUSH_BANK >= DMSH_PUSH_BANKS || b->desc != RD_SSBO || b->count != 1))
+            die("[RED] invalid verified push storage extent");
         if((b->kind==RK_GMEM_MAP || b->kind==RK_GMEM_LOG) && (b->desc!=RD_SSBO || b->count!=1 || !V.has_bda))die("[RED] invalid or unsupported raw global-memory binding");
     }
+    if (!!(e->pad & DMSV_DIRECT_SPARSE_STORE) != s->direct_sparse_store)
+        die("[RED] direct sparse storage entry is missing its binding");
     if(e->pad&64u){
         if(!s->shadow_map || shadow_images!=1 || shadow_samplers!=1)
             die("[RED] compact shadow entry has incomplete reflection");
@@ -348,9 +510,17 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
     }
     { uint32_t count=0,*flat=spv_flat_interface(w,nw,stage,&count);if(flat){free(w);w=flat;nw=count;} }
     spv_io_locs(w, nw, &s->in_locs, &s->out_locs);
+    s->compare_arrays = spv_compare_arrays(s, w, nw);
+    s->float_storage_texels = spv_float_storage_texels(s, w, nw);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
-    VkResult vr = vkCreateShaderModule(V.dev, &ci, NULL, &s->mod); s->spv = w; s->nspv = nw;
+    extern _Thread_local uint64_t g_vk_validation_shader;
+    g_vk_validation_shader = key;
+    VkResult vr = vkCreateShaderModule(V.dev, &ci, NULL, &s->mod);
+    g_vk_validation_shader = 0;
+    s->spv = w; s->nspv = nw;
     if (vr) { VKLOG("[RED] shader %016llx: vkCreateShaderModule %d", (unsigned long long)key, vr); free(w); free(s); nvn_hm_put(&g_shaders, &hk, (void *)1); pthread_mutex_unlock(&g_sh_mu); return NULL; }
+    if (getenv("DM_VK_VALIDATE_GPU")) VKLOG("validation shader module %#llx: stage %d key %016llx",
+        (unsigned long long)(uintptr_t)s->mod, stage, (unsigned long long)key);
     // descriptor set layout: one entry per binding
     // The game's constant buffers and the driver segment are dynamic uniform buffers: their offset is given when the set is bound, so a set matches any draw's
     // with the same buffers (Unity updates a constant buffer before nearly every draw, and each update is a shadow at a new offset: NEO made a new set for
@@ -367,6 +537,17 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
         lb[nl++] = (VkDescriptorSetLayoutBinding){b->binding, dyn ? VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC : desc_type(b->desc), b->count ? b->count : 32, stage_flag(stage), NULL};
     }
     s->dsl = shader_layout(lb, nl);
+    if (stage == 0) s->bridge_needs_builtins = vertex_needs_builtins(w, nw);
+    if (geometry_length) {
+        s->attribute_bridge = attribute_geometry(key, r + reflection_length, geometry_length);
+        if (!s->attribute_bridge) {
+            vkDestroyShaderModule(V.dev, s->mod, NULL);
+            free(w); free(s);
+            nvn_hm_put(&g_shaders, &hk, (void *)1);
+            pthread_mutex_unlock(&g_sh_mu);
+            return NULL;
+        }
+    }
     nvn_hm_put(&g_shaders, &hk, s);
     pthread_mutex_unlock(&g_sh_mu);
     return s;
@@ -526,6 +707,8 @@ static uint32_t *spv_perprimitive(const uint32_t *w, uint32_t nw, uint32_t mask,
 }
 #include "gfx_vk_spv_outputs.inc"
 VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint32_t pm, uint32_t ou, uint32_t oi, int mi) {
+    um &= ~s->compare_arrays;
+    im &= ~s->compare_arrays;
     if (s->stage != 1 && s->stage != 0) ou = oi = 0;
     if (fd && (s->stage != 1 || s->depth_repl)) fd = 0;
     if(s->stage!=6 && s->stage!=7)mi=0;

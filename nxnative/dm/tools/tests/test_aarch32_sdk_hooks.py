@@ -1,0 +1,204 @@
+"""Find supported, original A32 instruction entries through Elf32 symbols."""
+
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import aarch32_sdk_hooks as hooks
+
+
+def module(symbols=(), *, broken_name=False):
+    """Construct an NSO with a small MOD0, Elf32 tables and synthetic text."""
+    header = bytearray(0x100)
+    text = bytearray(0x80)
+    ro = bytearray(0x300)
+    header[:4] = b'NSO0'
+    ro_base, data_base = 0x1000, 0x2000
+    struct.pack_into('<I', text, 4, ro_base)
+    struct.pack_into('<I', text, 0x20, 0xe12fff1e)
+    struct.pack_into('<I', text, 0x30, 0xe1a00000)
+    struct.pack_into('<4si', ro, 0, b'MOD0', 0x20)
+    struct.pack_into('<II', ro, 0x80, 1, 1 + len(symbols))
+    strings = bytearray(b'\0')
+    for index, (name, offset, info, section) in enumerate(symbols, 1):
+        start = len(strings)
+        strings.extend(name + b'\0')
+        struct.pack_into('<IIIBBH', ro, 0xc0 + index * 16, 0xffffffff if broken_name else start,
+                         offset, 4, info, 0, section)
+    ro[0x160:0x160 + len(strings)] = strings
+    for index, (tag, value) in enumerate(((4, ro_base + 0x80), (5, ro_base + 0x160), (6, ro_base + 0xc0),
+                                          (10, len(strings)), (11, 16))):
+        struct.pack_into('<II', ro, 0x20 + index * 8, tag, value)
+    info = ((0, len(text)), (ro_base, len(ro)), (data_base, 0))
+    file_offset = len(header)
+    for index, (address, size) in enumerate(info):
+        struct.pack_into('<III', header, 0x10 + index * 0x10, file_offset, address, size)
+        file_offset += size
+    return header + text + ro
+
+
+class SdkHooks(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.exefs = Path(directory.name) / 'ExeFS'
+        self.exefs.mkdir()
+        npdm = bytearray(0x20)
+        npdm[:4] = b'META'
+        npdm[0xc] = 0x24
+        struct.pack_into('<I', npdm, 0x1c, 0x100000)
+        (self.exefs / 'main.npdm').write_bytes(npdm)
+        (self.exefs / 'rtld').write_bytes(module())
+        (self.exefs / 'main').write_bytes(module())
+
+    def test_only_supported_defined_a32_text_symbols_become_rows(self):
+        (self.exefs / 'main').write_bytes(module(((b'nnMain', 0x20, 0x12, 1),)))
+        (self.exefs / 'sdk').write_bytes(module((
+            (b'nndiagStartup', 0x30, 0x12, 1),
+            (b'_ZN2nn2oe10InitializeEv', 0x21, 0x12, 1),   # Thumb
+            (b'_ZN2nn3aoc10InitializeEv', 0x20, 0x11, 1),  # Data symbol
+            (b'_ZN2nn4pctl10InitializeEv', 0x20, 0x12, 0),  # Undefined
+            (b'_ZN2nn2fs24InitializeForApplicationEv', 0x1000, 0x12, 1),  # Outside RX
+            (b'_ZN2nn2fs25EnableGlobalFileDataCacheEPvj', 0x20, 0x12, 1),
+            (b'other', 0x20, 0x12, 1),
+        )))
+        output = self.exefs.parent / 'aarch32-hooks.tsv'
+        with redirect_stdout(io.StringIO()):
+            hooks.main((str(self.exefs), str(output)))
+        self.assertEqual(output.read_bytes(),
+                         b'00202020\te12fff1e\tnnMain\n'
+                         b'00204020\te12fff1e\t_ZN2nn2fs25EnableGlobalFileDataCacheEPvj\n'
+                         b'00204030\te1a00000\tnndiagStartup\n')
+
+    def test_empty_hook_set(self):
+        self.assertEqual(hooks.build_hooks(self.exefs), [])
+
+    def test_environment_and_time_result_hooks(self):
+        (self.exefs / 'sdk').write_bytes(module((
+            (b'_ZN2nn2oe16GetOperationModeEv', 0x20, 0x12, 1),
+            (b'_ZN2nn4time10InitializeEv', 0x30, 0x12, 1),
+            (b'_ZN2nn3apm27SetPerformanceConfigurationENS0_15PerformanceModeENS0_24PerformanceConfigurationE',
+             0x40, 0x12, 1),
+        )))
+        self.assertEqual(hooks.build_hooks(self.exefs), [
+            (0x204020, 0xe12fff1e, '_ZN2nn2oe16GetOperationModeEv'),
+            (0x204030, 0xe1a00000, '_ZN2nn4time10InitializeEv'),
+            (0x204040, 0, '_ZN2nn3apm27SetPerformanceConfigurationENS0_15PerformanceModeENS0_24PerformanceConfigurationE'),
+        ])
+
+    def test_notification_and_rom_cache_hooks(self):
+        (self.exefs / 'sdk').write_bytes(module((
+            (b'_ZN2nn2oe22PopNotificationMessageEv', 0x20, 0x12, 1),
+            (b'_ZN2nn2fs22QueryMountRomCacheSizeEPj', 0x30, 0x12, 1),
+            (b'_ZN2nn2fs22QueryMountRomCacheSizeEPm', 0x40, 0x12, 1),
+        )))
+        self.assertEqual(hooks.build_hooks(self.exefs), [
+            (0x204020, 0xe12fff1e, '_ZN2nn2oe22PopNotificationMessageEv'),
+            (0x204030, 0xe1a00000, '_ZN2nn2fs22QueryMountRomCacheSizeEPj'),
+        ])
+
+    def test_mount_rom_overloads(self):
+        (self.exefs / 'sdk').write_bytes(module((
+            (b'_ZN2nn2fs8MountRomEPKcPvj', 0x20, 0x12, 1),
+            (b'_ZN2nn2fs8MountRomEPKc', 0x30, 0x12, 1),
+            (b'_ZN2nn2fs8MountRomEPKcPvm', 0x40, 0x12, 1),
+        )))
+        self.assertEqual(hooks.build_hooks(self.exefs), [
+            (0x204020, 0xe12fff1e, '_ZN2nn2fs8MountRomEPKcPvj'),
+            (0x204030, 0xe1a00000, '_ZN2nn2fs8MountRomEPKc'),
+        ])
+
+    def test_file_access_uses_a32_offset_and_size_types(self):
+        supported = (
+            b'_ZN2nn2fs8OpenFileEPNS0_10FileHandleEPKci',
+            b'_ZN2nn2fs11GetFileSizeEPxNS0_10FileHandleE',
+            b'_ZN2nn2fs8ReadFileEPjNS0_10FileHandleExPvj',
+            b'_ZN2nn2fs8ReadFileENS0_10FileHandleExPvj',
+            b'_ZN2nn2fs9CloseFileENS0_10FileHandleE',
+        )
+        symbols = supported + (
+            b'_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm',
+            b'_ZN2nn2fs11GetFileSizeEPlNS0_10FileHandleE',
+        )
+        (self.exefs / 'sdk').write_bytes(module(tuple(
+            (name, 0x40 + index * 4, 0x12, 1) for index, name in enumerate(symbols)
+        )))
+        self.assertEqual(hooks.build_hooks(self.exefs), [
+            (0x204040 + index * 4, 0, name.decode('ascii'))
+            for index, name in enumerate(supported)
+        ])
+
+    def test_graphics_hooks_use_only_the_verified_a32_entries(self):
+        supported = (
+            b'_ZN2nv18InitializeGraphicsEPvj',
+            b'_ZN2nn2vi10InitializeEv',
+            b'_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE',
+            b'_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayE',
+            b'_ZN2nn2vi15GetNativeWindowEPPvPNS0_5LayerE',
+            b'nvnBootstrapLoader',
+        )
+        symbols = supported + (
+            b'_ZN2nv18InitializeGraphicsEPvm',
+            b'_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayEii',
+            b'nvnBootstrapLoaderInternal',
+        )
+        (self.exefs / 'sdk').write_bytes(module(tuple(
+            (name, 0x40 + index * 4, 0x12, 1) for index, name in enumerate(symbols)
+        )))
+        self.assertEqual(hooks.build_hooks(self.exefs), [
+            (0x204040 + index * 4, 0, name.decode('ascii'))
+            for index, name in enumerate(supported)
+        ])
+
+    def test_invalid_elf32_string_offset_fails_explicitly(self):
+        (self.exefs / 'main').write_bytes(module(((b'nnMain', 0x20, 0x12, 1),), broken_name=True))
+        with self.assertRaisesRegex(ValueError, 'invalid ELF32 string offset'):
+            hooks.build_hooks(self.exefs)
+
+    def test_hid_hooks_use_a32_size_and_touch_capacity(self):
+        supported = (
+            b'_ZN2nn3hid22SetSupportedNpadIdTypeEPKjj',
+            b'_ZN2nn3hid27BindNpadStyleSetUpdateEventERKjPNS_2os15SystemEventTypeENS3_14EventClearModeE',
+            b'_ZN2nn3hid20GetTouchScreenStatesILj16EEEiPNS0_16TouchScreenStateIXT_EEEi',
+        )
+        symbols = supported + (
+            b'_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm',
+            b'_ZN2nn3hid20GetTouchScreenStatesILm16EEEiPNS0_16TouchScreenStateIXT_EEEi',
+        )
+        (self.exefs / 'sdk').write_bytes(module(tuple(
+            (name, 0x40 + index * 4, 0x12, 1) for index, name in enumerate(symbols)
+        )))
+        self.assertEqual(hooks.build_hooks(self.exefs), [
+            (0x204040 + index * 4, 0, name.decode('ascii'))
+            for index, name in enumerate(supported)
+        ])
+
+    def test_opus_work_size_requires_an_executable_source_and_destination(self):
+        hardware = b'_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEiii'
+        software = b'_ZN2nn5codec28GetOpusDecoderWorkBufferSizeEii'
+        for offset in (0x31, 0x30):
+            (self.exefs / 'sdk').write_bytes(module((
+                (hardware, 0x20, 0x12, 1),
+                (software, offset, 0x12, 1),
+            )))
+            want = [] if offset & 1 else [
+                (0x204020, 0xe12fff1e, hardware.decode('ascii')),
+                (0x204030, 0xe1a00000, software.decode('ascii')),
+            ]
+            with self.subTest(software_offset=offset):
+                self.assertEqual(hooks.build_hooks(self.exefs), want)
+
+    def test_ambiguous_hook_entries_fail_explicitly(self):
+        for name in ('subsdk0', 'sdk'):
+            (self.exefs / name).write_bytes(module(((b'nndiagStartup', 0x20, 0x12, 1),)))
+        with self.assertRaisesRegex(ValueError, 'ambiguous AArch32 hook nndiagStartup'):
+            hooks.build_hooks(self.exefs)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -206,6 +206,11 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Check:** the Adreno 840 fixture passes 12 checks with zero-copy memory and 12 with copied memory. GPU writes reach the physical bytes. Two owners share one allocation, duplicate mappings add no owner, and GPU access is rejected before the first mapping and after the last owner closes.
 - **Found on:** [Ocarina of Time](../../dm/games/0400486024DEC000/README.md#first-3d-scene-exposes-buffer-aliasing-and-shader-coverage), at the first 3D scene after the New Game intro.
 
+For a linear texture resolved through a contiguous sparse mapping, the transfer
+carries that mapping through to `vk_pool_sparse_buffer`. Treating the resolved
+physical address as a direct GPU address aborted at the first course on
+[Mario Golf: Super Rush](../../dm/games/0100C9C00E25C000/README.md#android).
+
 ### Vulkan compressed atlas mappings preserve image versions
 
 - **Symptom:** compressed sparse atlases would allocate their entire logical size on Android; replacing mappings or recycling compressed cells can also change textures used by an earlier encoded draw.
@@ -262,6 +267,28 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Fix:** `gfx_vk_exec.c` hashes through `0x870` for task/mesh stages, retaining the original classic-stage and bank-one ranges.
 - **Check:** the production replay's task/mesh fixtures read their actual high driver slots. Nine checks pass with the fix; an isolated binary restoring only the old hash fails two of the nine, including the task draw. The negative buffer-binding controls remain sensitive.
 - **Found on:** [Mario Kart World Android mapped-atlas checkpoint](../../dm/games/0400C3F00006E000/README.md#android-mapped-atlas-runtime-2026-11-09), Lenovo TB323FU / Adreno 840. These synthetic draws do not establish real-game stage/fragment coverage.
+
+### Sampled compressed textures can already have pool contents
+
+- **Symptom:** On Vulkan, the loading icon and title textures show solid magenta.
+- **Cause:** The compressed textures carry the NVN `IMAGE` flag and use a `CPU_NO_ACCESS` pool. The host skipped their first upload even though it held valid ASTC and BC blocks in the pool backing.
+- **Fix:** The first sample can upload those blocks from host backing. An actual GPU write to the texture or overlapping storage still prevents the upload.
+- **Found on:** [Luigi's Mansion 3 on Android](../../dm/games/0100DCA0064A6000/README.md#android-140).
+
+### Packed HDR textures can already have pool contents
+
+- **Symptom:** The lobby floor and title landscape are dark, and the title blooms excessively.
+- **Cause:** Vulkan skipped the first upload of NVN `RGB9E5F` cubemaps and 2D textures with the `IMAGE` flag. The game had already streamed both into block-linear pool backing without flushing.
+- **Fix:** The first sample uses the same pool upload path as compressed textures. Actual GPU writes to the image or overlapping storage still take precedence.
+- **Found on:** [Luigi's Mansion 3 on Android](../../dm/games/0100DCA0064A6000/README.md#android-140).
+
+### Sampled R8 lighting masks can already have pool contents
+
+- **Symptom:** Bright highlights are missing from the hotel lobby carpet and tile.
+- **Cause:** The floor material samples an `R8` lighting mask next to the packed HDR lightmap. Vulkan skipped the mask's first upload because it was an `IMAGE` texture without a packaged layout or a CPU flush. A GPU readback of the 2048×2048 mask was entirely zero before the fix.
+- **Fix:** The sampled `R8` image uses the existing block-linear pool upload path. GPU writes to the image or overlapping storage still take precedence.
+- **Check:** The tablet read back 3,467,411 nonzero texels after the change and restored the floor highlights on the same lobby save.
+- **Found on:** [Luigi's Mansion 3 on Android](../../dm/games/0100DCA0064A6000/README.md#android-140).
 
 ### Sparse textures laid out in 64 KB tiles
 
@@ -559,6 +586,8 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Fix:** such a pass draws into a colour shadow of the same pixel size, copied in before and back after the pass through a buffer, as a compressed render target is ([Compressed textures as render targets through an uncompressed shadow](#compressed-textures-as-render-targets-through-an-uncompressed-shadow); `shrt_block`; D16 and D32F, whose Metal pixel is the NVN pixel; not D24S8).
 - **Found on:** [Luigi's Mansion 3](../../dm/games/0100DCA0064A6000/README.md).
 
+Vulkan also needs an R16 image for the color attachment. It copies the D16 texels into the R16 image before the pass and copies the result back to D16 after the pass. The intermediate buffer preserves the 16-bit values across the two image aspects.
+
 ### The same texture attached at two colour slots
 
 - **Symptom:** a G-buffer target holds only scattered squares (a different order for each 32×32 tile).
@@ -570,7 +599,8 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 
 - **Symptom:** `no render target could get an MTLTexture` (the pass skipped).
 - **Cause:** a fragment shader that only stores to a storage buffer draws into a viewport with no colour or depth target set.
-- **Fix:** the host opens an attachment-less pass at the viewport's size (`bare_dims` in `nvn_mtl.m`, from PR #11).
+- **Fix:** Metal opens an attachmentless pass at the viewport's size (`bare_dims` in `nvn_mtl.m`, from PR #11). Vulkan also opens a pass when the game explicitly sets an empty attachment set. The pass covers viewport 0 or the scissor fallback, within the device's framebuffer limits. A changed extent starts a new pass. Invalid attachment requests still log a skipped draw.
+- **Check (Android):** Tears of the Kingdom 1.4.3 on the Legion Y700 TB323FU reached the opening cave and logged a 1×1 attachmentless pass through an imageless framebuffer.
 - **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md): an agl fragment shader draws one triangle into a 1×1 viewport (it samples a 64×64 cube map, and the game reads the result back from the buffer). Compared at the same frames of the new-game route, the cave's rock and stone blocks now get ambient light they lacked, and Zelda's bloom halo in the descent cutscene is gone.
 
 ### Layered passes for vertex shaders that write the layer
@@ -598,6 +628,13 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Check:** the cube-filter frame's 173 targets dumped with and without (`DM_NVN_TEXDUMP=layers=100`): every 3D target within 0.7% RMSE; only the 2D overlay of the final picture differed (a loading banner's animation, timed by the wall clock).
 - **Resolved in review of #213:** a nonzero game barrier stops the scan. A sample of depth-stencil storage cannot move ahead of either a depth or stencil write. Unknown indexed-indirect ranges and bindless/dynamic draw texture reads refuse hoisting; fixed-slot sampled textures contribute their storage ranges (including linear and buffer-backed textures). Sparse virtual addresses, unknown sizes and overflowing ranges do not prove independence. Compute uniform/storage accesses overlapping attachment storage also refuse hoisting; sampled texture storage is compared by extent, including different offsets into one linear buffer. Texture registration uses its actual unfair lock. These are general dependency checks, without profile rules.
 - **Regression:** `t_perf_order` drives the production replay with an independent dispatch (moved exactly once, GPU writes 73), an explicit barrier (not moved), and the scanner with a stencil-only view after a stencil-writing draw. It also checks indirect index ranges, sampled buffer storage, unknown texture reads and aliased attachments. The initial PR failed 13 harness assertions; restoring only its depth-only write guard makes the stencil case fail too. The fixed harness passes under Metal validation in both encoding modes and with optimizations disabled. [BotW gameplay](../../dm/games/01007EF00011E000/README.md#final-synchronization-and-pass-validation-2026-10-26-current) exercises both optimizations on/off; it retains pass savings but does not demonstrate a timing gain in the tested 60 fps workload. [Metroid Dread gameplay](../../dm/games/010093801237C000/README.md#final-gameplay-validation-2026-10-26-current) broadens coverage without activating either optimization.
+
+### Writeback for CPU-visible linear render targets
+
+- **Symptom:** terrain height samples read by the CPU stay zero after a GPU pass draws the linear height grid. Actors appear sunk into the ground and grass placement thins out.
+- **Cause:** NVN linear render targets share bytes with their memory pool. The Android replay uses a separate Vulkan image for attachment operations, leaving the guest's pool unchanged when the render pass ends.
+- **Fix:** after a draw or clear to a CPU-visible, single-level linear colour target, copy the rendered pixels back into the pool before the submission fence. Upload and writeback use the same guest row pitch. The copy marks the guest buffer range as a GPU write and makes it visible to host reads. `DM_VK_LINEAR_WRITEBACK=0` restores the old path for testing.
+- **Check:** all eight R16 terrain grids were zero without writeback. With writeback, all contained height data and Link stood on the grass in the same Great Plateau save. [Breath of the Wild 1.6.0 on Android](../../dm/games/01007EF00011E000/README.md#android-160) · [BOTWRecompAndroid terrain investigation](https://github.com/mamcjr/BOTWRecompAndroid/blob/main/docs/BOTW-PORT.md)
 
 ### Clears of attachments larger than the render pass
 
@@ -1207,11 +1244,11 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 
 ### Vulkan scales depth and stencil when a blit is unavailable
 
-- **Symptom:** `[RED] [vk] texture blit between formats 129 → 129 that cannot be blitted: skipped` and the depth-dependent postprocessing uses stale values.
-- **Cause:** the Adreno driver allows depth-stencil transfers but lacks `BLIT_DST` for `D24_UNORM_S8_UINT`.
-- **Fix:** on the unsupported-blit path, stage the depth and stencil planes of a single-sample D24S8 or D32S8 rectangle, scale both with the same nearest-texel lookup, and transfer them back. This preserves the depth bits, the matching stencil value, and the rest of the destination. `DM_VK_DEPTH_SCALE=0` disables the fallback for a live comparison.
-- **Check:** an Adreno 840 readback compared both planes after scaling an offset 3×2 rectangle into an offset 7×3 rectangle. All 45 destination pixels matched for each format, including those outside the rectangle.
-- **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#android-frame-rate), where the copy feeds the focus blur and occlusion.
+- **Symptom:** Adreno skips an unsupported scaled depth blit and the next pass reads stale depth. Link's Awakening logged Vulkan format 129 and Mario Golf logged format 126.
+- **Cause:** these formats support transfers on the tested driver. Its format features omit at least one of the Vulkan blit capabilities.
+- **Fix:** on the unsupported-blit path, stage and scale the depth plane of a single-sample D32 rectangle. For D24S8 and D32S8, stage both planes and use the same nearest-texel lookup. This preserves the depth bits, the stencil value where present, and the rest of the destination. `DM_VK_DEPTH_SCALE=0` disables the fallback for a live comparison.
+- **Check:** an Adreno 840 readback of D24S8 and D32S8 compared both planes after scaling an offset 3×2 rectangle into an offset 7×3 rectangle. All 45 destination pixels matched for each format, including those outside the rectangle. Mario Golf's D32 copy scaled 7168×7168 to 3584×3584 on the same GPU. With the copy enabled, the fairway regained lit areas and distinct tree shadows on Rookie Course hole 1.
+- **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#android-frame-rate), where the copy feeds the focus blur and occlusion, and [Mario Golf: Super Rush](../../dm/games/0100C9C00E25C000/README.md#android).
 
 ### Periodic GPU profiles close at frame boundaries
 
@@ -1321,6 +1358,7 @@ The Vulkan layer (`dm/gfx/vk/hle_vk.m`) was written for Hades; Super Mario Galax
 - **Symptom:** Metal refuses the pipeline: "Fragment shader does not write to render target color(0), index(1)".
 - **Cause:** the GX shaders write the second blend source as an ordinary output at location 1 (no `Index` decoration), and pipelines blend with `SRC1` factors; NVIDIA's hardware feeds MRT 1 to source 1.
 - **Fix:** `vk_shaders.py` builds a variant `vk_<key>_d` with that output at `[[color(0), index(1)]]`, which the host takes for pipelines whose blend reads source 1.
+- **Android:** the legacy SPIR-V normalization also drops `FragDepth` declarations outside the fragment entry-point interface when the shader has no `DepthReplacing` mode. On Adreno 840, a draw behind Peach's letter used depth 0 with the declaration present. Removing the unused declaration restored occlusion and cleared the rectangular moon and stray light columns.
 - **Found on:** [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md).
 
 ### Scaled and three-component vertex formats
@@ -1342,6 +1380,7 @@ The Vulkan layer (`dm/gfx/vk/hle_vk.m`) was written for Hades; Super Mario Galax
 - **Symptom:** `draw outside a render pass`; the rest of the pass was dropped.
 - **Cause:** the game copies from its EFB with `vkCmdCopyImage` between `vkCmdBeginRenderPass` and `vkCmdEndRenderPass`, which NVIDIA's driver runs.
 - **Fix:** render passes now start with deferred store actions; a copy stores every attachment and ends the encoder, the next draw resumes the pass with load actions, and the pass's own store actions are set when it really ends.
+- **Android:** `DM_GUEST_VK_SPLIT_PASSES=1` uses compatible render passes with store and load actions. The bridge suspends the pass around transfers and query resets, then resumes it on the next draw, attachment clear or query begin.
 - **Found on:** [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md).
 
 ### Swapchain pre-transform and layer crop
@@ -1349,12 +1388,14 @@ The Vulkan layer (`dm/gfx/vk/hle_vk.m`) was written for Hades; Super Mario Galax
 - **Symptom:** an assert (a stripped trap, `main+0x4d26e0`) when the surface does not list `preTransform` INHERIT.
 - **Cause:** the game asks for `preTransform` INHERIT. In handheld mode it keeps a 1920x1080 swapchain, draws into the top-left 1280x720 and calls `vi::SetLayerCrop` every frame.
 - **Fix:** the surface lists INHERIT; the host keeps the crop (`hle_vi.c`) and the Vulkan present shows only that rectangle.
+- **Android:** the game's capability check expects two images and opaque composition. With `DM_GUEST_VK_SWAPCHAIN_COPY=1`, the bridge gives the guest its requested image count in ordinary Vulkan render images and keeps a separate native swapchain. The bridge snapshots the VI crop and copies only that rectangle after the guest's render waits. It waits for the copy fence and presents the paired native image. The persistent Android surface centers the crop at its original aspect ratio and shares the resulting picture rectangle with touch input.
 - **Found on:** [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md).
 
 ### Linear images alias their memory
 
 - **Cause:** staging images (`VK_IMAGE_TILING_LINEAR`, filled by the CPU and copied with `vkCmdCopyImage`) and one sampled 4x4 image alias their memory as on the Switch.
 - **Fix:** the texture is made over the bound `MTLBuffer` with Metal's linear row alignment, which `vkGetImageSubresourceLayout` reports.
+- **Android:** Hagi's upload heap can use a host-visible memory type that the driver excludes from linear-image requirements. `DM_GUEST_VK_STAGING_BUFFERS=1` represents transfer-only, CPU-filled linear RGBA8 images with buffers and maps the guest heap to a compatible memory type where available. The bridge reports the buffer layout to Hagi and translates image copies and barriers to their buffer equivalents. The sampled 4×4 image keeps its Vulkan image backing.
 - **Found on:** [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md).
 
 ### Timestamp and occlusion queries
@@ -1539,6 +1580,20 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Fix (experimental):** prepare a bounded run along the actual replay path at its first indirect draw: at most 32 records, 512 operations, 64 KiB of command data and 32 call levels. Each record retains its own converted counts, immutable `{count, first}` snapshot and task/mesh device limit. Binding/state operations and graphics draws whose shader reflection proves no storage, raw-memory or transform-feedback writes may be crossed. Counter resets do not write argument memory; reports publish to guest memory only after the whole submission completes, so none of its GPU argument reads can observe those writes. The scanner follows calls and jumps, returns through a copy of replay's live ancestry and stops at the root end. It does not change live bindings or execute commands. A memory writer inside a child ends the run before its caller's continuation. Buffer/image operations, dispatches, barriers, events, target changes, transform-feedback controls and unknown operations also end a run. The operation/byte/depth bounds handle loops and deep ancestry conservatively. Reuse consumes each planned entry once, remains within its scratch-owning submission and is cleared on a new root stream. `DM_VK_MESH_INDIRECT_BATCH=1` enables this experimental candidate; default is off pending matched game measurements. The converter, argument validation and shader ABI are unchanged.
 - **Check:** 72 CPU planner checks pass under ASan/UBSan, including live ancestry, nested calls, jumps, loops and depth fallback. Forty-two validated GPU checks compare complete images with batching off/on: mixed task/mesh programs, distinct first/count records, zero and invalid ranges, a run exceeding 32 draws, inline updates, buffer clears, barriers, graphics storage writers, command-stream end, a completion-only timestamp report with a counter reset, nested command buffers and jumps over dead writes. A nested writer forces a second preparation run; six safe called draws use one. The 40-draw case needs two preparation runs instead of 40, with 38 reused records. The eight native-indirect controls also pass. `DM_VK_INDIRECT_METRICS=1` includes preparation runs, records, actual reuse and bounded boundary examples; diagnostic timings are excluded from FPS comparisons.
 - **Found on:** [Ocarina of Time](../../dm/games/0400486024DEC000/README.md#follow-up-2026-11-21-indirect-preparation-batching), after reviewing Triforce v0.6.0. The implementation is independent; no quality reduction or shader rewrite is involved.
+
+### Consecutive Vulkan indexed draws reuse setup
+
+- **Symptom:** a run of direct indexed draws spends replay time checking pipeline, descriptor and vertex state that the preceding record already established.
+- **Cause:** the usual draw path checks those bindings for every record, including successors with the same primitive type and no intervening NVN commands.
+- **Fix:** `DM_VK_INDEX_REPLAY=1` reuses the setup if the pass and command buffer are still open, the supported stages only read resources and the descriptor, uniform and pool generations still match. Pass splits, transform feedback, occlusion recording and alternate shaders take the usual path. Each draw issues the same indexed command and keeps its arguments and order. Mode `2` runs full setup and verifies the recovered pipeline and bindings.
+- **Found on:** [The Legend of Zelda: Breath of the Wild, Android 1.6.0](../../dm/games/01007EF00011E000/README.md#android-160).
+
+### Scope Adreno depth touches by pass boundary
+
+- **Symptom:** the depth texel copies used to prevent stale low-resolution depth consume GPU time in scenes that change depth targets frequently.
+- **Cause:** a single switch enables all three Adreno workarounds, which act at different pass boundaries.
+- **Fix:** `DM_VK_LRZ_TOUCH_MASK` controls reads on depth loads, writebacks when switching depth images and writebacks when a pass continues across a command-buffer cut. The default retains all three. A title can use a measured subset while retaining the other protections and the normal depth attachment operations.
+- **Found on:** [The Legend of Zelda: Breath of the Wild, Android 1.6.0](../../dm/games/01007EF00011E000/README.md#android-160).
 
 ### Inventory Vulkan counter use before adding queries
 

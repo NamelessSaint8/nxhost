@@ -1,0 +1,10 @@
+# Stock 30 FPS interval, verified at 1920×1080 in A-1 Front Yard.
+status	wip
+tested	1.0.0 Lenovo Legion Y700 TB323FU
+package	org.nx2a.luigismansion2.a32boot
+runtime	aarch32
+orientation	landscape
+env	DM_A32_BOOT_SECONDS=0
+env	DM_PIN_REPLAY=prime
+env	DM_VK_SYNC_PRESENT=1
+benchmark	front-yard v0 45 Press Enter when Luigi is controllable on the Front Yard path in Gloomy Manor A-1.

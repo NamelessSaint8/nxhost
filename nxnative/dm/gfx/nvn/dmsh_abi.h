@@ -36,9 +36,10 @@
 #define DMSH_C0_CS_UBO 0x210             // compute: uniform slot r's address and size at 0x210 + 0x10 r, read through global memory (the build's ubo_ptr bindings); it ends where the storage buffer table starts
 #define DMSH_C0_CS_UBO_SLOTS 16          // uniform slots of that table
 
-// NVN2 push constants (nvnCommandBufferPushGraphicsConstants / PushComputeConstants): the bytes the game pushes, read by its shaders as c[24] (the translator maps NVN2
-// compute's c0 push region there); one block for the graphics stages, one for compute
+// NVN2 push constants. Selector zero is c[24]; RE4 also pairs selectors
+// one and five with c[25] and c[29]. Compute's c0 push area maps to c[24].
 #define DMSH_PUSH_BANK 24
+#define DMSH_PUSH_BANKS 8
 #define DMSH_PUSH_SIZE 0x100             // bytes of a block
 #define DMSH_C0_POINT_SIZE 0x610         // graphics stages: the largest point size, to which GLSLC clamps a shader-written gl_PointSize (Super Mario Odyssey's point sprites)
 #define DMSH_C0_SAMPLE_TABLE 0x620       // pixel stage: GLSLC's sample position table, one byte per (pixel of the location grid, sample): x and y in 1/16 pixel, low and high nibble
@@ -54,6 +55,7 @@
 #define DMSH_KIND_GEOMETRY "geometry"    // one of the geometry lowering's helper buffers, reg = its index (dmsh_geometry.py HELPERS)
 #define DMSH_KIND_SBUF "sbuf"            // storage buffer slot reg, its address in the stage's c0 table; rw = the shader writes it
 #define DMSH_KIND_SBUF_UBO "sbuf_ubo"    // a storage buffer whose address the game keeps in its own uniform slot reg at byte off
+#define DMSH_KIND_SBUF_PUSH "sbuf_push"  // a storage buffer whose address is in the push bank reg at byte off
 #define DMSH_KIND_UBO_PTR "ubo_ptr"      // compute: uniform slot reg read through its address in c0 (DMSH_C0_CS_UBO)
 #define DMSH_KIND_TEX "tex"              // texture slot reg (combined, or DMSH_SEPTEX_SLOT0 + r for a separate texture)
 #define DMSH_KIND_TBUF "tbuf"            // a buffer texture in texture slot reg
@@ -76,6 +78,9 @@
 #define DMSH_GMEM_MAP_CB_SLOT 0xFF
 #define DMSH_GMEM_MAP_ENTRIES 4096       // entries of the table (GlobalToStorage.GmemMapLog2 = 12), sorted by start: entry 0 is empty (start 0, end 0) and unused entries start at ~0
 #define DMSH_GMEM_MAP_ENTRY 32           // bytes: uint64 start, end (exclusive), GPU address delta; uint32 flags, reserved
+#define DMSH_GMEM_BUCKET_LOG2 10         // 2 MiB address buckets in unused entries, with exact range checks
+#define DMSH_GMEM_BUCKET_NARROW 2        // flags in the empty entry, never on a real range
+#define DMSH_GMEM_BUCKET_WIDE 4
 // The host may suppress page tracking only when it does not consume that pool's
 // log. Zero flags preserve tracking on existing hosts and copied Android pools.
 #define DMSH_GMEM_MAP_NO_WRITE_LOG 1

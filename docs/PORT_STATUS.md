@@ -16,10 +16,34 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 ## Profile build and benchmark notes
 
+**Mario Kart 8 Deluxe** has a work-in-progress Android profile for update 4.0.1. At 1920×1080 on the Legion Y700 TB323FU, warm replays averaged 60.00 displayed FPS on Paris Promenade and 59.89 on Mario Kart Stadium. [Profile and reproduction steps](../nxnative/dm/games/0100152000022000/README.md#android-401)
+
+**Super Mario Galaxy** ran through the Star Festival opening on Android with update 1.3.1. On the Legion Y700 TB323FU, handheld gameplay averaged 60.00 displayed FPS at 1280×720 over two minutes, with a 16.67 ms 95th-percentile frame interval. [Experimental build and device result](../nxnative/dm/games/010099C022B96000/README.md#android-bring-up)
+
+**Super Mario Galaxy 2** ran the playable Star Festival opening on Android with update 1.3.1. On the Legion Y700 TB323FU, 1280×720 handheld gameplay averaged 59.98 displayed FPS over one minute. [Experimental build and device result](../nxnative/dm/games/0100FD8022DAA000/README.md#android-131)
+
+**Super Mario Odyssey** has a work-in-progress Android profile for update 1.3.0. A warm 45-second Cap Kingdom camera sweep averaged 60.00 displayed FPS at 1280×720 on the Legion Y700 TB323FU. [Android profile and benchmark](../nxnative/dm/games/0100000000010000/README.md#android-130)
+
+**The Legend of Zelda: Breath of the Wild** has a work-in-progress Android profile for update 1.6.0. On the Legion Y700 TB323FU, the 60 fps target produced 40.92–42.00 displayed fps in the Great Plateau test and 41.98 in the Shrine of Resurrection. The Mac 1.6.0 profile uses the game's native cadence. [Android benchmarks](../nxnative/dm/games/01007EF00011E000/README.md#android-160) · [Mac profile notes](../nxnative/dm/games/01007EF00011E000/README.md#mac-160)
+
+**The Legend of Zelda: Tears of the Kingdom** has a work-in-progress Android profile for update 1.4.3. On the Legion Y700 TB323FU, the docked profile targets 30 FPS at 100% render scale and prewarms 256 graphics pipelines. [Android build and benchmark instructions](../nxnative/dm/games/0100F2C0115B6000/README.md#build-on-android)
+
 **[Super Smash Bros. Ultimate](../nxnative/dm/games/01006A800016E000/README.md#build-on-android)** is playable on update 13.0.2. Warm docked replays on the Legion Y700 TB323FU with Adreno 840 averaged 59.81–59.97 displayed FPS at 1920×1080 in the measured Garreg Mach, Midgar, and four-fighter Final Destination matches.
 
 **[The Legend of Zelda: Link's Awakening](../nxnative/dm/games/01006BB00C6F0000/README.md#android-frame-rate)** has a work-in-progress Android profile for update 1.1.0. The handheld run on the Legion Y700 TB323FU averaged 58.75 displayed FPS over 30 minutes of early gameplay. The profile keeps the game's own cadence and prewarms the 17 pipelines used at the sword pickup.
 
 **[Resident Evil 4](../nxnative/dm/games/010099A00BC1E000/README.md#build-on-android)** has a work-in-progress 60 FPS Android profile for update 1.0.2. At 1920×1080 on the Legion Y700 TB323FU, the first cabin encounter averaged 59.52 displayed FPS with Vulkan replay on the prime cores. The profile prewarms 256 pipelines.
 
+**[Mario Golf: Super Rush](../nxnative/dm/games/0100C9C00E25C000/README.md#build-on-android)** has a work-in-progress Android profile for update 4.0.0. On the Legion Y700 TB323FU, Rookie Course hole 1 averaged 58.3 displayed FPS at the tee, 58.2 through the first drive and 60.0 while lining up the second shot at 1920×1080. [Android test notes](../nxnative/dm/games/0100C9C00E25C000/README.md#android)
+
+**Super Mario Party Jamboree** has a work-in-progress Android profile for update 2.0.0. On the Legion Y700 TB323FU with Adreno 840, warm runs at 1920×1080 docked with prime-core replay averaged 60.00 displayed FPS in Party Plaza and 59.86–59.95 at the Mega Wiggler turn-order dice. [Android build and benchmark notes](../nxnative/dm/games/0100965017338000/README.md#android-200)
+
+**Luigi's Mansion 3** has a work-in-progress Android profile for update 1.4.0. Vulkan uploads the title and lobby HDR textures and the lobby's floor lighting mask. The warm lobby averaged 60.00 displayed FPS at 1280×720 on the Legion Y700 TB323FU. Later floors and multiplayer gameplay remain unverified. [Android build and benchmark notes](../nxnative/dm/games/0100DCA0064A6000/README.md#android-140)
+
+**LEGO Star Wars: The Skywalker Saga** has a work-in-progress Android profile for update 1.10.0. The Lenovo Legion Y700 TB323FU averaged 59.85 displayed FPS during the first Boarding Party corridor test. Startup and loading hitches and a floor-texture artifact remain. Building the Android shader bundle uses the game’s Oodle decoder on Apple silicon. [Android build and benchmark notes](../nxnative/dm/games/010042D00D900000/README.md#android-1100)
+
 **Persona 5 Royal** has a work-in-progress Android profile for update 1.0.2. A clean rebuild on the Legion Y700 TB323FU completed the first casino fight and averaged 60.00 displayed FPS in the victory benchmark in Performance Mode, with a 16.67 ms longest gap. Part of the casino hall and the chandelier render dark in the opening shot. [Build and benchmark steps](../nxnative/dm/games/01005CA01580E000/README.md#reproduce-the-casino-victory-benchmark)
+
+## Experimental Android testing
+
+**Luigi’s Mansion 2 HD** v1.0.0 reached controllable A-1 Front Yard gameplay at 1920×1080 on the Legion Y700 TB323FU. The translated Dynarmic build held 30.00 displayed FPS for 45 seconds in both the stationary test and the movement repeat, using the stock present interval and prime cores. Stereo audio played and a new save slot persisted after a cold launch. The tablet used adopted microSD for the APK and private app files, and portable microSD for game data, logs and captures. [Android profile and build](../nxnative/dm/games/010048701995E000/README.md#android-100)

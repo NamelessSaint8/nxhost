@@ -18,8 +18,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             x(AmpereOpcodes.Ipa, InstName.Ipa, AIpa, N);
             x(AmpereOpcodes.IpaIdx, InstName.Ipa, AIpa, N);
+            x(0x3ad, InstName.Ald, ALdTram, N);
             x(AmpereOpcodes.Ald, InstName.Ald, AAld, N);
             x(AmpereOpcodes.Ast, InstName.Ast, AAst, N, writesRd: false);
+            x(0x925, InstName.Pixld, APixld, N);
+            x(0x582, InstName.Ldc, ALdc, N);
 
             x(0x981, InstName.Ldg, ALdg, N);
             x(0x381, InstName.Ldg, ALdg, N);
@@ -44,8 +47,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
             x(0xf60, InstName.Tex, ATex, InstProps.Tex);
             x(0xb66, InstName.Tld, ATex, InstProps.Tex);
             x(0xb63, InstName.Tld4, ATex, InstProps.Tex);
+            x(0xf63, InstName.Tld4, ATex, InstProps.Tex);
             x(0xb69, InstName.Tmml, ATex, InstProps.Tex);
             x(0xb6c, InstName.Txd, ATex, InstProps.Tex);
+            x(0xf6c, InstName.Txd, ATex, InstProps.Tex);
             x(0xb6f, InstName.Txq, ATxq, InstProps.Tex);
             x(0x370, InstName.Txq, ATxq, InstProps.Tex);
             x(0xb97, InstName.Suld, ASurface, N);
@@ -68,12 +73,32 @@ namespace Ryujinx.Graphics.Shader.Instructions
         {
             AmpereOp x = new(context.CurrOp);
             int addr = x.Bits(64, 72) << 2;
+            bool bridge = context.TranslatorContext.GpuAccessor.QueryAmpereAttributeBridge();
+            Operand offset = null;
 
             if (x.Bits(76, 78) == 2)
             {
-                throw AFail(context, "IPA at an offset");
+                if (!bridge || x.Opcode == AmpereOpcodes.IpaIdx)
+                {
+                    throw AFail(context, "IPA at an offset");
+                }
+                offset = Register(x.Rb, RegisterType.Gpr);
             }
 
+            // RE Engine expands the A and B terms in its raw-vertex blend.
+            // The geometry stage supplies the screen-linear lambda / clip-w
+            // numerators so the fragment can apply its own reciprocal W.
+            if (addr is 0x3b8 or 0x3bc)
+            {
+                if (!bridge || x.Bits(78, 80) != 0 || x.Opcode != AmpereOpcodes.Ipa)
+                {
+                    throw AFail(context, "unsupported Ampere barycentric input");
+                }
+                Operand value = context.Load(StorageKind.Input, IoVariable.UserDefined,
+                    Const(AttributeConsts.WeightedBarycentricLocation), Const(addr == 0x3bc ? 0 : 1));
+                ASet(context, x, OffsetAmpereInterpolator(context, value, offset));
+                return;
+            }
             Operand idxAddress = null;
 
             if (x.Opcode == AmpereOpcodes.IpaIdx)
@@ -83,7 +108,43 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             IpaOp ipaOp = x.Bits(78, 80) == 1 ? IpaOp.Constant : IpaOp.Pass;
 
-            EmitIpa(context, idxAddress, addr, ipaOp, RegisterConsts.RegisterZeroIndex, false, x.Rd);
+            EmitIpa(context, idxAddress, addr, ipaOp, RegisterConsts.RegisterZeroIndex, false, x.Rd, offset);
+        }
+
+        private static Operand OffsetAmpereInterpolator(EmitterContext context, Operand value, Operand offset)
+        {
+            if (offset == null || offset.Type == OperandType.Register && offset.Value == RegisterConsts.RegisterZeroIndex)
+            {
+                return value;
+            }
+            Operand dx = context.FPMultiply(context.IConvertS32ToFP32(context.BitfieldExtractS32(offset, Const(8), Const(4))), ConstF(1f / 16));
+            Operand dy = context.FPMultiply(context.IConvertS32ToFP32(context.BitfieldExtractS32(offset, Const(24), Const(4))), ConstF(1f / 16));
+            Operand dvdx = context.Add(Instruction.Ddx, Local(), value);
+            Operand dvdy = context.Add(Instruction.Ddy, Local(), value);
+            return context.FPFusedMultiplyAdd(dvdy, dy, context.FPFusedMultiplyAdd(dvdx, dx, value));
+        }
+
+        private static void ALdTram(EmitterContext context)
+        {
+            AmpereOp x = new(context.CurrOp);
+            int addr = (x.Bits(64, 72) << 2) - AttributeConsts.UserAttributeBase;
+            if (!context.TranslatorContext.GpuAccessor.QueryAmpereAttributeBridge() ||
+                context.TranslatorContext.Definitions.Stage != ShaderStage.Fragment ||
+                context.TranslatorContext.Definitions.IaIndexing ||
+                (uint)addr >= AttributeConsts.UserAttributesCount * 16 ||
+                x.Bits(24, 30) != RegisterConsts.UniformZeroIndex || !x.Bit(91))
+            {
+                throw AFail(context, "unsupported LDTRAM input");
+            }
+            int location = AttributeConsts.RawVertexLocation + (addr >> 4) * 3;
+            int component = (addr >> 2) & 3;
+            int vertex = x.Bit(72) ? 2 : 0;
+            int count = vertex == 2 ? 1 : 2;
+            for (int i = 0; i < count && x.Rd + i < RegisterConsts.RegisterZeroIndex; i++)
+            {
+                Operand value = context.Load(StorageKind.Input, IoVariable.UserDefined, Const(location + vertex + i), Const(component));
+                context.Copy(ADestReg(x.Rd + i, uniform: false), value);
+            }
         }
 
         // Geometry and tessellation stages. OUT (opcode 0x124 in the ALU forms): Rd = the new output handle, Ra the old, the stream in the second source; 78..80 emit (1),
@@ -182,6 +243,19 @@ namespace Ryujinx.Graphics.Shader.Instructions
             }
 
             EmitAst(context, x.Ra, x.Rb, x.Bits(40, 50), x.Bits(74, 76), x.Bit(76), x.Bit(77));
+        }
+
+        // PIXLD.MY_INDEX reads the fragment's sample ID.
+        public static void APixld(EmitterContext context)
+        {
+            AmpereOp x = new(context.CurrOp);
+            if (x.Bits(78, 81) != 3 || x.Bits(81, 84) != RegisterConsts.PredicateTrueIndex ||
+                x.Field(24, 64) != 0 || context.TranslatorContext.Definitions.Stage != ShaderStage.Fragment)
+            {
+                throw AFail(context, "unsupported pixel load mode or address");
+            }
+
+            ASet(context, x, context.Load(StorageKind.Input, IoVariable.SampleId), false);
         }
 
         // ---- global memory ----
@@ -642,21 +716,23 @@ namespace Ryujinx.Graphics.Shader.Instructions
             AmpereOp x = new(context.CurrOp);
             int opcode = x.Opcode;
 
-            // TEX through a handle in a register, not named by its offset: the compiler's form for a handle it read itself, usually from a table at a computed offset. BindlessElimination takes the
-            // handle from there, as for Maxwell's TEX.B. The other fields are 0xb60's. 0xf60: a uniform register at 40..46. 0x361 (bit 59 set): a register, the first of the second source block,
-            // before the LOD (a census of Fire Emblem Fortune's Weave's 3,327: of the sources that an LDC just wrote, always that place, with and without .SCR). Rc stays the second destination in both
+            // Register-backed TEX, TLD4 and TXD use the bindless handle path.
+            // Uniform forms put the handle in bits 40..46. TEX.B puts it first
+            // in the second source block, before any LOD operand.
             Operand boundHandle = null;
             bool handleInB = opcode == 0x361;
-            bool bindless = handleInB || opcode == 0xf60;
+            bool uniformHandle = opcode is 0xf60 or 0xf63 or 0xf6c;
+            bool bindless = handleInB || uniformHandle;
 
-            if (opcode == 0xf60)
+            if (uniformHandle)
             {
                 int ur = x.Bits(40, 46);
 
                 boundHandle = ur == RegisterConsts.UniformZeroIndex ? Const(0) : context.Copy(Register(ur, RegisterType.Uniform));
+                opcode -= 0x400;
             }
 
-            if (bindless)
+            if (handleInB)
             {
                 opcode = 0xb60;
             }
@@ -736,6 +812,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 int n0 = coords + (isArray || offset ? 1 : 0);
                 (List<Operand> a, List<Operand> b) = ATexBlocks(context, x, n0, 2 * coords);
 
+                if (bindless)
+                {
+                    sources.Add(boundHandle);
+                }
                 sources.AddRange(a.GetRange(0, coords));
 
                 if (isArray)

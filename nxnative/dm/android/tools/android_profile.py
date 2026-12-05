@@ -5,6 +5,7 @@
 #   tested       <version> <device>: what the status was checked on
 #   package      the app's package name (default org.nx2a.t<title ID in lowercase>: a package name's parts start with a letter)
 #   orientation  landscape (default) | any
+#   runtime      aarch64 (default) | aarch32 (translated guest, built with devtools/aarch32_boot.py)
 #   requires     device features, separated by spaces: bcn (BC texture compression)
 #   setting      <name>=<value>, one row each: the pause menu's defaults on first launch (overlay, rumble, docked, rate60, fps)
 #   env          <KEY>=<VALUE>, one row each: host switches the game needs on Android (the data pack's env.txt)
@@ -26,7 +27,7 @@ STATUS = ('playable', 'wip', 'boots', 'experimental')
 SETTINGS = {'overlay': ('0', '1'), 'rumble': ('0', '1'), 'docked': ('0', '1'), 'rate60': ('0', '1'), 'fps': ('0', '1')}   # the pause menu's settings (front_android.c settings_load)
 REQUIRES = ('bcn',)
 KINDS = {'stick_l': 'OV_STICK_L', 'stick_r': 'OV_STICK_R', 'button': 'OV_BUTTON', 'dpad': 'OV_DPAD', 'menu': 'OV_MENU'}
-SINGLE = ('status', 'tested', 'package', 'orientation', 'requires')
+SINGLE = ('status', 'tested', 'package', 'orientation', 'runtime', 'requires')
 REPEAT = ('setting', 'env', 'overlay', 'benchmark')
 
 
@@ -80,6 +81,9 @@ class AndroidProfile:
     def package(self): return self.get('package') or f'org.nx2a.t{self.id.lower()}'
     @property
     def landscape(self): return self.get('orientation', 'landscape') == 'landscape'
+
+    @property
+    def runtime(self): return self.get('runtime', 'aarch64')
     @property
     def requires(self): return self.get('requires').split()
 
@@ -113,6 +117,9 @@ class AndroidProfile:
         if self.status not in STATUS: bad.append(f'status {self.status!r}: one of {", ".join(STATUS)}')
         if not re.fullmatch(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+', self.package): bad.append(f'package {self.package!r} is not a package name')
         if self.get('orientation', 'landscape') not in ('landscape', 'any'): bad.append('orientation: landscape or any')
+        if self.runtime not in ('aarch64', 'aarch32'): bad.append('runtime: aarch64 or aarch32')
+        if self.runtime == 'aarch32' and not self.package.endswith('.a32boot'):
+            bad.append('an aarch32 profile needs a package ending in .a32boot')
         bad += [f'requires {r!r}: one of {", ".join(REQUIRES)}' for r in self.requires if r not in REQUIRES]
         for v in self.values('setting'):
             k, eq, val = v.partition('=')
@@ -176,7 +183,7 @@ if __name__ == '__main__':
         elif len(a) in (1, 2):
             p = load(a[0])
             if not p: sys.exit(f'{a[0]} has no android.tsv: not ported to Android')
-            if len(a) == 2: print(getattr(p, a[1]) if a[1] in ('status', 'package', 'tested') else ' '.join(p.values(a[1])))
+            if len(a) == 2: print(getattr(p, a[1]) if a[1] in ('status', 'package', 'tested', 'runtime') else ' '.join(p.values(a[1])))
             else:
                 for k, v in p.rows: print(f'{k}\t{v}')
         else:

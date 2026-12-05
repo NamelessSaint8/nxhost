@@ -346,6 +346,25 @@ class Anchors(unittest.TestCase):
         self.assertEqual(reasons[0], reasons[1]); self.assertIn('relocated in this build', reasons[0])
         self.assertEqual(got['Gated restore'][2], [0x80000040, 0x04000000, 0x144, BL(0x144, 0x400), 0x20000000])
 
+    def test_fixed_write_restores_get_a_guarded_off_action(self):
+        original = MOVZ(1, 1)
+        build = self.build('build', {0x100: [original, MOVZ(2, 2), RET]})
+        source, _, _ = ca.import_file(self.txt(f'[Patch]\n04000000 00000100 {NOP:08X}\n'
+                                                f'[Gated]\n80000040\n04000000 00000100 {NOP:08X}\n20000000\n'
+                                                '[Pointer data]\n580F0000 00000100\n640F0000 00000000 00000001\n'), build)
+        anchored = self.dir / 'cheats.toml'
+        ca.write_toml(source, anchored, 'cheats.txt')
+        _, entries, report, skipped = ca.compile_source(anchored, build, restore_fixed_writes=True)
+        self.assertEqual(skipped, 0, report)
+        by_name = {name: (words, meta) for name, _, words, meta in entries}
+        for name in ('Patch', 'Gated'):
+            self.assertEqual(by_name[name][1]['pair'], f'{name} - off')
+            undo, meta = by_name[f'{name} - off']
+            check_restore = [0x14050000, 0x100, NOP, 0x04000000, 0x100, original, 0x20000000]
+            self.assertEqual(undo, [0xC1000030] + check_restore if name == 'Gated' else check_restore)
+            self.assertEqual((meta['kind'], meta['pair']), ('patch-off', name))
+        self.assertNotIn('Pointer data - off', by_name)
+
     def test_a_word_without_address_bits_may_replace_a_moved_one(self):
         """A NOP over a moved bl and a mov over a moved adrp user carry no address bits: written, guarded by this build's word."""
         fa = lambda s, callee, data: [MOVZ(1, 1), BL(s + 4, callee), ADRP(8, s + 8, data), LDRW(0, 8, data & 0xfff), MOVZ(3, 3), RET]

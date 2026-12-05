@@ -32,6 +32,83 @@ def profile_dir(rows, gid='0100000000AAA000'):
 class AndroidProfiles(unittest.TestCase):
     def tearDown(self): os.environ.pop('DM_GAMES_DIR', None)
 
+    def test_luigi_uses_the_registered_translated_builder_and_benchmark(self):
+        from unittest.mock import patch
+        from devtools.frame_pacing import parse_args
+
+        title = '010048701995E000'
+        profile = profiles.load(title)
+        self.assertEqual(profile.runtime, 'aarch32')
+        self.assertEqual(profile.package, 'org.nx2a.luigismansion2.a32boot')
+        self.assertIn('DM_PIN_REPLAY=prime', profile.env)
+        args = parse_args(['--profile', title, '--benchmark', 'front-yard'])
+        self.assertEqual((args.package, args.version_code, args.seconds), (profile.package, 1, 45))
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            app = int(title, 16)
+            port = pipeline.Port(pipeline.Options(folder=folder))
+            port.work, port.app, port.fam = folder / 'build', app, {}
+            with patch.object(nsp, 'nsp_versions', return_value={'v0': None}):
+                with self.assertRaisesRegex(pipeline.BuildError, 'devtools/aarch32_boot.py'):
+                    port.inputs()
+                family = {'base': folder / 'game.nsp', 'updates': [], 'dlc': []}
+                with patch.object(nsp, 'scan_nsps', return_value=(app, family)):
+                    info = pipeline.inspect(folder)
+            self.assertFalse(info['supported'])
+            self.assertEqual(info['android']['package'], profile.package)
+            self.assertIn('devtools/aarch32_boot.py', info['reason'])
+
+    def test_translated_builder_gates_exefiles_on_registered_ids(self):
+        from devtools.aarch32_boot import registered_profile
+
+        title = 0x010048701995E000
+        profile = profiles.load(f'{title:016X}')
+        with tempfile.TemporaryDirectory() as temp:
+            extracted = Path(temp)
+            exefs = extracted / 'ExeFS'
+            exefs.mkdir()
+            for module, build_id in profile.game.builds()['v0'].items():
+                if module != 'display':
+                    (exefs / module).write_bytes(b'\0' * 0x40 + bytes.fromhex(build_id))
+            self.assertEqual(registered_profile(title, extracted).package, profile.package)
+            (exefs / 'main').write_bytes(b'\0' * 0x50)
+            with self.assertRaisesRegex(ValueError, 'requires its registered v0 build.*main'):
+                registered_profile(title, extracted)
+
+    def test_benchmark_selects_the_profile_update_instead_of_the_newest_dump(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            port = pipeline.Port(pipeline.Options(folder=folder, benchmark='garreg-mach'))
+            port.work = folder / 'build'
+            port.app = int('01006A800016E000', 16)
+            port.fam = {}
+            versions = {'v1835008': None, 'v2031616': None}
+            with patch.object(nsp, 'nsp_versions', return_value=versions), patch.object(port, 'check_space'):
+                port.inputs()
+                self.assertEqual(port.pkg_ver, 'v1835008')
+                port.o.version = 'v2031616'
+                with self.assertRaisesRegex(pipeline.BuildError, 'requires v1835008'):
+                    port.inputs()
+
+    def test_benchmark_rows_validate_versions_durations_and_unique_names(self):
+        d = profile_dir([])
+        with (d / 'game.tsv').open('a', encoding='utf-8') as game_file:
+            game_file.write('build\tv0\t1.0.0\n')
+        for rows in (['match latest 45 Cue'], ['match v0 0 Cue'], ['match v0 45 Cue', 'match v0 60 Other cue']):
+            with self.subTest(rows=rows):
+                (d / 'android.tsv').write_text(''.join(f'benchmark\t{row}\n' for row in rows), encoding='utf-8')
+                with self.assertRaises(android_profile.ProfileError):
+                    android_profile.load(d.name)
+        # A derived profile can copy benchmarks for a different update. Only
+        # selecting one of those benchmarks should fail.
+        (d / 'android.tsv').write_text('benchmark\tmatch v9 45 Cue\n', encoding='utf-8')
+        profile = android_profile.load(d.name)
+        with self.assertRaisesRegex(android_profile.ProfileError, 'unregistered update v9'):
+            profile.benchmark('match')
+
     def test_neo(self):
         p = profiles.load(NEO)
         self.assertEqual(p.status, 'playable'); self.assertEqual(p.package, 'org.nx2a.neo'); self.assertTrue(p.landscape)
@@ -59,6 +136,36 @@ class AndroidProfiles(unittest.TestCase):
         self.assertIn(NEO, [r.id for r in rows]); self.assertTrue(all(r.android for r in rows))
         self.assertGreater(len(profiles.all_entries(android_only=False)), len(rows))
 
+    def test_android_profile_for_exact_update(self):
+        root = profile_dir([])
+        (root / 'android.tsv').unlink()
+        variant = root / 'versions' / 'v65536' / root.name
+        variant.mkdir(parents=True)
+        (variant / 'game.tsv').write_text((root / 'game.tsv').read_text() + 'build\tv65536\t1.1.0\nshader_versions\tv65536\n')
+        (variant / 'android.tsv').write_text('status\twip\ntested\t1.1.0 Tablet\nenv\tDM_VK_PASS_SPLIT=80\n'
+                                             'benchmark\tmatch v65536 60 Cue\n')
+
+        original, platform = profiles.by_title(int(root.name, 16))
+        self.assertIsNone(platform)
+        self.assertEqual(profiles.by_version(original, 'v0'), (None, None))
+        exact, platform = profiles.by_version(original, 'v65536')
+        self.assertEqual(exact.dir, variant.resolve())
+        self.assertEqual(platform.values('env'), ['DM_VK_PASS_SPLIT=80'])
+        self.assertEqual(profiles.load(root.name).tested, '1.1.0 Tablet')
+        listed = next(row for row in profiles.all_entries() if row.id == root.name)
+        self.assertEqual(listed.tested, '1.1.0 Tablet')
+
+        from unittest.mock import patch
+
+        port = pipeline.Port(pipeline.Options(folder=root.parent, benchmark='match'))
+        port.work = root.parent / 'build'
+        port.app = int(root.name, 16)
+        port.fam = {}
+        with patch.object(nsp, 'nsp_versions', return_value={'v65536': None, 'v131072': None}), patch.object(port, 'check_space'):
+            port.inputs()
+        self.assertEqual(port.pkg_ver, 'v65536')
+        self.assertEqual(port.g.dir, variant.resolve())
+
     def test_fps_setting(self):   # the pause menu's Show FPS (front_android.c settings_load fps=)
         d = profile_dir([('status', 'boots'), ('setting', 'fps=1')])
         self.assertEqual(android_profile.load(d.name).settings, {'fps': '1'})
@@ -66,7 +173,9 @@ class AndroidProfiles(unittest.TestCase):
 
     def test_default_package(self):
         d = profile_dir([('status', 'boots')])
-        self.assertEqual(android_profile.load(d.name).package, 'org.nx2a.t0100000000aaa000')
+        p = android_profile.load(d.name)
+        self.assertEqual(p.package, 'org.nx2a.t0100000000aaa000')
+        self.assertEqual(p.runtime, 'aarch64')
 
     def test_bad_keys_are_refused(self):
         for rows in ([('status', 'great')], [('colour', 'red')], [('setting', 'volume=3')], [('overlay', 'q 0.1 0.2')], [('env', 'lower=1')], [('package', 'Not A Package')],
@@ -95,6 +204,67 @@ class AndroidProfiles(unittest.TestCase):
 
 
 class DataPack(unittest.TestCase):
+    def test_profile_fpslock_requires_the_full_main_build_id(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            profile = Path(td)
+            locks = profile / 'android-fpslock'
+            locks.mkdir()
+            build = '0123456789abcdef' * 2
+            lock = locks / f'{build}.tsv'
+            lock.write_text(f'build\t{build}\n')
+            main = profile / 'main'
+            with patch.object(pipeline.nsp, 'build_id', return_value=build):
+                self.assertEqual(datapack.matching_fpslock(main, profile), lock)
+            with patch.object(pipeline.nsp, 'build_id', return_value=build[:16] + '0' * 16):
+                self.assertIsNone(datapack.matching_fpslock(main, profile))
+
+    def test_cheats_only_for_packed_main_build(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            folder = Path(td)
+            cheats = folder / 'cheats'
+            cheats.mkdir()
+            text = cheats / '1234567890ABCDEF.txt'
+            meta = cheats / '1234567890ABCDEF.meta.tsv'
+            text.write_text('[Infinite stamina]\n04000000 00000000 00000001\n')
+            meta.write_text('metadata\n')
+            (cheats / '0000000000000000.txt').write_text('another build\n')
+            with patch.object(pipeline.nsp, 'build_id', return_value='1234567890abcdef' + '0' * 16):
+                self.assertEqual(datapack.matching_cheat_files(folder, folder / 'main'), {
+                    'cheats/1234567890abcdef.txt': text,
+                    'cheats/1234567890abcdef.meta.tsv': meta,
+                })
+                text.unlink()
+                self.assertEqual(datapack.matching_cheat_files(folder, folder / 'main'), {})
+
+    def test_player_cheat_file_replaces_profile_cheats_and_metadata(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            game, profile = root / 'game', root / 'profile'
+            for folder in (game, profile):
+                (folder / 'cheats').mkdir(parents=True)
+            bid = '1234567890abcdef'
+            code = f'cheats/{bid}.txt'
+            meta = f'cheats/{bid}.meta.tsv'
+            (profile / code).write_text('[Profile cheat]\n')
+            (profile / meta).write_text('profile metadata\n')
+            (game / meta).write_text('orphan player metadata\n')
+            (game / 'cheats/0000000000000000.txt').write_text('another build\n')
+            with patch.object(pipeline.nsp, 'build_id', return_value=bid + '0' * 16):
+                self.assertEqual(datapack.matching_cheat_files(game, game / 'main', profile, None), {
+                    code: profile / code, meta: profile / meta,
+                })
+                (game / code).write_text('[Player cheat]\n')
+                (game / meta).unlink()
+                self.assertEqual(datapack.matching_cheat_files(game, game / 'main', profile), {
+                    code: game / code,
+                })
+
     def test_build(self):
         t = Path(tempfile.mkdtemp(prefix='nx2a_test_pack_'))
         try:
@@ -265,9 +435,14 @@ class FpsLocker(unittest.TestCase):   # porter/fpslocker.py: FPSLocker-Warehouse
         for text in (self.UNITY + 'DECLARATIONS:\n  -\n    type: variable\n    name: x\n    value_type: float\n    default_value: 0\n',
                      self.UNITY + 'MASTER_WRITE:\n  -\n    type: asm_a64\n    main_offset: 0x10\n    instructions: [[b.ne, :goto1], [nop], :goto1, [nop]]\n',   # labels parse
                      'ALL_FPS:\n  -\n    type: write\n    address: [HEAP, 0x10]\n    value_type: int32\n    value: 1\n',
-                     'ALL_FPS:\n  -\n    type: compare\n    compare_address: [MAIN, 0x10]\n    compare_type: "=="\n    compare_value_type: int8\n    compare_value: 1\n    value_type: refresh_rate\n    value: 30\n',
+                     'ALL_FPS:\n  -\n    type: compare\n    compare_address: [MAIN, 0x10]\n    compare_type: "=="\n    compare_value_type: int8\n    compare_value: 1\n    value_type: refresh_rate\n    value: 40\n',
                      'ALL_FPS: [\n'):
             with self.assertRaises(fpslocker.Refused): fpslocker.convert(text, b'', self.BID)
+
+    def test_conditional_30_fps_hold(self):
+        rows, _ = self.rows(self.UNITY + '  -\n    type: compare\n    compare_address: [MAIN, 0x10]\n    compare_type: "=="\n'
+                            '    compare_value_type: int8\n    compare_value: 1\n    value_type: refresh_rate\n    value: 30\n')
+        self.assertEqual(rows[-1][1:], ['refresh_rate', '-', '30', '30', 'int8 0x10 == 1'])
 
     def test_master_write_bytes_are_cuts(self):   # the original bytes come from main's image, so the rewriter can assert them
         image = bytes(range(256)) * 4

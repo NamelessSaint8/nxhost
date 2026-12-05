@@ -63,10 +63,37 @@ A deferred renderer: the scene draws into a G-buffer of two integer targets (R32
 
 - The work folder's `run/ctl.sh` drives a run started with `DM_CTL`; `DM_KEYS=14:A,18:A,26:A,31:A,41:Right,42:A,54:A` goes from the boot notices through a new game into the opening cutscene.
 
+## Android 1.4.0
+
+The Lenovo Legion Y700 TB323FU with Adreno 840 reached the hotel lobby, accepted movement input and reloaded its autosave. The data pack mounted Multiplayer Pack 2 as add-on index 2. The Android profile defaults to handheld mode and pins Vulkan replay to the prime cores.
+
+| Scene | Mode | Sample | Displayed FPS | Display interval p99 |
+| --- | --- | ---: | ---: | ---: |
+| Title with HDR texture fix | Handheld, 1280×720 | 20 s | 60.00 | 16.67 ms |
+| Title | Docked, 1920×1080 | 20 s | 60.00 | 16.67 ms |
+| First lobby | Docked, 1920×1080 | 25 s | 40.00 | 25.00 ms |
+| First lobby | Handheld, 1280×720 | 30 s | 59.98 | 16.67 ms |
+| First lobby, warmed release with R8 lighting mask | Handheld, 1280×720 | 30 s | 60.00 | 16.67 ms |
+
+SurfaceFlinger measured these runs. The release title and lobby samples had no intervals over 50 ms. The lobby run used the same release library in a separate Android package with a copy of the test save. An earlier sample shortly after reloading the lobby averaged 58.43 FPS and included one 783 ms interval. Switching lobby modes reduced live Vulkan allocations from 3,563 MiB to 2,283 MiB. With empty application pipeline caches, the backend prepared all 227 bundled graphics pipelines in about 1.3 seconds.
+
+- The first rendered frames went from about 22–26 seconds to about 2 seconds after [the memory query fix](../../../docs/reference/memory.md#svcquerymemory-returns-contiguous-free-ranges). This measures the first frames of the loading screen. The game continues loading before the title appears.
+- [The compressed texture upload fix](../../../docs/reference/rendering.md#sampled-compressed-textures-can-already-have-pool-contents) restored the loading icon, title art and file selection on Vulkan.
+- The game uses NVN conditional draws and clears. The profile records those commands with `render_cond on`. The backend skipped 43 of 50 conditional blocks in one opening window.
+- Vulkan uses an R16 attachment for color draws through D16 storage and transfers the 16-bit texels through a GPU buffer.
+- [Vulkan shadow array bindings](../../../docs/reference/shaders.md#vulkan-depth-comparison-arrays-keep-their-sampler-and-image-types) use the game's comparison samplers and preserve the shaders' declared depth type.
+- [Uploading packed HDR textures from the NVN pool](../../../docs/reference/rendering.md#packed-hdr-textures-can-already-have-pool-contents) restored the lobby carpet and wall lighting, the title landscape, and bloom closer to the 720p Mac reference.
+- [Uploading the sampled R8 lighting mask](../../../docs/reference/rendering.md#sampled-r8-lighting-masks-can-already-have-pool-contents) restored the bright patches on the lobby carpet and tile. The Mac and tablet loaded the same lobby autosave, and the direct-light buffer agreed at the sampled floor point. Pixel history identified fragment shader `86cbf799e459ffd6` as the writer. Its binding 5 samples the 2048×2048 R8 mask next to the packed HDR lightmap. Across a 54×30-pixel patch of the left highlight, the signed Android build's mean 8-bit RGB values were within one level per channel of the Mac capture. Later floors and multiplayer gameplay remain unverified.
+- After the shadow-array change, the 30-second handheld lobby run averaged 59.55 displayed FPS, with a 16.67 ms p99 and one 108 ms interval. A warm repeat held 60.00 FPS with no intervals over 17 ms. The installed release held 60.00 FPS on the title for 20 seconds and prepared all 227 seeded pipelines.
+
+Build the Android APK and data pack with `python -m porter port "<game folder>"`. For the lobby benchmark, open the first Lobby autosave and run `python devtools/frame_pacing.py --profile 0100DCA0064A6000 --benchmark lobby`.
+
 ## Found on this game
 
 General host changes first needed here; each applies to every game:
 
+- **Packed HDR textures streamed into NVN pools** (`RGB9E5F`): [Packed HDR textures can already have pool contents](../../../docs/reference/rendering.md#packed-hdr-textures-can-already-have-pool-contents).
+- **Uncompressed lighting masks streamed into NVN pools** (`R8`): [Sampled R8 lighting masks can already have pool contents](../../../docs/reference/rendering.md#sampled-r8-lighting-masks-can-already-have-pool-contents).
 - **Single texture binds recorded in the hardware's layout** (`OP_BIND_TEX1`, `p_bind_tex1`, `bind_rec`): [Recorded commands patched in place by the game (`OP_BIND_TEX1`)](../../../docs/reference/nvn-objects.md#recorded-commands-patched-in-place-by-the-game-op_bind_tex1).
 - **An integer-output entry point** (`fs_uint`, `main0_u`, `pso_all_uint`), **driver-table handle arrays** (`c2_array`, `tex_c2a` / `samp_c2a`, `NVN_RB_TEXA` / `NVN_RB_SAMPA`, `c2_handle`), **depth textures drawn through a colour view** (`shrt_block`) and the **`draw with geometry shader … which has no library`** line: [Integer entry points for integer colour outputs](../../../docs/reference/shaders.md#integer-entry-points-for-integer-colour-outputs), [An array of handles from the driver table c2](../../../docs/reference/shaders.md#an-array-of-handles-from-the-driver-table-c2), [A depth texture drawn through a colour view](../../../docs/reference/rendering.md#a-depth-texture-drawn-through-a-colour-view), [Geometry shaders with no Metal stage](../../../docs/reference/shaders.md#geometry-shaders-with-no-metal-stage).
 - **Pixel-format-view usage on every depth-stencil texture** (`tex_desc`, PR #106): [Stencil-mode texture views read through `X32_Stencil8`](../../../docs/reference/rendering.md#stencil-mode-texture-views-read-through-x32_stencil8).

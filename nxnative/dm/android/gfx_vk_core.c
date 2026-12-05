@@ -51,13 +51,39 @@ static VkBool32 *featx(featx_t *x, uint32_t n, VkStructureType s) { static VkBoo
 
 static void completion_start(void);
 static void slots_init(void);
+static PFN_vkGetDeviceFaultInfoEXT g_device_fault_info;
+_Thread_local uint64_t g_vk_validation_shader;
+static void vk_report_failed_submit(VkResult result) {
+    if (result == VK_ERROR_DEVICE_LOST && g_device_fault_info) {
+        VkDeviceFaultCountsEXT count = {.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+        VkResult status = g_device_fault_info(V.dev, &count, NULL);
+        if (status == VK_SUCCESS) {
+            VkDeviceFaultAddressInfoEXT address[32];
+            if (count.addressInfoCount > 32) count.addressInfoCount = 32;
+            VkDeviceFaultInfoEXT info = {.sType = VK_STRUCTURE_TYPE_DEVICE_FAULT_INFO_EXT, .pAddressInfos = address};
+            status = g_device_fault_info(V.dev, &count, &info);
+            if (status == VK_SUCCESS || status == VK_INCOMPLETE) {
+                VKLOG("device fault: %s", info.description);
+                for (uint32_t i = 0; i < count.addressInfoCount && i < 32; i++)
+                    VKLOG("device fault address: type %d, %#llx, precision %llu", address[i].addressType,
+                        (unsigned long long)address[i].reportedAddress, (unsigned long long)address[i].addressPrecision);
+            }
+        }
+        if (status < 0) VKLOG("device fault details unavailable (%d)", status);
+    }
+    void vk_crumbs_report(void);
+    vk_crumbs_report();
+}
 static VKAPI_ATTR VkBool32 VKAPI_CALL vk_validation_msg(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT type, const VkDebugUtilsMessengerCallbackDataEXT *d, void *u) {
     (void)type; (void)u;   // each distinct message ID logged its first 3 times
     enum { NID = 512 }; static int32_t ids[NID]; static uint8_t cnt[NID]; static int nid; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&mu); int k = 0; for (; k < nid; k++) if (ids[k] == d->messageIdNumber) break;
     if (k == nid && nid < NID) ids[nid++] = d->messageIdNumber;
     int show = k < NID && cnt[k] < 3; if (k < NID && cnt[k] < 255) cnt[k]++; pthread_mutex_unlock(&mu);
-    if (show) VKLOG("[RED] validation %s: %s", sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "error" : "warning", d->pMessage);
+    if (show) {
+        if (g_vk_validation_shader) VKLOG("validation shader %016llx", (unsigned long long)g_vk_validation_shader);
+        VKLOG("[RED] validation %s: %s", sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "error" : "warning", d->pMessage);
+    }
     return VK_FALSE;
 }
 
@@ -73,21 +99,42 @@ void vk_init(void) {
     if (!lib) die("[vk] libvulkan.so: %s", dlerror());
     p_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
     vkCreateInstance = (PFN_vkCreateInstance)p_vkGetInstanceProcAddr(NULL, "vkCreateInstance");
-    const char *iext[] = {"VK_KHR_surface", "VK_KHR_android_surface", "VK_EXT_debug_utils"};
+    const char *iext[] = {"VK_KHR_surface", "VK_KHR_android_surface", "VK_EXT_debug_utils", VK_EXT_LAYER_SETTINGS_EXTENSION_NAME};
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO, NULL, "dmhost", 1, "nxnative", 1, VK_API_VERSION_1_3};
     // DM_VK_VALIDATE=1: Khronos's validation layer, which the APK carries only when built with it (mkapk.py --extra-so); its messages go to the log
     int validate = getenv("DM_VK_VALIDATE") && atoi(getenv("DM_VK_VALIDATE"));
+    const char *debug_driver_opt = getenv("DM_VK_DEBUG_DRIVER");
+    int debug_driver = debug_driver_opt && atoi(debug_driver_opt);
+    const char *gpuav_opt = getenv("DM_VK_VALIDATE_GPU");
+    int gpuav = validate && gpuav_opt ? atoi(gpuav_opt) : 0;
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
-    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, NULL, 0, &app, validate ? 1u : 0u, layers, validate ? 3u : 2u, iext};
+    const VkBool32 enabled = VK_TRUE;
+    VkLayerSettingEXT setting[] = {
+        {layers[0], "gpuav_enable", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &enabled},
+        {layers[0], "gpuav_safe_mode", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &enabled},
+    };
+    VkLayerSettingsCreateInfoEXT settings = {VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT, NULL, gpuav > 1 ? 2u : 1u, setting};
+    VkInstanceCreateInfo ici = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, gpuav ? &settings : NULL, 0, &app,
+        validate ? 1u : 0u, layers, gpuav ? 4u : (validate || debug_driver) ? 3u : 2u, iext};
     VkResult ir = vkCreateInstance(&ici, NULL, &V.inst);
-    if (ir && validate) { VKLOG("[RED] validation layer not available (%d): running without it", ir); validate = 0; ici.enabledLayerCount = 0; ici.enabledExtensionCount = 2; ir = vkCreateInstance(&ici, NULL, &V.inst); }
+    if (ir && gpuav) {
+        VKLOG("[RED] GPU-assisted validation unavailable (%d): retrying with core validation", ir);
+        gpuav = 0; ici.pNext = NULL; ici.enabledExtensionCount = 3;
+        ir = vkCreateInstance(&ici, NULL, &V.inst);
+    }
+    if (ir && validate) { VKLOG("[RED] validation layer not available (%d): running without it", ir); validate = 0; ici.enabledLayerCount = 0; ici.enabledExtensionCount = debug_driver ? 3u : 2u; ir = vkCreateInstance(&ici, NULL, &V.inst); }
+    if (ir && debug_driver) { debug_driver = 0; ici.enabledExtensionCount = 2; ir = vkCreateInstance(&ici, NULL, &V.inst); }
     VKCHK(ir);
-    if (validate) {
+    if (validate || debug_driver) {
         PFN_vkCreateDebugUtilsMessengerEXT mk = (PFN_vkCreateDebugUtilsMessengerEXT)p_vkGetInstanceProcAddr(V.inst, "vkCreateDebugUtilsMessengerEXT");
         VkDebugUtilsMessengerCreateInfoEXT mi = {VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT, NULL, 0,
             VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
             VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT, vk_validation_msg, NULL};
-        VkDebugUtilsMessengerEXT m; if (mk && !mk(V.inst, &mi, NULL, &m)) VKLOG("validation layer on");
+        VkDebugUtilsMessengerEXT m;
+        if (mk && !mk(V.inst, &mi, NULL, &m)) {
+            if (validate) VKLOG("validation layer on%s", gpuav ? " (GPU-assisted requested)" : "");
+            else VKLOG("Vulkan driver messages enabled");
+        }
     }
 #define VK_LOADI(f) f = (PFN_##f)p_vkGetInstanceProcAddr(V.inst, #f);
     VK_FNS(VK_LOADI)
@@ -108,6 +155,8 @@ void vk_init(void) {
                           "VK_GOOGLE_display_timing", "VK_EXT_mesh_shader", "VK_KHR_cooperative_matrix"};
     const char *on[64]; uint32_t non = 0;
     for (unsigned i = 0; i < sizeof want / sizeof *want; i++) if (has_ext(ex, ne, want[i])) on[non++] = want[i]; else VKLOG("device has no %s", want[i]);
+    if (getenv("DM_VK_CRUMBS") && has_ext(ex, ne, VK_EXT_DEVICE_FAULT_EXTENSION_NAME))
+        on[non++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     if(has_ext(ex,ne,"VK_KHR_pipeline_library") && has_ext(ex,ne,"VK_EXT_graphics_pipeline_library")){on[non++]="VK_KHR_pipeline_library";on[non++]="VK_EXT_graphics_pipeline_library";}
     // A Vulkan 1.1 or 1.2 device (Legion Y700 2023, Adreno 730: its stock driver reports 1.1) has what the replay uses from 1.2 / 1.3 as extensions: they are enabled
     // when present, so the features chained below and the functions loaded by their KHR names are valid there. A 1.3 device needs none of them
@@ -146,6 +195,7 @@ void vk_init(void) {
         {"VK_KHR_shader_terminate_invocation", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TERMINATE_INVOCATION_FEATURES}, {"VK_EXT_inline_uniform_block", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_FEATURES},
         {"VK_EXT_pipeline_creation_cache_control", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES}, {"VK_KHR_shader_integer_dot_product", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES},
         {"VK_EXT_private_data", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIVATE_DATA_FEATURES},
+        {VK_EXT_DEVICE_FAULT_EXTENSION_NAME, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT},
         {"VK_EXT_graphics_pipeline_library",VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT},
         {"VK_KHR_cooperative_matrix",VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR}};   // (VK_EXT_image_robustness: robustImageAccess stays off, as on 1.3)
     uint32_t nxf = sizeof XF / sizeof *XF; featx_t xf[sizeof XF / sizeof *XF]; memset(xf, 0, sizeof xf); VkBaseOutStructure *xs = NULL;
@@ -182,11 +232,27 @@ void vk_init(void) {
     VkPhysicalDeviceTransformFeedbackFeaturesEXT fxf = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TRANSFORM_FEEDBACK_FEATURES_EXT, &fu8};
     VkPhysicalDeviceFeatures2 fx = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &fxf};
     vkGetPhysicalDeviceFeatures2(V.pd, &fx);
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR shading = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+    const char *coarse = getenv("DM_VK_COARSE_FRAGMENT");
+    if (coarse && atoi(coarse)) {
+        if (v12 && non < 64 && has_ext(ex, ne, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME)) {
+            VkPhysicalDeviceFeatures2 query = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &shading};
+            vkGetPhysicalDeviceFeatures2(V.pd, &query);
+            shading.primitiveFragmentShadingRate = shading.attachmentFragmentShadingRate = VK_FALSE;
+            V.has_coarse_fragment = shading.pipelineFragmentShadingRate;
+            if (V.has_coarse_fragment) on[non++] = VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME;
+        }
+        VKLOG("2x2 fragment shading for raw vertex materials: %s", V.has_coarse_fragment ? "enabled" : "unavailable");
+    }
     // transform feedback (NVN BeginTransformFeedback; gfx_vk_exec.c xfb_*): Xenoblade Chronicles 3 captures particle state with it
     V.has_xfb = fxf.transformFeedback && has_ext(ex, ne, "VK_EXT_transform_feedback"); fxf.geometryStreams = 0;
-    fr2.robustBufferAccess2 = 0; fr2.robustImageAccess2 = 0;   // nullDescriptor only: unbound slots read 0 without a dummy
+    const char *robust_opt = getenv("DM_VK_ROBUST");
+    int robust = robust_opt && atoi(robust_opt);
+    fr2.robustBufferAccess2 &= robust;
+    fr2.robustImageAccess2 &= robust;
     V.has_custom_border = fcb.customBorderColors && has_ext(ex, ne, "VK_EXT_custom_border_color");
     V.has_robust2 = fr2.nullDescriptor && has_ext(ex, ne, "VK_EXT_robustness2");
+    V.robust_storage_bounds = V.has_robust2 && fr2.robustBufferAccess2;
     { const char *e=getenv("DM_VK_SHADOW_POOL");
       V.has_shadow_pool=e && atoi(e) && v12 && f12.shaderSampledImageArrayNonUniformIndexing &&
           ff.features.shaderSampledImageArrayDynamicIndexing && V.has_robust2 &&
@@ -194,26 +260,36 @@ void vk_init(void) {
     V.has_depth_clip_ctl = fdc.depthClipControl && has_ext(ex, ne, "VK_EXT_depth_clip_control");
     V.has_dtiming = has_ext(ex, ne, "VK_GOOGLE_display_timing");   // frame pacing on the display (gfx_vk_present.c pace_*)
     V.has_bc = ff.features.textureCompressionBC; V.has_astc = ff.features.textureCompressionASTC_LDR; V.has_gs = ff.features.geometryShader;
+    V.has_tess = ff.features.tessellationShader;
     V.has_indirect_count=v12 && f12.drawIndirectCount && ff.features.multiDrawIndirect;
     V.has_precise_occ=ff.features.occlusionQueryPrecise;
     V.max_aniso = V.props.limits.maxSamplerAnisotropy;
     // enable: everything the shaders may use that the device has
-    VkPhysicalDeviceFeatures en = ff.features; en.robustBufferAccess = 0; en.shaderFloat64 = 0;
+    VkPhysicalDeviceFeatures en = ff.features; en.robustBufferAccess &= robust; en.shaderFloat64 = 0;
+    if (robust) VKLOG("robust buffer access %u, robustness2 buffers/images %u/%u",
+        en.robustBufferAccess, fr2.robustBufferAccess2, fr2.robustImageAccess2);
     f12.bufferDeviceAddressCaptureReplay = 0; f12.bufferDeviceAddressMultiDevice = 0;
     V.has_bda=v12?f12.bufferDeviceAddress:featx(xf,nxf,VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)[0];
     featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)[1] = featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_BUFFER_DEVICE_ADDRESS_FEATURES)[2] = 0;   // (its extension's: the same two)
-    f13.robustImageAccess = 0;
+    f13.robustImageAccess &= robust;
+    VkBool32 *fault = featx(xf, nxf, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT);
+    fault[1] = VK_FALSE;   // The textual report and address ranges suffice.
     fcb.pNext = NULL; fr2.pNext = V.has_custom_border ? (void *)&fcb : NULL; fdc.pNext = V.has_robust2 ? (void *)&fr2 : (V.has_custom_border ? (void *)&fcb : NULL);
     fu8.pNext = V.has_depth_clip_ctl ? (void *)&fdc : fdc.pNext;
     fxf.pNext = &fu8;
     VkBaseOutStructure *t = ff.pNext; while (t->pNext) t = t->pNext;   // the queried chain (core / promoted features), then the extensions'
     t->pNext = V.has_xfb ? (VkBaseOutStructure *)&fxf : (VkBaseOutStructure *)&fu8;
+    if (V.has_coarse_fragment) {
+        shading.pNext = t->pNext;
+        t->pNext = (VkBaseOutStructure *)&shading;
+    }
     VkPhysicalDeviceFeatures2 enf = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, ff.pNext, en};
     float prio = 1;
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, V.qf, 1, &prio};
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &enf, 0, 1, &qci, 0, NULL, non, on, NULL};
     VKCHK(vkCreateDevice(V.pd, &dci, NULL, &V.dev));
     vkGetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)p_vkGetInstanceProcAddr(V.inst, "vkGetDeviceProcAddr");
+    if (fault[0]) g_device_fault_info = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(V.dev, "vkGetDeviceFaultInfoEXT");
 #define VK_LOADD(f) f = (PFN_##f)vkGetDeviceProcAddr(V.dev, #f); if (!f) f = (PFN_##f)vkGetDeviceProcAddr(V.dev, #f "KHR"); if (!f) f = (PFN_##f)p_vkGetInstanceProcAddr(V.inst, #f);   // a promoted function by its extension's name (Vulkan 1.1 / 1.2 devices)
     VK_DEV_FNS(VK_LOADD)
     vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
@@ -354,8 +430,18 @@ static const VkBufferUsageFlags POOL_USAGE0 = VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
     VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
     VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
 #define POOL_USAGE (POOL_USAGE0 | (V.has_xfb ? VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT : 0) | (V.has_bda ? VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT : 0))
+typedef struct { uint8_t *address, *staging; int fd, replaced; } pool_mapping;
+static int pool_replace_mapping(void *context, size_t offset, size_t size, int read_only) {
+    pool_mapping *m = context;
+    uint8_t *address = m->address + offset;
+    memcpy(m->staging + offset, address, size);
+    if (mmap(address, size, read_only ? PROT_READ : PROT_READ | PROT_WRITE,
+             MAP_SHARED | MAP_FIXED, m->fd, (off_t)offset) != address) return -1;
+    m->replaced = 1;
+    return 0;
+}
 // Zero copy: the pages of [mem, mem+size) become an AHardwareBuffer's, imported as a VkBuffer. 0 on success
-static int pool_zero_copy(vkpool_t *p, uint8_t *mem, uint64_t size) {
+static int pool_zero_copy(vkpool_t *p, uint8_t *mem, uint64_t size, int tracked) {
     AHardwareBuffer_Desc d = {(uint32_t)size, 1, 1, AHARDWAREBUFFER_FORMAT_BLOB,
         AHARDWAREBUFFER_USAGE_CPU_READ_OFTEN | AHARDWAREBUFFER_USAGE_CPU_WRITE_OFTEN | AHARDWAREBUFFER_USAGE_GPU_DATA_BUFFER, 0, 0, 0};
     if (size > 0xffffffffull) return -1;
@@ -371,23 +457,38 @@ static int pool_zero_copy(vkpool_t *p, uint8_t *mem, uint64_t size) {
     uint8_t *tmp = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fds[0], 0);
     if (tmp == MAP_FAILED) { int e = errno; for (int i = 0; i < nfd; i++) close(fds[i]); AHardwareBuffer_release(ahb);
                              static int said; if (!said++) VKLOG("zero-copy: the buffer allocates but does not map (errno %d)", e); return -14; }
-    memcpy(tmp, mem, size); munmap(tmp, size);
-    int at_pool = mmap(mem, size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fds[0], 0) == mem;
-    for (int i = 0; i < nfd; i++) close(fds[i]);
-    if (!at_pool) { AHardwareBuffer_release(ahb); return -15; }
+    int result = 0;
     VkAndroidHardwareBufferPropertiesANDROID ap = {VK_STRUCTURE_TYPE_ANDROID_HARDWARE_BUFFER_PROPERTIES_ANDROID};
     VkExternalMemoryBufferCreateInfo eb = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO, NULL, VK_EXTERNAL_MEMORY_HANDLE_TYPE_ANDROID_HARDWARE_BUFFER_BIT_ANDROID};
     VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &eb, 0, size, POOL_USAGE, VK_SHARING_MODE_EXCLUSIVE};
-    if (vkGetAndroidHardwareBufferPropertiesANDROID(V.dev, ahb, &ap)) { AHardwareBuffer_release(ahb); return -16; }
-    if (vkCreateBuffer(V.dev, &bi, NULL, &p->buf)) { AHardwareBuffer_release(ahb); return -17; }
+    if (vkGetAndroidHardwareBufferPropertiesANDROID(V.dev, ahb, &ap)) { result = -16; goto finish; }
+    if (vkCreateBuffer(V.dev, &bi, NULL, &p->buf)) { result = -17; goto finish; }
     VkMemoryDedicatedAllocateInfo ded = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO, NULL, VK_NULL_HANDLE, p->buf};   // the driver requires a dedicated allocation for an imported AHardwareBuffer
     VkMemoryAllocateFlagsInfo address_flags={VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,&ded,V.has_bda?VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT:0};
     VkImportAndroidHardwareBufferInfoANDROID imp = {VK_STRUCTURE_TYPE_IMPORT_ANDROID_HARDWARE_BUFFER_INFO_ANDROID, &address_flags, ahb};
     VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &imp, ap.allocationSize, vk_mem_type(ap.memoryTypeBits, 0, 0)};
-    if (vk_memory_allocate(V.dev, &ai, NULL, &p->mem)) { vkDestroyBuffer(V.dev, p->buf, NULL); AHardwareBuffer_release(ahb); return -18; }
-    if (vkBindBufferMemory(V.dev, p->buf, p->mem, 0)) { vk_memory_free(V.dev, p->mem, NULL); vkDestroyBuffer(V.dev, p->buf, NULL); AHardwareBuffer_release(ahb); return -19; }
+    if (vk_memory_allocate(V.dev, &ai, NULL, &p->mem)) { result = -18; goto drop_buffer; }
+    if (vkBindBufferMemory(V.dev, p->buf, p->mem, 0)) { result = -19; goto drop_memory; }
+    pool_mapping mapping = {mem, tmp, fds[0], 0};
+    int mapped = tracked ? nvn_dirty_replace_mapping(mem, size, pool_replace_mapping, &mapping) :
+                           pool_replace_mapping(&mapping, 0, size, 0);
+    if (mapping.replaced) p->cpu_file = 0;
+    if (mapped) { result = -15; goto drop_memory; }
     p->ahb = ahb; p->zero_copy = 1;
-    return 0;
+    goto finish;
+drop_memory:
+    vkDestroyBuffer(V.dev, p->buf, NULL);
+    vk_memory_free(V.dev, p->mem, NULL);
+    p->buf = VK_NULL_HANDLE;
+    p->mem = VK_NULL_HANDLE;
+drop_buffer:
+    if (p->buf) vkDestroyBuffer(V.dev, p->buf, NULL);
+    p->buf = VK_NULL_HANDLE;
+finish:
+    munmap(tmp, size);
+    for (int i = 0; i < nfd; i++) close(fds[i]);
+    if (result) AHardwareBuffer_release(ahb);
+    return result;
 }
 // A zero-copy pool's dma-buf mapped again over [mem, mem+len) in one piece per chunk, read-only (nvn_dirty_defrag: the mappings its protection split never merge). 0 = done
 int vk_pool_remap_ro(void *mem, size_t len) {
@@ -427,9 +528,9 @@ static void pool_add_one(const void *mem, uint64_t size, uint64_t base, uint64_t
 // 2023's gralloc aborts the process (no error returned) allocating a hardware buffer for Unicorn Overlord's 860 MB pool, while its pools up to 250 MB are fine
 static int zc_over(uint64_t size) { static uint64_t m = 1; if (m == 1) { const char *e = getenv("DM_VK_ZEROCOPY_MAX_MB"); m = e && atoi(e) > 0 ? (uint64_t)atoi(e) << 20 : 0; } return m && size > m; }
 static _Atomic int g_shadow_pools;
-static int pool_make_buffer(vkpool_t *p){
+static int pool_make_buffer(vkpool_t *p,int tracked){
     const void *mem=(void *)(uintptr_t)p->lo;uint64_t size=p->hi-p->lo,base=p->base,end=p->end;
-    int zc = ((uintptr_t)mem & 0xfff) || (size & 0xfff) ? -3 : getenv("DM_VK_NO_ZEROCOPY") ? -4 : zc_over(end - base) ? -5 : pool_zero_copy(p, (uint8_t *)mem, size);
+    int zc = ((uintptr_t)mem & 0xfff) || (size & 0xfff) ? -3 : getenv("DM_VK_NO_ZEROCOPY") ? -4 : zc_over(end - base) ? -5 : pool_zero_copy(p, (uint8_t *)mem, size, tracked);
     if (zc) {
         // -3 unaligned / -4 DM_VK_NO_ZEROCOPY / -5 over the DM_VK_ZEROCOPY_MAX_MB budget, else from pool_zero_copy:
         // -11 AHardwareBuffer_allocate, -12 socketpair, -13 send/receive of its handle, -14 mapping it to fill, -15 mapping it over the pool,
@@ -446,18 +547,17 @@ static int pool_make_buffer(vkpool_t *p){
     }
     return zc;
 }
-static void pool_materialize_locked(vkpool_t *p){
-    if (p->lazy || (p->linear_gpu_aliases && !p->buf)) {
-            // No command has ever referenced this pool's GPU buffer. Release
-            // protection before replacing its CPU mapping, preserving dirty
-            // generations for previously uploaded image copies.
-            nvn_dirty_release((void *)(uintptr_t)p->lo,(size_t)(p->hi-p->lo));
-            int copied=pool_make_buffer(p);
+static void pool_materialize_locked_mode(vkpool_t *p,int sparse){
+    if (p->lazy || ((p->linear_gpu_aliases || sparse) && !p->buf)) {
+            // Preserve protection and write generations while putting the
+            // same bytes in the GPU buffer's host mapping.
+            int copied=pool_make_buffer(p,1);
             if(p->zero_copy)p->cpu_file=0;
             __atomic_store_n(&p->lazy,0,__ATOMIC_RELEASE);__atomic_fetch_add(&g_pool_gen,1,__ATOMIC_RELEASE);
             VKLOG("cached pool GPU buffer created at first binding: %.2f MiB (%s)",(p->hi-p->lo)/1048576.0,copied?"copied":"zero-copy");
         }
 }
+static void pool_materialize_locked(vkpool_t *p) { pool_materialize_locked_mode(p,0); }
 void vk_pool_add_flags(const void *mem,uint64_t size,int flags) {
     vk_init();
     if (!size) return;
@@ -497,7 +597,7 @@ static void pool_add_one(const void *mem, uint64_t size, uint64_t base, uint64_t
         for(int i=0;i<g_npool;i++)if(p->lo<g_pool[i]->hi && g_pool[i]->lo<p->hi){disjoint=0;break;}
         if(disjoint){if(cpumode==NVN_MEMORY_POOL_FLAGS_CPU_CACHED)p->cpu_file=pool_cpu_file((void *)mem,size);p->lazy=1;pool_publish(p);pthread_rwlock_unlock(&g_pool_mu);return;}
     }
-    int zc = pool_make_buffer(p);
+    int zc = pool_make_buffer(p,0);
     pool_publish(p);
     pthread_rwlock_unlock(&g_pool_mu);
     static uint64_t zc_bytes, cp_bytes; if (zc) cp_bytes += size; else zc_bytes += size;
@@ -519,7 +619,7 @@ void mtl_pool_del(const void *mem) {
         if (p.ahb) AHardwareBuffer_release(p.ahb);
     }
 }
-vkpool_t *vk_pool_of(uint64_t addr, uint64_t len) {
+static vkpool_t *pool_of(uint64_t addr, uint64_t len, int report_sparse, int report_chunks) {
     if(len>UINT64_MAX-addr)return NULL;
     // the last pools this thread found, while none was added or removed: the replay looks up every buffer binding of every draw, and the read lock alone was ~6% of it
     static __thread struct { uint32_t gen; vkpool_t *p[4]; } c;   // gen: g_pool_gen + 1 (0: empty)
@@ -536,10 +636,11 @@ vkpool_t *vk_pool_of(uint64_t addr, uint64_t len) {
                                        else if (addr >= g_pool[i]->lo && addr < g_pool[i]->hi && addr + len <= g_pool[i]->end) across = 1;
     pthread_rwlock_unlock(&g_pool_mu);
     if (r) { if (c.gen != g) { memset(&c, 0, sizeof c); c.gen = g; } memmove(&c.p[1], &c.p[0], 3 * sizeof *c.p); c.p[0] = r; }
-    if (!r && across) { static uint64_t n; uint64_t k = ++n; if (!(k & (k - 1))) LOG("[RED] [vk] %llu ranges across two chunks of a memory pool (ZC_CHUNK; this one %#llx +%#llx): no buffer for them", (unsigned long long)k, (unsigned long long)addr, (unsigned long long)len); }
-    if (!r && vk_atlas_enabled()) { int nvn_sparse_owns_address(uint64_t); if(nvn_sparse_owns_address(addr))die("[RED] [vk] sparse virtual buffer access is not supported by the atlas sampling path"); }
+    if (!r && across && report_chunks) { static uint64_t n; uint64_t k = ++n; if (!(k & (k - 1))) LOG("[RED] [vk] %llu ranges across two chunks of a memory pool (ZC_CHUNK; this one %#llx +%#llx): no buffer for them", (unsigned long long)k, (unsigned long long)addr, (unsigned long long)len); }
+    if (!r && report_sparse && vk_atlas_enabled()) { int nvn_sparse_owns_address(uint64_t); if(nvn_sparse_owns_address(addr))die("[RED] [vk] sparse virtual buffer access is not supported by the atlas sampling path"); }
     return r;
 }
+vkpool_t *vk_pool_of(uint64_t addr, uint64_t len) { return pool_of(addr, len, 1, 1); }
 uint32_t vk_pool_gen(void) { return __atomic_load_n(&g_pool_gen, __ATOMIC_ACQUIRE); }   // pools added or removed (gfx_vk_exec.c's descriptor set memo: vk_pool_of's results hold while it is unchanged)
 vkpool_t *vk_pool_of_buffer(VkBuffer buffer){
     vkpool_t *found=NULL;pthread_rwlock_rdlock(&g_pool_mu);
@@ -558,9 +659,9 @@ void vk_pool_memory_census(void){
     VKLOG("copied pool census: %.2f MiB used by GPU bindings, %.2f MiB never bound",copied_used/1048576.0,copied_unused/1048576.0);
     for(unsigned i=0;i<count;i++)VKLOG("pool census: flags %#x, registered %.2f MiB, direct GPU buffer %.2f MiB (never bound %.2f MiB), %llu ranges",groups[i].flags,groups[i].bytes/1048576.0,groups[i].gpu/1048576.0,groups[i].unused/1048576.0,(unsigned long long)groups[i].count);
 }
-static void pool_use_locked(vkpool_t *p){
-    if (!pool_has_gpu_access(p)) die("[RED] [vk] direct GPU buffer access to a GPU_NO_ACCESS pool");
-    pool_materialize_locked(p);
+static void pool_use_locked_mode(vkpool_t *p,int sparse){
+    if (!pool_has_gpu_access(p) && !sparse) die("[RED] [vk] direct GPU buffer access to a GPU_NO_ACCESS pool");
+    pool_materialize_locked_mode(p,sparse);
     if(!p->buf)die("[RED] [vk] direct GPU buffer access to a GPU_NO_ACCESS pool");
     if(p->shadow && !__atomic_load_n(&p->gpu_used,__ATOMIC_ACQUIRE)){
         if(!p->gpu_used){
@@ -576,18 +677,44 @@ static void pool_use_locked(vkpool_t *p){
     }
     __atomic_store_n(&p->gpu_used,1,__ATOMIC_RELAXED);
 }
-VkBuffer vk_pool_buffer(vkpool_t *p){
-    if (!pool_has_gpu_access(p)) die("[RED] [vk] direct GPU buffer access to a GPU_NO_ACCESS pool");
+static void pool_use_locked(vkpool_t *p) { pool_use_locked_mode(p,0); }
+static VkBuffer pool_buffer(vkpool_t *p,int sparse){
+    if (!pool_has_gpu_access(p) && !sparse) die("[RED] [vk] direct GPU buffer access to a GPU_NO_ACCESS pool");
     if(__atomic_load_n(&p->lazy,__ATOMIC_ACQUIRE) || !p->buf || (p->shadow && !__atomic_load_n(&p->gpu_used,__ATOMIC_ACQUIRE))){
-        pthread_rwlock_wrlock(&g_pool_mu);pool_use_locked(p);pthread_rwlock_unlock(&g_pool_mu);
+        pthread_rwlock_wrlock(&g_pool_mu);pool_use_locked_mode(p,sparse);pthread_rwlock_unlock(&g_pool_mu);
     }
     if(!p->buf)die("[RED] [vk] direct GPU buffer access to a GPU_NO_ACCESS pool");
     __atomic_store_n(&p->gpu_used,1,__ATOMIC_RELAXED);return p->buf;
 }
+VkBuffer vk_pool_buffer(vkpool_t *p) { return pool_buffer(p,0); }
+// The physical pool has no direct NVN GPU address. A verified virtual
+// mapping can still expose its backing bytes to the GPU.
+VkBuffer vk_pool_sparse_buffer(vkpool_t *p) { return pool_buffer(p,(p->flags & NVN_MEMORY_POOL_FLAGS_PHYSICAL)!=0); }
 int vk_buf_at(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
     vkpool_t *p = vk_pool_of(addr, len ? len : 1);
     if (!p) return 0;
     *buf = vk_pool_buffer(p); *off = addr - p->lo; return 1;
+}
+int vk_indirect_buf_at(uint64_t addr, uint64_t len, VkBuffer *buf, VkDeviceSize *off) {
+    vkpool_t *pool = pool_of(addr, len, 0, 1);
+    if (pool) {
+        *buf = vk_pool_buffer(pool);
+        *off = addr - pool->lo;
+        return 1;
+    }
+    if (vk_atlas_enabled()) {
+        int nvn_sparse_resolve_address(uint64_t address, uint64_t bytes, uint64_t *physical_address);
+        uint64_t physical;
+        int mapped = nvn_sparse_resolve_address(addr, len, &physical);
+        if (mapped < 0) die("[RED] indirect buffer %#llx +%llu crosses a sparse hole or physical buffer boundary",
+                            (unsigned long long)addr, (unsigned long long)len);
+        if (mapped && (pool = pool_of(physical, len, 0, 1))) {
+            *buf = vk_pool_sparse_buffer(pool);
+            *off = physical - pool->lo;
+            return 1;
+        }
+    }
+    return 0;
 }
 int mtl_addr(uint64_t addr, uint64_t len, void **buf, uint64_t *off) {
     vkpool_t *p = vk_pool_of(addr, len ? len : 1);
@@ -660,7 +787,7 @@ static VkQueryPool g_tsq; uint64_t g_gpu_ns;
 enum { CQ = 64 };
 static VkQueryPool g_cq;
 #define SCRATCH_BLOCK (8u << 20)
-typedef struct { VkBuffer b; VkDeviceMemory m; uint8_t *p; VkDeviceSize size, used;unsigned idle; } scratch_blk;
+typedef struct { VkBuffer b; VkDeviceMemory m; uint8_t *p; VkDeviceSize size, used;unsigned idle; int gpu_only, touched; } scratch_blk;
 static uint64_t g_scratch_live,g_scratch_peak,g_scratch_released;
 void vk_scratch_stats(uint64_t *live,uint64_t *peak,uint64_t *released){*live=__atomic_load_n(&g_scratch_live,__ATOMIC_RELAXED);*peak=__atomic_load_n(&g_scratch_peak,__ATOMIC_RELAXED);*released=__atomic_load_n(&g_scratch_released,__ATOMIC_RELAXED);}
 static VkDeviceSize scratch_block_size(void){static VkDeviceSize size;if(!size){const char *e=getenv("DM_VK_SCRATCH_MB");size=e && atoi(e)>0?(VkDeviceSize)atoi(e)<<20:SCRATCH_BLOCK;}return size;}
@@ -687,7 +814,10 @@ struct vksub {
     dfree_t *df; int ndf, capdf;
     post_op *post; int npost, cappost;
     struct { uint64_t lo, hi; } gw[64]; int ngw;   // GPU writes into pool memory in this submission (sub_gpu_wrote), for pools_copy_back: nearby ones merged, and once full each joins the nearest
-    VkDescriptorBufferInfo gmem_map; uint32_t gmem_gen; unsigned gmem_count; int gmem_valid,gmem_coherent;
+    VkDescriptorBufferInfo gmem_map; uint32_t gmem_gen; uint64_t gmem_mapping;
+    unsigned gmem_count; int gmem_valid,gmem_coherent;
+    nvn_sparse_gpu_range *gmem_sparse_writes;
+    size_t ngmem_sparse_writes, capgmem_sparse_writes;
     const uint32_t **gmem_logs; unsigned ngmem_logs, capgmem_logs;
 };
 enum { GW_SUB = 64 };
@@ -726,33 +856,49 @@ static void pools_copy_back(const struct vksub *s) {
 static VkCommandBuffer g_slot_main_cb(void) { return g_slot[g_cur].main; }
 // DM_VK_PASS_TIMES=1: a timestamp before and after every render pass (the replay's per-frame line then lists the passes that cost the most GPU time)
 enum { PASSQ = 128 };   // passes timed per submission
-static VkQueryPool g_pq; static int g_pq_on = -1;
+static VkQueryPool g_pq;
 typedef struct { uint32_t w, h, fmt, draws, fidx; uint64_t compute, first[3], sequence; } pass_meta;   // fidx: legacy positional bucket; first/sequence retain actual shader identity
 enum { FPASSQ = 512 }; static int g_fpass;   // passes of the frame so far
-void vk_pass_frame(void) { g_fpass = 0; }   // a present: the next pass is the frame's first
+static unsigned g_pass_stride, g_pass_phase = 1;
+static int g_pass_selected, g_pass_steps;
+void vk_pass_frame(void) {
+    g_fpass = 0;
+    if (g_pq) {   // Rotate the sampled positions independently of periodic passes, such as cubemap refreshes.
+        g_pass_phase ^= g_pass_phase << 13;
+        g_pass_phase ^= g_pass_phase >> 17;
+        g_pass_phase ^= g_pass_phase << 5;
+    }
+}
 static pass_meta g_pmeta[NSLOT][PASSQ]; static int g_npass[NSLOT];
 static double g_pacc[FPASSQ]; static uint32_t g_pcnt[FPASSQ]; static pass_meta g_plast[FPASSQ]; static int g_pmax;   // by the pass's place in its frame (the completion thread adds)
+static uint64_t g_pass_seen, g_pass_read;
 static pthread_mutex_t g_pass_stats_mu=PTHREAD_MUTEX_INITIALIZER;
 #include "gfx_vk_pass_keys.inc"
-static int pass_times_on(void) { if (g_pq_on < 0) { const char *e = getenv("DM_VK_PASS_TIMES"); g_pq_on = e && atoi(e); } return g_pq_on && g_pq; }
 static void step_ts(int end, uint32_t w, uint32_t h, uint32_t fmt, uint32_t draws, uint64_t compute) {
-    if (!pass_times_on() || g_cur < 0) return; int *n = &g_npass[g_cur]; if (*n >= PASSQ) return;
+    if (!g_pass_stride || g_cur < 0) return;
+    int *n = &g_npass[g_cur], ordinal = g_fpass;
+    if (end) { g_fpass++; g_pass_steps++; }
+    else g_pass_selected = *n < PASSQ && (unsigned)ordinal % g_pass_stride == g_pass_phase % g_pass_stride;
+    if (!g_pass_selected) return;
     vkCmdWriteTimestamp(g_slot_main_cb(), end ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_pq, (uint32_t)(g_cur * PASSQ * 2 + *n * 2 + end));
-    if (end) { pass_meta *m=&g_pmeta[g_cur][*n];*m=(pass_meta){.w=w,.h=h,.fmt=fmt,.draws=draws,.fidx=(uint32_t)(g_fpass < FPASSQ - 1 ? g_fpass : FPASSQ - 1),.compute=compute};
-        if(!compute){memcpy(m->first,g_pass_first,sizeof m->first);m->sequence=g_pass_sequence;}(*n)++; g_fpass++; }
+    if (end) { pass_meta *m=&g_pmeta[g_cur][*n];*m=(pass_meta){.w=w,.h=h,.fmt=fmt,.draws=draws,.fidx=(uint32_t)(ordinal < FPASSQ - 1 ? ordinal : FPASSQ - 1),.compute=compute};
+        if(!compute){memcpy(m->first,g_pass_first,sizeof m->first);m->sequence=g_pass_sequence;}(*n)++; g_pass_selected = 0; }
 }
 void vk_pass_ts(int end, uint32_t w, uint32_t h, uint32_t fmt, uint32_t draws) {
-    if(!end){memset(g_pass_first,0,sizeof g_pass_first);memset(g_pass_previous,0,sizeof g_pass_previous);g_pass_sequence=0;}
     step_ts(end,w,h,fmt,draws,0);
+    if (!end && g_pass_selected) { memset(g_pass_first, 0, sizeof g_pass_first); memset(g_pass_previous, 0, sizeof g_pass_previous); g_pass_sequence = 0; }
 }
 void vk_compute_ts(int end, uint64_t key, uint32_t x, uint32_t y, uint32_t z) { step_ts(end,x,y,z,0,key); }
 void vk_pass_report(void) {   // the most expensive passes since the last report, then the counters start again
-    if (!pass_times_on()) return;
+    if (!g_pq) return;
     pthread_mutex_lock(&g_pass_stats_mu);
+    if (!g_pass_seen) { pthread_mutex_unlock(&g_pass_stats_mu); return; }
+    VKLOG("pass timing coverage: %llu sampled of %llu steps", (unsigned long long)g_pass_read, (unsigned long long)g_pass_seen);
+    g_pass_read = g_pass_seen = 0;
     static int idx[FPASSQ]; int m = g_pmax; for (int i = 0; i < m; i++) idx[i] = i;
     for (int i = 0; i < m; i++) for (int j = i + 1; j < m; j++) if (g_pcnt[idx[j]] && (!g_pcnt[idx[i]] || g_pacc[idx[j]] / g_pcnt[idx[j]] > g_pacc[idx[i]] / g_pcnt[idx[i]])) { int t = idx[i]; idx[i] = idx[j]; idx[j] = t; }
     double tot = 0; for (int i = 0; i < m; i++) if (g_pcnt[i]) tot += g_pacc[i] / g_pcnt[i];
-    char b[2000]; int o = snprintf(b, sizeof b, "steps by GPU time (%d steps, %.2f ms in timed steps per frame):", m, tot);
+    char b[2000]; int o = snprintf(b, sizeof b, "steps by GPU time (%d positions, %.2f ms summed position averages):", m, tot);
     for (int i = 0; i < m && i < 16 && o < (int)sizeof b - 130; i++) { int k = idx[i]; if (!g_pcnt[k]) continue;
         if(g_plast[k].compute)o+=snprintf(b+o,sizeof b-(size_t)o," #%d CS %016llx %.2f ms (%ux%ux%u groups);",k,(unsigned long long)g_plast[k].compute,g_pacc[k]/g_pcnt[k],g_plast[k].w,g_plast[k].h,g_plast[k].fmt);
         else o += snprintf(b + o, sizeof b - (size_t)o, " #%d %.2f ms (%ux%u fmt %u, %u draws over %u px wide);", k, g_pacc[k] / g_pcnt[k], g_plast[k].w, g_plast[k].h, g_plast[k].fmt, g_plast[k].draws & 0xffff, g_plast[k].draws >> 16); }
@@ -811,10 +957,10 @@ static void slot_recycle(vksub_t *s) {   // the GPU has passed this slot's last 
     s->ndf = 0;
     int kept=0;unsigned idle_small=0;uint64_t reclaimed=0;VkDeviceSize base=scratch_block_size();
     for(int i=0;i<s->nblk;i++){
-        scratch_blk b=s->blk[i];if(b.used)b.idle=0;else if(b.idle<3)b.idle++;
+        scratch_blk b=s->blk[i];if(b.touched)b.idle=0;else if(b.idle<3)b.idle++;
         int release=b.idle>=3 && (b.size>base || idle_small>=2);
-        if(release){vkUnmapMemory(V.dev,b.m);vkDestroyBuffer(V.dev,b.b,NULL);vk_memory_free(V.dev,b.m,NULL);reclaimed+=b.size;}
-        else{if(!b.used && b.size<=base)idle_small++;b.used=0;s->blk[kept++]=b;}
+        if(release){if(b.p)vkUnmapMemory(V.dev,b.m);vkDestroyBuffer(V.dev,b.b,NULL);vk_memory_free(V.dev,b.m,NULL);reclaimed+=b.size;}
+        else{if(!b.touched && b.size<=base)idle_small++;b.used=0;b.touched=0;s->blk[kept++]=b;}
     }
     s->nblk=kept;if(reclaimed){__atomic_sub_fetch(&g_scratch_live,reclaimed,__ATOMIC_RELAXED);__atomic_add_fetch(&g_scratch_released,reclaimed,__ATOMIC_RELAXED);
         if(reclaimed>=(32u<<20))VKLOG("scratch cache: released %.2f MiB after completed idle submissions",reclaimed/1048576.0);}
@@ -849,7 +995,7 @@ void vk_cmd_split(void) {
             pthread_mutex_lock(&g_vk_queue_mu);
             if (s->trace_begin_ns && !s->trace_first_submit_ns) s->trace_first_submit_ns = vk_monotonic_ns();
             VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu);
-            if (r) { void vk_crumbs_report(void); vk_crumbs_report(); die("[vk] vkQueueSubmit (part): %d (device lost?)", r); }
+            if (r) { vk_report_failed_submit(r); die("[vk] vkQueueSubmit (part): %d (device lost?)", r); }
             { static int n; if (n++ < 3) VKLOG("a long submission: part %d sent early", s->nmain_used); }
             s->timestamp_started_early = g_tsq != VK_NULL_HANDLE;
             s->nmain_sent = s->nmain_used;
@@ -884,7 +1030,7 @@ void vk_cmd_sync_host(void) {   // caller has ended its pass and landed deferred
     VkResult result=vkQueueSubmit(V.q,1,&submit,fence);
     if(idle && result==VK_SUCCESS)result=vkQueueWaitIdle(V.q);pthread_mutex_unlock(&g_vk_queue_mu);
     if(!idle && result==VK_SUCCESS)result=vkWaitForFences(V.dev,1,&fence,VK_TRUE,UINT64_MAX);
-    VKCHK(result);
+    if(result!=VK_SUCCESS){vk_report_failed_submit(result);die("[vk] host synchronization failed: %d",result);}
     s->timestamp_started_early = g_tsq != VK_NULL_HANDLE;
     // Reuse the completed current command buffers, so repeated indirect spill
     // dispatches do not consume the finite list of early-submission parts.
@@ -900,34 +1046,51 @@ VkCommandBuffer vk_upload_cmd(void) {
     if (!s->up_used) { VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}; VKCHK(vkBeginCommandBuffer(s->up, &bi)); s->up_used = 1; g_up_gen++; }
     return s->up;
 }
-void *vk_scratch(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
+static scratch_blk *scratch_take(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off, int gpu_only) {
     vksub_t *s = cur(); if (!align) align = 16;VkDeviceSize blk=scratch_block_size();
     for (int i = 0; i < s->nblk; i++) {
         scratch_blk *b = &s->blk[i]; VkDeviceSize o = (b->used + align - 1) & ~(align - 1);
+        if (b->gpu_only != gpu_only) continue;
         // A tiny uniform must not keep an otherwise idle loading-sized buffer
         // alive. Ordinary requests use the bounded base-sized blocks instead.
         if(n<=blk && b->size>blk)continue;
-        if (o + n <= b->size) { b->used = o + n; *buf = b->b; *off = o; return b->p + o; }
+        if (o + n <= b->size) { b->used = o + n; b->touched = 1; *buf = b->b; *off = o; return b; }
     }
     if (s->nblk == s->capblk) { s->capblk = s->capblk ? 2 * s->capblk : 8; s->blk = realloc(s->blk, s->capblk * sizeof *s->blk); }
     scratch_blk *b = &s->blk[s->nblk++]; memset(b, 0, sizeof *b);
+    b->gpu_only = gpu_only;
     b->size = n > blk ? (n + 0xffff) & ~0xffffull : blk;
     VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, b->size, POOL_USAGE, VK_SHARING_MODE_EXCLUSIVE};
     VKCHK(vkCreateBuffer(V.dev, &bi, NULL, &b->b));
     VkMemoryRequirements req; vkGetBufferMemoryRequirements(V.dev, b->b, &req);
     VkMemoryAllocateFlagsInfo address_flags={VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO,NULL,V.has_bda?VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT:0};
-    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &address_flags, req.size, vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)};
+    VkMemoryPropertyFlags required = gpu_only ? VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT :
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    uint32_t memory_type = vk_mem_type(req.memoryTypeBits, required, 0);
+    if (gpu_only && memory_type == UINT32_MAX) memory_type = vk_mem_type(req.memoryTypeBits, 0, 0);
+    VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &address_flags, req.size, memory_type};
     VKCHK(vk_memory_allocate(V.dev, &ai, NULL, &b->m)); VKCHK(vkBindBufferMemory(V.dev, b->b, b->m, 0));
-    void *m; VKCHK(vkMapMemory(V.dev, b->m, 0, VK_WHOLE_SIZE, 0, &m)); b->p = m;
+    if (!gpu_only) { void *m; VKCHK(vkMapMemory(V.dev, b->m, 0, VK_WHOLE_SIZE, 0, &m)); b->p = m; }
     uint64_t live=__atomic_add_fetch(&g_scratch_live,b->size,__ATOMIC_RELAXED),peak=__atomic_load_n(&g_scratch_peak,__ATOMIC_RELAXED);
     while(peak<live && !__atomic_compare_exchange_n(&g_scratch_peak,&peak,live,0,__ATOMIC_RELAXED,__ATOMIC_RELAXED)){}
-    b->used = n; *buf = b->b; *off = 0; return b->p;
+    b->used = n; b->touched = 1; *buf = b->b; *off = 0; return b;
+}
+void *vk_scratch(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
+    scratch_blk *b = scratch_take(n, align, buf, off, 0);
+    return b->p + *off;
+}
+void vk_scratch_gpu(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
+    scratch_take(n, align, buf, off, 1);
+}
+void vk_scratch_gpu_rewind(void) {
+    vksub_t *s = cur();
+    for (int i = 0; i < s->nblk; i++) if (s->blk[i].gpu_only) s->blk[i].used = 0;
 }
 const void *vk_scratch_read(VkBuffer buf, VkDeviceSize off, VkDeviceSize n) {
     vksub_t *s = cur();
     for (int i = 0; i < s->nblk; i++) {
         const scratch_blk *b = &s->blk[i];
-        if (b->b == buf && off <= b->used && n <= b->used - off) return b->p + off;
+        if (b->p && b->b == buf && off <= b->used && n <= b->used - off) return b->p + off;
     }
     return NULL;
 }
@@ -1093,7 +1256,13 @@ void mtl_sub_begin(void) {
     if (g_cq) vkCmdResetQueryPool(s->main, g_cq, (uint32_t)g_cur * CQ, CQ);
     s->ncq = 0;
     occ_sub_begin(s);
-    g_npass[g_cur] = 0; if (pass_times_on()) vkCmdResetQueryPool(s->main, g_pq, (uint32_t)(g_cur * PASSQ * 2), PASSQ * 2);
+    g_npass[g_cur] = g_pass_selected = g_pass_steps = 0;
+    if (g_pq) {
+        const char *e = getenv("DM_VK_PASS_STRIDE");
+        int stride = e ? atoi(e) : 1;
+        g_pass_stride = stride > 0 ? (unsigned)stride : 0;
+        if (g_pass_stride) vkCmdResetQueryPool(s->main, g_pq, (uint32_t)(g_cur * PASSQ * 2), PASSQ * 2);
+    }
     vk_exec_reset();
 }
 void mtl_sub_event(volatile uint32_t *val, uint32_t mode, uint32_t v) { post((post_op){.kind=1,.val=val,.mode=mode,.v=v,.q=-1}); }
@@ -1116,14 +1285,115 @@ void vk_img_barrier_all(VkCommandBuffer cb) {
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &b, 0, NULL, 0, NULL);
 }
 void vk_gpu_wrote(uint64_t a, uint64_t n);
+typedef struct { uint64_t lo, hi, fence; } texture_source_copy;
+enum { TEXTURE_SOURCE_COPIES = 256 };
+static texture_source_copy g_texture_source_copies[TEXTURE_SOURCE_COPIES];
+static unsigned g_texture_source_copy_count;
+
+static void texture_source_record(uint64_t dst, uint64_t size) {
+    uint64_t finished = vk_fence_done(), hi = dst + size;
+    unsigned kept = 0;
+    for (unsigned i = 0; i < g_texture_source_copy_count; i++) {
+        texture_source_copy copy = g_texture_source_copies[i];
+        if (copy.fence <= finished) continue;
+        if (copy.fence == g_fence + 1 && dst <= copy.hi && copy.lo <= hi) {
+            if (copy.lo < dst) dst = copy.lo;
+            if (copy.hi > hi) hi = copy.hi;
+            continue;
+        }
+        g_texture_source_copies[kept++] = copy;
+    }
+    if (kept == TEXTURE_SOURCE_COPIES) {
+        // Keep every pending destination covered even when there are many
+        // disjoint ranges. A subsequent overlapping read can retire the union.
+        for (unsigned i = 0; i < kept; i++) {
+            texture_source_copy copy = g_texture_source_copies[i];
+            if (copy.lo < dst) dst = copy.lo;
+            if (copy.hi > hi) hi = copy.hi;
+        }
+        kept = 0;
+    }
+    g_texture_source_copies[kept++] = (texture_source_copy){dst, hi, g_fence + 1};
+    g_texture_source_copy_count = kept;
+}
+
+void vk_copy_texture_source(const void *address, uint64_t size) {
+    if (!g_texture_source_copy_count || !address || !size) return;
+    uint64_t lo = (uintptr_t)address, hi = lo + size, finished = vk_fence_done();
+    for (unsigned i = 0; i < g_texture_source_copy_count; i++) {
+        texture_source_copy copy = g_texture_source_copies[i];
+        if (copy.fence <= finished || lo >= copy.hi || hi <= copy.lo) continue;
+        // CPU deswizzle needs completed bytes. Linear Vulkan uploads use a
+        // command buffer submitted before the current main buffer, so they
+        // also need the preceding buffer copies sent first.
+        vk_end_pass_land();
+        vk_cmd_sync_host();
+        pools_copy_back(cur());
+        g_texture_source_copy_count = 0;
+        static unsigned reports;
+        if (reports++ < 12) VKLOG("ordered texture upload after a buffer copy: %#llx +%llu",
+            (unsigned long long)lo, (unsigned long long)size);
+        break;
+    }
+}
+
+typedef struct {
+    uint64_t base, end;
+} copy_pool_range;
+
+static int copy_pool_range_at(uint64_t addr, uint64_t size, copy_pool_range *range) {
+    vkpool_t *p = pool_of(addr, size, 1, 0);
+    if (!p) p = pool_of(addr, 1, 1, 0);
+    if (!p || size > p->end - addr || !pool_has_gpu_access(p)) return 0;
+    *range = (copy_pool_range){p->base, p->end};
+    return 1;
+}
+
+static vkpool_t *copy_pool_chunk(uint64_t addr, uint64_t size, copy_pool_range range) {
+    vkpool_t *p = pool_of(addr, size, 1, 0);
+    if (!p) p = pool_of(addr, 1, 1, 0);
+    if (p && p->base == range.base && p->end == range.end) return p;
+    pthread_rwlock_rdlock(&g_pool_mu);
+    p = NULL;
+    for (int i = 0; i < g_npool; i++) {
+        vkpool_t *candidate = g_pool[i];
+        if (candidate->base == range.base && candidate->end == range.end &&
+            candidate->lo <= addr && addr < candidate->hi) {
+            p = candidate;
+            break;
+        }
+    }
+    pthread_rwlock_unlock(&g_pool_mu);
+    return p;
+}
+
 void mtl_sub_copy(uint64_t src, uint64_t dst, uint64_t n) {
-    VkBuffer sb, db; VkDeviceSize so, dof;
     if (!n) return;
-    if (!vk_buf_at(src, n, &sb, &so) || !vk_buf_at(dst, n, &db, &dof)) { VKRED_ONCE(1, "buffer copy outside the memory pools (%#llx → %#llx, %llu bytes)", (unsigned long long)src, (unsigned long long)dst, (unsigned long long)n); return; }
+    copy_pool_range source, destination;
+    if (!copy_pool_range_at(src, n, &source) || !copy_pool_range_at(dst, n, &destination)) {
+        VKRED_ONCE(1, "buffer copy outside the memory pools (%#llx → %#llx, %llu bytes)", (unsigned long long)src, (unsigned long long)dst, (unsigned long long)n);
+        return;
+    }
     vk_end_pass_land();
-    VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
-    VkBufferCopy r = {so, dof, n}; vkCmdCopyBuffer(cb, sb, db, 1, &r);
-    vk_img_barrier_all(cb); vk_gpu_wrote(dst, n);
+    VkCommandBuffer cb = vk_cmd();
+    vk_img_barrier_all(cb);
+    // NVN copies may cross Android's backing-buffer boundaries inside a
+    // single pool. Skywalker Saga's font atlas uploads span those boundaries.
+    for (uint64_t done = 0; done < n;) {
+        uint64_t from = src + done, to = dst + done, size = n - done;
+        vkpool_t *sp = copy_pool_chunk(from, size, source);
+        vkpool_t *dp = copy_pool_chunk(to, size, destination);
+        if (!sp || !dp) die("[RED] [vk] buffer copy's registered pool changed during replay");
+        if (size > sp->hi - from) size = sp->hi - from;
+        if (size > dp->hi - to) size = dp->hi - to;
+        VkBufferCopy region = {from - sp->lo, to - dp->lo, size};
+        vkCmdCopyBuffer(cb, vk_pool_buffer(sp), vk_pool_buffer(dp), 1, &region);
+        done += size;
+    }
+    vk_img_barrier_all(cb);
+    vk_gpu_wrote(dst, n);
+    nvn_dirty_gpu_written((const void *)(uintptr_t)dst, n);
+    texture_source_record(dst, n);
 }
 void mtl_sub_fill(uint64_t dst, uint64_t n, uint32_t value) {
     VkBuffer db; VkDeviceSize dof;
@@ -1203,6 +1473,7 @@ int vk_ubd_overlaps(uint64_t a, uint64_t n) { for (int i = 0; i < g_nubd; i++) i
 // until it has, a CPU read of that memory (vk_ubd_read: a shadow, a handle in a uniform buffer) may see the bytes from before them or after them
 typedef struct { uint64_t lo, hi, fence; } gpuw_t; enum { GW_MAX = 1024 };
 static gpuw_t g_gw[GW_MAX]; static int g_ngw; static uint64_t g_gw_overflow_fence; uint64_t g_ubd_racy;
+uint64_t g_vk_sparse_write_epoch;
 static void sub_gpu_wrote(uint64_t a, uint64_t n) {   // into the open submission's list (pools_copy_back)
     if (g_cur < 0 || !n) return;
     vksub_t *s = &g_slot[g_cur]; uint64_t lo = a, hi = a + n, bd = ~0ull; int best = -1;
@@ -1212,6 +1483,7 @@ static void sub_gpu_wrote(uint64_t a, uint64_t n) {   // into the open submissio
 }
 #include "gfx_vk_gmem.inc"
 void vk_gpu_wrote(uint64_t a, uint64_t n) {
+    g_vk_sparse_write_epoch++;
     uint64_t f = g_fence + 1;
     for (int i = g_ngw - 1; i >= 0 && g_gw[i].fence == f; i--) if (g_gw[i].lo <= a && a + n <= g_gw[i].hi) return;
     if (g_ngw == GW_MAX) { uint64_t done = vk_fence_done(); int o = 0; for (int i = 0; i < g_ngw; i++) if (g_gw[i].fence > done) g_gw[o++] = g_gw[i]; g_ngw = o; }
@@ -1229,10 +1501,11 @@ int vk_gpu_pending(uint64_t a, uint64_t n) {
 // Memory the GPU uses in place (zero-copy, not a copied shadow), readable by the CPU, under no other pool or GPU alias, and with no GPU write to it
 // outstanding: what the CPU reads there is what a GPU copy at this point of the command stream would read. Lets the compact shadow pool skip a GPU
 // copy and host wait (gfx_vk_shadow_pool.inc); OoT's forest took ~19 + ~10 ms a frame in those waits
-int vk_pool_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n) {
+static int pool_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n, int sparse) {
     const uint64_t end = a + n; int ok;
     pthread_rwlock_rdlock(&g_pool_mu);
-    ok = p->zero_copy && !p->shadow && (p->flags & 7) != NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS && !(p->flags & (NVN_MEMORY_POOL_FLAGS_VIRTUAL | NVN_MEMORY_POOL_FLAGS_PHYSICAL))
+    ok = p->zero_copy && !p->shadow && (p->flags & 7) != NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS &&
+      !(p->flags & (NVN_MEMORY_POOL_FLAGS_VIRTUAL | (sparse ? 0 : NVN_MEMORY_POOL_FLAGS_PHYSICAL)))
       && !__atomic_load_n(&p->linear_gpu_aliases, __ATOMIC_ACQUIRE) && a >= p->lo && end >= a && end <= p->hi;
     // (no other pool over any of this one: then none over the range. Kept per pool until pools change: OoT has about 4,600 chunks, and DM_VK_UBO_SNAP asks per binding)
     static _Thread_local struct { const vkpool_t *p; uint32_t gen; int alone; } one[256]; unsigned k = (unsigned)((uintptr_t)p >> 6) % 256; uint32_t gen = __atomic_load_n(&g_pool_gen, __ATOMIC_ACQUIRE);
@@ -1242,6 +1515,8 @@ int vk_pool_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n) {
     pthread_rwlock_unlock(&g_pool_mu);
     return ok && !vk_gpu_pending(a, n);
 }
+int vk_pool_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n) { return pool_cpu_exact(p, a, n, 0); }
+int vk_pool_sparse_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n) { return pool_cpu_exact(p, a, n, 1); }
 // what a GPU read of [a, a + n) sees at this point of the command stream, into dst (memory, then the deferred updates in order)
 void vk_ubd_read(uint64_t a, uint64_t n, uint8_t *dst) {
     if (vk_gpu_pending(a, n)) { static int k; g_ubd_racy++; if (k < 20) { k++; int cov = 0; for (int i = 0; i < g_nubd; i++) if (g_ubd[i].lo <= a && a + n <= g_ubd[i].hi) cov = 1;
@@ -1267,9 +1542,9 @@ int vk_ubd_plain(uint64_t a, uint64_t n) {
 // 9-14 without): the depth pre-pass and the colour pass of a terrain patch are replayed some milliseconds apart and still get different placements. What clears
 // them is three submission slots (its android.tsv). Kept for a pipeline that replays a whole frame before the game's update thread wakes
 int g_ubo_snap;
-int vk_ubd_shadow(uint64_t a, uint64_t n, VkBuffer *buf, VkDeviceSize *off) {
+int vk_ubd_shadow(uint64_t a, uint64_t n, VkBuffer *buf, VkDeviceSize *off, int unaligned) {
     int upd = g_nubd && vk_ubd_overlaps(a, n);
-    if (!upd && !g_ubo_snap) return 0;   // (a binding no deferred update touches reads memory on the GPU, after the in-flight copies: no shadow needed)
+    if (!upd && !g_ubo_snap && !unaligned) return 0;
     enum { NC = 1024 }; static struct { uint64_t a, n, gen, sub; VkBuffer b; VkDeviceSize o; } c[NC];   // (sub: scratch lives for one submission, and the generation moves with updates alone)
     unsigned k = (unsigned)((a ^ n * 0x9E3779B97F4A7C15ull) >> 6) % NC;
     extern int g_x_noshc; if (c[k].a == a && c[k].n == n && c[k].gen == g_ubd_gen && c[k].sub == g_fence && !g_x_noshc) { *buf = c[k].b; *off = c[k].o; return 1; }
@@ -1294,7 +1569,7 @@ void mtl_sub_index(const uint64_t *h, int n) { (void)h; (void)n; }
 void mtl_exec_rest(const uint64_t *h, int n) { (void)h; (void)n; }
 
 // completion: a queue of committed submissions, each with its CPU-visible effects
-typedef struct cpend { uint64_t fence, frame, trace_begin_ns, trace_first_submit_ns, trace_last_submit_ns; post_op *ops; int n; int slot, rslot; VkQueryPool oq;uint32_t noq;int npass; pass_meta pmeta[PASSQ]; struct cpend *next; } cpend;
+typedef struct cpend { uint64_t fence, frame, trace_begin_ns, trace_first_submit_ns, trace_last_submit_ns; post_op *ops; int n; int slot, rslot; VkQueryPool oq;uint32_t noq;int npass, pass_steps; pass_meta pmeta[PASSQ]; struct cpend *next; } cpend;
 static cpend *g_ch, *g_ct; static pthread_mutex_t g_cmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_ccv = PTHREAD_COND_INITIALIZER;
 uint64_t guest_ns(void);
 static uint64_t gpu_ticks(void) { uint64_t g = guest_ns(); if (!g) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); g = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; } return nvn_timestamp_from_ns(g); }
@@ -1357,14 +1632,16 @@ static void *completion_main(void *a) {
                   __atomic_store_n(&g_frame_gpu[k], ns, __ATOMIC_RELEASE);
                   __atomic_store_n(&g_frame_gpu_of[k], c->frame + 1, __ATOMIC_RELEASE);
               } } }
-        if (g_pq && pass_times_on() && c->slot >= 0) {   // this submission's passes
+        if (g_pq && c->slot >= 0 && c->pass_steps) {   // this submission's passes
             int np = c->npass; uint64_t t[PASSQ * 2];
-            if (np && vkGetQueryPoolResults(V.dev, g_pq, (uint32_t)(c->slot * PASSQ * 2), (uint32_t)np * 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
-                pthread_mutex_lock(&g_pass_stats_mu);
+            int ready = np && vkGetQueryPoolResults(V.dev, g_pq, (uint32_t)(c->slot * PASSQ * 2), (uint32_t)np * 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS;
+            pthread_mutex_lock(&g_pass_stats_mu);
+            g_pass_seen += (unsigned)c->pass_steps;
+            if (ready) {
                 for (int i = 0; i < np; i++) if (t[2 * i + 1] > t[2 * i]) { int f = (int)c->pmeta[i].fidx; double ms=(double)(t[2 * i + 1] - t[2 * i]) * V.props.limits.timestampPeriod / 1e6;
-                    g_pacc[f] += ms;g_pcnt[f]++;g_plast[f] = c->pmeta[i];if (f + 1 > g_pmax) g_pmax = f + 1;pass_keys_add(&c->pmeta[i],ms); }
-                pthread_mutex_unlock(&g_pass_stats_mu);
+                    g_pass_read++;g_pacc[f] += ms;g_pcnt[f]++;g_plast[f] = c->pmeta[i];if (f + 1 > g_pmax) g_pmax = f + 1;pass_keys_add(&c->pmeta[i],ms); }
             }
+            pthread_mutex_unlock(&g_pass_stats_mu);
         }
         uint64_t now = gpu_ticks(), tend = 0;
         if (g_tsq && c->slot >= 0) { uint64_t t[2]; if (vkGetQueryPoolResults(V.dev, g_tsq, 2 * (uint32_t)c->slot, 2, sizeof t, t, 8, VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) tend = t[1]; }
@@ -1442,7 +1719,7 @@ uint64_t mtl_sub_commit(void) {
     uint64_t last_submit = s->trace_begin_ns ? vk_monotonic_ns() : 0;
     VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu);
     clock_gettime(CLOCK_MONOTONIC, &t1); g_ns_submit += (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000000ll + (t1.tv_nsec - t0.tv_nsec));
-    if (r) { void vk_crumbs_report(void); vk_crumbs_report(); die("[vk] vkQueueSubmit: %d (device lost?)", r); }
+    if (r) { vk_report_failed_submit(r); die("[vk] vkQueueSubmit: %d (device lost?)", r); }
     for (int i=0;i<s->niso_used;i++) s->iso_last_fence[i]=f;
     s->fence = f;
     cpend *c = calloc(1, sizeof *c); c->fence = f; c->frame = __atomic_load_n(&g_cur_frame, __ATOMIC_RELAXED); c->n = s->npost; c->rslot = g_cur; c->slot = s->no_ts ? -1 : g_cur; s->no_ts = 0;
@@ -1453,6 +1730,7 @@ uint64_t mtl_sub_commit(void) {
     if (c->slot >= 0 && s->compile_wait_ns >= 4000000)
         __atomic_store_n(&g_frame_compile_overlap[c->frame % 64], c->frame + 1, __ATOMIC_RELEASE);
     c->oq=s->oq;c->noq=s->noq;
+    c->pass_steps = g_pass_steps;
     c->npass = g_npass[g_cur]; memcpy(c->pmeta, g_pmeta[g_cur], sizeof(pass_meta) * (size_t)c->npass);
     if (s->npost) { c->ops = malloc(s->npost * sizeof *c->ops); memcpy(c->ops, s->post, s->npost * sizeof *c->ops); }
     pthread_mutex_lock(&g_cmu); if (g_ct) g_ct->next = c; else g_ch = c; g_ct = c; pthread_cond_signal(&g_ccv); pthread_mutex_unlock(&g_cmu);

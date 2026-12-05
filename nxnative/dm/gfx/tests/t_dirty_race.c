@@ -115,6 +115,47 @@ static void generation_publish(size_t pg, int batch) {
     nvn_dirty_remove_range(page); munmap(page, len);
 }
 
+typedef struct { uint8_t *address, *copy; int fd; } replacement;
+static int replace_run(void *context, size_t offset, size_t size, int read_only) {
+    replacement *r = context;
+    uint8_t *address = r->address + offset;
+    memcpy(r->copy + offset, address, size);
+    return mmap(address, size, read_only ? PROT_READ : PROT_READ | PROT_WRITE,
+                MAP_SHARED | MAP_FIXED, r->fd, (off_t)offset) == address ? 0 : -1;
+}
+static void same_bytes_replacement(size_t pg) {
+    char name[] = "/tmp/nvn-dirty-replacement-XXXXXX";
+    int fd = mkstemp(name);
+    if (fd < 0) { perror("mkstemp"); g_fail++; return; }
+    unlink(name);
+    size_t len = 2 * pg;
+    if (ftruncate(fd, (off_t)len)) { perror("ftruncate"); close(fd); g_fail++; return; }
+    uint8_t *p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    uint8_t *copy = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (p == MAP_FAILED || copy == MAP_FAILED) {
+        perror("mmap"); g_fail++;
+    } else {
+        p[0] = 19; p[pg] = 31;
+        nvn_dirty_add_range(p, len);
+        nvn_dirty_protect(p, pg);
+        uint64_t stamp = nvn_dirty_now();
+        replacement r = {p, copy, fd};
+        EXPECT("backing replacement succeeds", 0, nvn_dirty_replace_mapping(p, len, replace_run, &r));
+        EXPECT("byte contents survive", 50, p[0] + p[pg]);
+        EXPECT("same bytes do not increment the dirty clock", stamp, nvn_dirty_now());
+        p[pg] = 47;
+        EXPECT("previously writable page is writable", 47, p[pg]);
+        EXPECT("writable page still has its original generation", 0, nvn_dirty_since(p + pg, 1, stamp));
+        p[0] = 89;
+        EXPECT("protected page remains tracked after replacement", 1, nvn_dirty_since(p, 1, stamp));
+        EXPECT("writes reach the replacement's shared backing", 89, copy[0]);
+        nvn_dirty_remove_range(p);
+    }
+    if (p != MAP_FAILED) munmap(p, len);
+    if (copy != MAP_FAILED) munmap(copy, len);
+    close(fd);
+}
+
 int main(void) {
     crash_install();
     size_t pg = (size_t)getpagesize();
@@ -140,5 +181,6 @@ int main(void) {
     stamp_order(pg);
     generation_publish(pg, 0);
     generation_publish(pg, 1);
+    same_bytes_replacement(pg);
     printf("t_dirty_race: %s\n", g_fail ? "FAILED" : "all passed"); return g_fail != 0;
 }

@@ -26,9 +26,9 @@ A release ships when every row of the results below has been ported by the bundl
 
 Record the tested title ID, update, device, display mode, and storage layout in the game's profile note. Give a build command that works from a clean checkout with the player's own dumps. Put the benchmark's runtime defaults in the profile. Describe how a returning player can verify those settings since an update preserves their pause-menu choices.
 
-Record the scene or replay, timing window, cache state, and collector command. For a cold-cache test, use a fresh package or move `vk_pipelines.bin` and `vk_pipeline_cache.bin` aside while the app is stopped. For a shipped seed, check that the fresh data pack contains it and that the startup log confirms prewarm. For a warm benchmark, describe how to train the caches on the device under test. Record the clean build and on-device results separately.
+Add a `benchmark` row in `android.tsv` with the update, capture duration, and start cue. Show the build and recorder commands in the profile note. Record the scene or replay and cache state. For a cold-cache test, use a fresh package or move `vk_pipelines.bin` and `vk_pipeline_cache.bin` aside while the app is stopped. For a shipped seed, check that the fresh data pack contains it and that the startup log confirms prewarm. For a warm benchmark, describe how to train the caches on the device under test. Record the clean build and on-device results separately.
 
-On 2026-12-01, the three CLI recipes in the [profile notes](PORT_STATUS.md#profile-build-and-benchmark-notes) built from fresh game inputs on macOS with NDK r27c. All three shader bundles matched the reference builds byte for byte. Link's Awakening and Resident Evil 4 also reproduced their shipped pipeline seeds.
+On 2026-12-01, the three updates in the [profile notes](PORT_STATUS.md#profile-build-and-benchmark-notes) built from fresh game inputs on macOS with NDK r27c. All three shader bundles matched the reference builds byte for byte. Link's Awakening and Resident Evil 4 also reproduced their shipped pipeline seeds.
 
 ## Results
 

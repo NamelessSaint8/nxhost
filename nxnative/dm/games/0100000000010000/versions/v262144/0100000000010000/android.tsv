@@ -1,0 +1,13 @@
+# Super Mario Odyssey 1.3.0. The warm Cap Kingdom camera sweep held 60 displayed FPS at 1280×720.
+status	wip
+tested	1.3.0 Lenovo Legion Y700 TB323FU / Adreno 840 / Android 16
+package	org.nx2a.odyssey
+orientation	landscape
+setting	docked=0
+# Use the game's native 60 FPS interval. The docked tests averaged about 58.5 FPS.
+env	DM_ADAPTIVE_FPS=0
+env	DM_PIN_REPLAY=prime
+env	DM_VK_UBWC=1
+env	DM_VK_PACE_SKIP_COMPILE=1
+env	DM_VK_PCACHE_DEFER=1
+benchmark	cap-kingdom v262144 45 Wake Mario in Cap Kingdom, walk forward for two seconds, and warm the scene with a right-stick camera sweep. Hold the right stick to the right and press Enter to start the capture.

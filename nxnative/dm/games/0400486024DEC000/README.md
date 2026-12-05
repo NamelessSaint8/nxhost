@@ -5851,3 +5851,107 @@ Looking for a cure that keeps six slots (quick task 261123-oum). None found; thr
   `DM_NVN_ACQ_NOW=1` left the game in its menus.
 - **Open:** a pipeline that replays a whole frame from copies before the game's update thread is let go would keep six slots'
   overlap; it needs more than six slots and the copies above. Until then three slots are the game's own order, at about 10%.
+
+## Internal render scale on 1.1.1
+
+Rebuild the host and rewrite `main` to use `DM_RENDER_SCALE` (`0.5` to `1.0`, default `1.0`). On Android, set it in the
+app's external `files/env.txt` and restart the app. The Apple launcher offers **Render scale** for a rewritten build.
+`main+0x31d3ff0` multiplies the game's scene scale after it has selected and clamped it, before rounding the view dimensions.
+The game still chooses its base scene scale and sizes its targets. The setting applies to the 3D scene before compositing the HUD
+and the game keeps its own frame pacing.
+
+The November 25 Android runs used the same test app, rewritten `main`, seed cache, save, input script and three submission
+slots on the Lenovo TB323FU. All four completed the 2,300-frame forest roam with a 1920×1080 game output crop.
+
+| Render scale | Scene target | Mean FPS | p95 frame time | Mean GPU time | Battery at start |
+| --- | --- | --- | --- | --- | --- |
+| `1.0` (first control) | 854×480 | 11.48 | 125.7 ms | 79.6 ms | 29.3 °C |
+| `1.0` (repeat control) | 854×480 | 11.42 | 125.5 ms | 79.4 ms | 31.9 °C |
+| `0.75` | 640×360 | 11.72 | 124.6 ms | 77.8 ms | 25.1 °C |
+| `0.50` | 640×360 | 11.82 | 123.5 ms | 77.1 ms | 33.1 °C |
+
+Both reduced settings reached the same scene size on this route, about 44% fewer pixels than the controls. The 50% run gained
+0.40 FPS over the warmer control. The foliage pass took 9.5 ms per frame in both runs and the timed 128×128 passes took
+11.9 ms per frame. Five paired captures for each reduced setting retained the forest scene and HUD. Timings, logs and the
+capture comparisons are in `render-scale-20261125/` in the game work folder.
+
+## Foliage and 128×128 pass profiling
+
+On November 25 a temporary headless Vulkan host replayed the saved route on the TB323FU, then held the forest camera
+still from present 6,650. Three rounds alternated 60-present controls with diagnostic scissor and draw-omission windows.
+The timing comparison uses the last 50 presents of each window and brackets each variant with normal rendering. A
+1×1 scissor limits raster coverage while keeping the original draw, program, attachments and bindings. The omission
+variants keep pass setup and omit only the selected Vulkan draw commands.
+
+| Diagnostic change | Targeted GPU time per frame | Change in whole frame time |
+| --- | --- | --- |
+| Foliage draw with a 1×1 scissor | 7.37 → 7.35 ms | +1.63 ms |
+| Foliage draw omitted | 7.40 → <0.01 ms | −3.64 ms |
+| 128×128 draws with a 1×1 scissor | 9.67 → 0.62 ms | +8.26 ms |
+| Two 128×128 mesh programs omitted | 9.65 → 6.42 ms | +0.43 ms |
+| All 128×128 draws omitted | 9.56 → 0.01 ms | +6.55 ms |
+
+The foliage pass is one indirect mesh draw (`fed302d791a4ba43` / `0fb4823639295a2d`) with no task shader. Its time follows
+the draw even when the scissor eliminates almost all visible coverage. The 128×128 passes are sensitive to coverage,
+and the two mesh programs that open their expensive groups account for only part of their time. Of 289 recorded
+128×128 draw submissions across four control frames, 11 were mesh draws. Scissoring or omitting the 128×128 draws also
+increased time elsewhere in the frame. Timings, shader identities, the temporary patch and captures are in
+`pass-work-20261125/` in the game work folder.
+
+### Foliage workgroups and the gap after the 128×128 passes
+
+A second stationary replay used three rounds of bracketed 60-present windows. A private indirect converter left the
+game's count and first-group snapshot intact and capped only the count submitted to Vulkan. All 1,140 recorded
+draw counts matched the scheduled ratio, rounded up. The table reports the median of the three bracketed comparisons.
+
+| Foliage workgroups | Submitted groups | GPU time per timed draw | Whole-frame change |
+| --- | --- | --- | --- |
+| 100% control | 491 | 8.1 ms | — |
+| 50% cap | 246 | 3.89 ms | −2.43 ms |
+| 25% cap | 123 | 2.17 ms | −4.55 ms |
+
+The draw's GPU time scales with the workgroup count. Both caps leave visibly dark patches where foliage coverage is
+missing, so the counts serve as diagnostic controls. The full-count control after the sweep renders the foliage again.
+
+The 128×128 scissor repeated the earlier result. Targeted GPU time fell from 9.17 to 0.56 ms per frame while the
+whole frame took 7.19 ms longer. In a separate timestamp sample of frames containing the costly model passes, the
+intervals between timed steps within submissions grew by 8.89 ms. The largest increase was 7.32 ms between a
+1000×1000 foliage pass (`fed013936b4efa76` / `6b46e9cf38759e1c`) and a zero-draw 854×480 pass in the same submission.
+Later timed graphics work grew by 2.11 ms and replay-thread waits for reusable submission slots grew by 1.77 ms.
+Waits and GPU intervals can overlap. See `pass-sweep-20261125/` in the game work folder for the trace, report and
+captures, and the next section for the command boundary.
+
+### Early Vulkan submissions and the gap between passes
+
+On November 26 the same stationary route alternated four cases across 60-present blocks. It kept ordinary command
+buffer cuts in all cases, and varied whether the renderer sent the finished parts early or held them for the final
+submit. Each schedule was tested with normal rendering and with the 128×128 scissor. Foliage used the full count.
+
+All 72 traced transitions from the last 1000×1000 foliage pass to the zero-draw 854×480 pass crossed a command
+buffer cut. In this replay the last foliage pass had 135 draws and began with `e7088344596a80aa` /
+`b2bc05744cbb9550`. With ordinary parts sent early, the gap averaged 6.79 ms at full coverage and 13.95 ms with
+the 1×1 scissor. The timestamps immediately around the cut account for nearly the entire interval. With the parts
+submitted together, that gap averaged about 0.009 ms in both cases. It includes the interval between separate
+Vulkan submissions in the early mode, so attributing it to GPU work inside either render pass would overstate
+their cost.
+
+Holding the parts increased whole-frame time with normal rendering from 75.4 to 87.5 ms in the first run and
+from 76.8 to 92.2 ms in the traced repeat, despite shortening the timed GPU span. These are means across the
+matching blocks, excluding the first 10 presents and the screenshot windows. The trace and frame results support
+keeping early submission for this route. See `pass-boundary-20261126/trace/boundary-report.json` in the game work
+folder. The first run retained frame timings and screenshots but ended before the diagnostic timestamp dump.
+
+### Conservative foliage clip test
+
+Two existing 103-workgroup captures were checked against the four homogeneous viewport side planes. The isolated
+native color replay has 6,520 triangles, of which 113 lie wholly outside. The live depth export from present 4,199
+has 6,521 triangles, of which 110 lie wholly outside. Every workgroup in both captures has at least one triangle
+that survives side-plane clipping.
+
+The full-count color draw at present 7,195 submitted 491 groups. A guarded compute replay of the same translated
+mesh body identified out-of-range input reads in 26 groups. The other 465 groups produced 19,804 triangles with
+finite referenced positions and valid indices. Of those triangles, 173 lie wholly outside, and every verified
+group has at least 18 triangles that survive side-plane clipping. Even if all 26 unresolved groups lie outside,
+side-plane culling can remove at most 5.3% of the workgroups in this draw. Depth, face culling, alpha and occlusion
+can still affect coverage. The captures and replay are in `pass-boundary-20261126/` in the game work folder, with
+per-group evidence in `nxhost-oot-foliage-frustum.json`.

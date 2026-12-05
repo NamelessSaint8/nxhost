@@ -21,17 +21,22 @@ ap.add_argument('--keep-going', action='store_true')
 ap.add_argument('-O', default='2')
 ap.add_argument('--gfx', default='vk', choices=('vk', 'null'), help='graphics backend: Vulkan or the null device')
 ap.add_argument('--guest-vulkan', action='store_true', help='include the native Android bridge for guest Vulkan imports')
+ap.add_argument('--aarch32-dynarmic', type=Path, help='Dynarmic prefix for an experimental AArch32 boot build')
 ap.add_argument('--release', action='store_true', help='a build to keep installed: no debug information, stripped, no DM_CTL')
 a = ap.parse_args()
 if not (a.exe or a.lib): a.exe = a.lib = True
+if a.aarch32_dynarmic and (a.release or a.guest_vulkan):
+    ap.error('--aarch32-dynarmic builds a debug bootstrap without guest Vulkan')
 
 host = 'windows-x86_64' if os.name == 'nt' else 'linux-x86_64' if sys.platform.startswith('linux') else 'darwin-x86_64'
 if sys.platform.startswith('linux') and platform.machine().lower() in ('aarch64', 'arm64'):   # an arm64 NDK's own host folder (community builds: linux-arm64; never prebuilt/*, it also has a linux-x86_64 link)
     host = next((h for h in ('linux-arm64', 'linux-aarch64') if (Path(a.ndk) / 'toolchains/llvm/prebuilt' / h).is_dir()), host)
 bin_ = Path(a.ndk) / 'toolchains/llvm/prebuilt' / host / 'bin'
 CC = str(bin_ / ('clang.exe' if os.name == 'nt' else 'clang'))
+CXX = str(bin_ / ('clang++.exe' if os.name == 'nt' else 'clang++'))
 TARGET = f'--target=aarch64-linux-android{a.api}'
-out = Path(a.out) if a.out else DM / 'android/out' / (a.game + ('-release' if a.release else ''))
+suffix = '-a32boot' if a.aarch32_dynarmic else '-release' if a.release else ''
+out = Path(a.out) if a.out else DM / 'android/out' / (a.game + suffix)
 DBG = [] if a.release else ['-g']
 obj = out / 'obj'; gen = out / 'gen'; obj.mkdir(parents=True, exist_ok=True); (gen / a.game).mkdir(parents=True, exist_ok=True)
 
@@ -55,7 +60,9 @@ for sh in sorted((DM / 'android/shaders').glob('*.*')):
     hdr.write_text(f'// generated from dm/android/shaders/{sh.name} by build.py (glslc)\nstatic const uint32_t {sh.stem}_{sh.suffix[1:]}_spv[] = {{{body}}};\n')
 
 def srcs(*globs): return [p for g in globs for p in sorted(DM.glob(g))]
-HOST = [p for p in srcs('host/*.c') if p.name not in ('hle_movie_avc.c', 'hle_movie_av1.c', 'hle_cheats.c')]   # VideoToolbox / GCD: dm/android/movie_avc.c / movie_av1.c / cheats_stub.c instead
+HOST = [p for p in srcs('host/*.c') if p.name not in ('hle_movie_avc.c', 'hle_movie_av1.c')]   # VideoToolbox: dm/android/movie_avc.c / movie_av1.c instead
+if a.aarch32_dynarmic:
+    HOST += srcs('host/aarch32/*.c', 'host/aarch32/*.cpp')
 GFX = srcs('gfx/*.c', 'gfx/nvn/*.c', 'gfx/tex/*.c')
 PORT = [p for p in srcs('android/compat/*.c', 'android/*.c') if not (p.name == 'gfx_null.c' and a.gfx != 'null') and not (p.name.startswith('gfx_vk') and a.gfx != 'vk')]   # one graphics backend
 if not a.guest_vulkan: PORT = [p for p in PORT if p.name != 'guest_vk.c']
@@ -75,9 +82,19 @@ CFLAGS = [TARGET, f'-O{a.O}'] + DBG + ['-fPIC', '-fno-omit-frame-pointer', '-ffi
           '-Werror=incompatible-pointer-types', '-Werror=int-conversion', '-D_GNU_SOURCE', '-DDM_ANDROID=1', '-fno-strict-aliasing', '-fvisibility=hidden'] + (['-DDM_RELEASE=1'] if a.release else [])
 VPX_FLAGS = [TARGET, '-O2'] + DBG + ['-fPIC', f'-I{DM / "third_party/libvpx"}', f'-I{DM / "third_party/libvpx/config"}', '-w']
 if a.guest_vulkan: CFLAGS.append('-DDM_GUEST_VULKAN=1')
+if a.aarch32_dynarmic:
+    prefix = a.aarch32_dynarmic.resolve()
+    dynarmic_libs = [str(prefix / 'lib' / f'lib{name}.a') for name in ('dynarmic', 'fmt', 'mcl')]
+    headers = ['dynarmic/interface/A32/a32.h', 'boost/variant.hpp']
+    if any(not (prefix / 'include' / header).is_file() for header in headers) or any(not Path(lib).is_file() for lib in dynarmic_libs):
+        ap.error(f'{prefix} is not an Android AArch32 Dynarmic prefix (see tools/build_dynarmic.py)')
+    A32_FLAGS = [TARGET, '-std=c++20', f'-O{a.O}'] + DBG + ['-fPIC', '-fvisibility=hidden', f'-I{prefix / "include"}']
+    CFLAGS.append('-DDM_AARCH32_BOOT=1')
+else:
+    A32_FLAGS, dynarmic_libs = [], []
 
 import hashlib, shutil
-_stamp = obj / 'flags.stamp'; _flags = hashlib.sha256(repr((CFLAGS, INC, VPX_FLAGS, DAV1D_FLAGS, CC)).encode()).hexdigest()
+_stamp = obj / 'flags.stamp'; _flags = hashlib.sha256(repr((CFLAGS, INC, VPX_FLAGS, DAV1D_FLAGS, CC, A32_FLAGS)).encode()).hexdigest()
 if not _stamp.exists() or _stamp.read_text() != _flags:   # compiler flags changed: every object is rebuilt
     shutil.rmtree(obj, ignore_errors=True); obj.mkdir(parents=True, exist_ok=True); _stamp.write_text(_flags)
 
@@ -101,11 +118,13 @@ def compile_one(s):
         if not src.exists() or max(s.stat().st_mtime, conv.stat().st_mtime) > src.stat().st_mtime:
             subprocess.run([sys.executable, str(conv), str(s), str(src)], check=True)
     if not dep_stale(o, d, src): return s, o, 0, ''
-    if 'third_party/dav1d/' in rels: flags = DAV1D_FLAGS
+    compiler = CC
+    if s.name == 'aarch32_cpu.cpp': compiler, flags = CXX, A32_FLAGS
+    elif 'third_party/dav1d/' in rels: flags = DAV1D_FLAGS
     elif 'third_party/libvpx' in rels: flags = VPX_FLAGS
     elif s.suffix == '.S': flags = [TARGET] + DBG
     else: flags = CFLAGS + INC
-    r = subprocess.run([CC] + flags + ['-MMD', '-MF', str(d), '-c', str(src), '-o', str(o)], capture_output=True, text=True, errors='replace')
+    r = subprocess.run([compiler] + flags + ['-MMD', '-MF', str(d), '-c', str(src), '-o', str(o)], capture_output=True, text=True, errors='replace')
     return s, o, r.returncode, r.stderr
 
 def build(files):
@@ -127,12 +146,16 @@ if a.only_compile: sys.exit(1 if failed else 0)
 
 LIBS = ['-landroid', '-llog', '-lvulkan', '-laaudio', '-lnativewindow', '-lmediandk', '-lm', '-ldl']
 LDFLAGS = [TARGET, '-fuse-ld=lld', '-Wl,--error-limit=0', '-Wl,-z,max-page-size=16384', '-Wl,--build-id', '-Wl,-z,nostart-stop-gc']
+LINKER = CXX if a.aarch32_dynarmic else CC
+if a.aarch32_dynarmic:
+    LDFLAGS += ['-static-libstdc++']
+    LIBS = dynarmic_libs + LIBS
 if a.exe:
-    r = subprocess.run([CC] + LDFLAGS + ['-pie', '-o', str(out / 'dmhost')] + [str(o) for o in objs + vobjs] + LIBS, capture_output=True, text=True, errors='replace')
+    r = subprocess.run([LINKER] + LDFLAGS + ['-pie', '-o', str(out / 'dmhost')] + [str(o) for o in objs + vobjs] + LIBS, capture_output=True, text=True, errors='replace')
     print(r.stderr.strip() if r.returncode else f'linked {out / "dmhost"}', file=sys.stderr if r.returncode else sys.stdout)
     if r.returncode: sys.exit(1)
 if a.lib:
-    r = subprocess.run([CC] + LDFLAGS + ['-shared', '-Wl,-soname,libdmhost.so', '-o', str(out / 'libdmhost.so')] + [str(o) for o in objs + vobjs] + LIBS, capture_output=True, text=True, errors='replace')
+    r = subprocess.run([LINKER] + LDFLAGS + ['-shared', '-Wl,-soname,libdmhost.so', '-o', str(out / 'libdmhost.so')] + [str(o) for o in objs + vobjs] + LIBS, capture_output=True, text=True, errors='replace')
     print(r.stderr.strip() if r.returncode else f'linked {out / "libdmhost.so"}', file=sys.stderr if r.returncode else sys.stdout)
     if r.returncode: sys.exit(1)
     for exe in (out / 'dmhost', out / 'libdmhost.so'):   # dlopen (and the linker's --error-limit=0) let an unresolved project symbol through; the device refuses to load it.

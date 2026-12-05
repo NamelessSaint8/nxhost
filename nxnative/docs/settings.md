@@ -26,7 +26,7 @@ Games whose speed the app controls (Breath of the Wild, Tears of the Kingdom and
 
 ### Render scale
 
-The size of the 3D picture, from 50 to 100 %. Below 100 % the size is fixed there and the game's own dynamic resolution is off; 100 % keeps the game's own. Lower can be lighter on the GPU but is blurrier; the HUD and text keep their sharpness. Only games the app can scale offer it.
+The size of the 3D picture, from 50 to 100 %. At 100 % the game chooses its usual resolution. Below 100 % the setting fixes the size in Breath of the Wild and Tears of the Kingdom. Ocarina of Time applies the factor to the game's own scene scale. Lower can be lighter on the GPU but is blurrier. The HUD and text keep their sharpness. Only games the app can scale offer it.
 
 ### Console mode
 

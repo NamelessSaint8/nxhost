@@ -1,0 +1,17 @@
+# Tears of the Kingdom 1.4.3 on the Lenovo Legion Y700 TB323FU (Adreno 840).
+# The 30 fps target uses the game's frame-step patch. At 100% in docked
+# mode the game controls its original 3D render size.
+status	wip
+tested	1.4.3 Lenovo Legion Y700 TB323FU
+package	org.nx2a.totk
+orientation	landscape
+requires	bcn
+setting	docked=1
+env	DM_FPS_TARGET=30
+env	DM_ADAPTIVE_FPS=0
+env	DM_RENDER_SCALE=1.0
+env	DM_PIN_REPLAY=prime
+env	DM_NVN_ASYNC=1
+env	DM_VK_UBWC=3
+benchmark	cave-idle v720896 25 Press Enter when Link can move and the Beneath Hyrule Castle banner has cleared. Stand still throughout the capture.
+benchmark	cave-walk v720896 25 Press Enter when Link can move and the Beneath Hyrule Castle banner has cleared. Take short walks and turn the camera throughout the capture.

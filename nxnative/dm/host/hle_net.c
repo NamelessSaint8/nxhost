@@ -2,11 +2,16 @@
 // nifm reports no network; socket initialization succeeds without a session.
 // EventFd counters and their waits are local; network socket/ssl operations fail.
 #include "hle.h"
+#include "aarch32/sdk_init_hooks.h"
 #include <stdatomic.h>
 #include <time.h>
 
 HLE_FORCE("_ZN2nn6socket10InitializeERKNS0_6ConfigE", "connects to the bsd socket service; offline, creates no session (cut)", Result, h_socket_Initialize, const void *cfg) { (void)cfg; return RES_OK; }
 HLE_FORCE("_ZN2nn4nifm10InitializeEv", "connects to the nifm network management service; offline (cut)", Result, h_nifm_Initialize, void) { return RES_OK; }
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_socket_initialize(const void *host_config) { return h_socket_Initialize(host_config); }
+uint32_t dm_a32_nifm_initialize(void) { return h_nifm_Initialize(); }
+#endif
 // The request is asynchronous on Horizon: SubmitNetworkRequest only hands it to the nifm service, and IsNetworkRequestOnHold stays true until the service has evaluated it, so a query
 // right after the submission finds it on hold. Pikmin 4 (Unreal Engine 4.26, main+0x203f3b0) relies on that: it starts its BCAT thread, whose Run (main+0x203f510) sets its status
 // to 2, submits, waits while on hold and sets 6 (done, offline), and only then stores status 1 itself; answered at once, a thread that ran first finished before that store, the 1 stayed,
@@ -218,6 +223,9 @@ HLE_FORCE("nnsocketSetLastErrno", "socket error code kept by the host", void, h_
 // Not cut: Context / Connection construction and destruction, Context::GetContextId (only read and write game objects).
 #define SSF(m, cname, ...) HLE_FORCE(m, "ssl service (cut): fails", Result, cname, __VA_ARGS__)
 HLE_FORCE("_ZN2nn3ssl10InitializeEv", "same as nnsslInitialize: succeeds, creates no session (cut)", Result, h_ssl_InitCpp, void) { return RES_OK; }
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_ssl_initialize(void) { return h_ssl_InitCpp(); }
+#endif
 HLE_FORCE("_ZN2nn3ssl8FinalizeEv", "pairs with Initialize (cut)", Result, h_ssl_FinCpp, void) { return RES_OK; }
 SSF("_ZN2nn3ssl7Context6CreateENS1_10SslVersionE", h_ssl_CtxCreate, void *self, int v) { (void)self; (void)v; return RES_FAIL; }
 SSF("_ZN2nn3ssl7Context7DestroyEv", h_ssl_CtxDestroy, void *self) { (void)self; return RES_FAIL; }

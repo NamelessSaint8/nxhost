@@ -35,6 +35,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "dm/tools"))
 import romfs as rfs
 import nso   # the code module loader: nso.Error is a damaged module (its file cut short or not what its header says)
+import skyrim_aoc
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pack_dump   # a folder of a game's files instead of NSPs
 
@@ -924,12 +925,28 @@ def derived_key(profile_dir):
     return profile_dir.with_name(profile_dir.name + '.derived.key')
 
 
-def frame_step_builds(path):   # the build IDs of the FRAME_STEP table of a patches.py, read without running the file (empty: no table)
+def frame_step_builds(path):   # read the FPS-capable entries of FRAME_STEP without running patches.py
     try:
-        for n in ast.parse(path.read_text(encoding='utf-8')).body:
-            if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'FRAME_STEP' for t in n.targets) and isinstance(n.value, ast.Dict):
-                return {k.value for k in n.value.keys if isinstance(k, ast.Constant)}
-    except (OSError, UnicodeError, SyntaxError): pass
+        body = ast.parse(path.read_text(encoding='utf-8')).body
+    except (OSError, UnicodeError, SyntaxError):
+        return set()
+    # The render-only stubs share the table and state-page layout, but an
+    # unconditional ctx.frame_step = False leaves the game's frame step intact.
+    render_only = set()
+    for node in body:
+        if not isinstance(node, ast.FunctionDef) or not node.args.args:
+            continue
+        ctx = node.args.args[0].arg
+        if any(isinstance(stmt, ast.Assign) and isinstance(stmt.value, ast.Constant) and stmt.value.value is False
+               and any(isinstance(t, ast.Attribute) and t.attr == 'frame_step'
+                       and isinstance(t.value, ast.Name) and t.value.id == ctx for t in stmt.targets)
+               for stmt in node.body):
+            render_only.add(node.name)
+    for node in body:
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Dict) and any(
+                isinstance(t, ast.Name) and t.id == 'FRAME_STEP' for t in node.targets):
+            return {key.value for key, stub in zip(node.value.keys, node.value.values)
+                    if isinstance(key, ast.Constant) and not (isinstance(stub, ast.Name) and stub.id in render_only)}
     return set()
 
 
@@ -952,7 +969,10 @@ def derive_profile(g, pdir, ver, d, mods, app=None, shader_only=False):
     if app is not None and app != g.title_id:   # the host reports the program ID and answers save data queries for it (hle_svc.c, hle_fs.c)
         ids = {'title_id': f'title_id{T}{app:016X}', 'program_id': f'program_id{T}{(pg.npdm(d / "ExeFS/main.npdm")[1] or app):016X}'}
         out.insert(1, f'# under title ID {app:016X}, not the profile\'s {g.title_id:016X}')
-    stubs = frame_step_builds(g.dir / 'patches.py')
+    patches = g.dir / 'patches.py'
+    if not patches.is_file():   # Android's experimental copy leaves the registered cuts in the repository
+        patches = Path(__file__).resolve().parents[1] / 'dm' / 'games' / g.id / 'patches.py'
+    stubs = frame_step_builds(patches)
     own_step = shader_only or not stubs or not (d / 'ExeFS/main').exists() or build_id(d / 'ExeFS/main') in stubs
     for line in (g.dir / 'game.tsv').read_text(encoding='utf-8').splitlines():
         if not own_step and line.split(T, 1)[0] == 'fps_target' and line.partition(T)[2].strip() != '0':
@@ -1174,32 +1194,54 @@ def extract_dump(ex, name, src, app):   # one version of a dump folder (src: bas
     return dst
 
 
-def extract_aoc(nx, keys, repo, work, app, fam, logs, env=None):
+def complete_skyrim_aoc(directory, manifest):
+    if manifest is None: return
+    image = directory / skyrim_aoc.IMAGE
+    if skyrim_aoc.rewrite_marker(image, image, manifest):
+        say(f'Skyrim Anniversary Upgrade: listed {len(manifest.splitlines())} Creations already in the selected game RomFS')
+
+
+def extract_aoc(nx, keys, repo, work, app, fam, logs, env=None, *, game=None):
     """DLC NSPs in the folder → <id>_build/aoc/<index>.img (the RomFS of each one's data NCA; index = title ID − base − 0x1000). The host reports these indices as owned and mounts them (DM_AOC_DIR).
-    Returns None without DLC. Reused when the DLC NSPs (names, sizes and times) and nx_extract's sources are as at the last extraction (Monster Hunter Rise: 250 DLC, 30 s)"""
+    Returns None without DLC. The reuse key covers the DLC NSPs and extractor sources. For Skyrim's Anniversary Upgrade it also covers the Creation list derived from the selected game."""
     if not fam['dlc']: return None
+    manifest = skyrim_aoc.manifest_for(app, game) if any(tid == skyrim_aoc.UPGRADE for tid, _, _ in fam['dlc']) else None
+    tmp, dst = work / 'aoc.partial', work / 'aoc'
+    kf = work / 'aoc.key'
     if fam.get('dump'):
         PROG.stage('pack DLC', step='packing')
-        try: pack_dump.pack_dlc(app, {tid: roms for tid, _, roms in fam['dlc']}, work / 'aoc', say=lambda s: None)
+        rmtree(kf)   # dump images have their own reuse records
+        output = dst
+        if manifest is not None:
+            output = tmp
+            rmtree(tmp)
+        try: pack_dump.pack_dlc(app, {tid: roms for tid, _, roms in fam['dlc']}, output, say=lambda s: None)
         except pack_dump.Error as e: raise BuildError(str(e)) from e
+        if manifest is not None:
+            complete_skyrim_aoc(tmp, manifest)
+            swap_in(tmp, dst)
         PROG.end(f'{len(fam["dlc"])} DLC')
-        return work / 'aoc'
-    tmp, dst = work / 'aoc.partial', work / 'aoc'; rmtree(tmp)
+        return dst
+    rmtree(tmp)
     best = {}   # when one DLC comes in several copies, take the highest version, and the largest of equal versions
     for tid, ver, p in fam['dlc']:
         k = (ver or 0, p.stat().st_size)
         if tid not in best or k > best[tid][0]: best[tid] = (k, p)
     PROG.stage('extract DLC')
-    kf = work / 'aoc.key'
     key = fingerprint(sorted((tid, p.name, p.stat().st_size, p.stat().st_mtime_ns) for tid, (_, p) in best.items()), ('files', [repo / 'dm/tools/nx_extract' / f for f in ('Program.cs', 'nx_extract.csproj')]))
-    if dst.is_dir() and (note := reused(kf, key)) is not None:
+    if manifest is not None:
+        tools = [repo / 'dm/tools' / name for name in ('skyrim_aoc.py', 'romfs.py', 'romfs_image.py')]
+        key = fingerprint(key, skyrim_aoc.BUILD, manifest, ('files', tools))
+    if dst.is_dir() and (manifest is None or (dst / skyrim_aoc.IMAGE).is_file()) and (note := reused(kf, key)) is not None:
         PROG.end(f'{note}, reused (inputs unchanged)'); return dst
     rmtree(kf)
     for i, (tid, (_, p)) in enumerate(sorted(best.items())):
         idx = tid - app - 0x1000
         PROG.set(step='extracting', done=i, total=len(best), unit='DLC')
         say(f'DLC index {idx}: {p.name}')
-        run([nx, keys, '--aoc', p, tmp / f'{idx}.img', '--romfs-image'] + ([f'{tid:016x}'] if is_merged(p) else []), logs / f'aoc_{idx}.log', env=env)   # a merged package: name the DLC
+        named = is_merged(p) or (manifest is not None and tid == skyrim_aoc.UPGRADE)
+        run([nx, keys, '--aoc', p, tmp / f'{idx}.img', '--romfs-image'] + ([f'{tid:016x}'] if named else []), logs / f'aoc_{idx}.log', env=env)
+    complete_skyrim_aoc(tmp, manifest)
     swap_in(tmp, dst)
     write_whole(kf, f'{key}\n{len(best)} DLC\n')
     PROG.end(f'{len(best)} DLC')
@@ -1226,7 +1268,7 @@ def patch_files(repo, exe_dir, mods, game_id=None):
             if p == sdk_wide or p.parent.name == selected or any(i in p.read_text(errors='replace') for i in ids)]
 
 
-def collect_nros(py, repo, romfs, dst, env, logs):
+def collect_nros(py, repo, romfs, dst, env, logs, boot_main):
     """The NROs a game registers in NRR files (RomFS *.nrr) and loads at run time with nn::ro, found by their SHA-256 as loose files or inside the RomFS's archives (dm/tools/nro_collect.py):
     {module name: NRO path}, {} for a game without NRRs. The host maps their rewritten copies at start and loads one when the game asks (loader.c "NRO modules"; Super Smash Bros. Ultimate:
     98 in data.arc). Reused while the NRRs, RomFS tree and collection tools are unchanged"""
@@ -1235,25 +1277,45 @@ def collect_nros(py, repo, romfs, dst, env, logs):
     if not nrrs:
         rmtree(dst); rmtree(kf)   # an update can remove its NRRs: do not carry the previous manifest into the rewrite
         return {}
-    key = fingerprint(('files', nrrs + [repo / f for f in ('dm/tools/nro_collect.py', 'dm/tools/nso_syms.py', 'dm/gfx/tools/smash_arc.py', 'dm/tools/romfs.py')]), ('tree', romfs))
+    tools = ('dm/tools/nro_collect.py', 'dm/tools/nso_syms.py', 'dm/tools/boot_nro.py', 'dm/tools/nso.py',
+             'dm/gfx/tools/cra.py', 'dm/gfx/tools/smash_arc.py', 'dm/tools/romfs.py')
+    key = fingerprint(('files', nrrs + [boot_main] + [repo / f for f in tools]), ('tree', romfs))
     if not ((dst / 'nro.tsv').is_file() and reused(kf, key) is not None):
         tmp = dst.with_name(dst.name + '.partial'); rmtree(tmp)
         PROG.set(step=f'finding the NROs {len(nrrs)} NRR files register')
-        run([py, repo / 'dm/tools/nro_collect.py', romfs, tmp], logs / 'nro_collect.log', env=env)
+        run([py, repo / 'dm/tools/nro_collect.py', romfs, tmp, '--boot-main', boot_main], logs / 'nro_collect.log', env=env)
         rmtree(kf); swap_in(tmp, dst); write_whole(kf, f'{key}\n')
     # rows named 'refused' are online SDKs the host never loads (Epic Online Services): listed for the host's log, not rewritten
     return {l.split('\t')[0]: dst / (l.split('\t')[0] + '.nro') for l in (dst / 'nro.tsv').read_text().splitlines() if l and not l.startswith('#') and not l.startswith('refused\t')}
+
+
+def boot_nro_env(env, patched):
+    directory = patched.with_name('nro_' + patched.name.removeprefix('patched_'))
+    manifest = directory / 'nro.tsv'
+    if manifest.is_file() and any('\tboot ' in row for row in manifest.read_text(encoding='utf-8').splitlines()):
+        return dict(env, DM_NRO_DIR=str(directory))
+    return env
 
 
 def nro_modules(g, exe_dir, nros):
     """modules of a provisional profile once the NROs are collected: the subsdks the NROs import from, which the survey could not see (dm/games/profile_guess.py nro_modules; Portal's movie
     module and GLSLC). Returns the profile, reloaded when it changed"""
     add = pg.nro_modules(exe_dir, nros, g.words('modules'))
-    if not add: return g
     mods = sorted(set(g.words('modules')) | set(add), key=pg.load_order)
     why = ', '.join(f'{m} ({k})' for m, k in add.items())
-    say(f'modules {" ".join(mods)}: the NROs the game loads import from {why}')
-    return set_keys(g, {'modules': (' '.join(mods), f'the NROs the game loads at run time import from {why}, which main does not')}, 'After the NRO collection')
+    if add: say(f'modules {" ".join(mods)}: the NROs the game loads import from {why}')
+    main_id = f'main={build_id(exe_dir / "main")}'
+    def complete_build(lines):
+        for line in lines:
+            fields = line.split('\t')
+            if fields[0] == 'build' and main_id in fields[3:]:
+                registered = {row.split('=', 1)[0] for row in fields[3:]}
+                fields.extend(f'{module}={build_id(exe_dir / module)}' for module in mods
+                              if module not in registered and (exe_dir / module).is_file())
+                line = '\t'.join(fields)
+            yield line
+    changes = {'modules': (' '.join(mods), f'the NROs the game loads at run time import from {why}, which main does not')} if add else {}
+    return set_keys(g, changes, 'After the NRO collection', edit=complete_build)
 
 
 def rewrite(py, repo, exe_dir, out, env, logs, g, provisional=False):
@@ -1267,7 +1329,7 @@ def rewrite(py, repo, exe_dir, out, env, logs, g, provisional=False):
     if workers is not None and workers < 1: raise BuildError('DM_REWRITE_J must be a positive integer')
     PROG.stage('rewrite', step='checking the inputs')
     nro_dir = out.with_name('nro_' + out.name.removeprefix('patched_'))
-    nros = collect_nros(py, repo, rfs.source(exe_dir.parent), nro_dir, env, logs)
+    nros = collect_nros(py, repo, rfs.source(exe_dir.parent), nro_dir, env, logs, exe_dir / 'main')
     if provisional and nros: g = nro_modules(g, exe_dir, nros)
     mods = g.words('modules')
     manifest = nro_dir / 'nro.tsv'
@@ -1633,7 +1695,7 @@ def atomic_text(path, text):
     finally: Path(f.name).unlink(missing_ok=True)
 
 
-def set_keys(g, changes, section):
+def set_keys(g, changes, section, edit=None):
     """Write keys into a provisional game.tsv, each under its reason, in a section of their own at the end; earlier rows of the same keys (and the reason line right above one) go,
     and a key whose value is None only goes. Returns the profile reloaded"""
     p = g.dir / 'game.tsv'; old = p.read_text(encoding='utf-8').splitlines(); out = []
@@ -1644,7 +1706,8 @@ def set_keys(g, changes, section):
         out.append(line)
     put = {k: vw for k, vw in changes.items() if vw[0] is not None}
     if put: out += ['', f'# ---- {section} ----'] + [x for k, (v, why) in put.items() for x in ([f'# {why}'] if why else []) + [f'{k}\t{v}']]
-    atomic_text(p, '\n'.join(out) + '\n')
+    if edit: out = list(edit(out))
+    if out != old: atomic_text(p, '\n'.join(out) + '\n')
     return type(g)(g.dir)
 
 
@@ -1940,6 +2003,8 @@ def split_shaders(py, repo, roms, mains, pkg, env, logs, g, provisional=False, o
         for setting, folder, pattern in (('DM_GLSLC_CAPTURE', 'glslc_capture', '*.glslc'), ('DM_UE_SHADERS', 'ue_shaders', '*.ushaderbytecode')):
             capture = Path(env.get(setting) or r.parent / folder)
             inputs += [('stat', capture) if provisional else ('files', sorted(capture.glob(pattern)))]   # its files, not where it is: the same build reached through a moved folder or a link keeps its split
+    if env.get('DM_NRO_DIR'):
+        inputs += [('files', sorted(Path(env['DM_NRO_DIR']).glob('*.nro')))]
     inputs += [item for r in dlc_roms for item in (('dlc', Path(r).name), ('stat', r))]   # DLC has no registered module build to pin its contents: include its index and re-extraction times, even when file sizes stay the same
     if oodle:   # a host or rewriter fix can change what the game's decoder produces
         PROG.set(step='building the Mac host for the game\'s Oodle decoder'); env = dict(env, **oodle())
@@ -2714,7 +2779,7 @@ def main(args=None):
     for on, k in ((glslc, 'glslc_capture'), (vkcap, 'vk_capture'), (glcap, 'gl_capture'), (uedec, 'ue_decode'), (gfx == 'nvn' and src['oodle_packs'][0], 'oodle_packs'), (gfx == 'nvn' and src['ue_legacy'][0], 'ue_legacy')):
         if on: say(src[k][1])
     PROG.add(glslc + vkcap + glcap + uedec + (gfx == 'nvn'))
-    aoc = extract_aoc(nx, keys, repo, work, app, fam, logs)
+    aoc = extract_aoc(nx, keys, repo, work, app, fam, logs, game=game)
     dlc_roms = sorted(p for p in aoc.iterdir() if p.is_dir() or p.suffix == '.img') if aoc else []
     base = next((dirs[v] for v in versions if picks[v][1] is None), dirs[versions[0]])   # the folder the base game was extracted to alone
     # the app name and bundle ID both come from the base NSP: the game name in its control data, and a bundle ID from its title ID; a setting / the command line overrides them
@@ -2772,7 +2837,8 @@ def main(args=None):
             return g
         derive_dlc = (lambda: derive_shader_tables('the installed DLC shader content differs from the registered tables')) if not own else None
         derive_compute = (lambda: derive_shader_tables('the reader decoded additional compute kernels from this registered build')) if not own else None
-        pkey = split_shaders(py, repo, [rfs.source(dirs[v]) for v in sv], [dirs[v] / 'ExeFS/main' for v in sv], sh / 'pkg', env, logs, g, own, oodle, dlc_roms, derive_dlc, derive_compute)
+        pkey = split_shaders(py, repo, [rfs.source(dirs[v]) for v in sv], [dirs[v] / 'ExeFS/main' for v in sv], sh / 'pkg', boot_nro_env(env, patched), logs, g, own,
+                             oodle, dlc_roms, derive_dlc, derive_compute)
         ios = build_shaders(py, repo, sh, xlate, env, logs, g, pkey, mac)
     icon = next((d / 'icon.jpg' for d in (game, base) if (d / 'icon.jpg').exists()), None)   # the game icon nx_extract saved from the control data (English, icon.jpg); the packed version's first, then the base game's
     motion = MOTION if args.motion is None else args.motion

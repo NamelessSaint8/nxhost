@@ -161,7 +161,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
         }
 
         // idxAddress: the whole attribute address of IPA.IDX (null otherwise)
-        internal static void EmitIpa(EmitterContext context, Operand idxAddress, int imm10, IpaOp ipaOp, int srcB, bool sat, int dest)
+        internal static void EmitIpa(EmitterContext context, Operand idxAddress, int imm10, IpaOp ipaOp, int srcB, bool sat, int dest, Operand sampleOffset = null)
         {
             Operand res;
 
@@ -220,6 +220,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
                     res = context.ICompareLess(context.INegate(context.FP32ConvertToS32(context.ConditionalSelect(res, ConstF(1f), ConstF(0f)))), Const(0));
                 }
             }
+
+            res = OffsetAmpereInterpolator(context, res, sampleOffset);
 
             if (ipaOp == IpaOp.Multiply && !isFixedFunc)
             {

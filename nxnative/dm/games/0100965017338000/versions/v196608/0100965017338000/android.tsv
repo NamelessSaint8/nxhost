@@ -1,0 +1,14 @@
+# Super Mario Party Jamboree 2.0.0 on the Lenovo Legion Y700 TB323FU.
+status	wip
+tested	2.0.0 Lenovo Legion Y700 TB323FU / Adreno 840 / Android 16
+package	org.nx2a.jamboree
+orientation	landscape
+requires	bcn
+setting	docked=1
+# Keep the game’s native frame target; the adaptive governor fell to 40 in the Plaza.
+env	DM_ADAPTIVE_FPS=0
+# Dec 3, 2026 on TB323FU. Prime-core replay held the Plaza walk at 60 FPS
+# and improved frame pacing at the Mega Wiggler turn-order dice.
+env	DM_PIN_REPLAY=prime
+benchmark	plaza-walk v196608 30 Enter the Party Plaza and finish Toad’s introduction. Press Enter, then walk back and forth around the fountain and balloon stairs.
+benchmark	mega-wiggler v196608 30 Start Mega Wiggler’s Tree Party with three CPU opponents and motion minigames off. Press Enter when the turn-order dice block appears.

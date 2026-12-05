@@ -63,6 +63,36 @@ Update 1.3.1 (v327680) over the base game, SDK 18.3.5. The Wii game (codename Co
 
 - The base NSP in hand was damaged: its program NCA hashed differently from its name, with 12 MB runs of zeros near its end (147 MB of damaged RomFS: the two WebM prologue movies, which the storybook prologue does not use), while its update and the small NCAs matched their names. It was packed with `--allow-damaged` ([01, NSP → NCA → ExeFS / RomFS](../../../docs/agents/01-extract.md#nsp--nca--exefs--romfs)).
 
+## Android bring-up
+
+Update 1.3.1 was tested on the Lenovo Legion Y700 TB323FU with Adreno 840 and a 120 Hz display. The Android build reached the Star Festival through the title, file creation and storybook. The moon and sky behind Peach's letter match the opening on Switch. Walking, turning and jumping worked on the route from the starting plaza toward the castle. A save created in the first slot reopened after relaunch. Later levels remain untested.
+
+The [Android profile](android.tsv) uses buffer-backed Vulkan staging images for Hagi's texture uploads, normalizes legacy SPIR-V and splits render passes around copies or query resets. The SPIR-V normalization drops unused fragment-depth declarations that made the Adreno driver use depth zero for some fragments. Galaxy renders into two guest images. The bridge copies the 1280×720 handheld picture from the 1920×1080 backing image into Android's native swapchain, copying 56% fewer pixels per present than a full-image transfer. The compositor centers the picture at 16:9 and touch input uses the same rectangle. [Vulkan rendering notes](../../../docs/reference/rendering.md#swapchain-pre-transform-and-layer-crop)
+
+### Star Festival benchmark
+
+SurfaceFlinger sampled walking, turning and jumping near the starting plaza on the corrected build with validation disabled.
+
+| Duration | Displayed FPS | Median interval | 95th percentile | 99th percentile | Longest interval | Intervals over 50 ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 120 s | 60.00 | 16.67 ms | 16.67 ms | 25.00 ms | 33.34 ms | 0 |
+
+Build the experimental package from the nxhost repository root.
+
+```sh
+python -m porter port "<NSP folder>" --experimental --debug --version v327680
+```
+
+Install the APK and app-private files on adopted microSD. Copy the contents of the generated Galaxy data folder into `Android/data/org.nx2a.supermariogalaxy/files` on portable microSD. Open the game in Regular Mode and reach the Star Festival. Walk, turn and jump near the starting plaza while sampling the live game layer.
+
+```sh
+layer=$(adb shell dumpsys SurfaceFlinger --list | rg -o 'NX guest Vulkan video#[0-9]+' | head -1)
+python devtools/frame_pacing.py --package org.nx2a.supermariogalaxy \
+  --layer "$layer" --now --seconds 120 --samples galaxy-festival.tsv
+```
+
+For diagnostics, set `DM_GUEST_VK_LAYOUT_TRACE=1` to trace presentation and `DM_GUEST_VK_RESOURCE_TRACE=<last frame>` to trace image allocation and upload through that frame. Both go in the installed data folder's `env.txt` and record to `log.txt`. A debug APK packaged with the Khronos validation layer accepts `DM_VK_VALIDATE=1`.
+
 ## Mac routes
 
 - From a fresh save, `DM_KEYS="f1500:A,f1950:T0.373x0.70,f2300:A,f2700:A,f3200:A,f3600:LRight,f3800:A,f4200:T0.247x0.426,f4500:A,f4800:LRight,f5000:A,f5400:T0.659x0.366,f5800:A,f6200:LRight,f6400:A,f7000:A,f8000:A,f9000:A,f10000:A,f11000:A"` creates file 1 (Mario icon, Regular Mode) and plays the storybook prologue into the Star Festival (about frame 12,000).

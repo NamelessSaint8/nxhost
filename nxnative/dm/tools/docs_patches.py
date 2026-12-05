@@ -88,6 +88,8 @@ HOST_BINDING = [
 SHADER_BINDING = [
     ('Tears of the Kingdom 1.4.3 visibility counter', {'what': 'one vertex shader\'s visibility counter (VertexCounterLowering)', 'now': 'game', 'goal': 'host', 'purpose': 'shaders',
      'why': 'a general lowering of subgroup ballots in vertex shaders would cover any shader that counts that way'}),
+    ('These RE4 NVN2 vertex shaders', {'what': 'three vertex shaders\' uniform load-index broadcasts (VertexUniformLoads)', 'now': 'game', 'goal': 'host', 'purpose': 'shaders',
+     'why': 'a general vertex subgroup lowering could recognize broadcasts whose two paths load the same data'}),
 ]
 # Profile switches: (key, the start of its value ('' = any), entry). A key is per-game data, so `game`; its goal is `host` where it is the semantics every game should get
 DEFAULT_SOON = 'a default for every game after `regress.py check` on the games'
@@ -160,12 +162,12 @@ def build_rows(gs):   # {build ID: [(game, display version, module)]}
     return out
 
 
-def frame_step_sites(fn):   # (offset, reason) of each site a FRAME_STEP function writes, and whether it marks a render-scale stub
+def frame_step_sites(fn):   # (offset, reason) of each site, whether it supports render scale and whether it controls frame step
     pos, puts = [0x8000000], []
     def emit(w): pos[0] += 4
-    ctx = types.SimpleNamespace(here=lambda: pos[0], emit=emit, site=lambda off, orig: None, put=lambda off, words, why: puts.append((off, why)), state=0x9000000, render_scale=0)
+    ctx = types.SimpleNamespace(here=lambda: pos[0], emit=emit, site=lambda off, orig: None, put=lambda off, words, why: puts.append((off, why)), state=0x9000000, render_scale=0, frame_step=True)
     fn(ctx)
-    return sorted(puts), ctx.render_scale
+    return sorted(puts), ctx.render_scale, ctx.frame_step
 
 
 def host_rows(builds):   # {build ID: [(file, line, what)]}: rows and checks of the host keyed by a main build ID
@@ -276,10 +278,11 @@ def page():
             for off, ob, nb, why in cuts.get(bid, []): lines.append(f'  - cut `+{off:#x}`: {why}')
             for off, gate, word, why in obs.get(bid, []): lines.append(f'  - gate {gate} at `+{off:#x}`: {why}')
             if bid in fs:
-                sites, scale = frame_step_sites(fs[bid]); n_fs += len(sites)
+                sites, scale, frame_step = frame_step_sites(fs[bid]); n_fs += len(sites)
                 fold = len(sites) > 12   # a long list (ASTRAL CHAIN's) folds
                 if fold: lines += [f'  <details><summary>{len(sites)} frame-step sites</summary>', '']
-                for off, why in sites: lines.append(f'  - frame step `+{off:#x}`: {why}')
+                kind = 'frame step' if frame_step else 'render scale'
+                for off, why in sites: lines.append(f'  - {kind} `+{off:#x}`: {why}')
                 if fold: lines += ['', '  </details>', '']
                 if scale: lines.append('  - render scale stub (the launcher offers DM_RENDER_SCALE)')
             if caps.get(bid): lines.append(f'  - launcher capabilities: {", ".join(caps[bid])}')

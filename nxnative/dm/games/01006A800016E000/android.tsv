@@ -8,3 +8,7 @@ setting	docked=1
 env	DM_ADAPTIVE_FPS=0
 # The verified Y700 1080p profile uses Vulkan color-image format lists.
 env	DM_VK_UBWC=1
+
+benchmark	garreg-mach v1835008 45 Press Enter when the Garreg Mach replay clock starts counting down.
+benchmark	midgar v1835008 45 Press Enter when the Midgar replay clock starts counting down.
+benchmark	final-destination v1835008 120 Press Enter when the four-fighter Final Destination replay clock starts counting down.

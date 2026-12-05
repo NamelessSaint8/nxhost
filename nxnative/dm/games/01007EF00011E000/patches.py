@@ -1,7 +1,7 @@
 # The Legend of Zelda: Breath of the Wild (01007EF00011E000): the rewriter's patches of this game's own builds. dm/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
 # CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in dm/tools/sdk_patches.py
 import struct
-from nso_asm import ADRP, B, LDRX
+from nso_asm import ADRP, B, LDP_POST, LDRX, STP_PRE
 CUTS = {
   # The Legend of Zelda: Breath of the Wild 1.9.0 (v1114112) main: 60 fps. The main loop of sead::GameFrameworkNx (main+0x112660c) runs a dynamic interval (framework +0x267 = 1):
   # every frame it computes how many vsyncs the last frame needed (rounded up), clamped to [2, max 3] (the max comes from the interval controller +0xc, constructed at main+0x1126c04); it steps up after 3 overrunning frames in a row,
@@ -110,7 +110,39 @@ def frame_step(ctx):
     emit(B(here(), 0x1266880)); emit(B(here(), 0x1266950))   # apply the host's scale; skip: the original branch
     fs_put(0x126686c, [B(0x126686c, start)], 'scale apply block taken every frame when the host render scale is not 1.0')
 
-FRAME_STEP = {'cd57b23fa4bbad65803d9788c01821ee': frame_step}
+def render_scale_1_6(ctx):
+    # 1.6.0 sends the scale in s0 through main+0x17efbe8 to both view ratios
+    # at +0x3208/+0x320c. Select the scale before the game tests its forced
+    # modes and update bit. The native path retains both tests at scale 1.0.
+    site, apply = 0x17efbc0, 0x17efbe8
+    ctx.site(site, '5f0515728b010039c0000054')
+    ctx.site(apply, '290140f9290941b93f0500716b030054819652bd0008211e819252bd0018211e')
+    start = ctx.here()
+    ctx.emit(0x3900018b)  # original: strb w11, [x12]
+    ctx.emit(STP_PRE(16, 17, 31, -16))
+    ctx.emit(ADRP(16, ctx.here(), ctx.state))
+    for word in (
+        0xb9401211,  # ldr w17, [x16, #0x10]   host scale bits
+        0x340000d1,  # cbz w17, original
+        0x52091a31,  # eor w17, w17, #0x3f800000
+        0x34000091,  # cbz w17, original        scale 1.0
+        0xbd401200,  # ldr s0, [x16, #0x10]     override the game's scale
+    ):
+        ctx.emit(word)
+    ctx.emit(LDP_POST(16, 17, 31, 16))
+    ctx.emit(B(ctx.here(), apply))
+    ctx.emit(LDP_POST(16, 17, 31, 16))  # original
+    ctx.emit(0x7215055f)  # original: tst w10, #0x1800
+    ctx.emit(B(ctx.here(), site + 8))  # resume at the original b.eq
+    ctx.put(site, [B(site, start)], 'apply DM_RENDER_SCALE before computing the 3D view ratios')
+    ctx.render_scale = 1
+    ctx.frame_step = False
+
+
+FRAME_STEP = {
+    'cd57b23fa4bbad65803d9788c01821ee': frame_step,
+    '8e9978d50bdd20b4c8395a106c27ffde': render_scale_1_6,
+}
 
 # How general each patch is and could be (dm/tools/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
@@ -120,4 +152,6 @@ BINDING = [
     {'what': '60 fps frame step and render scale (ksys::VFR)', 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
      'why': "the game's own frame code; the frame-step state page is general",
      'blocked': 'frame-step stubs have no function-matched form yet'},
+    {'what': '1.6.0 scene render scale', 'now': 'build', 'goal': 'game', 'purpose': 'rendering',
+     'why': 'the scale and both view ratios are assigned by a build-specific branch in the game renderer'},
 ]

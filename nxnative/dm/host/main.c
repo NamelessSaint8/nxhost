@@ -149,6 +149,23 @@ static void *tool_boot_watch(void *a) {   // DM_TOOL_BOOT=<seconds>: run that lo
 }
 #endif
 int main(int argc, char **argv) {
+#if defined(DM_AARCH32_BOOT)
+    // The optional translated boot build consumes original, packed A32 modules.
+    // It uses a separate guest entry so native loader addresses never enter A32 registers.
+    int dm_a32_boot(const char *directory);
+    if (argc == 2) {
+        g_t0_ns = proc_start_mono_ns();
+        flags_init();
+        // The shared renderer uses this fault handler for write tracking.
+        crash_install();
+        // Keep pinned translated memory in its original host mapping.
+        if (setenv("DM_VK_NO_ZEROCOPY", "1", 1)) die("cannot configure translated Vulkan pool backing");
+        hid_keys_init();
+        return dm_a32_boot(argv[1]);
+    }
+    fprintf(stderr, "usage: dmhost <directory containing aarch32.dma>\n");
+    return 1;
+#endif
 #if !defined(__APPLE__)
     {   // DM_TOOL_BOOT=<seconds> (M2's tool mode, adb-driven; docs/UNIVERSAL_SUPPORT_PLAN.md): the heap check and the capture steps boot the game without a player.
         // Audio off, a timed exit, and the log's last line names it, so the driver can tell a clean tool exit from a crash in between

@@ -36,7 +36,14 @@ def activity_layer(listing, package):
     matches = set(re.findall(pattern, listing, re.MULTILINE))
     if len(matches) != 1:
         raise CaptureError(f'Expected one NativeActivity layer for {package}; use --layer to select one')
-    return matches.pop()
+    activity = matches.pop()
+    # The direct Vulkan bridge presents through a child SurfaceControl.
+    activity_id = activity.rsplit('#', 1)[1]
+    pattern = rf'\{{(NX guest Vulkan video#\d+) parentId={activity_id}(?=[ \r\n}}]|$)'
+    children = set(re.findall(pattern, listing))
+    if len(children) > 1:
+        raise CaptureError(f'Expected one guest Vulkan layer for {package}; use --layer to select one')
+    return children.pop() if children else activity
 
 
 def latency_sample(output):
@@ -118,7 +125,9 @@ def parse_args(argv=None):
             parser.error('--profile must be a 16-digit title ID')
         title_id = args.profile.upper()
         try:
-            _, profile = profiles.by_title(int(title_id, 16))
+            game, profile = profiles.by_title(int(title_id, 16))
+            if game is not None and profile is None:
+                profile = profiles.versioned_android(game)
             if profile is None:
                 parser.error(f'{title_id} has no Android profile')
             benchmark = profile.benchmark(args.benchmark)

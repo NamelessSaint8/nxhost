@@ -349,6 +349,30 @@ static void module_data_query(const module_t *m, uint64_t off, uint64_t *lo, uin
     if (m->back_len) module_readonly_run(off, m->back_off, m->back_off + m->back_len, lo, hi, perm);
     module_readonly_run(off, m->key_page_off, m->key_page_off + m->key_page_size, lo, hi, perm);
 }
+static void query_gap_bounds(uint64_t addr, uint64_t start, uint64_t end, uint64_t *lo, uint64_t *hi) {
+    if (end <= addr && end > *lo) *lo = end;
+    if (start > addr && (!*hi || start < *hi)) *hi = start;
+}
+
+// QueryMemory walkers advance by the returned region size. Returning one free
+// page per query made the SDK scan hundreds of millions of pages at startup.
+static void query_host_gap(uint64_t addr, uint64_t stack_base, uint64_t stack_end, uint64_t *base, uint64_t *size) {
+    uint64_t lo = 0, hi = 0;   // no following guest range means the gap ends at 2^64
+    query_gap_bounds(addr, (uintptr_t)g_as, (uintptr_t)g_as + g_reserve, &lo, &hi);
+    if (stack_base < stack_end) query_gap_bounds(addr, stack_base, stack_end, &lo, &hi);
+    for (int i = 0; i < g_nmod; i++) {
+        const module_t *m = &g_mod[i];
+        uint64_t start = (uintptr_t)m->base;
+        if (m->size) query_gap_bounds(addr, start, start + m->size, &lo, &hi);
+        if (m->patch_off < 0 && m->patch_len) {
+            uint64_t patch = start + m->patch_off;
+            query_gap_bounds(addr, patch, patch + m->patch_len, &lo, &hi);
+        }
+    }
+    *base = lo;
+    *size = hi - lo;
+}
+
 static int map_source_backed(uint64_t src, uint64_t size) {
     if (memory_contains((uintptr_t)g_heap, g_heap_cur, src, size)) return 1;
     int dm_ue_heap_owns(uint64_t a, uint64_t n);   // Unreal's heap on a host malloc zone outside the guest block (hle_uemalloc.c): Unreal allocates its threads' stacks there
@@ -720,6 +744,7 @@ int svc_thread(int num, uint64_t *regs);   // hle_thread.c: thread and synchroni
 
 uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
     { void hlecount_svc(int); hlecount_svc(num); }   // DM_HLECOUNT: svc counts by number
+    if (num == 0x16 && dm_sf_close_object((uint32_t)regs[0])) return regs[0] = RES_OK;
     mem_init();
     if (svc_thread(num, regs)) return regs[0];
     switch (num) {
@@ -856,8 +881,11 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
             // so the main thread stack was recorded as one page. Whether the sp at init and a later sp share a page depends on the absolute position of the host stack top, which moves with the total length of environment variables / launch arguments (a different environment occasionally aborts at startup).
             uint64_t top = (uint64_t)pthread_get_stackaddr_np(pthread_self()), ssz = pthread_get_stacksize_np(pthread_self());
             if (addr < top && addr >= top - ssz) { base = top - ssz; size = ssz; state = 0xB/*Stack*/; perm = 3; }
-            // Other host memory: report "free, no permissions" (the 4 KiB page around it) as Horizon does for unmapped addresses. It used to report Code+RX, and GetExceptionInfo walking back from main merged on through host memory down to 0
-            else { base=addr & ~0xFFFull; size=0x1000; state=0/*Free*/; perm=0; } }
+            else {
+                query_host_gap(addr, top - ssz, top, &base, &size);
+                state = 0/*Free*/; perm = 0;
+            }
+        }
         map_source_query(addr, &base, &size, &attr, &perm);
         pthread_mutex_unlock(&g_map_lock);
         if (mi) {

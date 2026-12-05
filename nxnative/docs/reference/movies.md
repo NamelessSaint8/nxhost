@@ -39,6 +39,12 @@ The SDK's movie library (`movie::Decoder`, `movie::Extractor`), which the host t
 - **Fix:** the two-argument constructor is taken over as a CPU-mode decoder (mode 1) with format 3 as NV12 and 2 as ABGR (`h_movie_Decoder3` in `hle_movie.c`), and its decoders report 0x20 as `GetOutputBufferSize`'s second output (`out_align`). The host's NV12 already has the SDK 3 layout (`md_nv12`).
 - **Found on:** [Hyrule Warriors: Definitive Edition](../../dm/games/0100AE00096EA000/README.md) (SDK 3.5.1, H.264 MP4 movies through its own player): the title's background and the opening movie play.
 
+The base-object (`C2`) forms of these constructors use the same host
+implementations as the complete-object (`C1`) forms. A derived decoder can call
+`C2` directly. Mario Golf: Super Rush's NRO imports `C2`, so an unhandled
+constructor left a native object for the host's `Configure` and caused a null
+call. [Mario Golf: Super Rush](../../dm/games/0100C9C00E25C000/README.md#android)
+
 ### The complete-object destructor
 
 - **Cause:** the game calls the complete-object destructor `movie::Decoder::~Decoder` (`D1`); the SDK's own one destroyed the host object as a `DecoderImpl`.

@@ -253,6 +253,44 @@ static void snapshot_content(void) {
     defer_obj_release(first);defer_obj_release(second);defer_obj_release(third);first=second=third=nil;mtl_tex_release(&t);
     h_nvnMemoryPoolFinalize((NVNmemoryPool*)&virtual);h_nvnMemoryPoolFinalize((NVNmemoryPool*)&physical);finish();finish();munmap(mem,bytes);
 }
+static void adjacent_physical_pools(void) {
+    const size_t bytes = 65536;
+    uint8_t *memory = mmap(NULL, 2 * bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    CHECK(memory != MAP_FAILED, "adjacent storage allocated");
+    if (memory == MAP_FAILED) return;
+    pool_t physical[2], sparse;
+    pool_builder_t builder = {.mem = memory, .size = bytes, .flags = 0x24};
+    CHECK(h_nvnMemoryPoolInitialize((NVNmemoryPool *)&physical[0], (NVNmemoryPoolBuilder *)&builder), "first physical pool initialized");
+    builder.mem += bytes;
+    CHECK(h_nvnMemoryPoolInitialize((NVNmemoryPool *)&physical[1], (NVNmemoryPoolBuilder *)&builder), "second physical pool initialized");
+    builder = (pool_builder_t){.size = DM_GAME_APP_POOL + bytes, .flags = 0x200};
+    CHECK(h_nvnMemoryPoolInitialize((NVNmemoryPool *)&sparse, (NVNmemoryPoolBuilder *)&builder), "virtual pool initialized");
+    map_req maps[] = {
+        {.phys = (NVNmemoryPool *)&physical[0], .size = bytes},
+        {.phys = (NVNmemoryPool *)&physical[1], .voff = bytes, .size = bytes},
+    };
+    CHECK(h_nvnMemoryPoolMapVirtual((NVNmemoryPool *)&sparse, 2, (NVNmappingRequest *)maps), "adjacent physical pools mapped");
+    uint64_t address = (uintptr_t)sparse.mem, gen = nvn_sparse_gen(), stamp = nvn_dirty_now();
+    nvn_sparse_gpu_range ranges[2];
+    CHECK(nvn_sparse_gpu_ranges(NULL, 0) == 1, "raw address export reports insufficient capacity");
+    size_t count = nvn_sparse_gpu_ranges(ranges, 2);
+    CHECK(count == 2, "raw address export keeps adjacent physical pools separate");
+    if (count == 2) for (unsigned i = 0; i < 2; i++) {
+        CHECK(ranges[i].address == address + i * bytes && ranges[i].physical == (uintptr_t)memory + i * bytes &&
+              ranges[i].bytes == bytes, "raw address export preserves the virtual and physical ranges");
+    }
+    nvn_sparse_protect(&sparse, address, 2 * bytes);
+    CHECK(!nvn_sparse_since(&sparse, address, 2 * bytes, gen, stamp), "clean adjacent pools report no change");
+    dm_guest_write_prepare(memory + bytes, 1);
+    memory[bytes] = 1;
+    CHECK(nvn_sparse_since(&sparse, address, 2 * bytes, gen, stamp), "write in second physical pool invalidates the snapshot");
+    CHECK(!nvn_sparse_since(&sparse, address, bytes, gen, stamp), "first physical pool remains clean");
+    h_nvnMemoryPoolFinalize((NVNmemoryPool *)&sparse);
+    for (unsigned i = 0; i < 2; i++) h_nvnMemoryPoolFinalize((NVNmemoryPool *)&physical[i]);
+    finish();
+    finish();
+    munmap(memory, 2 * bytes);
+}
 static void large_bc6(int gob2) {
     nvn_gob_switch2=gob2;
     tex_t t={.magic=MAGIC('T','E','X',0),.serial=65000+(uint64_t)gob2};
@@ -289,5 +327,5 @@ defer_obj_release(x);x=nil;mtl_tex_release(&t);
     h_nvnMemoryPoolFinalize((NVNmemoryPool*)&sparse);h_nvnMemoryPoolFinalize((NVNmemoryPool*)&physical);finish();finish();munmap(mem,size);
 }
 int main(int argc,char **argv){@autoreleasepool{test_share=argc>1&&!strcmp(argv[1],"share");if(test_share)setenv("DM_NVN_SPARSE_RO_SHARE","1",1);test_ro=getenv("DM_NVN_SPARSE_RO_SHARE") && atoi(getenv("DM_NVN_SPARSE_RO_SHARE"));test_upgrade=argc>1&&!strcmp(argv[1],"upgrade");test_gpu_copy=argc>1&&!strcmp(argv[1],"gpu-copy");test_copy=test_gpu_copy||(argc>1&&!strcmp(argv[1],"copy"));setenv("DM_NVN_NATIVE_SPARSE","1",1);mtl_init();mtl_sub_begin();if(test_upgrade)run(0,1);else if(test_copy)run(1,1);else for(int gob=0;gob<2;gob++){for(int astc=0;astc<2;astc++)run(astc,gob);large_bc6(gob);}
-    if(test_share)snapshot_content();
+    if(test_share){snapshot_content();adjacent_physical_pools();}
     mtl_sub_commit();mtl_drain();printf("native sparse uploads: %d checks, %d failed\n",checks,failed);return failed!=0;}}

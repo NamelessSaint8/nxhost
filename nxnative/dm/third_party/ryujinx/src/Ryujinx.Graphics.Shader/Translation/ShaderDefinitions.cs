@@ -306,6 +306,12 @@ namespace Ryujinx.Graphics.Shader.Translation
 
         public AggregateType GetUserDefinedType(int location, bool isOutput)
         {
+            if (Stage == ShaderStage.Fragment && !isOutput && location >= AttributeConsts.RawVertexLocation &&
+                location < AttributeConsts.WeightedBarycentricLocation)
+            {
+                return AggregateType.Vector4 | AggregateType.U32;
+            }
+
             if ((!isOutput && IaIndexing) || (isOutput && OaIndexing))
             {
                 return AggregateType.Array | AggregateType.Vector4 | AggregateType.FP32;
