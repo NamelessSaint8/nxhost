@@ -56,7 +56,7 @@ diff = subprocess.run(['git', '-C', str(R), 'log', '--format=%h', '--', 'nxnativ
 notes.append(f'{len(diff)} commits touch the shared core since the subtree')
 
 # 3. Game profiles: data only, android.tsv keys from the documented set
-KEYS = {'status', 'tested', 'package', 'orientation', 'requires', 'setting', 'env', 'overlay', 'benchmark'}
+KEYS = {'status', 'tested', 'package', 'orientation', 'runtime', 'requires', 'setting', 'env', 'overlay', 'benchmark'}
 STATUS = {'playable', 'wip', 'boots', 'experimental'}
 bad = []
 for f in files:
