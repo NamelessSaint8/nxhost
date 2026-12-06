@@ -1,0 +1,11 @@
+status	wip
+tested	1.10 first guard fight and Escape from Ding Dong Dell autosave reload on Lenovo Legion Y700 TB323FU
+package	org.nx2a.ninokuni2
+orientation	landscape
+requires	bcn
+setting	docked=1
+env	DM_FPS_PIN=60
+env	DM_PIN_REPLAY=prime
+env	DM_VK_PCACHE_DEFER=1
+env	DM_ANDROID_DEFER_REPORTS=1
+benchmark	castle-corridor v65536 45 Press Enter once Roland is controllable in the castle corridor.
