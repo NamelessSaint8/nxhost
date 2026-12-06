@@ -499,6 +499,8 @@ physical address as a direct GPU address aborted at the first course on
 - **Check:** `make -C dm/gfx/tests GAME=0400C3F00006E000 check_t_storage_alias` uses real GPU writes and reads, both descriptor creation orders, differing compression flags, descriptor-pool sampling, upgrades through either format view, finalized command descriptors, distinct storage offsets and compatible dynamic-resolution families. The original host failed 20 of its initial 54 checks; the completed fix passes 70 checks under Metal validation. Matched game captures change from three black frames to three different, correctly displayed intro-movie frames.
 - **Found on:** [Mario Kart World](../../dm/games/0400C3F00006E000/README.md).
 
+On Android, Mario Tennis Aces renders the Adventure map through an `RGBA8_SRGB` descriptor and samples the same pool range through `RGBA8`. The Vulkan storage key now gives matching RGBA8 and RGBA8_SRGB layouts one mutable-format image. The attachment and sampler still use their requested view formats. Before this change, the final pass sampled a separate black image. [Mario Tennis Aces validation](../../dm/games/0100BDE00862A000/README.md#android-validation)
+
 ### Shared-storage entries taken over by a new texture
 
 - **Symptom:** GPU memory grows with every image shown; the memory line's `shared textures` count keeps rising.

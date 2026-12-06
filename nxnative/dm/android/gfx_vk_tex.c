@@ -160,6 +160,9 @@ void vk_tex_mark_gpu_write(vkimg_t *im){
 static akey storage_key(const tex_t *t, const vkfmt_t *f) {
     akey k; memset(&k,0,sizeof k);k.pool=(uint64_t)(uintptr_t)t->pool;k.off=t->off;k.d=t->d;
     k.d.flags &= NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_SPARSE | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_MINIMAL_LAYOUT | (f->depth || f->stencil ? 0 : NVN_TEXTURE_FLAGS_IMAGE);
+    // RGBA8 and its sRGB twin store the same bytes. Keep the format on each view
+    // so an sRGB render target and a UNORM sampler can share the backing image.
+    if (k.d.format == NVN_FORMAT_RGBA8_SRGB) k.d.format = NVN_FORMAT_RGBA8;
     return k;
 }
 typedef struct sparse_cpu_state { akey key; uint32_t pool_generation; uint64_t address,bytes,gen,stamp,seen_gen,seen_stamp,revision; struct sparse_cpu_state *next; } sparse_cpu_state;

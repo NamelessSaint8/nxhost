@@ -689,6 +689,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 
 ## Shaders
 
+- the split finds loose NintendoWare shaders but misses the court, character and effect banks in Camelot NARC archives. → [Compressed shader banks in loose Camelot NARC archives](../reference/shaders.md#compressed-shader-banks-in-loose-camelot-narc-archives)
 - captured compute programs translate with workgroup size `1x1x1` and no shared storage despite declaring larger workgroups. → [NVN2 compute execution geometry without a facts row](../reference/shaders.md#nvn2-compute-execution-geometry-without-a-facts-row)
 - the split finds no shaders in `main` or RomFS, while reporting control sections in `main` with no code area. The game has `.sp4` resources and loose `.nvnbin` files rather than BNSH archives or whole GLSLC outputs. → [Sumo Ninty_NX shaders and MuxFDMR streams](../reference/shaders.md#sumo-ninty_nx-shaders-and-muxfdmr-streams)
 - the shader split finds no game programs despite loose `.fx.phyre` effects and multi-GB `.vbf` archives. → [Phyre NVN effects in Virtuos VBF archives](../reference/shaders.md#phyre-nvn-effects-in-virtuos-vbf-archives)

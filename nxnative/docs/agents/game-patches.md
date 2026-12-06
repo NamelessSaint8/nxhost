@@ -92,6 +92,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [Luigi's Mansion 3](#luigis-mansion-3) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Mario + Rabbids Kingdom Battle](#mario--rabbids-kingdom-battle) | 6 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Mario + Rabbids® Sparks of Hope](#mario--rabbids-sparks-of-hope) | 7 | 0 | 0 | 0 | 0 | `build` → `game` ×2 |
+| [Mario Tennis Aces](#mario-tennis-aces) | 1 | 0 | 0 | 0 | 0 | `build` |
 | [Monster Hunter Rise](#monster-hunter-rise) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Need For Speed™ Hot Pursuit Remastered](#need-for-speed-hot-pursuit-remastered) | 1 | 0 | 0 | 0 | 5 | `build` → `game`, `build` → `engine` |
 | [NieR:Automata The End of YoRHa Edition (010056B015FE8000)](#nierautomata-the-end-of-yorha-edition-010056b015fe8000) | 8 | 0 | 0 | 0 | 1 | `build` → `game` ×2 |
@@ -403,6 +404,15 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x16430c`: Snowdrop allocator: override the large range-size field to 2 GB (str x1,[x19,#0xa8]); AllocateAddressRegion wrapper never reads x2
   - cut `+0x164338`: Snowdrop large allocator: maximum 64 KB page count 65536 -> 32768, matching its 2 GB range (mov w5,#0x8000)
   - cut `+0x94354`: Unused 272-byte slot pool: 4,194,304 -> 65,536 slots, 1.06 GB -> 17 MB of address space (mov w1,#0x10000)
+
+### Mario Tennis Aces
+
+[Mario Tennis Aces](../../dm/games/0100BDE00862A000/README.md), `0100BDE00862A000`, [patches.py](../../dm/games/0100BDE00862A000/patches.py).
+
+- **`build`**, runtime, at goal, judgement: NVN memory callback null-handler guard. The engine wrapper and its event handler layout were verified in the 3.1.1 executable.
+
+- **3.1.1 `main`** `52cc27e4…` ([patches.py:5](../../dm/games/0100BDE00862A000/patches.py#L5))
+  - cut `+0x79de4c`: NVN memory callback: reject events above 1, load the handler for event 0 or 1, and return if it is null
 
 ### Monster Hunter Rise
 

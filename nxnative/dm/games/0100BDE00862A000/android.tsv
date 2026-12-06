@@ -1,0 +1,13 @@
+# Mario Tennis Aces 3.1.1.
+status	wip
+tested	3.1.1 Marina Stadium singles and Bask Ruins on Lenovo Legion Y700 TB323FU
+package	org.nx2a.mariotennisaces
+orientation	landscape
+requires	bcn
+env	DM_VK_ATLAS=1
+env	DM_PIN_REPLAY=prime
+env	DM_VK_UBWC=1
+env	DM_VK_PCACHE_DEFER=1
+benchmark	marina-singles v851968 35 Press Enter when Peach is ready to serve at 0–0 against Bowser on the Marina Stadium clay court.
+benchmark	marina-hard v851968 35 Press Enter when Mario is ready to serve at 0–0 on the Marina Stadium hard court.
+benchmark	bask-ruins v851968 35 Press Enter at the opening toss prompt in A Bone to Pick against Dry Bones.

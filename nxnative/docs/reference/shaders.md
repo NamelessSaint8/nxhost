@@ -4,6 +4,13 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 
 ## Containers by engine
 
+### Compressed shader banks in loose Camelot NARC archives
+
+- **Symptom:** the split finds loose NintendoWare shaders but misses the court, character and effect banks in Camelot NARC archives.
+- **Cause:** compressed members hide the shader signatures used by the loose-file prefilter, so it skips the archive before the NARC reader can open it.
+- **Fix:** recognize the NARC magic in the prefilter and let `scan_blob` send the members through the existing Camelot decoder. `test_split_narc.py` checks that packed and plain members yield the same shader keys and pairs.
+- **Found on:** [Mario Tennis Aces](../../dm/games/0100BDE00862A000/README.md) 3.1.1.
+
 ### NVN2 compute execution geometry without a facts row
 
 - **Symptom:** captured compute programs translate with workgroup size `1x1x1` and no shared storage despite declaring larger workgroups.
