@@ -63,6 +63,8 @@ call. [Mario Golf: Super Rush](../../dm/games/0100C9C00E25C000/README.md#android
 - **Fix:** as with MediaCodec, `Flush` announces nothing, and no input or output index is handed out while the decoder is stopped. The "input available" after `Start` is signalled about 2 ms later from a guest thread, as the SDK's codec thread would. Pending signals are dropped at `Stop`, `Flush` and destruction.
 - **Found on:** [Metroid Dread](../../dm/games/010093801237C000/README.md): the game ends a movie with `Flush`, `Flush`, `Stop`, destroy, and calls `Start` after a `Flush` when it loops.
 
+Resident Evil 5 can send an input after `Stop` when the player skips a movie. The host now returns `0x1000`, which is the SDK's mapping of MediaCodec's `INVALID_OPERATION`. The pump also stops taking packets once `Stop` marks the decoder stopped. Before the change, a late packet could reopen a codec after its configuration had been freed. [Resident Evil 5](../../dm/games/010018100CD46000/README.md)
+
 ### Input indices returned by a flush while a client holds them
 
 - **Symptom:** the process dies when an activity starts, 2 runs in 5, with no `CRASH` line: the run ends with exit 137 (SIGKILL), and `~/Library/Logs/DiagnosticReports/dmhost-*.ips` has `EXC_BREAKPOINT` in `_os_unfair_lock_corruption_abort` ← `pthread_mutex_destroy` ← `md_free` (the movie decoder's destructor).

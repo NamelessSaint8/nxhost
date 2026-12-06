@@ -87,7 +87,7 @@ static void image_file_restore(vkimg_t *im){
     uint64_t start=image_file_clock();
     tex_t t={.d={.width=im->w,.height=im->h,.depth=im->target==NVN_TEXTURE_TARGET_3D?im->d:im->layers,.levels=im->levels,.samples=im->samples,.target=im->target,.format=im->nvn_format,.flags=im->flags}};
     if(im->target==NVN_TEXTURE_TARGET_1D_ARRAY)t.d.height=im->layers;
-    vkimg_t *fresh=img_new(&t,vk_fmt(im->nvn_format));if(!fresh)die("[RED] restore GPU image allocation failed");
+    vkimg_t *fresh=img_new(&t,vk_fmt(im->nvn_format),im->vtype);if(!fresh)die("[RED] restore GPU image allocation failed");
     if(fresh->w!=im->w || fresh->h!=im->h || fresh->d!=im->d || fresh->layers!=im->layers || fresh->fmt!=im->fmt)die("[RED] restored GPU image layout differs");
     im->img=fresh->img;im->mem=fresh->mem;im->sub=fresh->sub;im->device_bytes=fresh->device_bytes;im->layout=fresh->layout;im->usage=fresh->usage;im->cflags=fresh->cflags;im->fixed_fmt=fresh->fixed_fmt;im->fmt2=fresh->fmt2;free(fresh);
     image_file_pixels(im,1);im->file_paged=0;g_if_paged-=im->file_bytes;g_if_loaded+=im->file_bytes;g_if_restored_bytes+=im->file_bytes;g_if_restored_count++;g_if_restore_ns+=image_file_clock()-start;

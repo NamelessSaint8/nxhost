@@ -1,0 +1,8 @@
+# Resident Evil 5 1.0.0, main ebffdb223149a725a93cd9b60979f6aa.
+name	kind	pair
+Chris invincibility and no grabs	patch-on	Restore Chris damage and grabs
+Restore Chris damage and grabs	patch-off	Chris invincibility and no grabs
+Rapid fire and reload (hold L)	patch-on	Restore normal firing and reload
+Restore normal firing and reload	patch-off	Rapid fire and reload (hold L)
+Mercenaries timer and combo freeze	patch-on	Restore Mercenaries timer and combo
+Restore Mercenaries timer and combo	patch-off	Mercenaries timer and combo freeze

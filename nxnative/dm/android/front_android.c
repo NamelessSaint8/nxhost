@@ -17,17 +17,116 @@
 #include <android/native_activity.h>
 #include <android/window.h>
 #include <android/native_window.h>
+#include <android/trace.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <jni.h>
 #include <pthread.h>
 #include <sys/mman.h>
+#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
-void front_run(void (*guest)(void)) { guest(); }
+// Keep the portable log's writes and FILE lock off threads that produce periodic reports.
+// The socket bounds memory use and the writer lives until the game process exits.
+enum { REPORT_LOG_LINE = 4096, REPORT_LOG_QUEUE = 64 * 1024 };
+static _Atomic int g_report_send = -1;
+static _Atomic unsigned g_report_dropped;
+static int g_report_recv, g_report_file;
+
+static int report_log_write(const char *line, size_t len) {
+    int trace = ATrace_isEnabled();
+    if (trace) ATrace_beginSection("Android report log write");
+    ssize_t n;
+    do n = write(g_report_file, line, len); while (n < 0 && errno == EINTR);
+    if (trace) ATrace_endSection();
+    return n == (ssize_t)len;
+}
+
+static void *report_log_writer(void *arg) {
+    (void)arg;
+    pthread_setname_np(pthread_self(), "dm report log");
+    char line[REPORT_LOG_LINE];
+    for (;;) {
+        ssize_t n = recv(g_report_recv, line, sizeof line, 0);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        if (!report_log_write(line, (size_t)n)) {
+            atomic_fetch_add_explicit(&g_report_dropped, 1, memory_order_relaxed);
+            continue;
+        }
+        unsigned dropped = atomic_exchange_explicit(&g_report_dropped, 0, memory_order_relaxed);
+        if (dropped) {
+            int len = snprintf(line, sizeof line, "[dm] [android] deferred report log dropped %u messages\n", dropped);
+            if (!report_log_write(line, (size_t)len))
+                atomic_fetch_add_explicit(&g_report_dropped, dropped, memory_order_relaxed);
+        }
+    }
+    close(g_report_recv);
+    close(g_report_file);
+    return NULL;
+}
+
+static int report_log_start(void) {
+    int pair[2], queue_size = REPORT_LOG_QUEUE;
+    if (socketpair(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0, pair)) return 0;
+    // The duplicate shares stderr's kernel file offset without taking its stdio lock.
+    int file = fcntl(fileno(stderr), F_DUPFD_CLOEXEC, 0);
+    if (file >= 0 && !setsockopt(pair[0], SOL_SOCKET, SO_SNDBUF, &queue_size, sizeof queue_size)) {
+        g_report_recv = pair[1];
+        g_report_file = file;
+        pthread_t writer;
+        if (!pthread_create(&writer, NULL, report_log_writer, NULL)) {
+            pthread_detach(writer);
+            atomic_store_explicit(&g_report_send, pair[0], memory_order_release);
+            return 1;
+        }
+    }
+    if (file >= 0) close(file);
+    close(pair[0]);
+    close(pair[1]);
+    return 0;
+}
+
+void dm_android_report_log(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    int fd = atomic_load_explicit(&g_report_send, memory_order_acquire);
+    if (fd < 0) {
+        flockfile(stderr);
+        fputs("[dm] ", stderr);
+        vfprintf(stderr, fmt, args);
+        fputc('\n', stderr);
+        funlockfile(stderr);
+        va_end(args);
+        return;
+    }
+    char line[REPORT_LOG_LINE];
+    const size_t prefix = sizeof "[dm] " - 1;
+    memcpy(line, "[dm] ", prefix);
+    int len = vsnprintf(line + prefix, sizeof line - prefix, fmt, args);
+    va_end(args);
+    if (len >= 0 && (size_t)len < sizeof line - prefix) {
+        size_t n = prefix + (size_t)len;
+        line[n++] = '\n';
+        if (send(fd, line, n, MSG_DONTWAIT | MSG_NOSIGNAL) == (ssize_t)n) return;
+    }
+    atomic_fetch_add_explicit(&g_report_dropped, 1, memory_order_relaxed);
+}
+
+void front_run(void (*guest)(void)) {
+    const char *defer = getenv("DM_ANDROID_DEFER_REPORTS");
+    if (defer && !strcmp(defer, "1")) {
+        if (report_log_start()) LOG("[android] deferred periodic logging enabled");
+        else LOG("[RED] [android] cannot start deferred periodic logging");
+    }
+    guest();
+}
 void *front_metal_layer(void) { return NULL; }
 int front_screen_max_fps(void) { return 0; }
 void front_screen_match(int fps) { (void)fps; }
@@ -811,6 +910,135 @@ static void env_file(const char *path) {   // KEY=VALUE per line (# comments): s
     fclose(f);
 }
 
+enum { SAVE_NAME_MAX = 64, SAVE_FILE_MAX = 16 * 1024 * 1024 };
+
+static int save_component(const char *name) {
+    const char *alnum = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    if (!name || !*name || !strchr(alnum, *name) || strlen(name) > SAVE_NAME_MAX) return 0;
+    for (const char *p = name + 1; *p; p++)
+        if (!strchr(alnum, *p) && !strchr("-_.", *p)) return 0;
+    return 1;
+}
+
+static int save_directory(int parent, const char *name, int create) {
+    if (create && mkdirat(parent, name, 0700) && errno != EEXIST) return -1;
+    return openat(parent, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+}
+
+// Return an errno value. Export uses an exclusive file on the portable volume.
+// Import publishes a complete temporary file without replacing a private save.
+static int save_copy_file(int source, int dest, const char *name, int importing) {
+    int in = openat(source, name, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (in < 0) return errno;
+    struct stat st;
+    int error = fstat(in, &st) ? errno : 0;
+    if (!error && (!S_ISREG(st.st_mode) || st.st_size <= 0)) error = EINVAL;
+    if (!error && st.st_size > SAVE_FILE_MAX) error = EFBIG;
+
+    char temp[64];
+    snprintf(temp, sizeof temp, ".save-import-%ld.tmp", (long)getpid());
+    const char *output = importing ? temp : name;
+    int out = -1;
+    if (!error) {
+        out = openat(dest, output, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (out < 0) error = errno;
+    }
+    char buf[16384];
+    off_t remaining = error ? 0 : st.st_size;
+    while (!error && remaining > 0) {
+        size_t chunk = remaining < (off_t)sizeof buf ? (size_t)remaining : sizeof buf;
+        ssize_t n = read(in, buf, chunk);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { error = n < 0 ? errno : EIO; break; }
+        for (ssize_t written = 0; written < n; ) {
+            ssize_t count = write(out, buf + written, (size_t)(n - written));
+            if (count < 0 && errno == EINTR) continue;
+            if (count <= 0) { error = count < 0 ? errno : EIO; break; }
+            written += count;
+        }
+        remaining -= n;
+    }
+    close(in);
+    if (out >= 0) {
+        if (!error && fsync(out)) error = errno;
+        if (close(out) && !error) error = errno;
+        if (!error && importing && syscall(SYS_renameat2, dest, temp, dest, name, 1u /* RENAME_NOREPLACE */)) error = errno;
+        if (error) unlinkat(dest, output, 0);
+    }
+    return error;
+}
+
+static int save_export(int internal, int portable, const char *name) {
+    int source = save_directory(internal, "save", 0);
+    if (source < 0) return errno;
+    int dest = save_directory(portable, "save-export", 1);
+    int error = dest < 0 ? errno : save_copy_file(source, dest, name, 0);
+    if (dest >= 0) close(dest);
+    close(source);
+    return error;
+}
+
+static int save_slot_import(int portable, int dest, const char *slot, const char *name) {
+    int slots = save_directory(portable, "save-slots", 0);
+    if (slots < 0) return errno;
+    int source = save_directory(slots, slot, 0);
+    int error = source < 0 ? errno : save_copy_file(source, dest, name, 1);
+    if (source >= 0) close(source);
+    close(slots);
+    return error;
+}
+
+static int save_slot_prepare(int internal, int portable, const char *private_name, const char *slot, const char *name) {
+    int dest = save_directory(internal, private_name, 1);
+    if (dest < 0) return errno;
+    struct stat st;
+    int error = 0;
+    if (!fstatat(dest, name, &st, AT_SYMLINK_NOFOLLOW)) {
+        if (!S_ISREG(st.st_mode) || st.st_size <= 0) error = EINVAL;
+        if (!error && st.st_size > SAVE_FILE_MAX) error = EFBIG;
+    } else if (errno == ENOENT) {
+        error = save_slot_import(portable, dest, slot, name);
+        if (!error) LOG("[save] imported %s into Android slot %s", name, slot);
+    } else error = errno;
+    close(dest);
+    return error;
+}
+
+static int android_save_transfer(const char *private_dir) {
+    const char *export = getenv("DM_ANDROID_SAVE_EXPORT");
+    const char *slot = getenv("DM_ANDROID_SAVE_SLOT");
+    if (!export && !slot) return 1;
+    int internal = open(private_dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int internal_error = internal < 0 ? errno : 0;
+    int portable = open(g_root, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    int path_error = internal_error ? internal_error : portable < 0 ? errno : 0;
+    if (export) {
+        int error = !save_component(export) ? EINVAL : path_error ? path_error : save_export(internal, portable, export);
+        if (error) LOG("[save] Android export failed (%s)", strerror(error));
+        else LOG("[save] exported committed %s to %s/save-export/", export, g_root);
+    }
+    int error = 0;
+    if (slot) {
+        const char *name = getenv("DM_ANDROID_SAVE_FILE");
+        // A dot could name a different slot's transaction directory, such as save-other.work.
+        if (!save_component(slot) || strchr(slot, '.') || !save_component(name)) error = EINVAL;
+        else if (path_error) error = path_error;
+        else {
+            char private_name[SAVE_NAME_MAX + sizeof "save-"];
+            snprintf(private_name, sizeof private_name, "save-%s", slot);
+            char path[1024];
+            int len = snprintf(path, sizeof path, "%s/%s", private_dir, private_name);
+            error = len < 0 || (size_t)len >= sizeof path ? ENAMETOOLONG : save_slot_prepare(internal, portable, private_name, slot, name);
+            if (!error && setenv("DM_SAVE", path, 1)) error = errno;
+            if (!error) LOG("[save] Android slot %s uses %s", slot, path);
+        }
+        if (error) LOG("[RED] [save] Android slot initialization failed (%s)", strerror(error));
+    }
+    if (portable >= 0) close(portable);
+    if (internal >= 0) close(internal);
+    return !error;
+}
+
 static void app_files_root(ANativeActivity *act) {
     snprintf(g_root, sizeof g_root, "%s", act->externalDataPath ? act->externalDataPath : act->internalDataPath);
     char marker[600];
@@ -875,6 +1103,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     snprintf(p, sizeof p, "%s/temp", act->internalDataPath); mkdir(p, 0700); setenv("DM_TEMP", p, 0);
     snprintf(p, sizeof p, "%s/shaders.dmsv", g_root); setenv("DM_VK_SHADERS", p, 0);
     snprintf(p, sizeof p, "%s/env.txt", g_root); env_file(p);   // DM_TOOL_BOOT (main.c) reads here too: the app and adb-shell boots share it
+    if (!android_save_transfer(act->internalDataPath)) _exit(EXIT_FAILURE);
 #ifdef DM_RELEASE
     unsetenv("DM_CTL");   // a release build takes no remote key presses (the control file is a development tool)
 #endif

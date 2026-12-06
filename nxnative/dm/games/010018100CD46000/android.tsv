@@ -1,0 +1,12 @@
+# Resident Evil 5 1.0.0.
+status	wip
+tested	1.0.0 Chapter 1-1 Civilian Checkpoint on Lenovo Legion Y700 TB323FU
+package	org.nx2a.residentevil5
+orientation	landscape
+requires	bcn
+setting	docked=1
+env	DM_FPS_PIN=60
+env	DM_PIN_REPLAY=prime
+env	DM_VK_PCACHE_DEFER=1
+env	DM_ANDROID_DEFER_REPORTS=1
+benchmark	civilian-checkpoint v0 45 Press Enter when Chris is controllable at the opening of Chapter 1-1.

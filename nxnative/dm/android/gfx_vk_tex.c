@@ -135,10 +135,20 @@ static VkImageAspectFlags aspect_of(const vkfmt_t *f) {
 // ---------------- images ----------------
 static unsigned layers_of(const nvn_texdesc *d) { return d->target == 4 || d->target == 9 ? (d->depth ? d->depth : 1) : d->target == 8 ? 6 : d->target == 3 ? (d->height ? d->height : 1) : 1; }
 static VkImageViewType vtype_of(int target) {
+    // The NVN translator samples 1D textures as a single row of a 2D image.
+    // Keep NVN's target and layer count for layout, uploads and writeback.
     switch (target) {
-    case 0: return VK_IMAGE_VIEW_TYPE_1D; case 3: return VK_IMAGE_VIEW_TYPE_1D_ARRAY; case 2: return VK_IMAGE_VIEW_TYPE_3D;
-    case 4: case 6: return VK_IMAGE_VIEW_TYPE_2D_ARRAY; case 8: return VK_IMAGE_VIEW_TYPE_CUBE; case 9: return VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
+    case NVN_TEXTURE_TARGET_3D: return VK_IMAGE_VIEW_TYPE_3D;
+    case NVN_TEXTURE_TARGET_1D_ARRAY: case 4: case 6: return VK_IMAGE_VIEW_TYPE_2D_ARRAY;
+    case 8: return VK_IMAGE_VIEW_TYPE_CUBE; case 9: return VK_IMAGE_VIEW_TYPE_CUBE_ARRAY;
     default: return VK_IMAGE_VIEW_TYPE_2D;
+    }
+}
+static VkImageType image_type_of(VkImageViewType view_type) {
+    switch (view_type) {
+    case VK_IMAGE_VIEW_TYPE_1D: case VK_IMAGE_VIEW_TYPE_1D_ARRAY: return VK_IMAGE_TYPE_1D;
+    case VK_IMAGE_VIEW_TYPE_3D: return VK_IMAGE_TYPE_3D;
+    default: return VK_IMAGE_TYPE_2D;
     }
 }
 // storage key: textures with the same pool, offset and description share one image
@@ -224,13 +234,13 @@ static VkFormat srgb_twin(VkFormat f) {
 // needs to keep UBWC framebuffer compression; views in another format then use the image's own (vk_tex_view). 2, depth / stencil images are made without
 // MUTABLE_FORMAT and EXTENDED_USAGE (their views always take the image's own format). Unicorn Overlord on an Adreno 730: 1 cut GPU time by 35-40%
 static int ubwc_mode(void) { static int v = -1; if (v < 0) { const char *e = getenv("DM_VK_UBWC"); v = e ? atoi(e) : 0; } return v; }
-static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f) {
+static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f, VkImageViewType view_type) {
     vkimg_t *im = calloc(1, sizeof *im);
     const nvn_texdesc *d = &t->d;
     im->w = d->width ? d->width : 1; im->h = d->target == 0 || d->target == 3 ? 1 : (d->height ? d->height : 1);
     im->d = d->target == 2 ? (d->depth ? d->depth : 1) : 1; im->layers = layers_of(d);
     im->levels = d->levels ? d->levels : 1; im->samples = d->samples > 1 ? d->samples : 1; im->target = d->target; im->nvn_format = d->format;
-    im->fmt = f->vk; im->vtype = vtype_of(d->target); im->aspect = aspect_of(f);
+    im->fmt = f->vk; im->vtype = view_type; im->aspect = aspect_of(f);
     VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, f->vk, &fp);
     VkFormatProperties compatible = {0};
     // A packed RGB9E5 image can expose its words through an explicit R32UI
@@ -248,7 +258,7 @@ static vkimg_t *img_new(const tex_t *t, const vkfmt_t *f) {
     VkImageCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL,
         VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT | VK_IMAGE_CREATE_EXTENDED_USAGE_BIT | (d->target == 8 || d->target == 9 ? VK_IMAGE_CREATE_CUBE_COMPATIBLE_BIT : 0) |
         (d->target == 2 ? VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT : 0) | (f->compressed ? VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT : 0),
-        d->target == 2 ? VK_IMAGE_TYPE_3D : d->target == 0 || d->target == 3 ? VK_IMAGE_TYPE_1D : VK_IMAGE_TYPE_2D, f->vk,
+        image_type_of(view_type), f->vk,
         {im->w, im->h, im->d}, im->levels, im->layers, (VkSampleCountFlagBits)im->samples, VK_IMAGE_TILING_OPTIMAL, u, VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
     if (im->samples > 1) ci.flags &= ~(VkImageCreateFlags)VK_IMAGE_CREATE_2D_ARRAY_COMPATIBLE_BIT;
     VkFormat fl[2] = {f->vk, alternate}; VkImageFormatListCreateInfo fli = {VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO, NULL, fl[1] ? 2u : 1u, fl};
@@ -544,7 +554,7 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
             free(runs);
         } else {
             if (keyed) evict_overlaps(k.pool, t->off, (int64_t)t->L.size);
-            im = img_new(t, f); if (!im) { free(runs); pthread_mutex_unlock(&g_img_mu); return NULL; }
+            im = img_new(t, f, vtype_of(t->d.target)); if (!im) { free(runs); pthread_mutex_unlock(&g_img_mu); return NULL; }
             im->pool = k.pool; im->off = t->off; im->size = (int64_t)t->L.size; im->flags = t->d.flags; g_img_n++; g_img_bytes += t->L.size;
             im->sparse_runs = runs; im->sparse_run_count = run_count; im->sparse_stamp = nvn_dirty_now();
             if (keyed) { alias_link(im); nvn_hm_put(&g_by_key, &k, im); } else nvn_hm_put(&g_by_serial, &t->serial, im);
@@ -1165,6 +1175,7 @@ VkImageView vk_dummy_view(int dim, int arrayed, int ms, int storage, int numeric
     pthread_mutex_lock(&mu);
     VkImageView v = cache[d][arrayed][ms][storage][numeric];
     if (!v) {
+        VkImageViewType type = d == 0 ? (arrayed ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : VK_IMAGE_VIEW_TYPE_1D) : d == 2 ? VK_IMAGE_VIEW_TYPE_3D : d == 3 ? (arrayed ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK_IMAGE_VIEW_TYPE_CUBE) : (arrayed ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D);
         vkimg_t **pi = &imgs[d][ms][storage][numeric];
         if (!*pi) {
             tex_t t; memset(&t, 0, sizeof t); t.magic = MAGIC('T', 'E', 'X', 0); t.serial = 1;
@@ -1172,7 +1183,7 @@ VkImageView vk_dummy_view(int dim, int arrayed, int ms, int storage, int numeric
             t.d.width = t.d.height = 1; t.d.depth = d == 3 ? 12 : 6; t.d.levels = 1; t.d.samples = ms ? 4 : 0;
             t.d.target = d == 0 ? 3 : d == 2 ? 2 : d == 3 ? 9 : ms ? 6 : 4; t.d.flags = storage ? NVN_TEXTURE_FLAGS_IMAGE : 0;
             if (d == 2) t.d.depth = 1;
-            *pi = img_new(&t, vk_fmt(t.d.format));
+            *pi = img_new(&t, vk_fmt(t.d.format), type);
             VkCommandBuffer cb = vk_upload_cmd(); vk_tex_prepare(cb, *pi);
             VkImageSubresourceRange rg = {aspect, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};
             if (numeric == VK_DUMMY_DEPTH) {
@@ -1184,7 +1195,6 @@ VkImageView vk_dummy_view(int dim, int arrayed, int ms, int storage, int numeric
             }
         }
         vkimg_t *im = *pi;
-        VkImageViewType type = d == 0 ? (arrayed ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : VK_IMAGE_VIEW_TYPE_1D) : d == 2 ? VK_IMAGE_VIEW_TYPE_3D : d == 3 ? (arrayed ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK_IMAGE_VIEW_TYPE_CUBE) : (arrayed ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D);
         uint32_t nly = type == VK_IMAGE_VIEW_TYPE_CUBE ? 6 : type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY ? 12 : arrayed ? im->layers : 1;
         VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, im->img, type, im->fmt, {0}, {aspect, 0, 1, 0, nly}};
         VKCHK(vkCreateImageView(V.dev, &ci, NULL, &v)); cache[d][arrayed][ms][storage][numeric] = v;
@@ -1202,7 +1212,7 @@ static VkImageView vk_paint_view(int arrayed, int colour) {
         static const float col[4][4] = {{1, 0, 1, 1}, {0, 1, 0, 1}, {0, 0.25f, 1, 1}, {1, 1, 0, 1}};   // magenta, green, blue, yellow
         tex_t t; memset(&t, 0, sizeof t); t.magic = MAGIC('T', 'E', 'X', 0); t.serial = 2 + (uint64_t)colour; t.d.format = 0x25;
         t.d.width = t.d.height = 1; t.d.depth = 6; t.d.levels = 1; t.d.target = 4;
-        g_pvi[colour] = img_new(&t, vk_fmt(t.d.format));
+        g_pvi[colour] = img_new(&t, vk_fmt(t.d.format), vtype_of(t.d.target));
         VkCommandBuffer cb = vk_upload_cmd(); vk_tex_prepare(cb, g_pvi[colour]);
         VkClearColorValue c; memcpy(c.float32, col[colour], 16);
         VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, VK_REMAINING_ARRAY_LAYERS};

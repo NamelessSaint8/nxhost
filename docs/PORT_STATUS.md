@@ -34,6 +34,8 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 **[Resident Evil 4](../nxnative/dm/games/010099A00BC1E000/README.md#build-on-android)** has a work-in-progress 60 FPS Android profile for update 1.0.2. At 1920×1080 on the Legion Y700 TB323FU, the first cabin encounter averaged 59.52 displayed FPS with Vulkan replay on the prime cores. The profile prewarms 256 pipelines.
 
+**Resident Evil 5** has a work-in-progress Android profile for the base 1.0.0 release. The Chapter 1-1 Civilian Checkpoint held 30.00 and 60.00 displayed FPS in separate 45-second 1920×1080 captures on the Legion Y700 TB323FU. Some character polygons still render black. [Build and benchmark notes](../nxnative/dm/games/010018100CD46000/README.md#chapter-1-1-benchmark)
+
 **[Mario Golf: Super Rush](../nxnative/dm/games/0100C9C00E25C000/README.md#build-on-android)** has a work-in-progress Android profile for update 4.0.0. On the Legion Y700 TB323FU, Rookie Course hole 1 averaged 58.3 displayed FPS at the tee, 58.2 through the first drive and 60.0 while lining up the second shot at 1920×1080. [Android test notes](../nxnative/dm/games/0100C9C00E25C000/README.md#android)
 
 **Super Mario Party Jamboree** has a work-in-progress Android profile for update 2.0.0. On the Legion Y700 TB323FU with Adreno 840, warm runs at 1920×1080 docked with prime-core replay averaged 60.00 displayed FPS in Party Plaza and 59.86–59.95 at the Mega Wiggler turn-order dice. [Android build and benchmark notes](../nxnative/dm/games/0100965017338000/README.md#android-200)

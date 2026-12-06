@@ -185,6 +185,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [Luigi’s Mansion 2 HD](010048701995E000/README.md) | `010048701995E000` | 1.0.0 | AArch32 translated by Dynarmic | NVN |
 | [Mario Tennis Aces](0100BDE00862A000/README.md) | `0100BDE00862A000` | 3.1.1 | Native AArch64 | NVN |
 | [Metroid Prime 4: Beyond](010019A01E2F2000/README.md) | `010019A01E2F2000` | 1.1.0 | Native AArch64 | NVN |
+| [Resident Evil 5](010018100CD46000/README.md) | `010018100CD46000` | 1.0.0 | Native AArch64 | NVN |
 
 ## Keys
 

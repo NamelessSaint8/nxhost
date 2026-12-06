@@ -501,6 +501,12 @@ physical address as a direct GPU address aborted at the first course on
 
 On Android, Mario Tennis Aces renders the Adventure map through an `RGBA8_SRGB` descriptor and samples the same pool range through `RGBA8`. The Vulkan storage key now gives matching RGBA8 and RGBA8_SRGB layouts one mutable-format image. The attachment and sampler still use their requested view formats. Before this change, the final pass sampled a separate black image. [Mario Tennis Aces validation](../../dm/games/0100BDE00862A000/README.md#android-validation)
 
+### One-dimensional NVN textures use one Vulkan image row
+
+The Android shader translator lowers NVN 1D texture accesses to 2D and supplies the extra coordinate. Vulkan replay now creates matching one-row images for 1D textures and arrays. The guest descriptor keeps its original target for pool layout and transfers.
+
+Resident Evil 5 renders its 256-texel color table to a 1D texture. Its color pass previously received a dummy descriptor when it tried to sample a 2D view of the old Vulkan 1D backing image. A pass dump showed the rendered scene going black at that draw, before the HUD was drawn. [Resident Evil 5](../../dm/games/010018100CD46000/README.md)
+
 ### Shared-storage entries taken over by a new texture
 
 - **Symptom:** GPU memory grows with every image shown; the memory line's `shared textures` count keeps rising.
@@ -785,6 +791,13 @@ Vulkan also needs an R16 image for the color attachment. It copies the D16 texel
 - **Fix:** the NVN present shows the window's own crop when the game set one, else the vi layer crop (`present_crop` in `hle_nvn.c`); on the Switch both become the crop of the buffer queued to the layer. A layer crop that does not fit the window texture is reported once in red and the whole texture is shown, as before.
 - **Check:** `t_present_crop`: the window's crop wins, the layer crop is used without one, one larger than the texture is ignored, and a real `nvnQueuePresentTexture` queues the layer crop (that check fails with the old call). On an iPhone 15 Pro in handheld mode Link's Awakening's picture fills the screen's height.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#rendering) (1.1.0, handheld mode on the iPhone).
+
+### Android periodic reports can wait on microSD
+
+- **Symptom:** a frame holds for hundreds of milliseconds at a 300-frame NVN reporting boundary, with ordinary submit and GPU times and no new pipeline or texture work.
+- **Cause:** Android writes the frame summary to the line-buffered portable log on the rendering thread. A slow microSD write can suspend the thread inside the summary after the previous frame has been submitted.
+- **Fix:** `DM_ANDROID_DEFER_REPORTS=1` sends periodic NVN, Vulkan and frame pacing reports through a bounded, nonblocking socket. A writer thread appends them to the portable log. If the queue fills, the writer reports how many messages it dropped when writes resume. Ordinary and fatal logs use `stderr` directly.
+- **Found on:** [Resident Evil 5](../../dm/games/010018100CD46000/README.md#long-frame-gaps), Chapter 1-1 at 1080p and 60 FPS on the Legion Y700.
 
 ### Setting the same targets again continues the pass
 

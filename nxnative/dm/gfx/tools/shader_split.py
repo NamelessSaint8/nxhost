@@ -869,20 +869,51 @@ def pg_sized_shader(d, label):
     return [(f'{label}#PGSO', st, ctl, code)]
 
 MTARC, MTSPK = b'ARC\0', b'SPK\0'
-def mtarc_members(d, label):
-    """Capcom's MT Framework archive (The Great Ace Attorney Chronicles: 447 '.arc' files under nativeNXx64): 'ARC\\0', u16 version 7, u16 entry count, then one 0x90-byte entry per file
-    {char path[128] ('\\\\'-separated, no extension), u32 type hash, u32 stored length, u32 length in the low 29 bits (flags above), u32 offset}; the data is a zlib stream, or stored when the
-    stored length equals the length. → (path, data) of each entry"""
-    import zlib
-    ver, n = struct.unpack_from('<HH', d, 4)
-    if ver != 7: red(f'{label}: ARC version {ver}: only version 7 is known')
-    for i in range(n):
-        o = 8 + 0x90 * i
-        path = d[o:o + 0x80].split(b'\0')[0].decode('latin-1')
-        csz, usz, off = struct.unpack_from('<3I', d, o + 0x84); usz &= 0x1fffffff
-        data = d[off:off + csz] if csz == usz else zlib.decompress(d[off:off + csz])
-        if len(data) != usz: red(f'{label}#{path}: {len(data):#x} bytes, the entry says {usz:#x}')
-        yield path.replace('\\', '/'), data
+MTSPK_TYPE = 0x02358e1a
+
+
+def mtarc_members(f, label, type_hash=None):
+    """Yield (path, data) from a seekable MT Framework ARC, optionally by resource type.
+
+    Version 7 uses 0x40-byte names in Resident Evil 5 and 0x80-byte names in The Great Ace Attorney
+    Chronicles. In both forms each name is followed by four u32 fields: type hash, stored size,
+    uncompressed size (low 29 bits) and payload offset. The payload is stored raw or zlib-compressed.
+    """
+    head = f.read(8)
+    if len(head) != 8 or head[:4] != MTARC: red(f'{label}: invalid ARC header')
+    version, count = struct.unpack_from('<HH', head, 4)
+    if version != 7: red(f'{label}: ARC version {version}: only version 7 is known')
+    if not count: return
+
+    file_size = f.seek(0, os.SEEK_END)
+    f.seek(len(head))
+    table = f.read(count * 0x90)
+    layouts = []
+    for stride in (0x50, 0x90):
+        if count * stride > len(table): continue
+        name_size = stride - 16
+        entries = [struct.unpack_from('<4I', table, i * stride + name_size) for i in range(count)]
+        data_start = len(head) + count * stride
+        if all(table[i * stride] and data_start <= off <= file_size and stored <= file_size - off
+               for i, (_, stored, _, off) in enumerate(entries)):
+            layouts.append((stride, name_size, entries))
+    if len(layouts) != 1: red(f'{label}: ARC entry table has no unique valid layout')
+
+    stride, name_size, entries = layouts[0]
+    for i, (kind, stored, unpacked, off) in enumerate(entries):
+        if type_hash is not None and kind != type_hash: continue
+        name = table[i * stride:i * stride + name_size].split(b'\0', 1)[0].decode('latin-1').replace('\\', '/')
+        unpacked &= 0x1fffffff
+        f.seek(off)
+        data = f.read(stored)
+        if len(data) != stored: red(f'{label}#{name}: truncated ARC payload')
+        if stored != unpacked:
+            decoder = zlib.decompressobj()
+            try: data = decoder.decompress(data, unpacked + 1)
+            except zlib.error as error: red(f'{label}#{name}: damaged ARC zlib stream: {error}')
+            if not decoder.eof: red(f'{label}#{name}: ARC zlib stream did not end within the declared size')
+        if len(data) != unpacked: red(f'{label}#{name}: {len(data):#x} bytes, the entry says {unpacked:#x}')
+        yield name, data
 
 def mtspk_shaders(d, label):
     """MT Framework's shader package ('SPK\\0'; The Great Ace Attorney Chronicles keeps its only one, sc\\NX_64\\root, in sa/NX_64/root.arc): after the package's tables every shader is a
@@ -903,9 +934,9 @@ def mtspk_shaders(d, label):
     if end != len(d): red(f'{label} SPK: the last shader ends at {end}, not at the end of the package ({len(d):#x})')
     return out
 
-def mtarc_shaders(d, label, out):
-    for path, m in mtarc_members(d, label):
-        if m[:4] == MTSPK: out.extend(mtspk_shaders(m, f'{label}#{path}'))
+def mtarc_shaders(f, label, out):
+    for path, data in mtarc_members(f, label, MTSPK_TYPE):
+        if data[:4] == MTSPK: out.extend(mtspk_shaders(data, f'{label}#{path}'))
 
 SCNE, ZSTD_MAGIC = b'SCNE', bytes.fromhex('28b52ffd')
 LZ4_FRAME_MAGIC = bytes.fromhex('04224d18')   # the frame of HAL's other .cmp container (the ubin/ map data)
@@ -3253,7 +3284,7 @@ def scan_file_in(args):
         with open(path, 'rb') as f: found += snowdrop_shaders(f.read(), '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == MTARC:   # an MT Framework archive (mtarc_members): its shader package
-        mtarc_shaders(open(path, 'rb').read(), '/' + rel, found)
+        with open(path, 'rb') as f: mtarc_shaders(f, '/' + rel, found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == SCNE:   # a Bezel Engine archive (bea_members): each entry scanned as a file of its own (the shaders are BNSH in its .bfsha entries)
         for nm, m in bea_members(open(path, 'rb').read(), '/' + rel): scan_blob(m, f'/{rel}/{nm}', found)
