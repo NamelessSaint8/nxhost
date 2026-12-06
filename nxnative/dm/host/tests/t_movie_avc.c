@@ -16,6 +16,10 @@ uint64_t now_ns(void) { return 1; }
 __thread _Atomic int dm_host_work;   // hle_thread.c
 void dm_host_lock(pthread_mutex_t *m) { pthread_mutex_lock(m); }
 void dm_host_helper_qos(qos_class_t q) { (void)q; }
+// Leave deferred events queued so the test can exercise decoder calls without a guest scheduler.
+void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stack_size) {
+    (void)fn; (void)arg; (void)prio; (void)stack_size; return NULL;
+}
 
 typedef struct { uint8_t p[512]; unsigned bit; } writer;
 static void put(writer *w, unsigned v, unsigned n) {
@@ -161,6 +165,44 @@ static void drain(int nout) {
     md_job(&d, MDJ_QUIT); pthread_join(d.wk, NULL);
     for (int i = 0; i < MD_NOUT; i++) free(d.out[i].frm);
 }
+
+static void stop_rejects_late_input(void) {
+    mdec_t d = { .type = MD_TYPE_AVC, .fmt = MD_FMT_NV12, .nout = 1, .w = 16, .h = 16 };
+    void *self[2] = { NULL, &d };
+    uint8_t packet[] = {0, 0, 1, 0x41, 42};
+    pthread_mutex_init(&d.mu, NULL); pthread_mutex_init(&d.dmu, NULL);
+    pthread_mutex_init(&d.wmu, NULL); pthread_cond_init(&d.wcv, NULL);
+    assert(!pthread_create(&d.wk, NULL, md_worker, &d));
+    md_reset(&d, 0);
+    d.in[0] = packet;
+    assert(h_movie_SendIn(self, 0, 0, sizeof packet, 42, 0) == 0x1000);
+    assert(!h_movie_Start(self));
+
+    int index, left;
+    assert(!h_movie_AcqIn(self, &index, &left) && index == 0 && left == MD_NIN - 1);
+    assert(!h_movie_Flush(self) && d.started && d.instale[index]);
+    d.out[0].used = 1;   // keep the accepted post-Flush packet queued
+    assert(!h_movie_SendIn(self, index, 0, sizeof packet, 42, 0));
+    assert(d.npend == 1 && d.ninfree == MD_NIN - 1 && !d.instale[index]);
+
+    // Stop can mark the decoder stopped after a send queues a packet but before the pump runs.
+    d.started = 0;
+    d.out[0].used = 0;
+    md_pump(&d);
+    assert(d.npend == 1 && !d.avc && !d.dec_n);
+    md_avc_open(&d);
+    assert(!h_movie_Stop(self) && !d.avc && !d.npend && d.ninfree == MD_NIN);
+    assert(h_movie_SendIn(self, index, 0, sizeof packet, 43, 4) == 0x1000);
+    assert(!d.avc && !d.npend && !d.in_eos && !d.dec_n && d.ninfree == MD_NIN);
+
+    assert(!h_movie_Start(self));
+    assert(!h_movie_AcqIn(self, &index, &left) && left == MD_NIN - 1);
+    assert(!h_movie_Stop(self));
+    md_job(&d, MDJ_QUIT); pthread_join(d.wk, NULL);
+    pthread_cond_destroy(&d.wcv);
+    pthread_mutex_destroy(&d.wmu); pthread_mutex_destroy(&d.dmu); pthread_mutex_destroy(&d.mu);
+}
+
 // Native-texture slots (md_rendered): one written into the client's texture stays taken, so no packet is decoded into it before the client's own release can come (GitHub
 // issue #700). A client that releases what it rendered keeps every slot until its release; one that has not yet gets the earlier slot back at its next GetOutputBuffer
 static void take(mdec_t *d, int i) { d->out[i].used = d->out[i].cli = 1; }
@@ -184,6 +226,8 @@ int main(void) {
     puts("AVC boundaries: short sequences drain, non-IDR timestamps and SEI retain lookahead, Flush discards, zero-depth output stays immediate");
     tex_slots();
     puts("native texture: a rendered slot waits for the client's release, or for its next GetOutputBuffer while it has never released one");
+    stop_rejects_late_input();
+    puts("movie Stop: late packets are rejected, while a running decoder can reclaim an input returned by Flush");
     writer w;
     for (unsigned profile = 100; profile <= 244; profile += 144) for (unsigned chroma = 0; chroma <= 3; chroma++) {
         for (int scaling = 0; scaling < 2; scaling++) {

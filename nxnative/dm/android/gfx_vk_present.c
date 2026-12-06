@@ -662,7 +662,7 @@ static uint64_t pace_desired(double period, pace_trace *trace) {   // the frame'
             if (pt[i].desiredPresentTime && pt[i].actualPresentTime > pt[i].desiredPresentTime + g_refresh_ns) g_pace_slip++;   // went out a vsync or more after its own
         }
     g_pace_n++;
-    if (g_pace_n % 600 == 0) VKLOG("[perf] display timing: %llu frames, %llu resyncs, %llu shown a vsync or more after their time (cumulative)%s",
+    if (g_pace_n % 600 == 0) DM_REPORT_LOG("[vk] [perf] display timing: %llu frames, %llu resyncs, %llu shown a vsync or more after their time (cumulative)%s",
                                    (unsigned long long)g_pace_n, (unsigned long long)g_pace_resync, (unsigned long long)g_pace_slip, g_pace_on ? "" : "; off (DM_VK_PACE=0)");
     if (trace) { trace->refresh_ns = g_refresh_ns; trace->anchor_ns = g_pace_anchor; }
     if (!g_pace_on || !g_refresh_ns || !g_pace_anchor || period <= 0) {
@@ -921,18 +921,18 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     if (n % 600 == 0) {
         extern struct { uint64_t draws, skip_prog, skip_rt, skip_pipe, passes, folded, dispatches, pipes_built, rt_kept, ns_exec, ns_desc, ns_pipe, max_pass_draws, skip_cs; } g_vkst; extern uint64_t g_ubd_landed, g_ubd_superseded, g_ubd_shadows, g_ubd_bytes, g_ns_submit, g_gpu_ns, g_pkg_n, g_pkg_bytes, g_pkg_ns, g_set_hits, g_set_new, g_ubd_racy, g_ns_set_build, g_ns_set_hash, g_ns_set_new, g_set_memo, g_set_memo_bad, g_set_memo_atlas;
         static uint64_t psb, psh, psn, pe, pd, pp, ps, pb, pdr, pg, pkn, pkb, pkt, psm, psa;
-        VKLOG("replay up to present %llu: draws %llu, skipped (no program %llu, no target %llu, no pipeline %llu), passes %llu, clears folded %llu, dispatches %llu (skipped %llu), pipelines %llu; presents shown %llu, no image %llu, never drawn %llu; uniform updates landed %llu (superseded %llu, shadows %llu, CPU reads racing a GPU write %llu), same targets kept %llu, most draws in one pass %llu",
+        DM_REPORT_LOG("[vk] replay up to present %llu: draws %llu, skipped (no program %llu, no target %llu, no pipeline %llu), passes %llu, clears folded %llu, dispatches %llu (skipped %llu), pipelines %llu; presents shown %llu, no image %llu, never drawn %llu; uniform updates landed %llu (superseded %llu, shadows %llu, CPU reads racing a GPU write %llu), same targets kept %llu, most draws in one pass %llu",
               (unsigned long long)n, (unsigned long long)g_vkst.draws, (unsigned long long)g_vkst.skip_prog, (unsigned long long)g_vkst.skip_rt, (unsigned long long)g_vkst.skip_pipe,
               (unsigned long long)g_vkst.passes, (unsigned long long)g_vkst.folded, (unsigned long long)g_vkst.dispatches, (unsigned long long)g_vkst.skip_cs, (unsigned long long)g_vkst.pipes_built,
               (unsigned long long)shown, (unsigned long long)no_img, (unsigned long long)undrawn, (unsigned long long)g_ubd_landed, (unsigned long long)g_ubd_superseded, (unsigned long long)g_ubd_shadows, (unsigned long long)g_ubd_racy, (unsigned long long)g_vkst.rt_kept, (unsigned long long)g_vkst.max_pass_draws);
         double nd = g_vkst.draws > pdr ? (double)(g_vkst.draws - pdr) / 600 : 0;
-        VKLOG("replay per frame (last 600): %.0f draws, replay %.2f ms (descriptor sets %.2f, pipeline keys %.2f), queue submit %.2f ms, uniform shadows %.0f KB; GPU timestamp span %.2f ms (includes submission gaps); texture uploads %.1f (%.2f MB, %.2f ms); descriptor sets reused %llu, new %llu (collecting %.2f ms, hashing %.2f, new ones %.2f), kept per stage %.0f a frame (memo differences %llu, atlas-live hits %llu)",
+        DM_REPORT_LOG("[vk] replay per frame (last 600): %.0f draws, replay %.2f ms (descriptor sets %.2f, pipeline keys %.2f), queue submit %.2f ms, uniform shadows %.0f KB; GPU timestamp span %.2f ms (includes submission gaps); texture uploads %.1f (%.2f MB, %.2f ms); descriptor sets reused %llu, new %llu (collecting %.2f ms, hashing %.2f, new ones %.2f), kept per stage %.0f a frame (memo differences %llu, atlas-live hits %llu)",
               nd, (g_vkst.ns_exec - pe) / 6e8, (g_vkst.ns_desc - pd) / 6e8, (g_vkst.ns_pipe - pp) / 6e8, (g_ns_submit - ps) / 6e8, (g_ubd_bytes - pb) / 600.0 / 1024, (g_gpu_ns - pg) / 6e8, (g_pkg_n - pkn) / 600.0, (g_pkg_bytes - pkb) / 600.0 / 1048576, (g_pkg_ns - pkt) / 6e8, (unsigned long long)g_set_hits, (unsigned long long)g_set_new, (g_ns_set_build - psb) / 6e8, (g_ns_set_hash - psh) / 6e8, (g_ns_set_new - psn) / 6e8,
               (g_set_memo - psm) / 600.0, (unsigned long long)g_set_memo_bad, (unsigned long long)(g_set_memo_atlas - psa));
         uint64_t memory_live, memory_peak, memory_count; vk_memory_stats(&memory_live, &memory_peak, &memory_count);
-        VKLOG("Vulkan allocations: live %.2f MiB, peak %.2f MiB, live allocation count %llu (overlap process RAM; exclude driver internals)", memory_live / 1048576.0, memory_peak / 1048576.0, (unsigned long long)memory_count);
+        DM_REPORT_LOG("[vk] Vulkan allocations: live %.2f MiB, peak %.2f MiB, live allocation count %llu (overlap process RAM; exclude driver internals)", memory_live / 1048576.0, memory_peak / 1048576.0, (unsigned long long)memory_count);
         uint64_t cache_hits, cache_unconfirmed; vk_pipeline_cache_feedback_stats(&cache_hits, &cache_unconfirmed);
-        VKLOG("pipeline cache creation feedback: confirmed application hits %llu, unconfirmed %llu (cumulative successful creations)",
+        DM_REPORT_LOG("[vk] pipeline cache creation feedback: confirmed application hits %llu, unconfirmed %llu (cumulative successful creations)",
               (unsigned long long)cache_hits, (unsigned long long)cache_unconfirmed);
         void vk_pass_report(void); vk_pass_report();
         vk_gmem_report(n);

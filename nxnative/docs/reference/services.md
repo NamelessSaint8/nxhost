@@ -185,6 +185,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Check:** `t_fs_commit_list` injects write failures after truncation in either of two independent saves, verifies that the other save commits its changes, and checks failure propagation through aliases, rename failure handling, and a failed recovery clone. It blocks writes and size changes through an alias while another save commits, then verifies that both Commit ABIs wait for the affected I/O and refuse its failure. `make -C dm/host/tests GAME=<title ID> fs-tsan` also checks concurrent first writes and failed file I/O concurrent with mounting another alias.
 - **Found on:** the [two-save host regression](../../dm/host/tests/t_fs_commit_list.c). [Mario Kart 8 Deluxe](../../dm/games/0100152000022000/README.md) uses independent device and account saves.
 
+### Android exports saves and imports separate slots
+
+- **Symptom:** on adopted microSD, `run-as` can fail to find the app's save under `/data/user/0` even though the app can read it.
+- **Cause:** Android gives the activity a private directory on the adopted volume. The host's save transaction opens its working and committed directories there.
+- **Fix:** `DM_ANDROID_SAVE_EXPORT=<basename>` copies a committed file to the app's external `save-export/` folder. `DM_ANDROID_SAVE_SLOT=<name>` and `DM_ANDROID_SAVE_FILE=<basename>` select a private alternate slot. On first launch the activity copies a file from external `save-slots/<name>/` and publishes the completed copy into `save-<name>` in app-private storage. Later launches select the private file. The export and import each require a regular file and use exclusive creation or an exclusive atomic rename.
+- **Found on:** [Resident Evil 5](../../dm/games/010018100CD46000/README.md#optional-unlock-save), with an edited save and a completed save loaded in separate slots on the Legion Y700.
+
 ### A save folder that cannot clone directories
 
 - **Symptom:** `[RED] save transaction: cloning the work directory failed (…, errno=45)` when the save folder (`DM_SAVE`) is on an external drive, then a read-only save mount and every save write failing (South Park: `profile.sys`); now the line reads `the save folder's filesystem cannot clone directories (save transactions need APFS …)`.

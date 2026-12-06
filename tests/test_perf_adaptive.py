@@ -25,6 +25,7 @@ class AdaptiveFrameRate(unittest.TestCase):
 #include <stdlib.h>
 #include <string.h>
 #define LOG(...) do { if (0) printf(__VA_ARGS__); } while (0)
+#define DM_REPORT_LOG(...) LOG(__VA_ARGS__)
 ''' + controller + r'''
 static int64_t mixed_work(int i) { return i % 64 < 48 ? 15000000 : 27000000; }
 int main(int argc, char **argv) {

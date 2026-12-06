@@ -228,6 +228,8 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 - **Note:** `CustomShaderPackage.mfx` (`MFX\0`, the effect descriptions) holds no shader code, and neither `main` nor any other ARC entry does.
 - **Found on:** [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md) (Capcom's MT Framework): all 460 build, with Mario's binding layout; every binding decodes.
 
+ARC version 7 archives use `0x50`-byte entries in Resident Evil 5 and `0x90`-byte entries in The Great Ace Attorney Chronicles. The name field accounts for the difference in size. The reader selects the layout whose entries point to payloads within the archive and decodes only entries with the SPK type hash. Before it recognized the shorter entries, the split found no shaders in Resident Evil 5 and reported zlib header errors. [Resident Evil 5](../../dm/games/010018100CD46000/README.md)
+
 ### PKZ version 1 archives
 
 - **Symptom:** `[RED] ... PKZ version 0x10000: only 0x20000 is known` stops the shader split.

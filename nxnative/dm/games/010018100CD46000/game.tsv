@@ -1,0 +1,23 @@
+# Resident Evil 5 1.0.0, Capcom MT Framework and Nintendo SDK 6.5.0.
+title_id	010018100CD46000
+program_id	010018100CD46000
+name	Resident Evil 5
+ipa	ResidentEvil5.ipa
+app_category	public.app-category.games
+
+build	v0	1.0.0	main=ebffdb223149a725a93cd9b60979f6aa	subsdk0=b9c00c0216af9b5b7f958ddbd25271c8	sdk=b2872a7bcc589969fb7afb8e372414e4
+package	v0
+shader_versions	v0
+modules	main subsdk0 sdk
+romfs_marker	nativeNXx64/movie/op_b.mp4
+zip_store	.arc:.mfx:.mp4:.metallib
+
+# The NPDM declares no system resource. The game uses the 4 GiB layout.
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x0
+
+shader_groups	/nativeNXx64/=nativenxx64
+shader_note	Resident Evil 5 shaders

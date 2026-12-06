@@ -9,6 +9,17 @@ DM = Path(__file__).resolve().parents[1] / 'nxnative/dm'
 
 
 class TextureStorage(unittest.TestCase):
+    def run_harness(self, code):
+        with tempfile.TemporaryDirectory(prefix='vk-texture-storage-') as temp:
+            path = Path(temp)
+            source_file = path / 'storage.c'
+            binary = path / 'storage'
+            source_file.write_text(code)
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                            '-I' + str(DM / 'gfx/nvn'), str(source_file),
+                            '-o', str(binary)], check=True)
+            subprocess.run([str(binary)], check=True)
+
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_rgba8_srgb_and_unorm_share_storage(self):
         source = (DM / 'android/gfx_vk_tex.c').read_text()
@@ -49,12 +60,40 @@ int main(void) {
     assert(!same_storage(original, storage_key(&srgb, &color)));
 }
 '''
-        with tempfile.TemporaryDirectory(prefix='vk-texture-storage-') as temp:
-            path = Path(temp)
-            source_file = path / 'storage.c'
-            binary = path / 'storage'
-            source_file.write_text(code)
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
-                            '-I' + str(DM / 'gfx/nvn'), str(source_file),
-                            '-o', str(binary)], check=True)
-            subprocess.run([str(binary)], check=True)
+        self.run_harness(code)
+
+    @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
+    def test_nvn_1d_storage_matches_translated_2d_sampler(self):
+        source = (DM / 'android/gfx_vk_tex.c').read_text()
+        start = source.index('static unsigned layers_of(')
+        end = source.index('\n}', source.index('static VkImageType image_type_of(')) + 2
+        code = r'''
+#include <assert.h>
+#include "include/nvn.h"
+#include "nvn_tex.h"
+
+typedef enum {
+    VK_IMAGE_VIEW_TYPE_1D, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_VIEW_TYPE_3D,
+    VK_IMAGE_VIEW_TYPE_CUBE, VK_IMAGE_VIEW_TYPE_1D_ARRAY, VK_IMAGE_VIEW_TYPE_2D_ARRAY,
+    VK_IMAGE_VIEW_TYPE_CUBE_ARRAY
+} VkImageViewType;
+typedef enum { VK_IMAGE_TYPE_1D, VK_IMAGE_TYPE_2D, VK_IMAGE_TYPE_3D } VkImageType;
+''' + source[start:end] + r'''
+
+int main(void) {
+    nvn_texdesc lut = { .target = NVN_TEXTURE_TARGET_1D, .width = 256, .height = 1 };
+    assert(layers_of(&lut) == 1);
+    assert(vtype_of(lut.target) == VK_IMAGE_VIEW_TYPE_2D);
+    assert(image_type_of(vtype_of(lut.target)) == VK_IMAGE_TYPE_2D);
+
+    nvn_texdesc layers = { .target = NVN_TEXTURE_TARGET_1D_ARRAY, .width = 128, .height = 4 };
+    assert(layers_of(&layers) == 4);
+    assert(vtype_of(layers.target) == VK_IMAGE_VIEW_TYPE_2D_ARRAY);
+    assert(image_type_of(vtype_of(layers.target)) == VK_IMAGE_TYPE_2D);
+
+    assert(image_type_of(VK_IMAGE_VIEW_TYPE_1D) == VK_IMAGE_TYPE_1D);
+    assert(image_type_of(VK_IMAGE_VIEW_TYPE_1D_ARRAY) == VK_IMAGE_TYPE_1D);
+    assert(image_type_of(vtype_of(NVN_TEXTURE_TARGET_3D)) == VK_IMAGE_TYPE_3D);
+}
+'''
+        self.run_harness(code)

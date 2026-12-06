@@ -31,6 +31,14 @@ static inline int dm_host_thread_join(pthread_t thread, void **result) {
 #define LOG(...) do { flockfile(stderr); fprintf(stderr, "[dm] " __VA_ARGS__); fputc('\n', stderr); funlockfile(stderr); } while (0)
 #define die(...) do { LOG("FATAL " __VA_ARGS__); abort(); } while (0)
 
+// Periodic reports can be dropped if the Android log writer falls behind.
+#ifdef __ANDROID__
+void dm_android_report_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#define DM_REPORT_LOG(...) dm_android_report_log(__VA_ARGS__)
+#else
+#define DM_REPORT_LOG(...) LOG(__VA_ARGS__)
+#endif
+
 // Object-format differences for inline assembly and registration tables (Android port: ELF instead of Mach-O).
 // DM_ASM_SYM(name): a C symbol as assembly names it; DM_ASM_PAGE / DM_ASM_PAGEOFF: the adrp / add operands for its address; DM_ASM_PRIVATE: a global symbol
 // kept inside the image. DM_SECTION(name): a registration table section, found again by getsectiondata (on ELF the linker bounds it with __start_ / __stop_ symbols)
