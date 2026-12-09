@@ -17,6 +17,14 @@ SDK calls and system services the host answers (`dm/host/hle_*.c`). Each entry: 
 - SDK 3.6.0 booted to its frame loop with the provisional profile as generated and no host change: the services, the NVN API version (53, as for every SDK up to 10), the audio output and the heap all answered as for SDK 4.
 - **Found on:** [Bayonetta 2](../../dm/games/01007960049A0000/README.md) (PlatinumGames' engine in its Wii U form): what it needed was graphics ([Clears of attachments larger than the render pass](rendering.md#clears-of-attachments-larger-than-the-render-pass), [`Downsample` of a single-sample texture](rendering.md#downsample-of-a-single-sample-texture)) and a reader for its CRI CPK archives ([BNSH files in PlatinumGames DAT archives inside CRI CPK archives](shaders.md#bnsh-files-in-platinumgames-dat-archives-inside-cri-cpk-archives)); [Bayonetta](../../dm/games/010076F0049A2000/README.md), on the same `sdk` and `subsdk0` builds, then needed no change at all (its profile is Bayonetta 2's with its own build row and tables, and the route from the boot to the first fight logged no red line). [OCTOPATH TRAVELER](../../dm/games/010057D006492000/README.md)'s SDK 3.5.1 answered as SDK 4 as well (NVN 53.313); its audio renderer needed the update lock found without `SdkMutexType` ([No `SdkMutexType` in SDK 3](audio.md#no-sdkmutextype-in-sdk-3)).
 
+### SDK code in a numbered ExeFS module
+
+- **Symptom:** `nso_syms.py` raises `FileNotFoundError` for `ExeFS/sdk`. On the device, `nninitStartup` aborts with `AllocateAddressRegion / FreeAddressRegion not found in the SDK`.
+- **Cause:** some games ship the SDK in a numbered `subsdk` module. The import survey and the host's allocator wrappers looked only in `sdk`.
+- **Fix:** the survey counts host hook names across the ExeFS program modules. The loader checks `sdk` first, then numbered `subsdk` modules for version markers and allocator exports. Each allocation wrapper resolves both functions from the same SDK module. [Upstream module lookup](https://github.com/seedds/nxnative/commit/7744f74296d2fe01c26b320801380036ce693dea)
+- **Check:** `t_symbols.c` exercises `sdk` precedence and reads the SDK version from `subsdk1` when the standalone module is absent.
+- **Found on:** [Tomb Raider: Definitive Edition](../../dm/games/0100092021C80000/README.md) 1.0.3.
+
 ### Listing a game's unhooked imports before they are met
 
 Most service calls can be found before they crash, before the first boot or the next one: the calls that would abort in `sm::Initialize` (or read a null service object) are in the import list.
@@ -598,6 +606,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md) (SDK 11: `album::Initialize`); [DRAGON QUEST XI S](../../dm/games/01006C300E9F0000/README.md) (SDK 7.3.2: `album::SaveScreenshot`); [Animal Crossing: New Horizons](../../dm/games/01006F8002326000/README.md) (SDK 20.5.4: the sharing calls); [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md) (19.3.11: `SaveCurrentScreenshot`); [Super Smash Bros. Ultimate](../../dm/games/01006A800016E000/README.md) (13.0.2: `GetExtraMovieFileList`).
 
 ## Accounts, network, shop and parental controls
+
+### An offline friend service over HIPC
+
+- **Symptom:** the game exits after display calibration. The SDK requests `friend:u` and receives `0xe15` (service not registered).
+- **Fix:** `hle_sf.c` opens the friend interface with command 0. The local friend-list and friend-ID-list commands return empty lists and clear their receive buffers.
+- **Found on:** [Tomb Raider: Definitive Edition 1.0.3](../../dm/games/0100092021C80000/README.md). Its statically linked SDK opens the HIPC service during profile loading.
+- **Check:** `t_sf.c` exercises service creation and both empty-list replies. The tablet passed profile loading with the domain object and command 10100.
 
 ### Account, friends, play data and Nintendo Account calls
 

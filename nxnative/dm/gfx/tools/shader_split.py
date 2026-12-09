@@ -43,6 +43,7 @@
 #   · Heaps (Dead Cells): whole GLSLC outputs in base64 after the GLSL of the engine's shader cache (shaders.cache.nx), inside its PAK archive, see heaps_pak_files and heaps_shaders
 #   · Frostbite (EA SPORTS FC 27): the CompiledBytecode resources of the bundles its superbundle tables (.toc) list, in its cas files (Oodle Leviathan, decoded by the game's own decoder in the
 #       Mac host), each a VNVN record with one code area and control section (frostbite.py), see frostbite_jobs and frostbite_shaders
+#   · Tiger (Foundation Engine, Tomb Raider: Definitive Edition): the TAFS index and resource collections point to CDRM-compressed NVN shader libraries, see tiger.py
 #   · Unreal Engine 3 (Batman: Arkham Knight): shader records in its global shader cache (BMSG) and in the packages (the combined shader cache), whose compressed chunks are Oodle blocks decoded by the game's own decoder in the Mac host, see ue3_body and ue3_shaders
 #   · BSA (Bethesda's archive, The Elder Scrolls V: Skyrim: 89 .bsa under Data, 12.35 GB): the .fxp shader packages inside, each a list of records of a header, a 0x848-byte control section and
 #       its code area right after it (Skyrim - Shaders.bsa holds shadersfx/shaders011.fxp, 23,082 programs: 3,463 vertex, 19,600 pixel and 19 compute, the compute ones' code areas without a header),
@@ -66,6 +67,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../
 from profile_guess import glsl_sources
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import uepak
 from vfs3 import HEADER as VFS3, shader_members as vfs3_shader_members
+from tiger import shader_sections as tiger_sections
 GAME = _game.load()   # the current game profile (DM_GAME, required): source group rules and the table header note
 GROUPS, NOTE = GAME.pairs('shader_groups'), GAME.get('shader_note')
 KEY_SKIP = tuple(int(x, 0) for x in GAME.get('shader_key_skip', '0+0').split('+'))   # control bytes the keys hash as zeros (key_ctl); dm/games/game.py checks the form
@@ -2036,13 +2038,26 @@ def raw_shaders(d, label, known=()):
         size = struct.unpack_from('<I', d, m.start() + 0x44)[0]
         if 0x760 < size <= len(d) - m.start(): skip.append((m.start(), m.start() + size))
     for m in re.finditer(b'BNSH\0\0\0\0', d): skip.append((m.start(), m.start() + struct.unpack_from('<I', d, m.start() + 0x1c)[0]))
-    ctls = [c for m in re.finditer(re.escape(CTL_MAGIC), d) if not (c := m.start()) & 3 and not any(a <= c < b for a, b in skip) and d[c:c + struct.unpack_from('<I', d, c + 0x20)[0]] not in known]
-    if not ctls: return []
+    ctls, out = [], []
+    for m in re.finditer(re.escape(CTL_MAGIC), d):
+        c = m.start()
+        if c + 0x760 > len(d) or any(a <= c < b for a, b in skip): continue
+        cn = struct.unpack_from('<I', d, c + 0x20)[0]
+        if d[c:c + cn] in known: continue
+        if c & 3:
+            # Packed records in Tomb Raider's main place headed GPU code directly before an unaligned control section.
+            candidate = adjacent_shader(d, c)
+            if candidate is not None:
+                k, st, ctl, code = candidate
+                if k + len(code) == c and code[:4] in (GFX_MAGIC, CS_MAGIC):
+                    out.append((f'{label}#RAW@{c:#x}', st, ctl, code))
+            continue
+        ctls.append(c)
+    if not ctls: return out
     rel, code_of, cset = rel_targets(d), {}, set(ctls)
     for s, c in rel.items():
         if c in cset and s - 8 in rel and c not in code_of and struct.unpack_from('<I', d, s + 8)[0] == struct.unpack_from('<I', d, c + 0x704)[0]: code_of[c] = rel[s - 8]
     built = adrp_targets(d, min(ctls) - 0x100000, max(ctls) + 0x100000) if any(c not in code_of for c in ctls) else {}
-    out = []
     for c in ctls:
         nctl, n = struct.unpack_from('<I', d, c + 0x20)[0], struct.unpack_from('<I', d, c + 0x704)[0]
         ctl, why = d[c:c + nctl], 'no code area: no data record points at one, and the code builds the address of none right after or right before it'
@@ -2879,7 +2894,7 @@ def pixel_input_cover(shaders):
         k = min(ins, key=lambda k: (-len(ins[k] & left), k)); cover.append(k); left -= ins[k]
     return cover
 
-SINGLE_STAGE = ('#GLSLC@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#SUMO@', '#NVNSH@', '#FXP@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, Creation Engine's .fxp records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = ('#GLSLC@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#SUMO@', '#NVNSH@', '#FXP@', '#TIGER@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, Creation Engine's .fxp records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # Unreal Engine 3's shader caches (ue3_shaders, '#UE3@'); MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs; YEBIS's effect file (tfxo_shaders); and Sumo's Ninty_NX descriptors and NVNsh records, one stage
@@ -3202,6 +3217,17 @@ def scan_file(args):
 def scan_file_in(args):
     path, rel = args[:2]
     stem, ext = os.path.splitext(path)
+    if ext.lower() == '.tiger':
+        sections = tiger_sections(path, '/' + rel)
+        if sections is not None:
+            shaders = []
+            for where, ctl, code in sections:
+                stage = glslc_stage(ctl, code)
+                why = check(where, stage, ctl, code) if stage else 'unknown NVN stage'
+                if why:
+                    red(f'{where}: {why}')
+                shaders.append((where, stage, ctl, code))
+            return rel, uniq_keys(shaders), set(), {}
     if ext in ('.data', '.patch', '.debug', '.nxpc') and os.path.exists(stem + '.dict'): return rel, {}, set(), {}   # read through its Next Level Games index (nlg_shaders)
     with open(path, 'rb') as f: head = f.read(16)
     found = []; trees = {}

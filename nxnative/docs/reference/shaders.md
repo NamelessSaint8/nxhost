@@ -4,6 +4,21 @@ Finding, keying and translating shaders (`dm/gfx/tools/shader_split.py`, `dmsh_b
 
 ## Containers by engine
 
+### Foundation Engine Tiger shader libraries
+
+- **Symptom:** the split finds only shaders embedded in `main` and the NROs. The renderer reports shaders missing from the map.
+- **Cause:** TAFS v3 indexes resource collections in numbered `.tiger` parts. Their type 9 entries reference shader libraries stored in CDRM blocks.
+- **Fix:** `tiger.py` resolves each library once, joins its stored and zlib blocks, and reads the NVN code and control sections from the stage records. The splitter validates each stage and uses its standard pixel-input cover for separately bound vertex programs. [Upstream reader](https://github.com/seedds/nxnative/commit/9fc98342d69cad21ed0eabd285e6ebe913056894)
+- **Check:** `test_split_tiger.py` covers split archives, mixed compression, variable record metadata, and malformed bounds.
+- **Found on:** [Tomb Raider: Definitive Edition](../../dm/games/0100092021C80000/README.md).
+
+### Unaligned NVN code and control in an executable
+
+- **Symptom:** the split covers the shader libraries but misses programs the game loads from its executable.
+- **Cause:** the raw control-section scan expected word alignment. These programs have headed NVN code immediately before the control section at byte offsets.
+- **Fix:** `raw_shaders` admits an unaligned control section after validating the adjacent code header, code length, shader stage and bounds. `test_split_raw.py` covers recovery and rejection.
+- **Found on:** [Tomb Raider: Definitive Edition 1.0.3](../../dm/games/0100092021C80000/README.md).
+
 ### Compressed shader banks in loose Camelot NARC archives
 
 - **Symptom:** the split finds loose NintendoWare shaders but misses the court, character and effect banks in Camelot NARC archives.

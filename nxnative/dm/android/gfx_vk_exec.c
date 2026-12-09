@@ -19,6 +19,7 @@ VkBufferView vk_tbuf_view(const tex_t *t, int float_view);
 void vk_sub_update(uint64_t dst, const void *data, uint64_t n);
 int vk_gpu_pending(uint64_t a, uint64_t n);   // gfx_vk_core.c: a GPU write to that range may not have completed (its result is not in guest memory yet)
 int prog_key(const prog_t *p, unsigned st, uint8_t key[8]);
+extern uint64_t g_cmd_gen;
 
 // ---------------- NVN state shadow ----------------
 static struct {
@@ -1482,6 +1483,116 @@ static int view_num(const tex_t *t, const view_t *v) {
     return f->is_int ? (f->is_sint ? 2 : 1) : 0;
 }
 static uint64_t g_num_um, g_num_im, g_num_atlas;   // integer view ordinals and active atlas binding numbers
+static struct {
+    VkImage image;
+    VkDeviceMemory memory;
+    VkImageView view, source_view;
+    vkimg_t *source;
+    VkFormat format;
+    VkComponentMapping components;
+    uint32_t width, height;
+    uint64_t last_use;
+} g_feedback[8];
+enum { FEEDBACK_NONE, FEEDBACK_RASTER, FEEDBACK_COMPUTE };
+static int g_feedback_mode;
+static unsigned g_feedback_used;
+static vkimg_t *g_feedback_storage[96];
+static unsigned g_feedback_storage_count;
+
+// A draw or dispatch can sample the previous contents of a colour image it
+// also writes. Copy outside rendering and bind the snapshot as the sampled view.
+static VkImageView feedback_view(vkimg_t *image, VkImageView original) {
+    if (!g_feedback_mode || !image || !original || image->aspect != VK_IMAGE_ASPECT_COLOR_BIT ||
+        image->samples != 1 || image->levels != 1 || image->layers != 1 || image->d != 1 ||
+        !(image->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) return original;
+    int overlap = 0;
+    if (g_feedback_mode == FEEDBACK_RASTER) {
+        for (int i = 0; i < S.ncol; i++) overlap |= P_att[i].im == image;
+    } else {
+        for (unsigned i = 0; i < g_feedback_storage_count; i++) overlap |= g_feedback_storage[i] == image;
+    }
+    if (!overlap) return original;
+
+    VkImageViewCreateInfo view;
+    if (!vk_tex_view_description(image, original, &view) || view.viewType != VK_IMAGE_VIEW_TYPE_2D ||
+        view.format != image->fmt) return original;
+    int match = -1, empty = -1, oldest = -1;
+    for (unsigned i = 0; i < sizeof g_feedback / sizeof g_feedback[0]; i++) {
+        const typeof(g_feedback[0]) *entry = &g_feedback[i];
+        if (g_feedback_used & (1u << i)) {
+            if (entry->source == image && entry->source_view == original) return entry->view;
+            continue;
+        }
+        if (!entry->image) { if (empty < 0) empty = i; continue; }
+        if (oldest < 0 || entry->last_use < g_feedback[oldest].last_use) oldest = i;
+        if (entry->width == image->w && entry->height == image->h && entry->format == view.format &&
+            !memcmp(&entry->components, &view.components, sizeof view.components)) match = i;
+    }
+    int slot = match >= 0 ? match : empty >= 0 ? empty : oldest;
+    if (slot < 0) return original;
+    g_feedback_used |= 1u << slot;
+    typeof(g_feedback[0]) *snapshot = &g_feedback[slot];
+    static uint64_t use;
+    snapshot->last_use = ++use;
+    vk_end_pass();
+    VkCommandBuffer cb = vk_cmd();
+    if (match < 0) {
+        if (snapshot->view) vk_defer_free_view(snapshot->view);
+        if (snapshot->image) vk_defer_free_image(snapshot->image, snapshot->memory);
+        VkImageCreateInfo info = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, view.format,
+            {image->w, image->h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
+            VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+            VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
+        VKCHK(vkCreateImage(V.dev, &info, NULL, &snapshot->image));
+        VkMemoryRequirements requirements;
+        vkGetImageMemoryRequirements(V.dev, snapshot->image, &requirements);
+        VkMemoryAllocateInfo memory = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, requirements.size,
+            vk_mem_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
+        VKCHK(vk_memory_allocate(V.dev, &memory, NULL, &snapshot->memory));
+        VKCHK(vkBindImageMemory(V.dev, snapshot->image, snapshot->memory, 0));
+        view.image = snapshot->image;
+        VKCHK(vkCreateImageView(V.dev, &view, NULL, &snapshot->view));
+        VkImageMemoryBarrier transition = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+            VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED,
+            snapshot->image, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0,
+                             0, NULL, 0, NULL, 1, &transition);
+        snapshot->width = image->w;
+        snapshot->height = image->h;
+        snapshot->format = view.format;
+        snapshot->components = view.components;
+        VKLOG("colour feedback snapshot: %ux%u format %d", image->w, image->h, view.format);
+    }
+    VkImageCopy region = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0},
+                          {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {0, 0, 0}, {image->w, image->h, 1}};
+    vk_img_barrier_all(cb);
+    vkCmdCopyImage(cb, image->img, VK_IMAGE_LAYOUT_GENERAL, snapshot->image, VK_IMAGE_LAYOUT_GENERAL, 1, &region);
+    vk_img_barrier_all(cb);
+    snapshot->source = image;
+    snapshot->source_view = original;
+    return snapshot->view;
+}
+
+static uint64_t image_handle(int st, const dmsv_bind *b) {
+    if (b->kind == RK_IMG_UBO) return ubo_word(st, b->reg, b->off);
+    return b->reg >= 0 && b->reg < 32 ? S.img[st][b->reg] : 0;
+}
+
+static void compute_feedback_prepare(const vkshader_t *shader) {
+    g_feedback_storage_count = 0;
+    for (int i = 0; i < shader->nbind && g_feedback_storage_count < sizeof g_feedback_storage / sizeof g_feedback_storage[0]; i++) {
+        const dmsv_bind *b = &shader->b[i];
+        if (b->kind != RK_IMG && b->kind != RK_IMG_UBO) continue;
+        int tid = texture_id(b, image_handle(5, b));
+        const tex_t *texture;
+        if (!tid || !vk_tex_by_id(tid, NULL, &texture)) continue;
+        vkimg_t *image = vk_tex(texture);
+        if (image) g_feedback_storage[g_feedback_storage_count++] = image;
+    }
+    g_feedback_used = 0;
+    g_feedback_mode = g_feedback_storage_count ? FEEDBACK_COMPUTE : FEEDBACK_NONE;
+}
+
 #include "gfx_vk_capture.inc"
 #include "gfx_vk_mesh_capture.inc"
 extern uint64_t g_tex_gen;
@@ -1508,7 +1619,8 @@ static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImag
     if (tid && g_var_now != 3 && !g_tracing && g_tvc[ck].epoch == g_set_epoch && g_tvc[ck].gen == g_tex_gen && g_tvc[ck].tid == tid && g_tvc[ck].dim == b->dim && g_tvc[ck].arr == (b->flags & 1) && g_tvc[ck].storage == storage &&
         (!compare || (g_tvc[ck].im && (g_tvc[ck].im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && !g_tvc[ck].num))) {
         if (g_tvc[ck].nearest) ii->sampler = vk_samp_nearest(ii->sampler);
-        ii->imageView = g_tvc[ck].v; vk_tex_note_use(g_tvc[ck].im); vk_texdump_note(g_tvc[ck].im); return g_tvc[ck].num;
+        ii->imageView = storage ? g_tvc[ck].v : feedback_view(g_tvc[ck].im, g_tvc[ck].v);
+        vk_tex_note_use(g_tvc[ck].im); vk_texdump_note(g_tvc[ck].im); return g_tvc[ck].num;
     }
     int num = 0;
     if (tid && g_var_now != 3 && vk_tex_by_id(tid, &v, &t) && t) {
@@ -1539,6 +1651,7 @@ static int tex_desc_for(int st, const dmsv_bind *b, uint64_t h, VkDescriptorImag
                 if (nearest) ii->sampler = vk_samp_nearest(ii->sampler);
             }
             g_tvc[ck] = (typeof(g_tvc[0])){g_set_epoch, g_tex_gen, tid, b->dim, b->flags & 1, storage, num, nearest, ii->imageView, im};
+            if (!storage) ii->imageView = feedback_view(im, ii->imageView);
         }
     }
     if (!ii->imageView) {
@@ -1610,7 +1723,7 @@ static void cbuf_desc(int st, const vkshader_t *s, const dmsv_bind *b, VkDescrip
 // cells' fences, used_fence and used_frame; mute/census are re-read there too. A verify hash difference alone can be atlas metadata copied again (as good).
 enum { MEMO_CB = 16, MEMO_WRITES = 96, MEMO_IMAGES = 96 * 4 };
 typedef struct { uint32_t binding, type, count; uint16_t image; uint8_t form; VkDescriptorBufferInfo buffer; VkBufferView view; } memo_write_t;
-typedef struct { vkshader_t *s; uint64_t epoch, bind, ubo, ubd, tex, samp, h, um, im, atlas, av; uint32_t pool, binst, dofs[96]; int ncb; uint8_t ci[MEMO_CB], cpos[MEMO_CB]; VkDescriptorBufferInfo cd[MEMO_CB]; VkDescriptorSet set;
+typedef struct { vkshader_t *s; uint64_t epoch, pass, bind, ubo, ubd, tex, samp, h, um, im, atlas, av; uint32_t pool, binst, dofs[96]; int ncb; uint8_t ci[MEMO_CB], cpos[MEMO_CB]; VkDescriptorBufferInfo cd[MEMO_CB]; VkDescriptorSet set;
     // Only filled in verify mode. Preserve the previous set's actual writes so a hash mismatch identifies the binding, not just the shader.
     uint16_t nw, ni; memo_write_t dw[MEMO_WRITES]; VkDescriptorImageInfo di[MEMO_IMAGES];
 } set_memo_t;
@@ -1626,7 +1739,7 @@ static int set_memo_ok(vkshader_t *s) {
 }
 static int set_memo_matches(int st, const vkshader_t *s) {
     const set_memo_t *m = &g_smemo[st];
-    return m->s == s && m->epoch == g_set_epoch && m->bind == g_bind_gen[st] && m->tex == g_tex_gen &&
+    return m->s == s && m->epoch == g_set_epoch && m->pass == g_cmd_gen && m->bind == g_bind_gen[st] && m->tex == g_tex_gen &&
            m->samp == __atomic_load_n(&g_samp_gen, __ATOMIC_ACQUIRE) && m->pool == vk_pool_gen() &&
            m->binst == g_draw_binst && (s->setmemo != 3 || m->av == vk_atlas_version());
 }
@@ -2307,7 +2420,7 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs) {
             break;
         }
         case RK_IMG: case RK_IMG_UBO: {
-            uint64_t h = b->kind == RK_IMG ? (b->reg >= 0 && b->reg < 32 ? S.img[st][b->reg] : 0) : ubo_word(st, b->reg, b->off);
+            uint64_t h = image_handle(st, b);
             int num=tex_desc_for(st, b, h, &ii[nii], 1, 0, NULL);if(num && i<64){if(num==1)g_num_um|=1ull<<i;else g_num_im|=1ull<<i;} wr->pImageInfo = &ii[nii++]; wr->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; nw++;
             continue; }
         case RK_TBUF: case RK_TBUF_UBO: case RK_IMG_TBUF: {
@@ -2392,7 +2505,8 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs) {
             if (bindings_bad) set_memo_describe(st, s, m, w, nw, dp, nd, vd, dofs, 1);
             if (offsets_bad) set_memo_offsets(st, s, m, w, nw, dp, nd, vd, dofs, 1);
         } }
-    if (memo) { set_memo_t *m = &g_smemo[st];   // (set_memo_ok: at most MEMO_CB constant buffers)
+    if (memo && !g_feedback_used) { set_memo_t *m = &g_smemo[st];   // feedback descriptors belong to one draw
+        m->pass = g_cmd_gen;
         m->s = s; m->epoch = g_set_epoch; m->bind = g_bind_gen[st]; m->ubo = g_ubo_gen[st]; m->ubd = g_ubd_gen; m->tex = gtex; m->samp = gsamp; m->pool = gpool; m->binst = g_draw_binst; m->av = gav;
         m->h = h; m->um = g_num_um; m->im = g_num_im;m->atlas=g_num_atlas; m->set = set; memcpy(m->dofs, dofs, sizeof *dofs * (size_t)s->ndyn); m->ncb = ncb; memcpy(m->ci, mci, (size_t)ncb); memcpy(m->cd, mcd, sizeof *mcd * (size_t)ncb);
         if (g_x_setverify) set_memo_snapshot(m, w, nw); else m->nw = m->ni = 0;
@@ -2405,7 +2519,6 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs) {
 // bindings for the whole command buffer, across render passes and across pipelines that declare the same dynamic state (every one of ours, build_pipeline);
 // a new command buffer (g_cmd_gen, gfx_vk_core.c) starts empty. Xenoblade Chronicles 3 docked: ~1,900 draws a frame, each with 10 dynamic-state calls and
 // its binds, most the same as the draw before; the driver's time grows with what is recorded (vkEndCommandBuffer too). DM_VK_X_NOBC=1: everything every draw
-extern uint64_t g_cmd_gen;
 typedef struct { uint64_t gen; VkViewport vp; VkRect2D sc; float bc[4]; int sm[2], sw[2], sr[2], stencil_valid, line; p_poly_offset po; VkPipelineLayout lay; uint32_t nsets, ndofs;
                  VkDescriptorSet sets[5]; uint32_t dofs[DRAW_STAGES * 96]; VkBuffer vb[17]; VkDeviceSize vo[17], vsize[17]; VkBuffer ib; VkDeviceSize io; VkIndexType it; } bind_cache;
 static bind_cache g_bc;
@@ -2723,11 +2836,14 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
     VkDescriptorSet sets[5] = {0};
     uint32_t dofs[5][96], ndofs = 0, dall[DRAW_STAGES * 96];
     uint64_t t1d = tick();
+    g_feedback_used = 0;
+    g_feedback_mode = k.raster_discard ? FEEDBACK_NONE : FEEDBACK_RASTER;
     for (int st = 0; st < stage_count; st++) if (draw_sh[st] && !(st == 1 && k.raster_discard)) {
         sets[draw_sh[st]->set] = stage_set(gst[st], draw_sh[st], dofs[draw_sh[st]->set]);
         if (st < 3) { k.um[st] = g_num_um; k.im[st] = g_num_im; k.atlas[st] = g_num_atlas; }
         else { k.tess.um[st - 3] = g_num_um; k.tess.im[st - 3] = g_num_im; k.tess.atlas[st - 3] = g_num_atlas; }
     }
+    g_feedback_mode = FEEDBACK_NONE;
     // A dependency found while resolving sets can submit the previous
     // render pass so a texture upload sees its preceding buffer copies.
     if (!S.pass_open) {
@@ -3318,7 +3434,10 @@ static void dispatch(const p_dispatch *d) {
     g_mesh_bind_count = 0;
     if(!texture_expr_prepare(5,cs))return;
     prepare_pushed_storage(5, cs);
+    compute_feedback_prepare(cs);
     uint32_t dofs[96]; VkDescriptorSet set = stage_set(5, cs, dofs);
+    g_feedback_mode = FEEDBACK_NONE;
+    cb = vk_cmd();
     g_tracing = was_tracing;
     if(capture){
         if(g_cscap.n!=(unsigned)cs->nbind || g_num_um || g_num_im || g_num_atlas)die("[RED] compute capture has unsupported or missing descriptors");

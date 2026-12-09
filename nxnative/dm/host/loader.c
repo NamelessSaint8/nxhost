@@ -160,24 +160,37 @@ int dm_main_imports(const char *prefix) {
     return 0;
 }
 
-// SDK major version, from the version string the SDK's libraries keep in the sdk module's read-only data ("NintendoSDK_nnSdk-10_4_0"; SDK 12 spells it NintendoSdk_;
+int dm_sdk_modules(module_t **out, int max) {
+    int n = 0;
+    for (int i = 0; i < g_nmod && n < max; i++)
+        if (!strcmp(g_mod[i].name, "sdk")) out[n++] = &g_mod[i];
+    for (int i = 0; i < g_nmod && n < max; i++) {
+        const char *name = g_mod[i].name;
+        if (!strncmp(name, "subsdk", 6) && name[6] && !name[6 + strspn(name + 6, "0123456789")])
+            out[n++] = &g_mod[i];
+    }
+    return n;
+}
+
+// SDK major version, from the version string the SDK's libraries keep in read-only data ("NintendoSDK_nnSdk-10_4_0"; SDK 12 spells it NintendoSdk_;
 // Switch 2 SDKs name a variant first: "NintendoSdk_nnSdk-Generic_20_5_19", Donkey Kong Bananza).
-// Behaviour that follows the SDK version is decided by it (the NVN API version, the shared-font layout), not by the game profile. 0 = no sdk module or no version string
+// The NVN API version and shared-font layout follow this version. 0 means no version string was found.
 int dm_sdk_major(void) {
     static int major = -1;
     if (major >= 0) return major;
     major = 0;
-    for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-        const char *b = (const char *)g_mod[i].base + g_mod[i].ro_off, *e = (const char *)g_mod[i].base + g_mod[i].key_page_off;   // read-only data, data and bss
+    module_t *mods[DM_SDK_MODULE_LIMIT]; int count = dm_sdk_modules(mods, DM_SDK_MODULE_LIMIT);
+    for (int i = 0; i < count && !major; i++) {
+        const char *b = (const char *)mods[i]->base + mods[i]->ro_off, *e = (const char *)mods[i]->base + mods[i]->key_page_off;
         for (const char *p = b; (p = memmem(p, (size_t)(e - p), "_nnSdk-", 7)); p += 7) {
             if (p - b < 11 || strncasecmp(p - 11, "NintendoSDK", 11)) continue;
             const char *v = p + 7;
             while (v < e && ((*v >= 'A' && *v <= 'Z') || (*v >= 'a' && *v <= 'z'))) v++;   // a variant name ("Generic") and its '_'
             if (v > p + 7 && v < e && *v == '_') v++;
-            if (v < e && *v >= '0' && *v <= '9') { major = atoi(v); LOG("sdk: NintendoSDK nnSdk-%.20s (major %d)", p + 7, major); break; }
+            if (v < e && *v >= '0' && *v <= '9') { major = atoi(v); LOG("sdk: NintendoSDK nnSdk-%.20s (major %d, in %s)", p + 7, major, mods[i]->name); break; }
         }
     }
-    if (!major) LOG("[RED] sdk: no SDK version string in the sdk module; SDK-dependent behaviour takes the newer SDKs' side");
+    if (!major) LOG("[RED] sdk: no SDK version string in the SDK modules; SDK-dependent behaviour takes the newer SDKs' side");
     return major;
 }
 
@@ -187,8 +200,9 @@ int dm_sdk_ounce(void) {
     static int ounce = -1;
     if (ounce >= 0) return ounce;
     ounce = 0;
-    for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-        const char *b = (const char *)g_mod[i].base + g_mod[i].ro_off, *e = (const char *)g_mod[i].base + g_mod[i].key_page_off;
+    module_t *mods[DM_SDK_MODULE_LIMIT]; int count = dm_sdk_modules(mods, DM_SDK_MODULE_LIMIT);
+    for (int i = 0; i < count && !ounce; i++) {
+        const char *b = (const char *)mods[i]->base + mods[i]->ro_off, *e = (const char *)mods[i]->base + mods[i]->key_page_off;
         if (memmem(b, (size_t)(e - b), "spec: Ounce", 11)) ounce = 1;
     }
     if (ounce) LOG("sdk: built for the Switch 2 (spec: Ounce)");
@@ -203,8 +217,9 @@ int dm_sdk_nvn2_item(unsigned item, int *out) {
     static const uint8_t *table; static const uint32_t *cases; static unsigned last; static int found = -1;
     if (found < 0) {
         found = 0;
-        for (int i = 0; i < g_nmod && !found; i++) if (!strcmp(g_mod[i].name, "sdk")) {
-            const uint32_t *t = (const uint32_t *)g_mod[i].base; size_t n = g_mod[i].ro_off / 4;
+        module_t *mods[DM_SDK_MODULE_LIMIT]; int count = dm_sdk_modules(mods, DM_SDK_MODULE_LIMIT);
+        for (int i = 0; i < count && !found; i++) {
+            const uint32_t *t = (const uint32_t *)mods[i]->base; size_t n = mods[i]->ro_off / 4;
             for (size_t p = 8; p + 9 < n && !found; p++) if (t[p] == 0x52801CE0) {   // mov w0, #231
                 const uint8_t *tb = NULL; const uint32_t *adr = NULL; int lim = -1, ldrb = 0, br = 0;
                 for (size_t q = p - 8; q <= p + 8; q++) {
@@ -220,7 +235,7 @@ int dm_sdk_nvn2_item(unsigned item, int *out) {
                     else if ((w & 0xFFFFFC1F) == 0xD61F0000) br = 1;       // br
                 }
                 if (!tb || !adr || lim <= 1 || !ldrb || !br) continue;
-                const char *ro = (const char *)g_mod[i].base + g_mod[i].ro_off, *ro_end = (const char *)g_mod[i].base + g_mod[i].key_page_off;
+                const char *ro = (const char *)mods[i]->base + mods[i]->ro_off, *ro_end = (const char *)mods[i]->base + mods[i]->key_page_off;
                 if ((const char *)tb < ro || (const char *)tb + lim >= ro_end) continue;
                 table = tb; cases = adr; last = (unsigned)lim; found = 1;
             }

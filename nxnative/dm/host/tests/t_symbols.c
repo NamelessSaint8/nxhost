@@ -60,7 +60,31 @@ static void expect_abort(int duplicate) {
     assert(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT);
 }
 
+static void check_sdk_modules(void) {
+    uint8_t empty[16] = {0};
+    uint8_t ro[64] = "NintendoSDK_nnSdk-19_3_11";
+    module_t modules[] = {
+        {.name = "main"},
+        {.name = "subsdk0", .base = empty, .size = sizeof empty, .key_page_off = sizeof empty},
+        {.name = "subsdk1", .base = ro, .size = sizeof ro, .key_page_off = sizeof ro},
+        {.name = "subsdk_extra"},
+        {.name = "sdk"},
+    };
+    module_t *found[5];
+    g_mod = modules;
+    g_nmod = 5;
+    assert(dm_sdk_modules(found, 1) == 1 && found[0] == &modules[4]);
+    assert(dm_sdk_modules(found, 5) == 3 && found[0] == &modules[4] &&
+           found[1] == &modules[1] && found[2] == &modules[2]);
+    g_nmod = 4;
+    assert(dm_sdk_modules(found, 5) == 2 && found[0] == &modules[1] && found[1] == &modules[2]);
+    assert(dm_sdk_major() == 19);
+    g_mod = NULL;
+    g_nmod = 0;
+}
+
 int main(void) {
+    check_sdk_modules();
     // Empty/missing sections must still give misses after lazy initialization.
     assert(!hle_implements("absent")); assert(!hle_implements("absent"));
     force_init(); assert(!force_lookup("absent")); reset_sections();

@@ -191,6 +191,12 @@ static _Atomic int g_set_rate60 = -1;   // the pause menu's frame rate: 1 = 60 f
 static int g_game_rate;              // set at startup for builds whose guest controls timing
 static _Atomic int g_mpos[2] = {-1, -1};   // where the player dragged the menu button: its centre in 1/10000 of the window's width and height, -1 the table's
 int dm_opmode(void); void dm_set_opmode(int m);   // hle_oe.c: 0 handheld, 1 docked; a change reaches the game as the Switch's operation mode notification
+static void apply_frame_rate_choice(int rate60) {
+    void nvn_present_set_display(int display);
+    void dm_fps_lock_set_imported_target(int target);
+    nvn_present_set_display(rate60);
+    dm_fps_lock_set_imported_target(rate60 ? 60 : 30);
+}
 static void settings_load(void) {
     char p[600]; snprintf(p, sizeof p, "%s/settings.txt", g_root); FILE *f = fopen(p, "r"); char line[128];
     if (!f) return;
@@ -547,8 +553,8 @@ static void menu_do(int item) {
     else if (item == OVM_RATE) {   // 60 fps: one frame per display tick, the game's present interval 2 ignored; 30: the game's own interval (hle_nvn.c nvn_present_set_display)
         if (g_game_rate) { dm_overlay_redraw(); return; }
         int on = !(atomic_load(&g_set_rate60) == 1); atomic_store(&g_set_rate60, on);
-        void nvn_present_set_display(int display); nvn_present_set_display(on);
-        LOG("[menu] frame rate %d fps: %s", on ? 60 : 30, on ? "one frame per display tick (the game's present interval 2 ignored)" : "the game's own present interval");
+        apply_frame_rate_choice(on);
+        LOG("[menu] selected %d fps", on ? 60 : 30);
         settings_save();
     }
     if (item >= 0 && item < OVM_N) dm_haptics_android_tap();
@@ -1111,8 +1117,8 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     unsetenv("DM_CTL");   // a release build takes no remote key presses (the control file is a development tool)
 #endif
     settings_load(); dm_haptics_android_start(act, atomic_load(&g_set_rumble));
-    if (!g_game_rate) { int r = atomic_load(&g_set_rate60); void nvn_present_set_display(int display); int nvn_present_get_display(void);
-      if (r >= 0) { nvn_present_set_display(r); LOG("[menu] the saved frame rate choice applies: %d fps", r ? 60 : 30); }        // settings.txt
+    if (!g_game_rate) { int r = atomic_load(&g_set_rate60); int nvn_present_get_display(void);
+      if (r >= 0) { apply_frame_rate_choice(r); LOG("[menu] the saved frame rate choice applies: %d fps", r ? 60 : 30); }        // settings.txt
       else atomic_store(&g_set_rate60, nvn_present_get_display()); }   // no choice yet: the menu shows what the profile decided (60 for a display-interval port)
     { pthread_t w; if (!pthread_create(&w, NULL, pad_watch, act->vm)) pthread_detach(w); }
     LOG("NX2A host on Android: files %s, saves %s", g_root, act->internalDataPath);

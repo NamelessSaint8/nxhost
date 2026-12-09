@@ -54,5 +54,17 @@ int main(void){
     CHECK(h_sf_PtrBuf(&budget,manager)==RES_OK);
     h_sf_Close(manager);
     CHECK(h_sf_PtrBuf(&budget,manager)!=RES_OK);
+    CHECK(h_sf_Connect(&h, "friend:u") == RES_OK);
+    CHECK(h_sf_ToDomain(&object, h) == RES_OK && object == 1);
+    request(message, 0, NULL, 0, 1);
+    CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[4] == 1);
+    uint32_t friend_service = message[12];
+    CHECK(friend_service > 1);
+    memset(out, 0xa5, sizeof out);
+    request(message, 10100, out, 16, 1);
+    message[5] = friend_service;
+    CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[8] == 0x4f434653 &&
+          message[10] == RES_OK && message[12] == 0 && out[0] == 0 && out[15] == 0 && out[16] == 0xa5);
+    h_sf_Close(h);
     printf("HIPC dispatch: %u checks, %u failed\n",checks,failed);return failed!=0;
 }

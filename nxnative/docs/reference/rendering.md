@@ -625,12 +625,26 @@ Vulkan also needs an R16 image for the color attachment. It copies the D16 texel
 - **Fix:** a draw whose vertex shader writes the layer opens a layered pass (`g_rp_layered` in `draw`, `g_pass.layered` in `rp_begin_ex`): the pass gets every layer the attachments have from their attached one on (3D textures: depth planes), and it is split when the next draw's shader differs. `DM_NVN_PASSDUMP` prints `L … layered pass: n layers`.
 - **Found on:** [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md): the 3D scene came out black once the opening reached Lumiose. The game builds its 32×32×32 colour grading LUT with `b29f08619f379a83`, one instance per depth plane, each writing its plane through `render_target_array_index`, and tone-maps the frame through that LUT.
 
+### Vulkan uploads CPU-written colour volumes at first sampling
+
+- **Symptom:** the title draws, then the main menu goes black during colour grading. The LUT's guest storage holds pixels and the Vulkan image reads as zero.
+- **Cause:** the engine fills a 3D texture in CPU-uncached memory without a flush. The first-use upload required a flush for this format.
+- **Fix:** `initial_cpu_content` allows the sampled colour volume through the existing nonzero-content check. The upload retains the existing GPU-write and pool-access checks.
+- **Found on:** [Tomb Raider: Definitive Edition](../../dm/games/0100092021C80000/README.md). The 32×32×32 RGBA8 LUT lives in pool flags `0xe2`. Tracking all texture pages from registration also uploaded it, but the opening level then exceeded the device's mapping limit.
+
+### Vulkan uploads CPU-written RGBA8 mip chains at first sampling
+
+- **Symptom:** sampled prop textures and normal maps have undefined Vulkan contents even though their NVN pools hold valid texels.
+- **Cause:** the CPU fills block-linear texture storage in an uncached pool. The game supplies neither a packaged layout nor a flush. The first-use check for uncompressed 2D textures required a flush.
+- **Fix:** `initial_cpu_content` also checks sampled, unflagged RGBA8 2D textures with more than one mip level in CPU-uncached pools. It uses the existing nonzero-content and GPU-ownership checks, then uploads the mip chain with the existing deswizzler.
+- **Found on:** [Tomb Raider: Definitive Edition](../../dm/games/0100092021C80000/README.md#texture-and-lighting-checks). Identical guest bytes produced a `no-layout` log before the fix and a `pkg-block` upload after it.
+
 ### Vulkan colour-grading LUTs need every depth plane
 
-- **Symptom:** the title and HUD draw normally, but the lobby is dark. The 32-plane colour-grading LUT has data in plane zero only.
-- **Cause:** the Vulkan pass exposes only one layer. Passing an integer layer index through a float varying as raw bits also produces subnormal values that the tablet GPU can flush to zero.
-- **Fix:** use the layer count shared by the attachment views and the framebuffer limit for rendering and clears. For the shader keys in `android-layer-varyings.tsv`, convert the layer index numerically across the affected interfaces and trim unused clip and cull distance members in the vertex and geometry stages.
-- **Found on:** [Princess Peach: Showtime! 1.0.0](../../dm/games/01007A3009184000/README.md). Applying the pass and shader fixes restored the lobby's 3D colours on Adreno 840.
+- **Symptom:** the title and HUD draw, but the beach is black. Reading back the 32×32×32 colour-grading LUT shows data in plane zero and zeros in the next 31 planes.
+- **Fix:** both Vulkan render-pass paths use the layer count shared by their attachment views, bounded by the framebuffer limits. Explicit clears use that same count. For the three affected Brothership shaders, the Android cooker rewrites layer transport as numeric float conversions. This avoids subnormal float values when carrying small integer indices through a float varying. It also removes the unused vertex-to-geometry clip and cull distance members in both stages so their interfaces match after loading.
+- **Found on:** [Mario & Luigi: Brothership 1.0.0](../../dm/games/01006D0017F7A000/README.md), using the system Vulkan driver on Adreno 840.
+- **Also found on:** [Princess Peach: Showtime! 1.0.0](../../dm/games/01007A3009184000/README.md). Its theater LUT passes the instance index across one vertex shader, one geometry shader and two fragment variants. Applying the numeric transport to those stages restores the 3D lobby.
 
 ### Passes into other layers of one texture level run as one layered pass
 
@@ -720,6 +734,13 @@ Vulkan also needs an R16 image for the color attachment. It copies the D16 texel
 - **Cause:** `nvnCommandBufferClearColori` / `ClearColorui` clear an integer target.
 - **Fix:** recorded as a float clear; both replay paths convert the value to the attachment's integer type.
 - **Found on:** [Paper Mario: The Thousand-Year Door](../../dm/games/0100ECD018EBE000/README.md) (an integer target cleared once Mario stands on Rogueport's docks, about frame 12,300 of a new file).
+
+### Vulkan colour feedback reads a snapshot
+
+- **Symptom:** a full-screen post-processing draw reads the colour image that it is also writing. A pass dump shows the input image intact before the draw and missing afterwards.
+- **Fix:** `gfx_vk_exec.c` ends rendering, copies the image, and binds the copy to the sampled descriptor. Compute also uses a copy when a sampled descriptor overlaps one of the dispatch's storage images. Snapshots preserve the sampled channel mapping. Compatible scratch images are reused, and a descriptor that uses a snapshot belongs to that draw.
+- **Scope:** 2D colour images with a single mip, layer, and sample, sampled in their native format.
+- **Found on:** [Tomb Raider: Definitive Edition](../../dm/games/0100092021C80000/README.md), on Adreno 840. The post-processing draws and an anti-aliasing dispatch sample their own output image.
 
 ### Same-pass feedback read through a snapshot
 

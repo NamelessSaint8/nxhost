@@ -756,7 +756,13 @@ static int initial_cpu_content(const tex_t *t, const vkfmt_t *f, vkimg_t *im, in
     if (t->d.flags & (NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE)) return 0;
     if ((t->d.flags & NVN_TEXTURE_FLAGS_IMAGE) && !sampled_pool_data) return 0;
     if (f->depth || f->stencil || im->initial_cpu_serial == t->serial) return 0;
-    int streamed = f->bc || f->compressed || sampled_pool_data || DM_GAME_TEX_DIRTY_UPLOAD;
+    // The CPU can fill LUT volumes and mipmapped RGBA8 textures in uncached
+    // block-linear storage before sampling, without a flush or packaged layout.
+    int sampled_uncached = sampled && !t->d.flags &&
+        (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED) &&
+        (t->d.target == NVN_TEXTURE_TARGET_3D ||
+         (t->d.target == NVN_TEXTURE_TARGET_2D && t->d.format == NVN_FORMAT_RGBA8 && t->d.levels > 1));
+    int streamed = f->bc || f->compressed || sampled_pool_data || sampled_uncached || DM_GAME_TEX_DIRTY_UPLOAD;
     if (!sampled && (!streamed || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
     im->initial_cpu_serial = t->serial;
     // FFX publishes its RGBA menu atlases directly in block-linear pool storage.

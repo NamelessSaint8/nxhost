@@ -51,6 +51,14 @@ def defined(img):   # {name: (offset, size)} of the module's defined dynamic sym
 def imports(exefs, mod='main'): return {s for s, defined, _ in dynsyms(load(os.path.join(exefs, mod))) if not defined}
 def exports(exefs, mod='sdk'): return {s for s, defined, bind in dynsyms(load(os.path.join(exefs, mod))) if defined and bind in (1, 2)}
 
+def exefs_exports(exefs):
+    """Collect exports from program modules, including titles that ship no separate sdk NSO."""
+    symbols = set()
+    for name in sorted(os.listdir(exefs)):
+        if re.fullmatch(r'main|sdk|subsdk\d+', name):
+            symbols.update(exports(exefs, name))
+    return symbols
+
 def area(s):
     m = re.match(r'_ZN(?:K)?2nn(\d+)(\w+)', s)
     if m: n = int(m.group(1)); return 'nn::' + m.group(2)[:n]
@@ -75,9 +83,9 @@ if __name__ == '__main__':
     host, A, B = sys.argv[1:4]
     hooks = host_hooks(host)
     import nso
-    try: ia, ib, eb = (set() if A == '-' else imports(A)), imports(B), exports(B)   # A = -: no reference game, compare with the host hooks only
+    try: ia, ib, eb = (set() if A == '-' else imports(A)), imports(B), exefs_exports(B)   # A = -: no reference game, compare with the host hooks only
     except nso.Error as e: sys.exit(f'[RED] {e}')
-    print('HLE hooks in host:', len(hooks), '| present in new game sdk exports:', len(hooks & eb))
+    print('HLE hooks in host:', len(hooks), '| present in new game module exports:', len(hooks & eb))
     print('main imports: old game %d, new game %d, shared %d, new-only %d' % (len(ia), len(ib), len(ia & ib), len(ib - ia)))
     new = ib - ia
     by = collections.Counter(area(s) for s in new); allb = collections.Counter(area(s) for s in ib)

@@ -19,9 +19,11 @@ int dm_guest_as_contains(uintptr_t a);   // hle_svc.c: the address lies in the r
 #define SF_MAX 64
 static struct { char name[16]; int used, domain, anon; uint32_t handle; unsigned seen, next_obj; } g_sf[SF_MAX];
 static pthread_mutex_t g_sf_mu = PTHREAD_MUTEX_INITIALIZER;
-static const char *const sf_served[] = {"olsc:u", "chat:u", "auddmg:u", "audsmx:u"};
+static const char *const sf_served[] = {"olsc:u", "chat:u", "auddmg:u", "audsmx:u", "friend:u"};
 // Services whose command 0 opens an object (a manager or a user session the guest then sends on): the reply must carry a handle, not zeros.
-static int sf_opens_object(const char *n) { return !strncmp(n, "auddmg:u", 8) || !strncmp(n, "audsmx:u", 8); }
+static int sf_opens_object(const char *n) {
+    return !strncmp(n, "auddmg:u", 8) || !strncmp(n, "audsmx:u", 8) || !strcmp(n, "friend:u");
+}
 #define SF_OBJ_H0 0x20000u    // object handles: outside the kernel table (0x1000+slot) and the host's session handles (0xd0000+slot)
 #define SF_OBJ_MAX 0x1000u
 static char g_obj_name[SF_OBJ_MAX][10];   // handle - SF_OBJ_H0 → the service whose command 0 returned it
@@ -196,10 +198,11 @@ static Result sf_send(uint32_t h, uint32_t *m, uint64_t size) {
     // auddmg:u command 0 is OpenVirtualDeviceManager and hands the client an object: a move handle the guest then sends its manager requests on. A reply with
     // no handle leaves the client's object null and it dereferences it (SIGSEGV at sdk+0x2abf00, inside its abort path). The handle is outside the kernel
     // handle table and the host's session handles, and sf_adopt serves it generically once the client sends on it.
-    if (!g_sf[i].anon && sf_opens_object(g_sf[i].name) && cmd == 0) {   // the service session opens the object; the object's own command 0 is its first request
+    if (!g_sf[i].anon && (!dom || obj == 1) && sf_opens_object(g_sf[i].name) && cmd == 0) {
         // A domain session (audsmx:u's user session is one) returns a domain object: the out-object count in the domain header, then its id in
         // the first CMIF output word. A move handle here is a different reply shape and leaves the client's object null.
         if (dom) {
+            if (end < 0x34) return 0xe401u;
             uint32_t id = g_sf[i].next_obj++;
             m[1] = (uint32_t)((end - 8) / 4 < 0x3ff ? (end - 8) / 4 : 0x3ff);
             *(uint32_t *)(base + 0x10) = 1;
@@ -223,7 +226,19 @@ static Result sf_send(uint32_t h, uint32_t *m, uint64_t size) {
     }
     m[1] = (uint32_t)((end - 8) / 4 < 0x3ff ? (end - 8) / 4 : 0x3ff);
     size_t out = 0x10 + (dom ? 16 : 0);
+    if (out + 16 > end) return 0xe401u;
     uint32_t *o = (uint32_t *)(base + out); o[0] = 0x4f434653; o[1] = ver; o[2] = RES_OK; o[3] = 0;   // "SFCO"; a domain's out-object count before it stays 0
+    if (!strncmp(g_sf[i].name, "friend:u", 8)) {
+        // The descriptor buffer is already zeroed. Return a zero friend count as well.
+        if ((g_sf[i].anon || (dom && obj > 1)) && (cmd == 10100 || cmd == 10101)) {
+            if (out + 20 > end) return 0xe401u;
+            m[1] = (uint32_t)((out + 20 - 8) / 4);
+        } else {
+            m[1] = (uint32_t)((out + 16 - 8) / 4);
+            o[2] = 0xe401u;
+        }
+        return RES_OK;
+    }
     // auddmg:u's manager: answer into the caller's buffer. Command 0 lists virtual output devices (a count, then 0x100 bytes of name each); the rest are
     // not implemented yet and leave the zeroed reply, which is what the title is expected to trip over next.
     if (bsize && baddr && !strncmp(g_sf[i].name, "auddmg:u", 8)) {
