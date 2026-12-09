@@ -169,7 +169,21 @@ static void imp_tick(uint8_t *base, int target) {
     }
 }
 
-int dm_fps_lock_pace(int target) { return target == 60 && atomic_load(&g_imp_hold30) ? 30 : target; }
+static _Atomic int g_imported_target;
+
+void dm_fps_lock_set_imported_target(int target) {
+    atomic_store(&g_imported_target, target);
+}
+
+static int imported_target(int configured) {
+    int target = atomic_load(&g_imported_target);
+    return target == 30 || target == 60 ? target : configured;
+}
+
+int dm_fps_lock_pace(int target) {
+    if (target && g_nimp) target = imported_target(target);
+    return target == 60 && atomic_load(&g_imp_hold30) ? 30 : target;
+}
 
 // NieR 1.0.3 exposes its preset minimum but ships fixed mode-specific fallbacks.
 // Keep the native current-scale and UV controller intact; only select its
@@ -345,7 +359,7 @@ void dm_fps_lock_tick(void) {
                   if (g_nimp) LOG("main: %d FPSLocker write(s) left out (%s 0)", g_nimp, src); return; }
         target = t; state = 0;
     }
-    if (g_nimp) { imp_tick(base, target); return; }
+    if (g_nimp) { imp_tick(base, imported_target(target)); return; }
     if (nier) {
         // NieR:Automata US/EU 1.0.3 (3c10ec35c5ef4c3686b4053afb0e58e7):
         // - [base + 0x192be00] points to the NVN graphics device object whose +0x9c160 holds the present interval (1 = 60 FPS, 2 = 30 FPS),

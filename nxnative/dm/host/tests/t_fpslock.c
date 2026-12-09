@@ -140,6 +140,34 @@ static void check(int which) {
     munmap(base, len);
 }
 
+static void check_imported_menu_target(void) {
+    uint32_t image[32] = {0};
+    g_nmod = 1;
+    strcpy(g_mod[0].name, "main");
+    strcpy(g_mod[0].build_id, "0123456789abcdef0123456789abcdef");
+    g_mod[0].base = (uint8_t *)image;
+    g_mod[0].size = sizeof image;
+    char path[] = "/tmp/nxhost-fpslock-XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    FILE *f = fdopen(fd, "w");
+    assert(f);
+    fputs("build\t0123456789abcdef0123456789abcdef\nLimiter\tint32\t0x10\t30\t60\t-\n", f);
+    assert(!fclose(f));
+    setenv("DM_FPS_LOCKS", path, 1);
+    setenv("DM_FPS_TARGET", "60", 1);
+    assert(dm_fps_lock_engine());
+    assert(!unlink(path));
+    dm_fps_lock_tick();
+    assert(image[4] == 60 && dm_fps_lock_pace(60) == 60);
+    dm_fps_lock_set_imported_target(30);
+    dm_fps_lock_tick();
+    assert(image[4] == 30 && dm_fps_lock_pace(60) == 30);
+    dm_fps_lock_set_imported_target(60);
+    dm_fps_lock_tick();
+    assert(image[4] == 60 && dm_fps_lock_pace(60) == 60);
+}
+
 int main(void) {
     dump();   // the control file's own read, before the cases fork
     // Each process starts the production one-time initialization with a fresh build and target.
@@ -148,5 +176,6 @@ int main(void) {
         if (!p) { check(i); _exit(0); }
         int status; assert(waitpid(p, &status, 0) == p); assert(WIFEXITED(status) && WEXITSTATUS(status) == 0);
     }
+    check_imported_menu_target();
     puts("Frame limits: integer/float FPS, milliseconds, vsync copies, build gates and overrides passed");
 }

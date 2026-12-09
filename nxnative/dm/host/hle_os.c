@@ -153,9 +153,11 @@ static void *(*g_sa_alloc)(void *, size_t), *(*g_sa_alloc_al)(void *, size_t, si
 static int g_sa_big_align;
 static pthread_once_t g_sa_once = PTHREAD_ONCE_INIT;
 static void sa_init(void) {
-    module_t *ms = NULL; for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) ms = &g_mod[i];
-    g_sa_alloc = ms ? module_sym(ms, "_ZN2nn3mem17StandardAllocator8AllocateEm") : NULL;
-    g_sa_alloc_al = ms ? module_sym(ms, "_ZN2nn3mem17StandardAllocator8AllocateEmm") : NULL;
+    module_t *mods[DM_SDK_MODULE_LIMIT]; int count = dm_sdk_modules(mods, DM_SDK_MODULE_LIMIT);
+    for (int i = 0; i < count && !(g_sa_alloc && g_sa_alloc_al); i++) {
+        g_sa_alloc = module_sym(mods[i], "_ZN2nn3mem17StandardAllocator8AllocateEm");
+        g_sa_alloc_al = module_sym(mods[i], "_ZN2nn3mem17StandardAllocator8AllocateEmm");
+    }
     if (!g_sa_alloc || !g_sa_alloc_al) die("StandardAllocator::Allocate not found in the SDK");
     g_sa_big_align = DM_GAME_ALLOC_BIG_ALIGN;
     if (g_sa_big_align) LOG("StandardAllocator::Allocate: allocations ≥ 64 KB are 64 KB aligned (game profile alloc_big_align: memory pool storage, see hle_os.c)");
@@ -174,9 +176,11 @@ static pthread_once_t g_ar_once = PTHREAD_ONCE_INIT;
 static pthread_mutex_t g_ar_mu = PTHREAD_MUTEX_INITIALIZER;
 static struct { uint64_t a, n; } *g_ar; static int g_nar, g_car; static uint64_t g_ar_bytes, g_ar_top;
 static void ar_init(void) {
-    module_t *ms = NULL; for (int i = 0; i < g_nmod; i++) if (!strcmp(g_mod[i].name, "sdk")) ms = &g_mod[i];
-    g_ar_alloc = ms ? module_sym(ms, "_ZN2nn2os21AllocateAddressRegionEPmm") : NULL;
-    g_ar_free = ms ? module_sym(ms, "_ZN2nn2os17FreeAddressRegionEm") : NULL;
+    module_t *mods[DM_SDK_MODULE_LIMIT]; int count = dm_sdk_modules(mods, DM_SDK_MODULE_LIMIT);
+    for (int i = 0; i < count && !(g_ar_alloc && g_ar_free); i++) {
+        g_ar_alloc = module_sym(mods[i], "_ZN2nn2os21AllocateAddressRegionEPmm");
+        g_ar_free = module_sym(mods[i], "_ZN2nn2os17FreeAddressRegionEm");
+    }
     if (!g_ar_alloc || !g_ar_free) die("nn::os::AllocateAddressRegion / FreeAddressRegion not found in the SDK");
 }
 void svc_alias_range(uint8_t **base, size_t *size, uint64_t *mapped);   // hle_svc.c

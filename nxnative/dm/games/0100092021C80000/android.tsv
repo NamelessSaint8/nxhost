@@ -1,0 +1,16 @@
+# Android profile for update 1.0.3.
+status	wip
+tested	1.0.3 Lenovo Legion Y700 TB323FU (Adreno 840)
+package	org.nx2a.t0100092021c80000
+orientation	landscape
+requires	bcn
+setting	docked=0
+env	DM_ANDROID_DEFER_REPORTS=1
+env	DM_NVN_ASYNC=1
+env	DM_PIN_REPLAY=prime
+# Adreno 840 benefits from format-listed colour and depth targets. Retaining
+# the 60 FPS target increases displayed FPS through the opening shipwreck.
+env	DM_VK_UBWC=3
+env	DM_ADAPTIVE_FPS=0
+
+benchmark	shipwreck v196608 34 Start 24 seconds after confirming the opening save from Continue.
