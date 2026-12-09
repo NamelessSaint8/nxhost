@@ -24,6 +24,7 @@ import hmma_spv   # noqa: E402
 import texture_expr   # noqa: E402
 import shadow_pool   # noqa: E402
 import ampere_attribute_bridge   # noqa: E402
+import layer_index_spv   # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('pkg'); ap.add_argument('out')
@@ -588,7 +589,14 @@ def main():
         if len(c) > 4 and c[0].endswith('.bin'): loc.setdefault(c[3], (c[0], int(c[1])))
     cap = {k: v for k, v in captured(a.capture).items() if k not in loc}
     if cap: print(f'{len(cap)} shaders captured at run time: {" ".join(f"{k} ({st})" for k, (st, _) in sorted(cap.items()))}', flush=True)
-    keys = sorted(k for k in (a.keys.split(',') if a.keys else [*loc, *cap]) if k in loc or k in cap)
+    selected = a.keys.split(',') if a.keys else [*loc, *cap]
+    keys = sorted(k for k in selected if k in loc or k in cap)
+    try:
+        layer_rules = layer_index_spv.read_rules(GAME.table('android-layer-varyings.tsv'))
+    except ValueError as error:
+        raise SystemExit(f'[RED] {error}') from error
+    if a.keys:
+        layer_rules = {k: layer_rules[k] for k in selected if k in layer_rules}
     packs = {}
     w = tempfile.mkdtemp(prefix='shvk_', dir=os.environ.get('WORK'))
     jobs, c1s, stages = {}, {}, {}
@@ -738,6 +746,15 @@ def main():
         new, plus, skip = dmsv_pad.pad(spvs[k], [spvs[p] for p in pairs[k] if p in spvs and p not in attribute_bridges])
         if plus: spvs[k] = new; padded += 1; added += len(plus); skipped += len(skip)
     if padded: print(f'padded {padded} vertex shaders with {added} outputs their pixel stages read ({skipped} locations of a type not padded)', flush=True)
+    for k, (stage, location, component) in layer_rules.items():
+        if k not in spvs or stages.get(k) != stage:
+            raise SystemExit(f'[RED] {k}: missing translated {stage} shader for layer varying {location}.{component}')
+        try:
+            lowered = layer_index_spv.lower(spvs[k], stage, location, component)
+            spvs[k] = layer_index_spv.trim_per_vertex(lowered, stage)
+        except ValueError as error:
+            raise SystemExit(f'[RED] {k} ({stage}): {error}') from error
+        print(f'{k}: carry layer varying {location}.{component} as a numeric float', flush=True)
     expression_blobs, expression_offsets = {}, {}
     for k in list(spvs):
         res_path=translated/(k+'.res.json')

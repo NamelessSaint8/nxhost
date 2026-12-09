@@ -16,6 +16,8 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 ## Profile build and benchmark notes
 
+**Princess Peach: Showtime!** has a work-in-progress Android profile for the base 1.0.0 release. A 45-second walk through Sparkle Theater 1F averaged 60.00 displayed FPS on the Legion Y700 TB323FU in handheld mode. The port plays the opening movie and reloads the lobby autosave. [Build and benchmark notes](../nxnative/dm/games/01007A3009184000/README.md)
+
 **Mario Kart 8 Deluxe** has a work-in-progress Android profile for update 4.0.1. At 1920×1080 on the Legion Y700 TB323FU, warm replays averaged 60.00 displayed FPS on Paris Promenade and 59.89 on Mario Kart Stadium. [Profile and reproduction steps](../nxnative/dm/games/0100152000022000/README.md#android-401)
 
 **Super Mario Galaxy** ran through the Star Festival opening on Android with update 1.3.1. On the Legion Y700 TB323FU, handheld gameplay averaged 60.00 displayed FPS at 1280×720 over two minutes, with a 16.67 ms 95th-percentile frame interval. [Experimental build and device result](../nxnative/dm/games/010099C022B96000/README.md#android-bring-up)

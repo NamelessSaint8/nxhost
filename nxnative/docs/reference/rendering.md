@@ -625,6 +625,13 @@ Vulkan also needs an R16 image for the color attachment. It copies the D16 texel
 - **Fix:** a draw whose vertex shader writes the layer opens a layered pass (`g_rp_layered` in `draw`, `g_pass.layered` in `rp_begin_ex`): the pass gets every layer the attachments have from their attached one on (3D textures: depth planes), and it is split when the next draw's shader differs. `DM_NVN_PASSDUMP` prints `L … layered pass: n layers`.
 - **Found on:** [Pokémon Legends: Z-A](../../dm/games/0100F43008C44000/README.md): the 3D scene came out black once the opening reached Lumiose. The game builds its 32×32×32 colour grading LUT with `b29f08619f379a83`, one instance per depth plane, each writing its plane through `render_target_array_index`, and tone-maps the frame through that LUT.
 
+### Vulkan colour-grading LUTs need every depth plane
+
+- **Symptom:** the title and HUD draw normally, but the lobby is dark. The 32-plane colour-grading LUT has data in plane zero only.
+- **Cause:** the Vulkan pass exposes only one layer. Passing an integer layer index through a float varying as raw bits also produces subnormal values that the tablet GPU can flush to zero.
+- **Fix:** use the layer count shared by the attachment views and the framebuffer limit for rendering and clears. For the shader keys in `android-layer-varyings.tsv`, convert the layer index numerically across the affected interfaces and trim unused clip and cull distance members in the vertex and geometry stages.
+- **Found on:** [Princess Peach: Showtime! 1.0.0](../../dm/games/01007A3009184000/README.md). Applying the pass and shader fixes restored the lobby's 3D colours on Adreno 840.
+
 ### Passes into other layers of one texture level run as one layered pass
 
 - **Symptom:** a frame-time spike every few frames (the Metal HUD's frame-time line jumps by several ms at a regular interval) while the scene stands still; `DM_NVN_GPUPROF` over consecutive frames shows the slow frame with about 130 more render passes, each one draw into a 64x64 to 8x8 face of a cube or array level, and the next pass starting late.

@@ -29,6 +29,51 @@ def profile_dir(rows, gid='0100000000AAA000'):
     return d
 
 
+class UnrealShaderArchives(unittest.TestCase):
+    def test_android_prepares_archives_without_building_an_apple_host(self):
+        from unittest.mock import Mock, patch
+        import uepak
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            port = pipeline.Port(pipeline.Options(folder=root))
+            port.work = root
+            port.game = port.work / 'extract/v0'
+            port.game.mkdir(parents=True)
+            port.patched = port.work / 'android/patched_v0'
+            port.logs = port.work / 'logs'
+            port.pkg_ver = 'v0'
+            port.versions = ['v0']
+            port.dirs = {'v0': port.game}
+            port.g = Mock()
+            port.aoc = None
+            port.derived = port.provisional = False
+            sources = {
+                'graphics': ('nvn', 'NVN imports'), 'ue_decode': (True, 'Unreal archives'),
+                'ue_legacy': (False, ''), 'glslc_capture': (False, ''), 'oodle_packs': (False, ''),
+            }
+
+            def finish(_job, output):
+                Path(output).mkdir()
+
+            with (patch.object(pipeline.sys, 'platform', 'linux'),
+                  patch.object(pipeline, 'PROG'), patch.object(nsp, 'PROG'),
+                  patch.object(pipeline.profile_guess, 'build_sources', return_value=sources),
+                  patch.object(uepak, 'job', return_value=([{'name': 'archive', 'shaders': 1}], 0)) as decode,
+                  patch.object(uepak, 'finish', side_effect=finish),
+                  patch.object(port, 'mac_shader_modules') as decoder_modules,
+                  patch.object(nsp, 'build_mac_host') as host,
+                  patch.object(nsp, 'split_shaders') as split):
+                port.check_graphics()
+                port.split()
+
+            decode.assert_called_once()
+            decoder_modules.assert_not_called()
+            host.assert_not_called()
+            split.assert_called_once()
+            self.assertTrue((port.game / 'ue_shaders/stamp').is_file())
+
+
 class AndroidProfiles(unittest.TestCase):
     def tearDown(self): os.environ.pop('DM_GAMES_DIR', None)
 

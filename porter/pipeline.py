@@ -117,6 +117,7 @@ class Port:
         self.shader_overrides = ()
         self.guest_vulkan = False
         self.runtime_glslc = False
+        self.ue_shader_archives = False
         self.multi_target = False     # a both run's target: a profile with no android.tsv is a skip for it, not a failure (D-07)
         self.versioned_profile = False
         self.input_profile_dir = None
@@ -417,11 +418,12 @@ class Port:
         gfx = src['graphics'][0]
         if self.o.guest_vulkan_shaders is not None and gfx != 'vulkan':
             raise BuildError(f'--guest-vulkan-shaders requires a direct Vulkan game; {self.app_name} uses {gfx}')
+        self.ue_shader_archives = gfx == 'nvn' and src['ue_decode'][0]
         if self.mac:   # the Mac host runs NVN, Vulkan and GL, but porter drives the NVN path (every Android profile's): upstream's script takes the others
             if gfx != 'nvn':
                 raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): porter builds the NVN path for the Mac '
                                  f'(python nxnative/scripts/build_ipa_from_nsp.py <folder> --platform mac-app builds the others)')
-            extra = [k for k in ('glslc_capture', 'ue_decode', 'oodle_packs', 'ue_legacy') if src[k][0]]
+            extra = [k for k in ('glslc_capture', 'oodle_packs', 'ue_legacy') if src[k][0]]
             if extra:
                 raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({"; ".join(src[k][1] for k in extra)}): '
                                  f'python nxnative/scripts/build_ipa_from_nsp.py <folder> --platform mac-app runs it')
@@ -446,7 +448,7 @@ class Port:
             if sys.platform != 'darwin' or not nsp.apple_silicon():
                 raise BuildError(f'{self.app_name} compiles shaders at runtime. Build on a Mac with Apple silicon and Xcode to capture them.')
             self.runtime_glslc = True
-        for k in ('ue_decode', 'oodle_packs', 'ue_legacy'):
+        for k in ('oodle_packs', 'ue_legacy'):
             if src[k][0]: raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({src[k][1]}), which a Windows port cannot run yet')
 
     # ---- 60 fps (--fps60): the profile's own cap (fps_target: frame-step stubs or hle_fpslock.c's rows), else the community's FPSLocker config of the build ----
@@ -500,6 +502,10 @@ class Port:
         import ttdat
 
         sv = self.versions
+        if self.ue_shader_archives:
+            PROG.add(1)
+            nsp.decode_ue_shaders(NXNATIVE, {v: self.dirs[v] for v in sv}, self.pkg_ver,
+                                  self.mac_shader_modules, self.work, self.env, self.logs, self.g)
         pkg = self.work / 'shader' / 'pkg'
         env = nsp.boot_nro_env(self.env, self.patched)
         roms = [nsp.rfs.source(self.dirs[v]) for v in sv]
@@ -545,7 +551,7 @@ class Port:
         PROG.stage('Vulkan shaders', step='building the translator')
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
-        shader_tools = [DM / 'android/tools' / name for name in ('shader_vk.py', 'dmsv_pad.py')]
+        shader_tools = [DM / 'android/tools' / name for name in ('shader_vk.py', 'layer_index_spv.py', 'dmsv_pad.py')]
         key = nsp.fingerprint(nsp.package_key(pkg), ('files', shader_tools + nsp.tool_files(NXNATIVE)), ('files', nsp.profile_files(self.g)), xkey,
                               ('files', sorted(cap.glob('*.bin'))))
         if self.dmsv.is_file() and (note := nsp.reused(kf, key)) is not None:
