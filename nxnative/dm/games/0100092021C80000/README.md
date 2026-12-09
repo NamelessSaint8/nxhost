@@ -44,7 +44,13 @@ The release APK reopened the main menu with the accepted license and loaded the 
 
 ### Shipwreck performance
 
-The 720p runs reloaded the same save from Continue on the Y700 and used warm pipeline caches. The shipwreck window begins approximately 24 seconds after slot selection and runs for 34 seconds. SurfaceFlinger recorded a 120 Hz display throughout.
+The 720p runs reloaded the same opening save from Continue on the Y700 and used warm pipeline caches. To repeat the capture, replay the opening once to warm the caches, then relaunch. Select **Performance** and **60 FPS** for the 720p runs or **Resolution** and **30 FPS** for the fidelity runs. Select the opening save from Continue and start the capture 24 seconds after confirming the slot. The profile supplies the 34-second window. SurfaceFlinger recorded a 120 Hz display throughout.
+
+```sh
+python devtools/frame_pacing.py --profile 0100092021C80000 --benchmark shipwreck
+```
+
+For the cave measurement, wait at the swing prompt and run `python devtools/frame_pacing.py --package org.nx2a.t0100092021c80000 --seconds 20`.
 
 | Configuration | Shipwreck FPS | 95th-percentile interval | 99th-percentile interval | Cave FPS |
 |---|---:|---:|---:|---:|
