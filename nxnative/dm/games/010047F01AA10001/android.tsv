@@ -1,5 +1,6 @@
 # Android release candidate settings for the build in game.tsv.
 status	wip
+tested	3.0.0 Dremuchij South save reload and movement on Lenovo Legion Y700 TB323FU
 package	org.nx2a.t010047f01aa10001
 orientation	landscape
 env	DM_LAUNCH_PARAMETER=-region us -lan en -selfregion EU -launcherpath 0
