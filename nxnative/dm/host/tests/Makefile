@@ -102,9 +102,12 @@ nro: $(B)/t_nro
 # the cheat engine (hle_cheats.c, compiled into the test with stubs for the loader, the heap and the keys)
 $(B)/t_cheats: t_cheats.c ../hle_cheats.c ../dm.h ../dm_input.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function -I.. $(GINC) -o $@ t_cheats.c
+$(B)/t_ue_cheat_ranges: t_ue_cheat_ranges.c ../ue_cheat_ranges.h | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -fsanitize=address,undefined -o $@ t_ue_cheat_ranges.c
 .PHONY: cheats
-cheats: $(B)/t_cheats
+cheats: $(B)/t_cheats $(B)/t_ue_cheat_ranges
 	TMPDIR="$(abspath $(B))" $(B)/t_cheats
+	$(B)/t_ue_cheat_ranges
 # Regenerated on every make (FORCE), by the host Makefile: a header from an older game.py lacks newer defines; game.py writes it only when it changes, so an unchanged header rebuilds no test
 $(GAME_H): FORCE
 	$(MAKE) -C .. game_profile GAME=$(GAME)

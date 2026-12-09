@@ -500,11 +500,17 @@ static int ins_dec(cheat_t *c, const uint32_t *p, int n, ins_t *o) {
 //              fail instead of faulting on a page gone PROT_NONE in between: the failure is then the reference's ignored
 //              access. The block is otherwise only known as a whole (dm_guest_as_contains); whether the page is mapped
 //              right now is what the copy itself answers
+//   WH_UNREAL  Android Unreal malloc blocks, checked against their live allocation range again during the kernel copy.
 //   -1         none of these (the host's own memory, a null pointer): refused without touching it. The reference reads
 //              any mapped page of the process, but the host process maps far more than the game's, none of it a cheat's
 // This is the reference's "What a read or write can reach is the kernel's rule, not the region" (docs/reference/cheats.md,
 // Memory regions), restricted to the game's own memory. base is the kind's base for the player-facing name (addr_name)
-enum { WH_MAIN = 0, WH_HEAP = 1, WH_MODULE = 2, WH_GUEST = 3 };
+enum { WH_MAIN = 0, WH_HEAP = 1, WH_MODULE = 2, WH_GUEST = 3, WH_UNREAL = 4 };
+#if defined(__ANDROID__)
+void dm_ue_cheat_track(void);
+int dm_ue_cheat_contains(uint64_t ptr, size_t len);
+int dm_ue_cheat_copy(uint64_t ptr, void *buf, size_t len, bool write);
+#endif
 typedef struct { int kind; module_t *mod; uint64_t base; } where_t;
 static int where_get(uint64_t addr, uint64_t len, where_t *w) {
     w->kind = -1; w->mod = NULL; w->base = 0;
@@ -525,6 +531,9 @@ static int where_get(uint64_t addr, uint64_t len, where_t *w) {
         uint8_t *as = NULL; size_t n = 0; svc_guest_range(&as, &n);
         w->kind = WH_GUEST; w->base = (uint64_t)(uintptr_t)as; return 0;
     }
+#if defined(__ANDROID__)
+    if (dm_ue_cheat_contains(addr, len)) { w->kind = WH_UNREAL; return 0; }
+#endif
     return -1;
 }
 
@@ -555,6 +564,9 @@ static int mem_read(uint64_t addr, uint64_t len, uint64_t *out) {
     if (where_get(addr, len, &w)) return -1;
     if (w.kind == WH_HEAP) { if (dm_guest_heap_read(addr, &v, len)) return -1; }
     else if (w.kind == WH_GUEST) { if (guest_page_read(addr, &v, len)) return -1; }
+#if defined(__ANDROID__)
+    else if (w.kind == WH_UNREAL) { if (dm_ue_cheat_copy(addr, &v, len, false)) return -1; }
+#endif
     else memcpy(&v, (void *)(uintptr_t)addr, len);
     *out = v;
     return 0;
@@ -682,7 +694,7 @@ static uint64_t region_base(int m);
 static void addr_name(uint64_t addr, char *out, size_t n) {
     where_t w;
     uint64_t ab = region_base(2);
-    if (where_get(addr, 1, &w) || w.kind == WH_GUEST) {
+    if (where_get(addr, 1, &w) || w.kind == WH_GUEST || w.kind == WH_UNREAL) {
         if (ab && addr >= ab && addr - ab < (uint64_t)DM_GAME_MEM_ALIAS) snprintf(out, n, "alias+0x%llX", (unsigned long long)(addr - ab));
         else snprintf(out, n, "0x%llX", (unsigned long long)addr);
     } else snprintf(out, n, "%s+0x%llX", w.kind == WH_MAIN ? "main" : w.kind == WH_HEAP ? "heap" : w.mod->name, (unsigned long long)(addr - w.base));
@@ -735,7 +747,7 @@ static void cheat_write(cheat_t *c, uint64_t addr, uint64_t len, uint64_t val) {
         return;
     }
     if (atomic_load(&g_dbg)) LOG("cheat \"%s\": write %llu bytes of 0x%llx at guest address 0x%llx (%s)", c->name, (unsigned long long)len, (unsigned long long)val, (unsigned long long)addr,
-                                 w.kind == WH_MAIN ? "main NSO" : w.kind == WH_HEAP ? "heap" : w.kind == WH_MODULE ? w.mod->name : "guest page");
+                                 w.kind == WH_MAIN ? "main NSO" : w.kind == WH_HEAP ? "heap" : w.kind == WH_MODULE ? w.mod->name : w.kind == WH_UNREAL ? "Unreal heap" : "guest page");
     int bad = 0;
     switch (w.kind) {
         case WH_MAIN: main_write_pages(addr, len, &val); break;
@@ -743,6 +755,9 @@ static void cheat_write(cheat_t *c, uint64_t addr, uint64_t len, uint64_t val) {
         // out from under the copy; it only refuses if the span shrank since the check a moment ago: a failed access as ever
         case WH_HEAP: bad = dm_guest_heap_write(addr, &val, len) != 0; break;
         case WH_MODULE: dm_guest_write_prepare((void *)(uintptr_t)addr, (size_t)len); memcpy((void *)(uintptr_t)addr, &val, len); break;
+#if defined(__ANDROID__)
+        case WH_UNREAL: bad = dm_ue_cheat_copy(addr, &val, len, true) != 0; break;
+#endif
         default: bad = guest_page_write(addr, &val, len) != 0; break;
     }
     if (bad) cheat_fail(c, "write", addr, "page not mapped writable");
@@ -2016,6 +2031,7 @@ void dm_cheats_init(void) {
         atexit(dm_cheats_exit);   // exit() paths (⌘Q, closing the window); dm_host_exit's _exit calls it itself
     }
 #if defined(__ANDROID__)
+    if (atomic_load(&g_active)) dm_ue_cheat_track();
     g_android_started = 1;   // Reload may parse new rows, but it must never replace live guest mappings.
 #endif
 }

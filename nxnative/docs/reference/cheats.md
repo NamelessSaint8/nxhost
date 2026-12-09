@@ -233,6 +233,15 @@ The host side is what [docs/development.md, Cheats](../development.md#cheats) st
 | Frozen addresses | `dmnt:cht` list, written after each pass | no such list; `freeze` is compiled into cheats, plus host-only never-decrease | different | Overlay freezes have no equivalent; compiled freezes behave like cheats. |
 | Writes into main's code | allowed by the debug write SVC | on the Mac, through a writable alias of the image, with an icache flush, except into a word the rewriter changed or moved (`main.changed.tsv`: its sites, cuts, lock acquires, and the windows and spin waits that run from copies), which turns the cheat off with the reason; refused whole without that list (modules from an older rewriter). On the iPhone never: its code pages are the app's signed pages | different | Most code patches apply on the Mac. One that writes over a rewritten word, often the off half of a pair putting the Switch's original instruction back over the rewriter's branch, would undo the site (an SVC or TLS read running natively) or never run, so it stays off. On the iPhone only data cheats run. |
 
+
+### Android Unreal cheats can follow host-backed allocations
+
+- **Symptom:** a build-matched cheat loads, but its pointer chain fails on a tagged address in the Android Unreal heap.
+- **Cause:** the host supplies Unreal's allocator outside the game's reserved address block. The cheat VM previously recognized the reserved block and loaded modules only.
+- **Fix:** when Android starts with a matching cheat file, record the game's live Unreal allocations. Each kernel copy checks the entire range against one allocation under the allocator lock. Android pointer tags are removed for the kernel copy after checking them against the recorded pointer.
+- **Check:** `make -C dm/host/tests GAME=01007A3009184000 cheats` covers tagged interior pointers, allocation boundaries, and removed and moved blocks.
+- **Found on:** [Princess Peach: Showtime!](../../dm/games/01007A3009184000/README.md#gameplay-cheats). Moon Jump, Speed Up, and Invincibility reached their target data in Sparkle Theater.
+
 ## Sources
 
 All read on 2026-10-26 at Atmosphère commit [`6b0c077b4c608a3a2ee712b8dc35fee87ceb62e8`](https://github.com/Atmosphere-NX/Atmosphere/tree/6b0c077b4c608a3a2ee712b8dc35fee87ceb62e8) (2026-10-15), identical to tag 1.12.1 and to `master` that day. Files under `https://raw.githubusercontent.com/Atmosphere-NX/Atmosphere/6b0c077b4c608a3a2ee712b8dc35fee87ceb62e8/`:
