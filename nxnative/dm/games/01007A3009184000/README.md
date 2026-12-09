@@ -14,6 +14,12 @@ The output contains `PrincessPeachShowtime.apk` and `PrincessPeachShowtime-data/
 
 For a split microSD installation, use `adb shell sm list-volumes all` to find the mounted private and public volume IDs. Install with `adb install -r --force-uuid <private UUID> PrincessPeachShowtime.apk`. Copy the data pack into `/storage/<public ID>/Android/data/org.nx2a.princesspeachshowtime/files`, with `nx2a-data.json` copied last. Check `pm path` and `dumpsys package` for the adopted-volume APK and private data directory. The first line of `log.txt` reports the data and save paths used at launch.
 
+## Gameplay cheats
+
+For 1.0.0, put the Atmosphère file at `cheats/928EFE2954F68055.txt` beside the cartridge dump before building. The porter copies it into the data pack. For an installed copy, put it in the `cheats` folder under the same portable microSD directory as `RomFS.img`, then relaunch the game. The menu is **Pause → Cheats**. [ZiT gameplay codes, public transcription](https://psxtools.de/forum/index.php?postID=939966&thread/85871-cheats/=)
+
+Moon Jump activates while holding A. The tablet ran Moon Jump, Speed Up and Invincibility in Sparkle Theater. Infinite Life needs a scene with an active health object. Turn Speed Up off and relaunch to reset the movement speed. The 60 FPS profile works with gameplay cheats off.
+
 ## Sparkle Theater benchmark
 
 Load the Sparkle Theater 1F save, advance Toad's dialogue, and wait until Peach can walk freely. Walk across the entrance carpet once to warm the pipeline cache. For the moving sample, walk back and forth across the carpet during the capture.

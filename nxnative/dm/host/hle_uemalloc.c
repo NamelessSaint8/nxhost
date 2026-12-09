@@ -26,6 +26,11 @@
 #include <malloc/malloc.h>
 #include <mach/mach.h>
 #include <stdatomic.h>
+#if defined(__ANDROID__)
+#include <sys/uio.h>
+#include <unistd.h>
+#include "ue_cheat_ranges.h"
+#endif
 
 // Slot layouts: which slots the host fills and which do nothing (up to 6; 0 ends the list); the others keep the guest's own functions
 enum { UE5, UE4_27, UE5_6, UE3 };
@@ -43,6 +48,50 @@ static const struct { const char *build, *what; int layout; uint64_t obj, vtable
 enum { NSLOT = 32 };
 
 static malloc_zone_t *g_zone;
+#if defined(__ANDROID__)
+
+// Track only this allocator's live allocations when the launch found cheat codes.
+// The lock protects the allocation lifetime throughout a cheat's kernel copy.
+static pthread_mutex_t g_cheat_heap_lock = PTHREAD_MUTEX_INITIALIZER;
+static ue_cheat_range *g_cheat_ranges;
+static _Atomic bool g_cheat_track;
+
+void dm_ue_cheat_track(void) { atomic_store(&g_cheat_track, true); }
+
+static void track_block(ue_cheat_range *entry, void *pointer, size_t size) {
+    if (!entry) entry = malloc(sizeof(*entry));
+    if (!entry) return;   // the allocation remains usable by the game
+    uint64_t ptr = (uintptr_t)pointer;
+    *entry = (ue_cheat_range){.ptr = ptr, .size = size, .priority = ue_range_priority(ue_address(ptr))};
+    g_cheat_ranges = ue_range_insert(g_cheat_ranges, entry);
+}
+
+int dm_ue_cheat_contains(uint64_t ptr, size_t len) {
+    if (!atomic_load(&g_cheat_track)) return 0;
+    pthread_mutex_lock(&g_cheat_heap_lock);
+    int found = ue_range_contains(g_cheat_ranges, ptr, len);
+    pthread_mutex_unlock(&g_cheat_heap_lock);
+    return found;
+}
+
+int dm_ue_cheat_copy(uint64_t ptr, void *buf, size_t len, bool write) {
+    int result = -1;
+    pthread_mutex_lock(&g_cheat_heap_lock);
+    if (ue_range_contains(g_cheat_ranges, ptr, len)) {
+        void *address = (void *)(uintptr_t)ue_address(ptr);
+        struct iovec local = {buf, len}, remote = {address, len};
+        if (write) {
+            dm_guest_write_prepare(address, len);
+            result = process_vm_writev(getpid(), &local, 1, &remote, 1, 0) == (ssize_t)len ? 0 : -1;
+        } else {
+            result = process_vm_readv(getpid(), &local, 1, &remote, 1, 0) == (ssize_t)len ? 0 : -1;
+        }
+    }
+    pthread_mutex_unlock(&g_cheat_heap_lock);
+    return result;
+}
+#endif
+
 static _Atomic int64_t g_used, g_peak;   // bytes in use (usable sizes) and their high-water mark, for the [mem] line (one per 256 MB of new peak)
 static void used(int64_t d) {
     int64_t after = atomic_fetch_add(&g_used, d) + d, peak = atomic_load(&g_peak);
@@ -58,16 +107,59 @@ static size_t align_of(size_t n, uint32_t a) {
 static void *alloc(size_t n, uint32_t a) {
     size_t align = align_of(n, a);
     void *p = align == 16 ? malloc_zone_malloc(g_zone, n ? n : 1) : malloc_zone_memalign(g_zone, align, n ? n : 1);
-    if (p) used((int64_t)malloc_size(p));
+    if (!p) return NULL;
+    size_t size = malloc_size(p);
+#if defined(__ANDROID__)
+    if (atomic_load(&g_cheat_track)) {
+        pthread_mutex_lock(&g_cheat_heap_lock);
+        track_block(NULL, p, size);
+        pthread_mutex_unlock(&g_cheat_heap_lock);
+    }
+#endif
+    used((int64_t)size);
     return p;
 }
-static void release(void *p) { if (p) { used(-(int64_t)malloc_size(p)); malloc_zone_free(g_zone, p); } }
+static void release(void *p) {
+    if (!p) return;
+#if defined(__ANDROID__)
+    if (atomic_load(&g_cheat_track)) {
+        ue_cheat_range *entry = NULL;
+        pthread_mutex_lock(&g_cheat_heap_lock);
+        g_cheat_ranges = ue_range_remove(g_cheat_ranges, ue_address((uintptr_t)p), &entry);
+        pthread_mutex_unlock(&g_cheat_heap_lock);
+        free(entry);
+    }
+#endif
+    used(-(int64_t)malloc_size(p));
+    malloc_zone_free(g_zone, p);
+}
 static void *realloc_aligned(void *p, size_t n, uint32_t a) {
     if (!p) return alloc(n, a);
     if (!n) { release(p); return NULL; }
     size_t old = malloc_size(p);
     const size_t align = align_of(n, a);
-    if (align == 16) { void *q = malloc_zone_realloc(g_zone, p, n); if (q) used((int64_t)malloc_size(q) - (int64_t)old); return q; }
+    if (align == 16) {
+#if defined(__ANDROID__)
+        if (atomic_load(&g_cheat_track)) {
+            ue_cheat_range *entry = NULL;
+            pthread_mutex_lock(&g_cheat_heap_lock);
+            g_cheat_ranges = ue_range_remove(g_cheat_ranges, ue_address((uintptr_t)p), &entry);
+            void *q = malloc_zone_realloc(g_zone, p, n);
+            if (q) {
+                size_t size = malloc_size(q);
+                track_block(entry, q, size);
+                used((int64_t)size - (int64_t)old);
+            } else if (entry) {
+                track_block(entry, p, old);
+            }
+            pthread_mutex_unlock(&g_cheat_heap_lock);
+            return q;
+        }
+#endif
+        void *q = malloc_zone_realloc(g_zone, p, n);
+        if (q) used((int64_t)malloc_size(q) - (int64_t)old);
+        return q;
+    }
     if (!((uintptr_t)p & (align - 1)) && old >= n) return p;
     void *q = alloc(n, a); if (!q) return NULL;
     memcpy(q, p, old < n ? old : n); release(p); return q;

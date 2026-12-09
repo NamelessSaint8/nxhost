@@ -888,6 +888,10 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - a native convolution takes roughly four times longer through the raw game kernel than through a direct-buffer kernel, even with no published write-log pages. → [Inactive multi-probe atomic logging slows a cooperative kernel](../reference/shaders.md#inactive-multi-probe-atomic-logging-slows-a-cooperative-kernel)
 - an NVN2 mesh shader fails translation on opcode `0x243`; its depth partner can still draw while the material mesh is absent. → [Ampere unsigned-byte F2IP conversion is missing](../reference/shaders.md#ampere-unsigned-byte-f2ip-conversion-is-missing)
 
+## Cheats on a Switch
+
+- a build-matched cheat loads, but its pointer chain fails on a tagged address in the Android Unreal heap. → [Android Unreal cheats can follow host-backed allocations](../reference/cheats.md#android-unreal-cheats-can-follow-host-backed-allocations)
+
 ## Game state
 
 - "stuck" at a screen with one draw per frame. → [Most draws are in command buffers replayed later](../reference/game-state.md#most-draws-are-in-command-buffers-replayed-later)
