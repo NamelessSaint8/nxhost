@@ -13,6 +13,39 @@ import dmsv_pad
 
 @unittest.skipUnless(shutil.which('glslangValidator') and shutil.which('spirv-val'), 'GLSL/SPIR-V tools unavailable')
 class Padding(unittest.TestCase):
+    def test_existing_vertex_varying_keeps_default_w(self):
+        vertex = """#version 450
+layout(location = 0) out vec4 color;
+void main() {
+    float shade = float(gl_VertexIndex);
+    color.xyz = vec3(shade);
+    gl_Position = vec4(0, 0, 0, 1);
+}"""
+        with tempfile.TemporaryDirectory(prefix='android-varying-') as directory:
+            source = Path(directory) / 'color.vert'
+            target = source.with_suffix('.spv')
+            source.write_text(vertex)
+            subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.2', str(source), '-o', str(target)],
+                           check=True, capture_output=True)
+            original = target.read_bytes()
+            initialized = dmsv_pad.init_vertex_outputs(original)
+            target.write_bytes(initialized)
+            subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(target)], check=True, capture_output=True)
+
+        chunks = dmsv_pad._chunks(dmsv_pad._words(initialized))
+        ops = [dmsv_pad._op(c) for c in chunks]
+        first_body = ops.index(dmsv_pad.OP_LABEL) + 1
+        while ops[first_body] == dmsv_pad.OP_VARIABLE:
+            first_body += 1
+        var = next(c[1] for c in chunks if dmsv_pad._op(c) == dmsv_pad.OP_DECORATE and c[2:] == [30, 0])
+        self.assertEqual(ops[first_body], dmsv_pad.OP_STORE)
+        self.assertEqual(chunks[first_body][1], var)
+        value = chunks[first_body][2]
+        composite = next(c for c in chunks if dmsv_pad._op(c) == dmsv_pad.OP_CONSTANT_COMPOSITE and c[2] == value)
+        constants = {c[2]: c[3] for c in chunks if dmsv_pad._op(c) == dmsv_pad.OP_CONSTANT}
+        self.assertEqual([constants[id_] for id_ in composite[3:]], [0, 0, 0, 0x3f800000])
+        self.assertEqual(dmsv_pad._chunks(dmsv_pad._words(original))[-5:], chunks[-5:])
+
     def test_shared_types_and_defaults(self):
         with tempfile.TemporaryDirectory(prefix='android-padding-') as directory:
             root = Path(directory)

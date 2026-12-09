@@ -570,10 +570,11 @@ Version 8 keeps a separate index record for each file and stores compression blo
 
 ### Unwritten components of a written output start as (0, 0, 0, 1)
 
-- **Symptom:** outdoors dim and nothing casts a sun shadow (every shadow-map lookup fails).
+- **Symptom:** outdoors dim and nothing casts a sun shadow (every shadow-map lookup fails). On Android, Metal Gear Solid 2's Codec portraits are blank and Metal Gear Solid 3's jungle bark and ground lose their surface detail.
 - **Cause:** a vertex shader may write only part of an output (Link's Awakening writes a world position's x, y and z) while the pixel shader reads the rest (it divides by w). On the hardware the unwritten components read as (0, 0, 0, 1); Ryujinx gets the same by initializing the components the next stage reads when it links stages. The translator's MSL starts every vertex shader with `main0_out out = {};`, all zeros, so w was 0, and a fragment shader dividing by it got infinite compare values.
-- **Fix:** general: `dmsh_build.py` (`vs_init`) sets every `float4` output to (0, 0, 0, 1) right after it, and the translated body overwrites what it writes.
+- **Fix:** Metal's `vs_init` and Vulkan's `init_vertex_outputs` initialize each declared `float4` user output to (0, 0, 0, 1) before the shader body overwrites its components. Rebuild the Android shader bundle to apply the Vulkan fix.
 - **Found on:** [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md) (Mac and iPhone): 12,281 of 18,410 vertex outputs never write w. The sun's shadow map (2048×2048, depth 32-bit float) was correct; the surface shaders compute the lookup from a world position the vertex shader passes in `locn24`, divided by its w. Found with `DM_NVN_TEXRAW` on the shadow map, the light matrices from `DM_NVN_CBDUMP`, and a hand-edited copy of one surface shader that wrote the compare value and the stored depth as its colour. Compared with forcing the compare to pass (`compareFunction` always): the same brightness, plus shadows from the fences, the house and the trees.
+- **Check:** `dm/gfx/tests/test_android_pad.py` validates the Vulkan module and checks that the initialization runs before the shader's partial output stores.
 
 ### Early fragment tests from the control section
 

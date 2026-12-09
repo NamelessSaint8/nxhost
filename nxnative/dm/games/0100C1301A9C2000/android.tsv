@@ -1,0 +1,5 @@
+# Android release candidate settings for the build in game.tsv.
+status	wip
+package	org.nx2a.t0100c1301a9c2000
+orientation	landscape
+env	DM_FRAME_RATE_MENU=game

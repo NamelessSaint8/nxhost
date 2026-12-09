@@ -52,6 +52,8 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 **Ni no Kuni II: Revenant Kingdom PRINCE’S EDITION** has a work-in-progress Android profile for update 1.10. The corrected Vulkan shaders restore the sky and water in the opening cutscenes. On the Lenovo Legion Y700 TB323FU, the release candidate cold-loaded the post-fight **Escape from Ding Dong Dell** autosave and held 60.00 displayed FPS in the 1920×1080 walking repeat. The earlier corridor freeze remains open. [Build and tablet results](../nxnative/dm/games/0100BE7013E06000/README.md#tablet-verification)
 
+**Metal Gear Solid Master Collection Vol. 1** has Android profiles for Metal Gear Solid 3.0.0, Metal Gear Solid 2 2.1.0, and Metal Gear Solid 3 3.0.0. The Y700 measured 60.00 displayed FPS in the Dock, 59.98 on the Tanker after reloading, and 59.98 while moving and turning the camera in Dremuchij South. The Codec portraits and jungle surface detail render after rebuilding the Vulkan shader bundles. [Build recipe and profile notes](../nxnative/dm/games/0100C1301A9C2000/README.md)
+
 ## Experimental Android testing
 
 **Luigi’s Mansion 2 HD** v1.0.0 reached controllable A-1 Front Yard gameplay at 1920×1080 on the Legion Y700 TB323FU. The translated Dynarmic build held 30.00 displayed FPS for 45 seconds in both the stationary test and the movement repeat, using the stock present interval and prime cores. Stereo audio played and a new save slot persisted after a cold launch. The tablet used adopted microSD for the APK and private app files, and portable microSD for game data, logs and captures. [Android profile and build](../nxnative/dm/games/010048701995E000/README.md#android-100)

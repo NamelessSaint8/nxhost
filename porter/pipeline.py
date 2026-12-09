@@ -116,6 +116,7 @@ class Port:
         self.program_images = {}
         self.shader_overrides = ()
         self.guest_vulkan = False
+        self.runtime_glslc = False
         self.multi_target = False     # a both run's target: a profile with no android.tsv is a skip for it, not a failure (D-07)
         self.versioned_profile = False
         self.input_profile_dir = None
@@ -441,7 +442,11 @@ class Port:
         if gfx != 'nvn':
             reason = 'direct Vulkan requires --experimental' if gfx == 'vulkan' else 'the Android host has no backend for this graphics API'
             raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): {reason}')
-        for k in ('glslc_capture', 'ue_decode', 'oodle_packs', 'ue_legacy'):
+        if src['glslc_capture'][0]:
+            if sys.platform != 'darwin' or not nsp.apple_silicon():
+                raise BuildError(f'{self.app_name} compiles shaders at runtime. Build on a Mac with Apple silicon and Xcode to capture them.')
+            self.runtime_glslc = True
+        for k in ('ue_decode', 'oodle_packs', 'ue_legacy'):
             if src[k][0]: raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({src[k][1]}), which a Windows port cannot run yet')
 
     # ---- 60 fps (--fps60): the profile's own cap (fps_target: frame-step stubs or hle_fpslock.c's rows), else the community's FPSLocker config of the build ----
@@ -508,13 +513,17 @@ class Port:
         return nsp.split_shaders(PY, NXNATIVE, roms, [self.dirs[v] / 'ExeFS/main' for v in sv], pkg, env, self.logs, self.g,
                                  bool(self.derived or self.provisional), oodle=oodle, dlc_roms=dlc_roms)
 
+    def mac_shader_modules(self):
+        if self.mac:
+            return self.patched
+        modules = self.work / 'mac' / f'patched_{self.pkg_ver}'
+        nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', modules, dict(self.env, DM_TARGET='apple'), self.logs, self.g)
+        return modules
+
     def ttdat_decoder(self):
         if sys.platform != 'darwin' or not nsp.apple_silicon():
             raise BuildError('TT Games shader extraction uses the game’s Oodle decoder in the Mac host and requires Apple silicon')
-        modules = self.patched
-        if not self.mac:
-            modules = self.work / 'mac' / f'patched_{self.pkg_ver}'
-            nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', modules, dict(self.env, DM_TARGET='apple'), self.logs, self.g)
+        modules = self.mac_shader_modules()
         host = nsp.build_mac_host(NXNATIVE, self.work / 'tools/dmhost', self.env, self.logs, self.g)
         return {'DM_OODLE_HOST': str(host), 'DM_OODLE_MODULES': str(modules)}
 
@@ -526,12 +535,18 @@ class Port:
             pkey = self.split()
             self.msl = nsp.build_shaders(PY, NXNATIVE, self.work / 'shader', NXNATIVE / 'dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate', self.env, self.logs, self.g, pkey, mac=True)   # the shipped binary: dmsh_chain.lock fingerprints it
             return
+        if self.runtime_glslc:
+            PROG.add(2)
+            # Use the Mac host even when a separate device ran the heap check.
+            env = {key: value for key, value in self.env.items() if key != 'DM_TOOL_DEVICE'}
+            nsp.capture_glslc(NXNATIVE, self.dirs, self.pkg_ver, self.mac_shader_modules(), self.work, env, self.logs, self.g)
         self.split()
         self.dmsv = self.aw / 'shaders.dmsv'; kf = self.aw / 'shaders.dmsv.key'; cap = self.aw / 'captured_shaders'
         PROG.stage('Vulkan shaders', step='building the translator')
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
-        key = nsp.fingerprint(nsp.package_key(pkg), ('files', [DM / 'android/tools/shader_vk.py'] + nsp.tool_files(NXNATIVE)), ('files', nsp.profile_files(self.g)), xkey,
+        shader_tools = [DM / 'android/tools' / name for name in ('shader_vk.py', 'dmsv_pad.py')]
+        key = nsp.fingerprint(nsp.package_key(pkg), ('files', shader_tools + nsp.tool_files(NXNATIVE)), ('files', nsp.profile_files(self.g)), xkey,
                               ('files', sorted(cap.glob('*.bin'))))
         if self.dmsv.is_file() and (note := nsp.reused(kf, key)) is not None:
             PROG.end(f'{note}, reused (inputs unchanged)'); return

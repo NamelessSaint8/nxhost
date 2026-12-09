@@ -1,0 +1,36 @@
+# Version-pinned profile verified on Android. See README.md for the build recipe.
+
+
+# ---- Identity ----
+title_id	010047F01AA10001
+program_id	010047F01AA10001
+
+# ---- App ----
+name	METAL GEAR SOLID 3: Snake Eater - Master Collection Version
+ipa	MetalGearSolid3SnakeEaterMasterCollectionVersion.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v786432	3.0.0	main=278093478a0a4a591946b7eb33ed0ab1	subsdk0=c781dd63daf0ddcdb9975da50a198f93	sdk=2aef2cffb104ee7c9e212fd2f4c731e9
+package	v786432
+shader_versions	v786432
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk1 (GLSLC)
+modules	main subsdk0 sdk
+romfs_marker	us/movie/_bp/_nx/v020_020_m010.mp4
+zip_store	.geom:.mp4:.rat:.sdx:.slot:.wav:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+# the game asked for a 2.32 GB heap: a 2.375 GB heap region.
+mem_alias	0x88000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/assets/=assets /textures/=textures /us/=us /fr/=fr /sp/=sp /gr/=gr /it/=it /EngineSupport/=enginesupport /Misc/=misc
+shader_note	METAL GEAR SOLID 3: Snake Eater - Master Collection Version shaders

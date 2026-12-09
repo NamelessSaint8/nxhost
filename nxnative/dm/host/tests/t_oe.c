@@ -59,6 +59,15 @@ static int child_burst(int kind) {
 }
 int main(void) {
     unsetenv("DM_OE_SCRIPT"); reset();
+    unsetenv("DM_LAUNCH_PARAMETER");
+    char param[] = "---!";
+    size_t size = 1;
+    CHECK(!h_oe_PopLaunchParam(&size, param, sizeof param) && size == 0 && !strcmp(param, "---!"), "direct launch without a parameter returns false");
+    setenv("DM_LAUNCH_PARAMETER", "arg", 1);
+    CHECK(!h_oe_PopLaunchParam(&size, param, 2) && size == 0 && !strcmp(param, "---!"), "short buffer leaves the launch parameter pending");
+    CHECK(h_oe_PopLaunchParam(&size, param, 3) && size == 3 && !strcmp(param, "arg!"), "pops the exact launch parameter bytes");
+    CHECK(!h_oe_PopLaunchParam(&size, param, 3) && size == 0, "launch parameter is delivered once");
+    unsetenv("DM_LAUNCH_PARAMETER");
     CHECK(h_oe_InactivityMode() == 0 && !h_oe_InactivityExtQ(), "inactivity extension starts disabled");
     h_oe_InactivityExtSafe(1);
     CHECK(h_oe_InactivityMode() == 1 && h_oe_InactivityExtQ(), "normal inactivity extension is mode 1");

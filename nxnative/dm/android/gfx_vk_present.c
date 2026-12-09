@@ -360,17 +360,17 @@ static void ov_panel(ov_canvas cv, int st) {   // the pause menu, for menu state
             continue;
         }
         if (i == OVM_RATE) {
-#ifdef DM_GUEST_VULKAN
-            const char *word = "Game controlled";
-            cv_text(&cv, W - pad * 1.6f - cv_text_w(word, is), cy, word, is, dim);
-#else
+            if (st & OV_MENU_GAME_RATE) {
+                const char *word = "Game controlled";
+                cv_text(&cv, W - pad * 1.6f - cv_text_w(word, is), cy, word, is, dim);
+                continue;
+            }
             // The NVN host can set its present interval while the game runs.
             static const char *seg[2] = {"60 fps", "30 fps"}; int low = !(st >> 8 & 1);
             float sh = rh * 0.46f, sw = fmaxf(cv_text_w(seg[0], is), cv_text_w(seg[1], is)) + sh, x1 = W - pad * 1.6f, x0 = x1 - 2 * sw;
             cv_rrect(&cv, x0, cy - sh / 2, x1, cy + sh / 2, sh / 2, off);
             cv_rrect(&cv, x0 + low * sw, cy - sh / 2, x0 + (low + 1) * sw, cy + sh / 2, sh / 2, C_ACCENT);
             for (int k = 0; k < 2; k++) cv_text(&cv, x0 + k * sw + (sw - cv_text_w(seg[k], is)) / 2, cy, seg[k], is, k == low ? C_WHITE : dim);
-#endif
             continue;
         }
         int on = st >> (i == OVM_OVERLAY ? 0 : i == OVM_RUMBLE ? 1 : 3) & 1; float sh = rh * 0.40f, sw = sh * 1.85f, sx1 = W - pad * 1.6f, sx0 = sx1 - sw;   // the switch

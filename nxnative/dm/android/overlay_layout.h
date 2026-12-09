@@ -61,6 +61,7 @@ static const uint64_t OV_DPAD_BITS[4] = {DM_BTN_RIGHT, DM_BTN_LEFT, DM_BTN_DOWN,
 enum { OVM_OVERLAY, OVM_RUMBLE, OVM_FPS, OVM_MODE, OVM_RATE, OVM_CHEATS, OVM_CONSOLE, OVM_RESUME, OVM_N };
 enum { OVC_PER_PAGE = OVM_N - 3, OVC_PREV = OVC_PER_PAGE, OVC_NEXT, OVC_BACK };
 #define OV_MENU_CHEATS (1 << 9)
+#define OV_MENU_GAME_RATE (1 << 10)   // normal menu only, shared with the cheat page number
 #define OV_MENU_CHEAT_PAGE(st) (((st) >> 10) & 63)
 #define OV_MENU_ROW 0.115f   // row height, of the window's height
 #define OV_MENU_W 0.70f      // panel width, of the window's height
