@@ -132,7 +132,7 @@ static uint8_t g_seen[256];
 // g_map_lock is held over a whole lookup + check + change (and over QueryMemory's reads): map_find's index is only valid under it, since map_del moves the last entry into the freed slot.
 // The lock used to cover only the add and the delete, so two threads unmapping at once (stacks of exiting threads) could delete through a stale index and drop another live mapping
 #define MAX_MAP 4096
-static struct { uint64_t base, size, src; uint32_t state; } g_map[MAX_MAP];
+static struct { uint64_t base, size, src, src_ptr; uint32_t state; } g_map[MAX_MAP];
 static int g_nmap;
 static pthread_mutex_t g_map_lock = PTHREAD_MUTEX_INITIALIZER;
 // A hole-free read / write of guest heap bytes for the cheat VM (hle_cheats.c): under g_map_lock no concurrent SetHeapSize
@@ -157,9 +157,9 @@ static int map_find(uint64_t a, uint64_t n) {       // returns a 1-based index, 
     for (int i = 0; i < g_nmap; i++) if (a < g_map[i].base + g_map[i].size && g_map[i].base < a + n) return i + 1;
     return 0;
 }
-static void map_add(uint64_t b, uint64_t n, uint64_t src, uint32_t st) {   // caller holds g_map_lock
+static void map_add(uint64_t b, uint64_t n, uint64_t src, uint64_t src_ptr, uint32_t st) {   // caller holds g_map_lock
     if (g_nmap >= MAX_MAP) die("mapping table full");
-    g_map[g_nmap++] = (typeof(g_map[0])){b, n, src, st};
+    g_map[g_nmap++] = (typeof(g_map[0])){b, n, src, src_ptr, st};
 }
 static void map_del(int i) { g_map[i] = g_map[--g_nmap]; }   // caller holds g_map_lock
 
@@ -330,6 +330,15 @@ static uint32_t map_arguments(uint64_t dst, uint64_t src, uint64_t size) {
     if (size > UINT64_MAX - src || size > UINT64_MAX - dst) return 0xD401;
     return memory_contains((uintptr_t)g_stack, g_stack_cap, dst, size) ? 0 : 0xDC01;
 }
+// Bionic may tag host heap allocations that Unreal passes to the SDK as stack backing. Compare the actual
+// address with the address-space ranges, but keep the original pointer for memory access and copyback.
+static uint64_t stack_source_addr(uint64_t ptr) {
+#if (defined(__ANDROID__) && defined(__aarch64__)) || defined(DM_TEST_TAGGED_STACK_SOURCE)
+    return ptr & UINT64_C(0x00ffffffffffffff);
+#else
+    return ptr;
+#endif
+}
 static int map_source_busy(uint64_t addr, uint64_t size) { // g_map_lock held; nonwrapping ranges
     for (int i = 0; i < g_nmap; ++i)
         if (addr < g_map[i].src + g_map[i].size && g_map[i].src < addr + size) return 1;
@@ -373,9 +382,10 @@ static void query_host_gap(uint64_t addr, uint64_t stack_base, uint64_t stack_en
     *size = hi - lo;
 }
 
-static int map_source_backed(uint64_t src, uint64_t size) {
+static int map_source_backed(uint64_t src, uint64_t size, bool tagged) {
+    int dm_ue_heap_owns(uint64_t a, uint64_t n);   // Unreal's host heap outside the guest block (hle_uemalloc.c)
+    if (tagged) return dm_ue_heap_owns(src, size);
     if (memory_contains((uintptr_t)g_heap, g_heap_cur, src, size)) return 1;
-    int dm_ue_heap_owns(uint64_t a, uint64_t n);   // Unreal's heap on a host malloc zone outside the guest block (hle_uemalloc.c): Unreal allocates its threads' stacks there
     if (dm_ue_heap_owns(src, size)) return 1;
     if (memory_contains((uintptr_t)g_alias, g_alias_cap, src, size))
         return !alias_unmapped(src - (uintptr_t)g_alias, size);
@@ -787,34 +797,34 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         regs[0] = busy ? 0xD401 : 0; return 0;
     }
     case 0x04: {  // MapMemory(dst, src, size): when creating a thread the SDK moves the stack on the heap into the stack region
-        uint64_t dst = regs[0], src = regs[1], size = regs[2];
+        uint64_t dst = regs[0], src_ptr = regs[1], src = stack_source_addr(src_ptr), size = regs[2];
         uint32_t result = map_arguments(dst, src, size);
         if (result) { regs[0] = result; return 0; }
         pthread_mutex_lock(&g_map_lock);
-        if (map_find(dst, size) || map_source_busy(src, size) || !map_source_backed(src, size)) result = 0xD401;
+        if (map_find(dst, size) || map_source_busy(src, size) || !map_source_backed(src, size, src != src_ptr)) result = 0xD401;
         else if (g_nmap == MAX_MAP) result = 0xCE01;
-        if (result) { pthread_mutex_unlock(&g_map_lock); regs[0] = result; LOG("[RED] MapMemory refused (%#x): %#llx <- %#llx +%#llx", result, (unsigned long long)dst, (unsigned long long)src, (unsigned long long)size); return 0; }
+        if (result) { pthread_mutex_unlock(&g_map_lock); regs[0] = result; LOG("[RED] MapMemory refused (%#x): %#llx <- %#llx +%#llx", result, (unsigned long long)dst, (unsigned long long)src_ptr, (unsigned long long)size); return 0; }
         // Apple pages are 16K, Horizon pages 4K: the accessible region is extended to a 16K boundary (the extra pages opened are unused pages of the same region, semantics unaffected)
         uint64_t mask = (size_t)getpagesize() - 1;
         uint64_t lo = dst & ~mask, hi = (dst + size + mask) & ~mask;
         if (mprotect((void *)lo, hi - lo, PROT_READ | PROT_WRITE)) die("MapMemory mprotect errno=%d", errno);
         dm_guest_write_prepare((void *)lo, hi - lo);
-        memcpy((void *)dst, (void *)src, size);   // move semantics: the source region is not accessed while mapped (Horizon makes it inaccessible)
-        map_add(dst, size, src, 0x0B /*MappedMemory*/);
+        memcpy((void *)dst, (void *)src_ptr, size);   // move semantics: the source region is not accessed while mapped (Horizon makes it inaccessible)
+        map_add(dst, size, src, src_ptr, 0x0B /*MappedMemory*/);
         pthread_mutex_unlock(&g_map_lock);
         if (g_flag.svc) LOG("MapMemory %#llx <- %#llx +%#llx", dst, src, size);
         regs[0] = 0; return 0;
     }
     case 0x05: {  // UnmapMemory(dst, src, size): contents are moved back to the source region; a 16K page may be shared with an adjacent mapping, permissions are not revoked
-        uint64_t dst = regs[0], src = regs[1], size = regs[2];
+        uint64_t dst = regs[0], src_ptr = regs[1], src = stack_source_addr(src_ptr), size = regs[2];
         uint32_t result = map_arguments(dst, src, size);
         if (result) { regs[0] = result; return 0; }
         pthread_mutex_lock(&g_map_lock);
         int k = map_find(dst, size);
-        if (!k || g_map[k - 1].base != dst || g_map[k - 1].size != size || g_map[k - 1].src != src) {
+        if (!k || g_map[k - 1].base != dst || g_map[k - 1].size != size || g_map[k - 1].src_ptr != src_ptr) {
             pthread_mutex_unlock(&g_map_lock); LOG("UnmapMemory does not match a mapping %#llx+%#llx", dst, size); regs[0] = 0xD401; return 0; }
         dm_guest_write_prepare((void *)src, size);
-        memcpy((void *)src, (void *)dst, size);
+        memcpy((void *)src_ptr, (void *)dst, size);
         map_del(k - 1);
         pthread_mutex_unlock(&g_map_lock);
         regs[0] = 0; return 0;

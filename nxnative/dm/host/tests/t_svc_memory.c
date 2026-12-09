@@ -11,6 +11,7 @@
 
 static int memory_mprotect(void *addr, size_t size, int prot);
 static void *memory_mmap(void *addr, size_t size, int prot, int flags, int fd, off_t offset);
+static void *memory_copy(void *dst, const void *src, size_t size);
 static _Noreturn void memory_abort(void);
 static int memory_getpagesize(void) {
 #ifdef TEST_PAGE_16K
@@ -23,8 +24,12 @@ static int memory_getpagesize(void) {
 #define getpagesize memory_getpagesize
 #define mprotect memory_mprotect
 #define mmap memory_mmap
+#undef memcpy
+#define memcpy memory_copy
 #define abort memory_abort
+#define DM_TEST_TAGGED_STACK_SOURCE 1
 #include "../hle_svc.c"
+#undef memcpy
 #undef abort
 #undef mprotect
 #undef mmap
@@ -46,7 +51,18 @@ uint64_t guest_ns(void) { return 0; }
 uint64_t guest_ticks(void) { return 0; }
 uint64_t dm_entropy64(void) { return 0; }
 int thr_limit_used(void) { return 0; }
-int dm_ue_heap_owns(uint64_t a, uint64_t n) { (void)a; (void)n; return 0; } // No Unreal allocator is installed in this fixture.
+static uint64_t ue_heap_base, ue_heap_size;
+static int tagged_reads, tagged_writes;
+static const uint64_t heap_test_tag = UINT64_C(0xb400000000000000);
+int dm_ue_heap_owns(uint64_t a, uint64_t n) { return ue_heap_size && memory_contains(ue_heap_base, ue_heap_size, a, n); }
+// The production dispatcher must pass the original tag to memcpy. Emulate TBI in this fixture so the same
+// checks run under sanitizers and on hosts where the fake pointer cannot be used for a hardware load/store.
+static void *memory_copy(void *dst, const void *src, size_t size) {
+    uint64_t d = (uintptr_t)dst, s = (uintptr_t)src;
+    if (s == (ue_heap_base | heap_test_tag)) { src = (const void *)(uintptr_t)ue_heap_base; tagged_reads++; }
+    if (d == (ue_heap_base | heap_test_tag)) { dst = (void *)(uintptr_t)ue_heap_base; tagged_writes++; }
+    return memcpy(dst, src, size);
+}
 // This fixture calls the SVC dispatcher directly, without rewritten guest gates.
 void gate_obs_set(int id, void (*fn)(uint64_t *, int)) { (void)id; (void)fn; }
 module_t *module_of(const void *p) {
@@ -559,8 +575,36 @@ static void guest_helper(void) {
     assert(resize(0) == BAD);
     dm_guest_thread_join(tt); assert(helper_freed && !g_nmap && !g_heap_cur);
 }
+static void tagged_unreal_stack(void) {
+    size_t pg = memory_getpagesize();
+    uint8_t *source = mmap(NULL, pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    assert(source != MAP_FAILED);
+    ue_heap_base = (uintptr_t)source; ue_heap_size = pg;
+    uint64_t tagged = ue_heap_base | heap_test_tag;
+    assert(!resize(0x200000));
+    assert(map(stack, heap | heap_test_tag, pg) == BAD);   // tagged guest sources do not use the host exception
+    assert(!resize(0));
+    memset(source, 0x54, pg);
+    assert(!map(stack, tagged, pg) && tagged_reads == 1);
+    assert(*(uint8_t *)stack == 0x54 && ((uint8_t *)stack)[pg - 1] == 0x54);
+    assert(map(stack + pg, ue_heap_base, pg) == BAD);    // tagged and plain refer to the same borrowed pages
+    expect(ue_heap_base, ue_heap_base, pg, 0, 1, 0);
+    memset((void *)stack, 0x87, pg);
+    assert(unmap(stack, ue_heap_base, pg) == BAD && tagged_writes == 0);   // UnmapMemory requires the original pointer
+    assert(!unmap(stack, tagged, pg) && tagged_writes == 1);
+    assert(source[0] == 0x87 && source[pg - 1] == 0x87 && !g_nmap);
+    ue_heap_base = ue_heap_size = 0;
+    assert(!munmap(source, pg));
+}
 static void *init_worker(void *arg) { *(uint64_t *)arg = info(I_AliasAddr); return NULL; }
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--tagged-stack-probe")) {
+        stack = info(I_StackAddr);
+        heap = info(I_HeapAddr);
+        tagged_unreal_stack();
+        puts("tagged Unreal stack mapping and copyback passed");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--query-gap-probe")) {
         query_gap();
         puts("memory QueryMemory gap probe passed");
@@ -593,6 +637,7 @@ int main(int argc, char **argv) {
     alias = addresses[0]; stack = info(I_StackAddr); heap = info(I_HeapAddr);
     query_gap(); lazy_commit(); alias_lifecycle(); diagnostic_read(); ownership(); module_sources(); module_back_patch(); failures(); release_fallback(); concurrency(); fragmented_queries();
     guest_helper();
+    tagged_unreal_stack();
     if (!DM_GAME_MEM_MAP_LIMIT) metadata_limit();
 #ifdef TEST_REAL_DIRTY
     dirty_integration();
