@@ -504,6 +504,41 @@ enum { PD_MAX = 96 };
 static pdump_t g_pd[PD_MAX]; static int g_npd, g_pd_state, g_pd_skip, g_pd_frames; static char g_pd_size[128], g_pd_from[32];   // state 0 off, 1 dumping this submission's passes, 2 waiting to write
 static void pass_dump_depth(void);
 static void texdump_flush(void);
+static VkImage pass_dump_resolve(VkCommandBuffer cb, const vkimg_t *image,
+                                 VkImageSubresourceLayers *layers, VkExtent3D extent) {
+    VkImageCreateInfo info = {
+        VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, image->fmt,
+        extent, 1, 1, VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_TILING_OPTIMAL,
+        VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+        VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED,
+    };
+    VkImage resolved;
+    VKCHK(vkCreateImage(V.dev, &info, NULL, &resolved));
+    VkMemoryRequirements requirements;
+    vkGetImageMemoryRequirements(V.dev, resolved, &requirements);
+    VkMemoryAllocateInfo allocation = {
+        VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, requirements.size,
+        vk_mem_type(requirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0),
+    };
+    VkDeviceMemory memory;
+    VKCHK(vk_memory_allocate(V.dev, &allocation, NULL, &memory));
+    VKCHK(vkBindImageMemory(V.dev, resolved, memory, 0));
+    VkImageMemoryBarrier transition = {
+        VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_TRANSFER_WRITE_BIT,
+        VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED,
+        VK_QUEUE_FAMILY_IGNORED, resolved, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1},
+    };
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                         0, 0, NULL, 0, NULL, 1, &transition);
+    VkImageSubresourceLayers resolved_layers = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    VkImageResolve region = {*layers, {0, 0, 0}, resolved_layers, {0, 0, 0}, extent};
+    vkCmdResolveImage(cb, image->img, VK_IMAGE_LAYOUT_GENERAL, resolved, VK_IMAGE_LAYOUT_GENERAL,
+                      1, &region);
+    vk_img_barrier_all(cb);
+    vk_defer_free_image(resolved, memory);
+    *layers = resolved_layers;
+    return resolved;
+}
 static void pass_dump(void) {
     texdump_flush();
     if (g_pd_state == 1 && g_sub_pass - 1 < g_pd_skip) return;   // (a submission with fewer passes dumps nothing, and the next one is tried)
@@ -527,10 +562,17 @@ static void pass_dump(void) {
     VKCHK(vk_memory_allocate(V.dev, &ai, NULL, &d->m)); VKCHK(vkBindBufferMemory(V.dev, d->b, d->m, 0)); VKCHK(vkMapMemory(V.dev, d->m, 0, VK_WHOLE_SIZE, 0, &d->p));
     VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
     VkBufferImageCopy c = {0, 0, 0, {VK_IMAGE_ASPECT_COLOR_BIT, lv, ly, 1}, {0, 0, 0}, {w, h, 1}};
-    vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, d->b, 1, &c); vk_img_barrier_all(cb);
+    // Image-to-buffer copies require a single-sample source.
+    VkImage source = im->img;
+    if (im->samples > 1) {
+        VKLOG("pass dump %02d: resolving %u samples before readback", g_npd - 1, im->samples);
+        source = pass_dump_resolve(cb, im, &c.imageSubresource, c.imageExtent);
+    }
+    vkCmdCopyImageToBuffer(cb, source, VK_IMAGE_LAYOUT_GENERAL, d->b, 1, &c); vk_img_barrier_all(cb);
 }
 static void texdump_flush(void) {   // DM_VK_TEXDUMP: outside a render pass (pass_dump runs after its end)
     vkimg_t *im = g_td_im; if (!im || g_pd_state != 1) return; g_td_im = NULL; g_td_done = 1;
+    if (im->samples > 1) { VKLOG("texdump: skipping multisampled texture (%u samples)", im->samples); return; }
     VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, im->fmt, &fp);
     if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT)) { VKLOG("texdump: format %d cannot be blitted", im->fmt); return; }
     VkCommandBuffer cb = vk_cmd(); vk_img_barrier_all(cb);
@@ -558,6 +600,7 @@ static void texdump_flush(void) {   // DM_VK_TEXDUMP: outside a render pass (pas
 static void pass_dump_depth(void) {   // the pass's depth (D24S8 / D32 / D16) as a pdump_t with f = the depth format; written as a grayscale stretched between its min and max
     if (g_pd_state != 1 || g_npd >= PD_MAX || !S.rt_has_dep) return;
     vkimg_t *im = vk_tex(&S.rt_dep); if (!im || !(im->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) return;
+    if (im->samples > 1) { VKLOG("pass dump: skipping multisampled depth (%u samples)", im->samples); return; }
     uint32_t bpp = im->fmt == VK_FORMAT_D16_UNORM ? 2 : 4; VkDeviceSize n = (VkDeviceSize)im->w * im->h * bpp;
     pdump_t *d = &g_pd[g_npd++]; d->w = im->w; d->h = im->h; d->f = im->fmt; d->pass = g_sub_pass - 1; d->present = g_tex_frame;
     VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, n, VK_BUFFER_USAGE_TRANSFER_DST_BIT, VK_SHARING_MODE_EXCLUSIVE};

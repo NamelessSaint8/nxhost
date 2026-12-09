@@ -188,6 +188,7 @@ void dm_focus_set(int st); void dm_audio_suspend(int on); void guest_clock_freez
 static char g_root[512];
 static _Atomic int g_set_overlay = 1, g_set_rumble = 1, g_set_fps;   // the gamepad shown; rumble and tap vibration; the frame rate counter (top left)
 static _Atomic int g_set_rate60 = -1;   // the pause menu's frame rate: 1 = 60 fps (one frame per display tick), 0 = 30 (the game's own present interval 2). -1 until the profile or settings.txt decides
+static int g_game_rate;              // set at startup for builds whose guest controls timing
 static _Atomic int g_mpos[2] = {-1, -1};   // where the player dragged the menu button: its centre in 1/10000 of the window's width and height, -1 the table's
 int dm_opmode(void); void dm_set_opmode(int m);   // hle_oe.c: 0 handheld, 1 docked; a change reaches the game as the Switch's operation mode notification
 static void settings_load(void) {
@@ -466,7 +467,7 @@ int dm_menu_state(void) {
     if (!atomic_load(&g_menu)) return -1;
     int cheat_page = atomic_load(&g_cheat_page);
     if (cheat_page >= 0) return OV_MENU_CHEATS | (cheat_page << 10) | ((atomic_load(&g_cheat_revision) & 0x1fff) << 17) | ((atomic_load(&g_menu_hi) + 1) << 4);
-    return atomic_load(&g_set_overlay) | atomic_load(&g_set_rumble) << 1 | (dm_opmode() != 0) << 2 | atomic_load(&g_set_fps) << 3 | (atomic_load(&g_menu_hi) + 1) << 4 | (atomic_load(&g_set_rate60) != 0) << 8;
+    return atomic_load(&g_set_overlay) | atomic_load(&g_set_rumble) << 1 | (dm_opmode() != 0) << 2 | atomic_load(&g_set_fps) << 3 | (atomic_load(&g_menu_hi) + 1) << 4 | (atomic_load(&g_set_rate60) != 0) << 8 | (g_game_rate ? OV_MENU_GAME_RATE : 0);
 }
 int dm_overlay_fps(void) { return atomic_load(&g_set_fps) && !atomic_load(&g_menu); }   // gfx_vk_present.c draws the counter (not while the menu holds the game)
 static void menu_open(int hi) {
@@ -544,15 +545,11 @@ static void menu_do(int item) {
     else if (item == OVM_CHEATS) { atomic_store(&g_cheat_page, 0); atomic_store(&g_menu_hi, -1); }
     else if (item == OVM_CONSOLE) { menu_close(); console_open(); return; }   // the prompt runs with the game going, so a command can act on frames
     else if (item == OVM_RATE) {   // 60 fps: one frame per display tick, the game's present interval 2 ignored; 30: the game's own interval (hle_nvn.c nvn_present_set_display)
-#ifdef DM_GUEST_VULKAN
-        dm_overlay_redraw();
-        return;
-#else
+        if (g_game_rate) { dm_overlay_redraw(); return; }
         int on = !(atomic_load(&g_set_rate60) == 1); atomic_store(&g_set_rate60, on);
         void nvn_present_set_display(int display); nvn_present_set_display(on);
         LOG("[menu] frame rate %d fps: %s", on ? 60 : 30, on ? "one frame per display tick (the game's present interval 2 ignored)" : "the game's own present interval");
         settings_save();
-#endif
     }
     if (item >= 0 && item < OVM_N) dm_haptics_android_tap();
     if (item == OVM_RESUME) menu_close(); else dm_overlay_redraw();
@@ -1103,12 +1100,18 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     snprintf(p, sizeof p, "%s/temp", act->internalDataPath); mkdir(p, 0700); setenv("DM_TEMP", p, 0);
     snprintf(p, sizeof p, "%s/shaders.dmsv", g_root); setenv("DM_VK_SHADERS", p, 0);
     snprintf(p, sizeof p, "%s/env.txt", g_root); env_file(p);   // DM_TOOL_BOOT (main.c) reads here too: the app and adb-shell boots share it
+#ifdef DM_GUEST_VULKAN
+    g_game_rate = 1;
+#else
+    const char *rate_menu = getenv("DM_FRAME_RATE_MENU");
+    g_game_rate = rate_menu && !strcmp(rate_menu, "game");
+#endif
     if (!android_save_transfer(act->internalDataPath)) _exit(EXIT_FAILURE);
 #ifdef DM_RELEASE
     unsetenv("DM_CTL");   // a release build takes no remote key presses (the control file is a development tool)
 #endif
     settings_load(); dm_haptics_android_start(act, atomic_load(&g_set_rumble));
-    { int r = atomic_load(&g_set_rate60); void nvn_present_set_display(int display); int nvn_present_get_display(void);
+    if (!g_game_rate) { int r = atomic_load(&g_set_rate60); void nvn_present_set_display(int display); int nvn_present_get_display(void);
       if (r >= 0) { nvn_present_set_display(r); LOG("[menu] the saved frame rate choice applies: %d fps", r ? 60 : 30); }        // settings.txt
       else atomic_store(&g_set_rate60, nvn_present_get_display()); }   // no choice yet: the menu shows what the profile decided (60 for a display-interval port)
     { pthread_t w; if (!pthread_create(&w, NULL, pad_watch, act->vm)) pthread_detach(w); }

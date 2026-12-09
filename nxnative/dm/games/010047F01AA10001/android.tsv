@@ -1,0 +1,14 @@
+# Android release candidate settings for the build in game.tsv.
+status	wip
+tested	3.0.0 Dremuchij South save reload and movement on Lenovo Legion Y700 TB323FU
+package	org.nx2a.t010047f01aa10001
+orientation	landscape
+env	DM_LAUNCH_PARAMETER=-region us -lan en -selfregion EU -launcherpath 0
+env	DM_LAUNCH_PREOPEN_USER=1
+env	DM_NVN_ASYNC=1
+env	DM_PIN_REPLAY=prime
+env	DM_ADAPT_UP_PCT=50
+env	DM_FRAME_RATE_MENU=game
+env	DM_ANDROID_DEFER_REPORTS=1
+env	DM_VK_PASS_SPLIT=1536
+env	DM_VK_PASS_SPLIT_DEPTH=1

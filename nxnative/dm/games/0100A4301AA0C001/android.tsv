@@ -1,0 +1,8 @@
+# Android release candidate settings for the build in game.tsv.
+status	wip
+tested	2.1.0 Tanker Aft Deck save reload and 141.12 Codec call on Lenovo Legion Y700 TB323FU
+package	org.nx2a.t0100a4301aa0c001
+orientation	landscape
+env	DM_LAUNCH_PARAMETER=-region eu -lan en -selfregion EU -launcherpath 0
+env	DM_LAUNCH_PREOPEN_USER=1
+env	DM_FRAME_RATE_MENU=game

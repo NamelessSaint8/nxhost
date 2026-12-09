@@ -733,7 +733,7 @@ def main():
         print(f'{k}: lowered vertex subgroup operations to single lanes', flush=True)
     for k in list(spvs):
         if stages[k] != 'vs': continue
-        spvs[k] = vertex_base_instance(spvs[k])
+        spvs[k] = dmsv_pad.init_vertex_outputs(vertex_base_instance(spvs[k]))
         if k not in pairs: continue
         new, plus, skip = dmsv_pad.pad(spvs[k], [spvs[p] for p in pairs[k] if p in spvs and p not in attribute_bridges])
         if plus: spvs[k] = new; padded += 1; added += len(plus); skipped += len(skip)

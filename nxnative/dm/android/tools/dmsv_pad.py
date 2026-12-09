@@ -11,6 +11,8 @@ import struct
 OP_ENTRY_POINT, OP_DECORATE, OP_TYPE_INT, OP_TYPE_FLOAT, OP_TYPE_VECTOR, OP_TYPE_POINTER = 15, 71, 21, 22, 23, 32
 OP_CONSTANT, OP_CONSTANT_COMPOSITE, OP_VARIABLE, OP_STORE, OP_FUNCTION, OP_LABEL = 43, 44, 59, 62, 54, 248
 ANNOTATIONS, DECORATE_LOCATION, SC_INPUT, SC_OUTPUT = (71, 72, 73, 74, 75), 30, 1, 3
+EXEC_VERTEX = 0
+OP_LINE, OP_NO_LINE = 8, 317
 
 
 def _words(b): return list(struct.unpack(f'<{len(b) // 4}I', b))
@@ -57,6 +59,52 @@ def _io_locations(chunks, storage):
         t = _type_of(chunks, p[1]) if p else None
         if t: locs[deco[rid][DECORATE_LOCATION]] = t
     return locs
+
+
+def init_vertex_outputs(spv):
+    """Give float4 user varyings the NVN default before the shader writes their components."""
+    words = _words(spv)
+    chunks = _chunks(words)
+    entry = next((c for c in chunks if _op(c) == OP_ENTRY_POINT and c[1] == EXEC_VERTEX), None)
+    if entry is None:
+        return spv
+
+    # Vertex user outputs are Location-decorated. Leave built-ins (position,
+    # point size, layer) and non-float types alone, like Metal's vs_init.
+    locations = {c[1] for c in chunks if _op(c) == OP_DECORATE and len(c) == 4 and c[2] == DECORATE_LOCATION}
+    floats = {c[1] for c in chunks if _op(c) == OP_TYPE_FLOAT and c[2] == 32}
+    vectors = {c[1]: c[2] for c in chunks if _op(c) == OP_TYPE_VECTOR and c[2] in floats and c[3] == 4}
+    pointers = {c[1]: c[3] for c in chunks if _op(c) == OP_TYPE_POINTER and c[2] == SC_OUTPUT and c[3] in vectors}
+    outputs = [(c[2], pointers[c[1]]) for c in chunks if _op(c) == OP_VARIABLE and c[1] in pointers and c[2] in locations]
+    if not outputs:
+        return spv
+
+    first_function = next(i for i, c in enumerate(chunks) if _op(c) == OP_FUNCTION)
+    vertex_function = next(i for i, c in enumerate(chunks) if _op(c) == OP_FUNCTION and c[2] == entry[2])
+    insert_at = next(i + 1 for i in range(vertex_function + 1, len(chunks)) if _op(chunks[i]) == OP_LABEL)
+    while _op(chunks[insert_at]) in (OP_VARIABLE, OP_LINE, OP_NO_LINE):
+        insert_at += 1
+
+    constants, stores = [], []
+    default = {}
+    next_id = words[3]
+    for var, vector in outputs:
+        if vector not in default:
+            zero, one, value = range(next_id, next_id + 3)
+            next_id += 3
+            scalar = vectors[vector]
+            constants.extend([
+                [(4 << 16) | OP_CONSTANT, scalar, zero, 0],
+                [(4 << 16) | OP_CONSTANT, scalar, one, 0x3f800000],
+                [(7 << 16) | OP_CONSTANT_COMPOSITE, vector, value, zero, zero, zero, one],
+            ])
+            default[vector] = value
+        stores.append([(3 << 16) | OP_STORE, var, default[vector]])
+
+    chunks[insert_at:insert_at] = stores
+    chunks[first_function:first_function] = constants
+    words[3] = next_id
+    return _blob(words[:5] + [word for chunk in chunks for word in chunk])
 
 
 def pad(vs, pss):

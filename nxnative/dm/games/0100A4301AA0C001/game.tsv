@@ -1,0 +1,38 @@
+# Version-pinned profile verified on Android. See README.md for the build recipe.
+
+
+# ---- Identity ----
+title_id	0100A4301AA0C001
+program_id	0100A4301AA0C001
+
+# ---- App ----
+name	METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version
+ipa	MetalGearSolid2SonsOfLibertyMasterCollectionVers.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v720896	2.1.0	main=96fd1d180978c2ffedfbb7183ad38809	subsdk0=c781dd63daf0ddcdb9975da50a198f93	sdk=2aef2cffb104ee7c9e212fd2f4c731e9
+package	v720896
+shader_versions	v720896
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk1 (GLSLC)
+modules	main subsdk0 sdk
+romfs_marker	us/movie/_bp/p050_05_m03/p050_05_m03.mp4
+zip_store	.dat:.mp4:.sdx:.wav:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/textures/=textures /assets/=assets /us/=us /eu/=eu /EngineSupport/=enginesupport /Misc/=misc
+shader_note	METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version shaders
+
+# ---- Heap layout measured on Android ----
+# the game asked for a 2.33 GB heap: a 2.375 GB heap region
+mem_alias	0x88000000
