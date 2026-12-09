@@ -238,7 +238,7 @@ The host side is what [docs/development.md, Cheats](../development.md#cheats) st
 
 - **Symptom:** a build-matched cheat loads, but its pointer chain fails on a tagged address in the Android Unreal heap.
 - **Cause:** the host supplies Unreal's allocator outside the game's reserved address block. The cheat VM previously recognized the reserved block and loaded modules only.
-- **Fix:** when Android starts with runnable cheats, record the game's live Unreal allocations. Each kernel copy checks the entire range against one allocation under the allocator lock. Android pointer tags are removed for the kernel copy after checking them against the recorded pointer.
+- **Fix:** when Android starts with a matching cheat file, record the game's live Unreal allocations. Each kernel copy checks the entire range against one allocation under the allocator lock. Android pointer tags are removed for the kernel copy after checking them against the recorded pointer.
 - **Check:** `make -C dm/host/tests GAME=01007A3009184000 cheats` covers tagged interior pointers, allocation boundaries, and removed and moved blocks.
 - **Found on:** [Princess Peach: Showtime!](../../dm/games/01007A3009184000/README.md#gameplay-cheats). Moon Jump, Speed Up, and Invincibility reached their target data in Sparkle Theater.
 
