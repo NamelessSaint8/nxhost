@@ -324,6 +324,21 @@ Android and macOS also conserve physical memory when preloading ordinary patched
 - **Fix:** the profile key `alloc_big_align` aligns allocations of 64 KB or more to 64 KB ([dm/games/README.md](../../dm/games/README.md)); the game then plays from the title screen into its opening story scene.
 - **Found on:** [Unicorn Overlord](../../dm/games/010069401ADB8000/README.md) (SDK 16.2.4, Vanillaware's engine as in [13 Sentinels: Aegis Rim](../../dm/games/01003FC01670C000/README.md); one boot).
 
+### Android Unreal stack backing can carry a heap tag
+
+- **Symptom:** Android refuses `MapMemory` during Unreal startup. The 1 MiB stack source begins with a Bionic heap tag in the high byte.
+- **Cause:** the stack's backing range is checked against the untagged host mapping ranges.
+- **Fix:** check stack backing and overlaps with the untagged address. Keep the original tagged pointer for the copy and require the same pointer for unmap and copyback. The host-heap exception only applies outside guest memory.
+- **Check:** `t_svc_memory --tagged-stack-probe` covers overlap rejection, tagged pointer matching, and copyback.
+- **Found on:** [Princess Peach: Showtime! 1.0.0](../../dm/games/01007A3009184000/README.md) during a fresh build from the Android profile.
+
+### Large Unreal backing blocks need span alignment
+
+- **Symptom:** startup faults while reading the allocator header at a 64 KiB boundary below an allocated block.
+- **Cause:** the game rounds large allocation addresses down to find their span headers. In the tablet trace, the replacement Unreal allocator handed it a 2,162,688-byte block aligned to the requested 4 KiB. The game had initialized its header at the start of that block, 48 KiB above the boundary it then read.
+- **Fix:** the replacement allocator preserves 64 KiB alignment for large, explicitly page-aligned allocations. Its reallocation path uses the same alignment when checking whether it can reuse an existing block.
+- **Found on:** [Princess Peach: Showtime! 1.0.0](../../dm/games/01007A3009184000/README.md). With the alignment fix, the tablet passed startup, opened its Wwise output, and loaded the theater.
+
 ## Mapping SVCs
 
 ### `svcQueryMemory` must report each module's real layout

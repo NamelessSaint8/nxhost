@@ -394,6 +394,13 @@ ARC version 7 archives use `0x50`-byte entries in Resident Evil 5 and `0x90`-byt
 - **Fix:** `unity_text_glslc` in `shader_split.py` reads the `TextAsset`s of a serialized file that holds the GLSLC magic (`unityfs.text_assets`: name and bytes, the two leading fields every Unity version shares, so no type tree is needed) through `glslc_shaders`, which keeps only outputs that pass its checks. A file without the magic is not decoded, so other games' tables do not change. This one TextAsset added 1,207 distinct shaders (the game has 31,635 in all), with 1,156 vertex / pixel pairs; they covered all 57 keys the runs had reported missing.
 - **Found on:** [FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition](../../dm/games/0100CE4010AAC000/README.md) (Unity 2018.4.2f1): the intro's overworld shot.
 
+### Android prepares Unreal shader code archives
+
+- **Symptom:** an Android port stops before shader splitting because the game stores shaders in an Unreal archive.
+- **Cause:** the Android porter rejected the archive layout before checking its compression. Unreal archives can contain LZ4 shaders that the extractor can decode directly.
+- **Fix:** the porter prepares archives before splitting them. LZ4 is decoded by the archive reader. Oodle decoding builds and invokes the game's decoder on Apple silicon when the archive requires it.
+- **Found on:** [Princess Peach: Showtime! 1.0.0](../../dm/games/01007A3009184000/README.md). The Android build decoded 56,874 LZ4 entries without starting a decoder host.
+
 ### Unreal Engine 5 shader code archives (Oodle)
 
 - **How it is stored:** `ShaderArchive-Global-SF_GLSL_SWITCH_MOBILE-SP_GLSL_SWITCH_MOBILE.ushaderbytecode` (1,219 shaders) and `ShaderArchive-Octopath_Traveler0_Chunk0-…` (9,377), both stored in the pak ([01](../agents/01-extract.md)). Version 2 archives of shader map hashes, shader hashes, shader map entries, shader entries `{u64 offset, u32 size, u32 raw size, u8 frequency}` (17 bytes packed; frequency 0 vertex, 3 pixel, 5 compute), preload entries and shader indices, then the code.
@@ -867,6 +874,13 @@ The Witcher 3 cartridge produced 29 GiB of raw SPIR-V, above the DMSV bundle's 3
 - **Found on:** [Donkey Kong Bananza](../../dm/games/040074A01BF12000/README.md#shaders): 22,751 of 22,822 shaders translate; its menu renders, and its gameplay, including agl's upscaler network (`agl_ndsr.pck`, 24 compute shaders with HMMA).
 - **Resolved:** 0x593 is SUATOM, an image atomic through a handle (`ASuatom`, `InstEmitAmpereMem.cs`): SUST's handle (40..59) and dimension (61..64), ATOMG's operation (87..91), size (73..76) and predicate result (81..83, PT here). Its two shaders, agl's `agl_technique_pfx` compute shaders, take an append counter with it (SUATOM.ADD.U32 on a 1D image, the old value shuffled to the warp, then their SUST), and now translate: all 22,852 of the package's shaders do. Neither has been met in play so far, so the picture is not checked; `test_dmsh_ampere_mem.py` translates the encoding. A handle in another bank or a predicate result is refused.
 - **Open:** loads and stores through addresses read from memory, which had no storage buffer to become, go through the memory pools now ([Global memory at an address loaded from memory](#global-memory-at-an-address-loaded-from-memory)).
+
+### Texture queries inherit the shape of the texture they read
+
+- **Symptom:** SPIR-V validation reports an out-of-bounds component on a texture size query.
+- **Cause:** a query and a sample can combine the same NVN texture handle with different sampler handles. A query with no type answer defaulted to 2D even when a sample from the same texture slot declared 3D.
+- **Fix:** process bindless size queries after the sample instructions have registered their texture types. Use an unambiguous type from the same texture slot. The SPIR-V emitter returns zero for a component outside the selected shape, where the size query has an undefined result.
+- **Found on:** [Princess Peach: Showtime! 1.0.0](../../dm/games/01007A3009184000/README.md). The two shaders that had failed now query a three-component size and pass `spirv-val --target-env vulkan1.2`.
 
 ## Bindings and handles
 

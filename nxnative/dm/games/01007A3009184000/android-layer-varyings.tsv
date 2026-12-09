@@ -1,0 +1,7 @@
+# The 32-plane color-grading LUT carries the instance index in location 1.x.
+# Carry it as a numeric float across vertex, geometry and both fragment variants.
+# shader key	stage	location	component
+25dadade83d69970	vs	1	0
+9ccb431827ebb996	gs	1	0
+9c1357f4e3614ecd	ps	1	0
+c99ad2e198a2fa66	ps	1	0

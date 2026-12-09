@@ -36,6 +36,13 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     continue;
                 }
 
+                // A dimension query can pair the texture with a different
+                // sampler. Let the explicit texture reads register first.
+                if (deferSeveral && texOp.Inst == Instruction.TextureQuerySize)
+                {
+                    continue;
+                }
+
                 if (TryConvertBindless(block, resourceManager, gpuAccessor, texOp))
                 {
                     continue;
@@ -738,7 +745,19 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         {
             if (rewriteSamplerType)
             {
-                SamplerType newType = gpuAccessor.QuerySamplerType(cbufOffset, cbufSlot);
+                SamplerType newType;
+                (int textureSlot, _) = TextureHandle.UnpackSlots(cbufSlot, NvnTextureBufferIndex);
+                (int textureOffset, _, _) = TextureHandle.UnpackOffsets(cbufOffset);
+                if (texOp.Inst == Instruction.TextureQuerySize && textureSlot == NvnTextureBufferIndex &&
+                    resourceManager.GetTextureTypes(textureSlot, textureOffset, isImage) is { Count: > 0 } types &&
+                    types.TrueForAll(type => type == types[0]))
+                {
+                    newType = types[0];
+                }
+                else
+                {
+                    newType = gpuAccessor.QuerySamplerType(cbufOffset, cbufSlot);
+                }
 
                 if (texOp.Inst.IsTextureQuery())
                 {

@@ -189,6 +189,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [Metal Gear Solid 2: Sons of Liberty](0100A4301AA0C001/README.md) | `0100A4301AA0C001` | 2.1.0 | Native AArch64 | NVN |
 | [Metal Gear Solid 3: Snake Eater](010047F01AA10001/README.md) | `010047F01AA10001` | 3.0.0 | Native AArch64 | NVN |
 | [Metroid Prime 4: Beyond](010019A01E2F2000/README.md) | `010019A01E2F2000` | 1.1.0 | Native AArch64 | NVN |
+| [Princess Peach: Showtime!](01007A3009184000/README.md) | `01007A3009184000` | 1.0.0 | Native AArch64 | NVN |
 | [Resident Evil 5](010018100CD46000/README.md) | `010018100CD46000` | 1.0.0 | Native AArch64 | NVN |
 
 ## Keys
