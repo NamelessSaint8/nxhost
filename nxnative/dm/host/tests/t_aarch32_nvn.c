@@ -4,6 +4,7 @@
 #include "nvn_protos.h"
 
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum {
@@ -30,6 +31,33 @@ enum {
 struct dm_a32_cpu { uint8_t memory[0x6000]; unsigned pinned; };
 static struct dm_a32_cpu *pool_cpu;
 static unsigned pin_calls, unpin_calls;
+
+void (*g_nvn_on_shader)(const uint8_t key[8], const void *control, uint64_t data, uint32_t ncode);
+
+int dm_a32_cpu_add_hook(struct dm_a32_cpu *cpu, uint32_t address, uint32_t expected,
+                       uint32_t id, int return_to_caller)
+{
+    (void)cpu; (void)address; (void)expected; (void)id; (void)return_to_caller;
+    return -1;   // the fixture dispatches entry points directly
+}
+
+int prog_key(const prog_t *program, unsigned stage, uint8_t key[8])
+{
+    (void)program; (void)stage; (void)key;
+    return 0;   // this fixture does not capture shaders
+}
+
+int prog_stage(const prog_t *program, unsigned stage)
+{
+    (void)program; (void)stage;
+    return -1;
+}
+
+void nvn_ctl_lens(const void *control, uint32_t *control_size, uint32_t *code_size)
+{
+    *control_size = 0x880;
+    memcpy(code_size, (const uint8_t *)control + 0x704, sizeof *code_size);
+}
 
 void *dm_a32_cpu_writable_span(struct dm_a32_cpu *cpu, uint32_t address, size_t size)
 {
@@ -258,7 +286,6 @@ static void pool_finalize(NVNmemoryPool *p)
     assert(pool_cpu->pinned & bit);
     if (bit == 2 && !command_ring.active) assert(finalized == 1); // Fatal-run cleanup releases command buffers first.
     if (bit == 1 && pool_finalizes) assert(texture_finalized == 4);
-    if (bit == 4) assert(programs_finalized >= 1);
     ++pool_finalizes;
 }
 
@@ -672,6 +699,7 @@ static NVNboolean program_set_shaders(NVNprogram *p, int count, const NVNshaderD
     program_control = stages[0].control;
     assert(program_control != dm_a32_cpu_writable_span(pool_cpu, SHADER_CONTROL, 0x880));
     assert(program_control[0x140] == 0xa6);
+    ((prog_t *)p)->sd[0] = stages[0];
     ++program_shaders;
     return 1;
 }
@@ -679,7 +707,7 @@ static NVNboolean program_set_shaders(NVNprogram *p, int count, const NVNshaderD
 static void program_finalize(NVNprogram *p)
 {
     assert(p == program);
-    if (!programs_finalized) assert((pool_cpu->pinned & 4) && program_control[0x140] == 0xa6);
+    if (!programs_finalized) assert(program_control[0x140] == 0xa6);
     ++programs_finalized;
 }
 
@@ -1031,6 +1059,11 @@ static NVNboolean queue_wait_sync(NVNqueue *q, const NVNsync *s)
     return 1;
 }
 
+static void unexpected_native_call(void)
+{
+    abort();
+}
+
 void *dm_a32_nvn_native_proc(const char *name)
 {
 #define MOCK(proc, implementation) \
@@ -1195,7 +1228,7 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnQueueFinalize, queue_finalize)
     MOCK(nvnDeviceFinalize, device_finalize)
 #undef MOCK
-    return NULL;
+    return (void *)unexpected_native_call;
 }
 
 static int dispatch(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, const char *name, uint32_t regs[16])
@@ -1376,10 +1409,11 @@ static void test_buffer_pool_replacement(struct dm_a32_nvn *nvn, struct dm_a32_c
 static void test_command_ring(void)
 {
     struct dm_a32_cpu cpu = {0};
+    uint32_t veneers[1024] = {0};
     pool_cpu = &cpu;
     finalized = 0;
     command_ring.active = 1;
-    struct dm_a32_nvn *nvn = dm_a32_nvn_create(VENEERS);
+    struct dm_a32_nvn *nvn = dm_a32_nvn_create(VENEERS, &cpu, veneers);
     assert(nvn);
 
     uint32_t regs[16] = {BUILDER};
@@ -1413,10 +1447,10 @@ static void test_command_ring(void)
     assert(command_ring.releases == 0 && submit_ring_slot(nvn, &cpu, submitted_token) == 0);
     command_ring.timeout = 0;
     fence_ring_slot(nvn, &cpu);
+    assert(command_ring.releases == 1 && submit_ring_slot(nvn, &cpu, submitted_token) == -1);
 
     const uint64_t other = record_ring_slot(nvn, &cpu, 128);
     const uint64_t overlap = record_ring_slot(nvn, &cpu, 64);
-    assert(command_ring.releases == 0);
     const uint64_t replacement = record_ring_slot(nvn, &cpu, 0);
     assert(command_ring.releases == 1);
     assert(replacement != submitted_token && submit_ring_slot(nvn, &cpu, submitted_token) == -1);
@@ -1441,9 +1475,10 @@ static void test_command_ring(void)
 int main(void)
 {
     struct dm_a32_cpu cpu = {0};
+    uint32_t veneers[1024] = {0};
     pool_cpu = &cpu;
     memset(cpu.memory, 0xaa, sizeof cpu.memory);
-    struct dm_a32_nvn *nvn = dm_a32_nvn_create(VENEERS);
+    struct dm_a32_nvn *nvn = dm_a32_nvn_create(VENEERS, &cpu, veneers);
     assert(nvn);
 
     const char property[] = "nvnDeviceGetInteger";
@@ -1828,11 +1863,13 @@ int main(void)
     assert(dispatch(nvn, &cpu, "nvnProgramSetShaders", regs) == -1 && program_shaders == 1);
     assert(program_control[0x140] == 0xa6);
     regs[0] = SHADER_POOL;
-    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == -1 && pool_finalizes == 1);
+    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == 0 && pool_finalizes == 2);
+    assert(!(cpu.pinned & 4));
+    const void *copied_shader = (const void *)(uintptr_t)((const prog_t *)program)->sd[0].data;
+    assert(copied_shader != dm_a32_cpu_writable_span(&cpu, SHADER_STORAGE + 0x80, 0x80));
+    assert(state_word(copied_shader) == 0x12345678);
     regs[0] = PROGRAM;
     assert(dispatch(nvn, &cpu, "nvnProgramFinalize", regs) == 0 && programs_finalized == 1);
-    regs[0] = SHADER_POOL;
-    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == 0 && pool_finalizes == 2);
 
     regs[0] = POOL_BUILDER; regs[1] = 0x22;
     assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetFlags", regs) == 0);
@@ -2139,7 +2176,6 @@ int main(void)
     assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == -1 && !submitted);
     regs[2] = COMMAND_ARRAY;
     assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == 0 && submitted == 1);
-    assert(dispatch(nvn, &cpu, "nvnQueueFinish", regs) == 0 && finished == 1);
     regs[0] = DEVICE; regs[2] = first_low; regs[3] = first_high;
     assert(dispatch(nvn, &cpu, "nvnDeviceFinalizeCommandHandle", regs) == 0 && command_handles_finalized == 1);
     regs[0] = PROGRAM;
@@ -2156,6 +2192,8 @@ int main(void)
     assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == -1 && submitted == 1);
     regs[1] = 1; regs[2] = COMMAND_ARRAY + 8;
     assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == 0 && submitted == 2);
+    assert(dispatch(nvn, &cpu, "nvnQueueFinish", regs) == 0 && finished == 1);
+    assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == -1 && submitted == 2);
     assert(cpu.memory[REPLACEMENT_STORAGE - GUEST_PAGE] == 0xaa);
 
     // Both builders reused one guest stack slot. Only the integer query wrote guest bytes.
@@ -2167,7 +2205,7 @@ int main(void)
     assert(window_finalized == 2);
     assert(sampler_finalized == 2);
     assert(buffer_finalizes == 2);
-    assert(finished == 2);
+    assert(finished == 1);
     assert(retired_grants == 2);
     test_command_ring();
     return 0;

@@ -629,26 +629,38 @@ static void describe_pool_users(const struct dm_a32_nvn *nvn, const struct nvn_o
                             " live=%d stage=%u\n", program->guest_address, program->live, i);
 }
 
-static unsigned tracked_pool_users(const struct dm_a32_nvn *nvn, struct nvn_object *pool)
+static int command_uses_pool(const struct command_resource *resources, const struct nvn_object *pool)
 {
-    unsigned users = 0;
-    for (const struct nvn_object *object = nvn->objects[TEXTURE_POOL]; object; object = object->next)
-        if (object->live && object->memory_pool == pool) ++users;
+    for (const struct command_resource *resource = resources; resource; resource = resource->next)
+        if (resource->object == pool) return 1;
+    return 0;
+}
+
+static int has_tracked_pool_users(const struct dm_a32_nvn *nvn, const struct nvn_object *pool)
+{
+    for (const struct nvn_object *object = nvn->objects[TEXTURE_POOL]; object; object = object->next) {
+        if (!object->live) continue;
+        if (object->memory_pool == pool) return 1;
+        if (object->texture_storage)
+            for (uint32_t i = 0; i < object->descriptor_count; ++i)
+                if (object->texture_storage[i] == pool) return 1;
+    }
     for (const struct nvn_object *object = nvn->objects[SAMPLER_POOL]; object; object = object->next)
-        if (object->live && object->memory_pool == pool) ++users;
+        if (object->live && object->memory_pool == pool) return 1;
     for (const struct nvn_object *object = nvn->objects[TEXTURE]; object; object = object->next)
-        if (object->live && object->memory_pool == pool) ++users;
+        if (object->live && object->memory_pool == pool) return 1;
     for (const struct nvn_object *object = nvn->objects[BUFFER]; object; object = object->next)
-        if (object->live && object->memory_pool == pool) ++users;
+        if (object->live && object->memory_pool == pool) return 1;
     for (const struct nvn_object *program = nvn->objects[PROGRAM]; program; program = program->next)
         if (program->shaders)
             for (unsigned i = 0; i < 6; ++i)
-                if (program->shaders->owners[i] == pool) ++users;
+                if (program->shaders->owners[i] == pool) return 1;
     for (const struct nvn_object *command = nvn->objects[COMMAND_BUFFER]; command; command = command->next)
-        if (command->live && command->grant && command->grant->pool == pool) ++users;
+        if (command->live && ((command->grant && command->grant->pool == pool) ||
+                              command_uses_pool(command->resources, pool))) return 1;
     for (const struct command_record *record = nvn->records; record; record = record->next)
-        if (record->grant->pool == pool) ++users;
-    return users;
+        if (record->grant->pool == pool || command_uses_pool(record->resources, pool)) return 1;
+    return 0;
 }
 
 static void finalize_program(struct dm_a32_nvn *nvn, struct nvn_object *program)
@@ -2172,7 +2184,7 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         object = find_object(nvn, regs[0], MEMORY_POOL);
         if (!object || !object->live) return -1;
         if (object->users && snapshot_shader_pool(nvn, object)) return -1;
-        if (object->users && !tracked_pool_users(nvn, object)) {
+        if (object->users && !has_tracked_pool_users(nvn, object)) {
             for (struct nvn_object *builder = nvn->objects[TEXTURE_BUILDER]; builder; builder = builder->next)
                 if (builder->memory_pool == object) builder->memory_pool = NULL;
             for (struct nvn_object *builder = nvn->objects[BUFFER_BUILDER]; builder; builder = builder->next)
