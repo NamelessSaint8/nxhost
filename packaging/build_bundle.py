@@ -67,12 +67,18 @@ def main():
     for src, dst in (('packaging/INSTALL.md', 'INSTALL.md'), ('README.md', 'README.md'), ('docs/ARCHITECTURE.md', 'docs/ARCHITECTURE.md'), ('docs/PORT_STATUS.md', 'docs/PORT_STATUS.md'), ('nxnative/LICENSE', 'LICENSE')):
         (res / dst).parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / src, res / dst)
     shutil.copytree(ROOT / 'docs/images', res / 'docs/images', dirs_exist_ok=True)   # PORT_STATUS.md's screenshots
+    if os_ == 'macos':
+        signing = (sign, '--options', 'runtime', '--timestamp') if sign else ('-',)
+        # SPIRV-Cross is copied into Resources after PyInstaller signs its own binaries.
+        spirv_cross = res / 'nxnative/dm/gfx/tools/spirv_cross_bin/spirv-cross'
+        run('codesign', '--force', '--sign', *signing, spirv_cross)
+        run('codesign', '--verify', '--strict', '--all-architectures', spirv_cross)
     (res / 'VERSION').write_text(ver + '\n', encoding='utf-8')   # the release check (devtools/port_check.py) records it
-    (res / 'ENGINE').write_text(engine_id(ROOT, files) + '\n', encoding='utf-8')   # porter/paths.py _engine(): the player's engine copy is keyed by it
+    (res / 'ENGINE').write_text(engine_id(res, files) + '\n', encoding='utf-8')   # porter/paths.py _engine(): the player's engine copy is keyed by it
     out = DIST / asset_name(ver, os_, arch)
     if os_ == 'macos':
         # the copied resources broke the seal PyInstaller made: sign the outer bundle again, then check it as Gatekeeper will
-        run('codesign', '--force', '--sign', *((sign, '--options', 'runtime', '--timestamp') if sign else ('-',)), app)
+        run('codesign', '--force', '--sign', *signing, app)
         run('codesign', '--verify', '--deep', '--strict', '--verbose=2', app)
         stage = WORK / 'dmg'; shutil.rmtree(stage, ignore_errors=True); stage.mkdir(parents=True)
         run('ditto', app, stage / app.name)
