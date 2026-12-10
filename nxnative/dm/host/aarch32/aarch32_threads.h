@@ -10,7 +10,12 @@ extern "C" {
 struct dm_a32_cpu_context;
 struct dm_a32_threads;
 
-enum { DM_A32_MAIN_THREAD_HANDLE = 0x1001, DM_A32_THREAD_CAPACITY = 96 };
+enum {
+    DM_A32_MAIN_THREAD_HANDLE = 0x1001,
+    DM_A32_THREAD_CAPACITY = 96,
+    DM_A32_PROCESS_CORE_COUNT = 4,
+    DM_A32_PROCESS_CORE_MASK = (1 << DM_A32_PROCESS_CORE_COUNT) - 1,
+};
 
 struct dm_a32_thread_ops {
     void *context;

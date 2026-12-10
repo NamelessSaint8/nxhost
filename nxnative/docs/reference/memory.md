@@ -4,6 +4,22 @@ The guest address space, heaps, pools, virtual address memory and the allocators
 
 ## Guest layout
 
+### AArch32 cache wraps invalidate saved JIT return targets
+
+- **Symptom:** a guest function executes extra instructions after its caller's translated code has been evicted.
+- **Cause:** the ARM64 backend can clear its code cache during dispatch. The active run still holds host return addresses in its return stack buffer, and a guest return can branch into code that has reused one of those addresses. [Eden cache-wrap analysis](https://git.nite07.com/nite/Lichii/commit/115ab2b87bc4968441a007b85f96fbac5af467a0)
+- **Fix:** the Android Dynarmic builder applies an AArch32 dispatcher patch that detects a cache generation change and sends outstanding returns through normal lookup.
+- **Check:** `t_aarch32_cpu` warms the return address and wraps a small cache while the call is outstanding. The guest must perform each increment exactly once before returning.
+- **Found on:** investigated during [Ni no Kuni: Wrath of the White Witch](../../dm/games/0100E5600D446000/README.md#first-save-point) and reproduced in a standalone AArch32 test.
+
+### AArch32 VLD1 reads adjacent words together
+
+- **Symptom:** translated SIMD audio mixing spends CPU time calling the guest memory reader for individual 32-bit lanes.
+- **Cause:** the Dynarmic frontend builds a D register from separate memory operations even for little-endian `VLD1.32` loads of consecutive words. [Arm AArch32 instruction reference](https://documentation-service.arm.com/static/5f8daeb7f86e16515cdb8c4e#page=899)
+- **Fix:** the Android Dynarmic builder's `--coalesce-vld1` option combines the two adjacent words in each register into one guest RAM read. The host memory reader still handles permissions and page boundaries. Big-endian and interleaved loads use the original lowering.
+- **Check:** `t_aarch32_cpu` covers a vector that straddles separate mappings, a fault at an unmapped page boundary, immediate and register writeback, big-endian lanes and an interleaved load.
+- **Found on:** [Ni no Kuni: Wrath of the White Witch](../../dm/games/0100E5600D446000/README.md#motorville-frame-pacing).
+
 ### Partitioning the guest block between alias region, stacks and heap
 
 - **Symptom:** large resources silently skipped, later a null deref where the resource is used; also visible as `SetHeapSize` asking for much less than the pool.
@@ -309,6 +325,7 @@ Android and macOS also conserve physical memory when preloading ordinary patched
 - **Cause:** Unreal allocates the stacks of the threads it creates with FMemory (OCTOPATH TRAVELER II's game thread: `nnMain` mallocs it with 4 KB alignment at `main+0x544`; its FRunnableThreads take theirs from inside larger allocations), and `CreateThread` moves such a stack into the stack region with `svcMapMemory`. With [the host allocator](#unreals-fmallocbinned3-replaced-by-the-host-allocator) that memory is a host malloc zone outside the guest block, and `MapMemory` takes only a backed source: the heap, mapped alias pages or a module's writable data (`map_source_backed`, `hle_svc.c`).
 - **Fix:** with the host allocator installed, a source outside the guest block that the host has mapped readable and writable is taken too (`dm_ue_heap_owns`, `hle_uemalloc.c`; `vm_region_64`, since malloc has no cheap lookup from an interior pointer). A refused map now logs its arguments.
 - **Found on:** [OCTOPATH TRAVELER II](../../dm/games/0100A3501946E000/README.md), after the stricter source check of `MapMemory`; [Pikmin 4](../../dm/games/0100B7C00933A000/README.md) boots with the same host.
+- **Android:** [Mario & Luigi: Brothership](../../dm/games/01006D0017F7A000/README.md) passed a 1 MiB host stack with a Bionic heap tag in the top byte of the source address. The address-space lookup compared that value with the untagged `/proc/self/maps` ranges and refused the borrow. Map and unmap now use the actual address for backing and overlap checks, while retaining the original tagged pointer for copying and requiring it to match on unmap. The tablet subsequently reached Vulkan initialization and opened its first audio renderer. `t_svc_memory --tagged-stack-probe` checks map, overlap rejection, and copyback without changing guest heap address validation. [Android tagged pointers](https://source.android.com/docs/security/test/tagged-pointers)
 
 ### Unreal 5.6's page allocator never gives address space back
 

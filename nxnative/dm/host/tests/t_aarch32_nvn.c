@@ -338,10 +338,18 @@ static void texture_builder_size(NVNtextureBuilder *b, int width, int height)
 {
     assert(b == texture_builder && width == 8 && height == 4);
 }
+static void texture_builder_size_3d(NVNtextureBuilder *b, int width, int height, int depth)
+{
+    assert(b == texture_builder && width == 8 && height == 4 && depth == 2);
+}
 static void texture_builder_levels(NVNtextureBuilder *b, int levels) { assert(b == texture_builder && levels == 1); }
 static void texture_builder_format(NVNtextureBuilder *b, NVNformat format)
 {
     assert(b == texture_builder && format == NVN_FORMAT_RGBA8);
+}
+static void texture_builder_samples(NVNtextureBuilder *b, int samples)
+{
+    assert(b == texture_builder && samples == 4);
 }
 static void texture_builder_flags(NVNtextureBuilder *b, int flags) { assert(b == texture_builder && flags == 1); }
 static void texture_builder_swizzle(NVNtextureBuilder *b, NVNtextureSwizzle r, NVNtextureSwizzle g,
@@ -349,6 +357,19 @@ static void texture_builder_swizzle(NVNtextureBuilder *b, NVNtextureSwizzle r, N
 {
     assert(b == texture_builder && r == NVN_TEXTURE_SWIZZLE_R && g == NVN_TEXTURE_SWIZZLE_R &&
            blue == NVN_TEXTURE_SWIZZLE_R && alpha == NVN_TEXTURE_SWIZZLE_G);
+}
+static void texture_builder_depth_stencil(NVNtextureBuilder *b, NVNtextureDepthStencilMode mode)
+{
+    assert(b == texture_builder && mode == NVN_TEXTURE_DEPTH_STENCIL_MODE_STENCIL);
+}
+static void texture_builder_layout(NVNtextureBuilder *b, const NVNpackagedTextureLayout *layout)
+{
+    assert(b == texture_builder);
+    if (layout) assert(layout->layout[0] == 3);
+}
+static void texture_builder_gl_name(NVNtextureBuilder *b, uint32_t name)
+{
+    assert(b == texture_builder && name == 42);
 }
 static size_t texture_builder_storage_alignment(const NVNtextureBuilder *b) { assert(b == texture_builder); return 32; }
 static size_t texture_builder_storage_size(const NVNtextureBuilder *b) { assert(b == texture_builder); return 160; }
@@ -516,6 +537,7 @@ static void color_blend_enable(NVNcolorState *s, int index, uint32_t enabled)
     assert(index == 3 && enabled == 1);
     store_state(s, state_word(s) | 0x100);
 }
+static void color_logic_op(NVNcolorState *s, NVNlogicOp op) { store_state(s, state_word(s) | (uint32_t)op << 20); }
 static void channel_mask_defaults(NVNchannelMaskState *s) { store_state(s, 0x12340000); }
 static void channel_mask(NVNchannelMaskState *s, int index, uint32_t r, uint32_t g, uint32_t b, uint32_t a)
 {
@@ -570,6 +592,14 @@ static void blend_func(NVNblendState *s, NVNblendFunc src_rgb, NVNblendFunc dst_
     const uint64_t word = state_double_word(s) | UINT64_C(0xabcd00000000);
     memcpy(s, &word, sizeof word);
 }
+static void blend_equation(NVNblendState *s, NVNblendEquation rgb, NVNblendEquation alpha)
+{
+    store_state(s, state_word(s) | (uint32_t)rgb << 8 | (uint32_t)alpha << 12);
+}
+static void blend_advanced_mode(NVNblendState *s, NVNblendAdvancedMode mode) { (void)s; (void)mode; }
+static void blend_advanced_overlap(NVNblendState *s, NVNblendAdvancedOverlap overlap) { (void)s; (void)overlap; }
+static void blend_advanced_premultiplied(NVNblendState *s, uint32_t enabled) { (void)s; (void)enabled; }
+static void blend_advanced_normalized(NVNblendState *s, uint32_t enabled) { (void)s; (void)enabled; }
 
 static void sampler_builder_device(NVNsamplerBuilder *b, NVNdevice *d) { assert(d == device); sampler_builder = b; }
 static void sampler_builder_defaults(NVNsamplerBuilder *b) { assert(b == sampler_builder); }
@@ -612,6 +642,9 @@ static void stream_stride(NVNvertexStreamState *s, ptrdiff_t stride)
     const uint64_t value = UINT64_C(0x11223344ffffffff);
     memcpy(s, &value, sizeof value);
 }
+static void stream_divisor(NVNvertexStreamState *s, int divisor) { assert(divisor == 4); (void)s; }
+static ptrdiff_t stream_get_stride(const NVNvertexStreamState *s) { (void)s; return 16; }
+static int stream_get_divisor(const NVNvertexStreamState *s) { (void)s; return 4; }
 static void attrib_defaults(NVNvertexAttribState *s) { store_state(s, 0x100); }
 static void attrib_format(NVNvertexAttribState *s, NVNformat format, ptrdiff_t offset)
 {
@@ -848,6 +881,13 @@ static void command_bind_texture(NVNcommandBuffer *c, NVNshaderStage stage, int 
     assert(handle == (7u | UINT64_C(0x1009) << 20));
     ++texture_binds;
 }
+static void command_bind_textures(NVNcommandBuffer *c, NVNshaderStage stage, int first, int count,
+                                  const NVNtextureHandle *handles)
+{
+    assert(c == command_buffer && recording && stage == NVN_SHADER_STAGE_FRAGMENT && first == 3 && count == 2);
+    assert(handles[0] == (7u | UINT64_C(0x1009) << 20) && handles[1] == handles[0] + 1);
+    texture_binds += count;
+}
 
 static void command_bind_uniform(NVNcommandBuffer *c, NVNshaderStage stage, int index,
                                  NVNbufferAddress address, size_t size)
@@ -1027,10 +1067,15 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnTextureBuilderSetDefaults, texture_builder_defaults)
     MOCK(nvnTextureBuilderSetTarget, texture_builder_target)
     MOCK(nvnTextureBuilderSetSize2D, texture_builder_size)
+    MOCK(nvnTextureBuilderSetSize3D, texture_builder_size_3d)
     MOCK(nvnTextureBuilderSetLevels, texture_builder_levels)
     MOCK(nvnTextureBuilderSetFormat, texture_builder_format)
+    MOCK(nvnTextureBuilderSetSamples, texture_builder_samples)
     MOCK(nvnTextureBuilderSetFlags, texture_builder_flags)
     MOCK(nvnTextureBuilderSetSwizzle, texture_builder_swizzle)
+    MOCK(nvnTextureBuilderSetDepthStencilMode, texture_builder_depth_stencil)
+    MOCK(nvnTextureBuilderSetPackagedTextureLayout, texture_builder_layout)
+    MOCK(nvnTextureBuilderSetGLTextureName, texture_builder_gl_name)
     MOCK(nvnTextureBuilderGetStorageAlignment, texture_builder_storage_alignment)
     MOCK(nvnTextureBuilderGetStorageSize, texture_builder_storage_size)
     MOCK(nvnTextureBuilderSetStorage, texture_builder_storage)
@@ -1074,6 +1119,7 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnCommandBufferSetStencilRef, command_stencil_ref)
     MOCK(nvnCommandBufferSetStencilValueMask, command_stencil_value_mask)
     MOCK(nvnCommandBufferBindTexture, command_bind_texture)
+    MOCK(nvnCommandBufferBindTextures, command_bind_textures)
     MOCK(nvnCommandBufferBindUniformBuffer, command_bind_uniform)
     MOCK(nvnCommandBufferBindVertexStreamState, command_bind_vertex_stream)
     MOCK(nvnCommandBufferBindVertexAttribState, command_bind_vertex_attrib)
@@ -1091,6 +1137,7 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnColorStateSetDefaults, color_defaults)
     MOCK(nvnColorStateSetAlphaTest, color_alpha_test)
     MOCK(nvnColorStateSetBlendEnable, color_blend_enable)
+    MOCK(nvnColorStateSetLogicOp, color_logic_op)
     MOCK(nvnChannelMaskStateSetDefaults, channel_mask_defaults)
     MOCK(nvnChannelMaskStateSetChannelMask, channel_mask)
     MOCK(nvnDepthStencilStateSetDefaults, depth_stencil_defaults)
@@ -1103,6 +1150,11 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnBlendStateSetDefaults, blend_defaults)
     MOCK(nvnBlendStateSetBlendTarget, blend_target)
     MOCK(nvnBlendStateSetBlendFunc, blend_func)
+    MOCK(nvnBlendStateSetBlendEquation, blend_equation)
+    MOCK(nvnBlendStateSetAdvancedMode, blend_advanced_mode)
+    MOCK(nvnBlendStateSetAdvancedOverlap, blend_advanced_overlap)
+    MOCK(nvnBlendStateSetAdvancedPremultipliedSrc, blend_advanced_premultiplied)
+    MOCK(nvnBlendStateSetAdvancedNormalizedDst, blend_advanced_normalized)
     MOCK(nvnSamplerBuilderSetDevice, sampler_builder_device)
     MOCK(nvnSamplerBuilderSetDefaults, sampler_builder_defaults)
     MOCK(nvnSamplerBuilderSetWrapMode, sampler_builder_wrap)
@@ -1116,6 +1168,9 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnSamplerPoolRegisterSampler, sampler_register)
     MOCK(nvnVertexStreamStateSetDefaults, stream_defaults)
     MOCK(nvnVertexStreamStateSetStride, stream_stride)
+    MOCK(nvnVertexStreamStateSetDivisor, stream_divisor)
+    MOCK(nvnVertexStreamStateGetStride, stream_get_stride)
+    MOCK(nvnVertexStreamStateGetDivisor, stream_get_divisor)
     MOCK(nvnVertexAttribStateSetDefaults, attrib_defaults)
     MOCK(nvnVertexAttribStateSetFormat, attrib_format)
     MOCK(nvnVertexAttribStateSetStreamIndex, attrib_stream)

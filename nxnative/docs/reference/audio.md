@@ -73,6 +73,13 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Found on:** [SteamWorld Dig](../../dm/games/01009320084A4000/README.md) and [SteamWorld Dig 2](../../dm/games/0100CA9002322000/README.md) (both ship the same SDK 3.4.0 `sdk` build).
 - **Check:** after the fix, the log has `audren: AudioRenderSystem at +0x50 in AudioRendererImpl`, a few dozen catch-up renders per 2000 frames, and a dump with no silent blocks once the music starts.
 
+### Audio renderer updates through the DSP service
+
+- **Symptom:** A game using an early SDK cannot open its audio renderer or advance the renderer's startup update.
+- **Cause:** SDK 1.3.1 has an `audren:u` client for DSP rendering. It lacks the in-process renderer and its `ExecuteAudioRendererRendering` entry point.
+- **Fix:** Preserve the SDK's DSP parameters and answer the audio manager and renderer sessions in `hle_audren_sv.c`. The renderer reads the early update layout, including REV2 in L.A. Noire, advances voices and mixes PCM and ADPCM into the host output. Delay, reverb and biquad effects currently pass dry audio. Splitters remain unimplemented.
+- **Found on:** [L.A. Noire](../../dm/games/0100830004FB6000/README.md).
+
 ### The render thread's route through the public `ExecuteAudioRendererRendering` (SDK 20)
 
 - **Symptom:** `CommandListProcessor::Process` crashes now and then (SIGSEGV under `render_main`, once at 60 s and once at 134 s in the shrine); every `RequestUpdate` renders a catch-up frame.
@@ -318,11 +325,19 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 
 - **Symptom:** a game opens a second `AudioRenderer` and part of its sound is missing; the first renderer's mix has whole 5 ms blocks of digital zero where the second renderer's content belongs, heard as holes and pops. Skyrim's second renderer is a 32-voice one opened at boot; its dump has a continuous 2 s run exactly across the first renderer's boot holes.
 - **Cause:** the host drove only the first `OpenAudioRenderer` and logged `[RED] audren: a second renderer (the host drives only one)`; the second renderer's `ExecuteAudioRendererRendering` output was rendered (by the game's thread) and discarded. Skyrim also **traps at boot** (`CRASH sig=5`, `main+0x107821c`) when the second is never rendered, so rendering it is a dependency, not only a mix choice.
-- **Fix:** the second renderer's handle is kept and the render thread renders it once per output frame, on the same 5 ms step as the first, **always**. Its output is used in **fill** mode (the default): a frame is taken from the second only where the first renderer's frame is all zero, so the holes are filled without adding the same logo/music twice. `DM_AUDREN_MIX2=add` sums it everywhere; `=0` still renders it but discards the output for an A/B. `DM_AUDREN_MIX2_GAIN` scales the filled/second samples.
+- **Fix:** the output thread advances each open renderer on its 5 ms step. Each renderer has its own catch-up queue, update counters and resampling history. Closing one renderer stops its SDK calls while the others continue using the output. In **fill** mode (the default), another renderer fills an empty or all-zero frame without doubling shared music. `DM_AUDREN_MIX2=add` sums the streams and `=0` renders the secondary streams without mixing them. `DM_AUDREN_MIX2_GAIN` scales the secondary samples.
 - **Found on:** [Skyrim](../../../docs/BRINGUP_SKYRIM.md): with fill at unity the boot holes fall from 60 to 4 and the player reports **clean from the Skyrim logo onward**. The remaining gritty logo is the game's own Bethesda stinger (the Y700 sounds the same); a static −6 dB gain and a soft limiter were tried and neither was the answer (the gain was too quiet, the limiter did not touch a stinger below its knee). The sub-frame holes around 7.55 s are in the guest's own mix and remain (open).
-- **Check:** `audren: a second renderer, mixed into the output` and `DM_AUDIO_DUMP`; compare `DM_AUDREN_MIX2=fill|add|0`. A boot SIGTRAP with `MIX2=0` is the missing render, not a host crash.
+- **Check:** `audren: renderer 1 opened` identifies the next renderer. Compare `DM_AUDIO_DUMP` with `DM_AUDREN_MIX2=fill|add|0`. `t_audren_layout` checks the system mapping, resampler history and catch-up output of two renderers. `t_audren_work` checks that closing the first leaves the other renderer running.
 
 ## Timing and catch-up
+
+### The PCM smoothing ring batches AudioRenderer wake-ups
+
+- **Symptom:** the opening video in Metal Gear Solid 4 stalls repeatedly while the main thread waits on the movie's audio mutex. A wait on the renderer's event can take 20 ms with 5 ms output blocks.
+- **Cause:** the in-process renderer uses PCM buffer releases as its clock. The AudioOut smoothing ring drains several buffers in one callback. The renderer then signals several completions together, and the guest's auto-clear event can coalesce those signals.
+- **Fix:** the renderer's own PCM stream consumes its queued buffers at the output rate. Guest AudioOut streams still use the smoothing ring for bursty producers.
+- **Found on:** [Metal Gear Solid 4](../../dm/games/0100D0B01C4F4002/README.md#android-141) on the Lenovo Y700.
+- **Check:** `t_audio_spsc` queues four renderer buffers and verifies that each synthetic 5 ms callback plays and releases exactly one, with smoothing enabled for guest AudioOut.
 
 ### A catch-up frame that renders silence is not played
 
@@ -335,9 +350,9 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 ### The rendered frame is per thread
 
 - **Cause:** the frame the host copies into its output buffer was one global (`g_frame`). A game with more than one audio renderer can render the second from its own thread; that render wrote the same buffer, and the render thread could copy the other renderer's frame — silence, for a renderer the host does not drive — between the first renderer's capture and its copy.
-- **Fix:** the capture buffer and its frame count are `_Thread_local`, so each thread's `ExecuteAudioRendererRendering` writes its own and the render thread always copies its own.
+- **Fix:** the output thread identifies its active renderer through thread-local state. A game thread's explicit render advances its SDK renderer without publishing PCM. Playback and catch-up renders publish to that renderer's FIFO before dropping the DSP lock, preserving render order when the two paths overlap. Queue operations release their lock before calling the SDK or waiting for DSP access.
 - **Found on:** [Skyrim](../../../docs/BRINGUP_SKYRIM.md) (its second renderer is opened at boot and the host drives only the first), 2026-11-06. No game symptom is claimed for this race alone; it was found while chasing the boot holes above.
-- **Check:** the `[RED] audren: a second renderer` line means a game opens more than one; the render thread's output must not change when the game renders the second.
+- **Check:** an explicit render on another thread cannot overwrite the output thread's frame.
 
 ### At least one rendered frame between two updates
 

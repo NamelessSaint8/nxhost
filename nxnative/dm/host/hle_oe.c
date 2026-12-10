@@ -160,6 +160,9 @@ uint32_t dm_a32_oe_get_operation_mode(void) { return (uint32_t)h_oe_GetOpMode();
 //   (main+0xa764 / main+0xa784): console means a TV, which gets a latency calibration (main+0x20d0, scene script main+0x4c0820), and Boost alone picks its 1920x1080 draw size
 //   (table main+0xada6d0, else 1280x720). Handheld with Boost: no TV calibration on a phone, full-size drawing
 HLE_FORCE("_ZN2nn2oe18GetPerformanceModeEv", "performance mode query; same as the operation mode (profile perf_mode boost: Boost)", int, h_oe_GetPerfMode, void) { return DM_GAME_PERF_BOOST ? 1 : opmode(); }
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_oe_get_performance_mode(void) { return (uint32_t)h_oe_GetPerfMode(); }
+#endif
 // SDK 11 calls of Monster Hunter Rise: the CPU overclock query reads an apm session the host never opened (null read in sdk+0x35258 at the start of nnMain, main+0x6bc8650);
 // the default display resolution is the TV's (1080p docked) or the panel's (720p handheld) and only changes with the operation mode
 // Taiko Risshiden V DX (SDK 12.3.3) turns it on in nnMain (main+0x2e1e4c): the setter goes through the same apm session (null read at sdk+0x362b8). The host does not scale clocks;
@@ -177,6 +180,12 @@ HLE_FORCE("_ZN2nn2oe42SetGraphicsScaleChangedNotificationEnabledEb", "graphics s
 HLE_FORCE("_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", "default display resolution: 1920x1080 docked, 1280x720 handheld", void, h_oe_DefRes, int *w, int *h) {
     int con = opmode() == 1; if (w) *w = con ? 1920 : 1280; if (h) *h = con ? 1080 : 720;
 }
+#ifdef DM_AARCH32_BOOT
+void dm_a32_oe_get_default_display_resolution(int *width, int *height)
+{
+    h_oe_DefRes(width, height);
+}
+#endif
 HLE_FORCE("_ZN2nn2oe38GetDefaultDisplayResolutionChangeEventEPNS_2os11SystemEventE", "default display resolution change event: bound, never signaled (the operation mode notification carries the change)",
           void, h_oe_DefResEv, void *ev) { hle_bind_system_event(ev, 0); }
 HLE_FORCE("_ZN2nn2oe40SendServerMaintenanceOverlayNotificationENS_4time9PosixTimeES2_", "server maintenance overlay (through am); the host has no system overlay", void, h_oe_MaintOverlay, int64_t a, int64_t b) { (void)a; (void)b; }
@@ -280,6 +289,9 @@ HLE_FORCE("_ZN2nn2oe42SetOperationModeChangedNotificationEnabledEb", "operation 
 void dm_a32_oe_set_mode_notifications(unsigned enabled) { h_oe_SetOpModeNtf(enabled); }
 #endif
 HLE_FORCE("_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb", "performance mode change notification switch", void, h_oe_SetPerfModeNtf, unsigned on) { g_ntf_perfmode = on & 0xff; }
+#ifdef DM_AARCH32_BOOT
+void dm_a32_oe_set_performance_mode_notifications(unsigned enabled) { h_oe_SetPerfModeNtf(enabled); }
+#endif
 
 // nn::settings::LanguageCode = struct { char string[8]; }, 8 bytes returned by value in x0
 HLE_FORCE("_ZN2nn2oe18GetDesiredLanguageEv", "system language query; value from DM_LANG", uint64_t, h_oe_GetLang, void) {

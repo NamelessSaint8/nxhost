@@ -21,6 +21,7 @@ struct dm_a32_boot_ipc {
     int (*read_memory)(void *, uint32_t, void *, size_t);
     int (*write_memory)(void *, uint32_t, const void *, size_t);
     int (*query_memory)(void *, uint32_t, struct dm_a32_memory_info *);
+    uint32_t (*create_audio_event)(void *);
     uint32_t tls_address;
     struct dm_a32_boot_ipc_session sessions[DM_A32_BOOT_IPC_SESSIONS];
     uint32_t performance_mode, performance_configurations[2];

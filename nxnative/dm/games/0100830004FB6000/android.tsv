@@ -1,0 +1,13 @@
+status	wip
+package	org.nx2a.lanoire
+orientation	landscape
+requires	bcn
+setting	docked=0
+env	DM_FPS_PIN=60
+env	DM_PIN_REPLAY=prime
+env	DM_VK_RP=1
+env	DM_VK_UBWC=1
+env	DM_VK_PCACHE_DEFER=1
+env	DM_ANDROID_DEFER_REPORTS=1
+tested	v131072 Lenovo Legion Y700 TB323FU (Snapdragon 8 Elite Gen 5, Adreno 840, Android 16)
+benchmark	patrol-intersection v131072 45 Press Enter when the patrol car in Upon Reflection is controllable at the first intersection.

@@ -115,7 +115,7 @@ static void release_pages(range_t *r, uintptr_t p, uintptr_t q, _Atomic uint64_t
 static int on_fault(void *addr, int is_write, void *uc) {
     (void)uc;
     if (!is_write) return 0;
-    uintptr_t a = (uintptr_t)addr; int ours = 0, n = atomic_load(&g_nr);
+    uintptr_t a = nvn_vm_address(addr); int ours = 0, n = atomic_load(&g_nr);
     for (int i = 0; i < n; i++) {   // Every range sharing the page must be released: releasing only one leaves the other range's state at "protected", and later writes no longer fault and are missed
         range_t *r = rg(i); if (!live_at(i) || a < r->base || a >= r->end) continue;
         uintptr_t pg = (a - r->base) >> g_shift; uint32_t sp = atomic_load(&r->span[pg]);
@@ -146,7 +146,7 @@ static void release_pages(range_t *r, uintptr_t p, uintptr_t q, _Atomic uint64_t
     }
 }
 static void release_range(const void *addr, size_t len, _Atomic uint64_t *count) {
-    uintptr_t a = (uintptr_t)addr, e = a + len; int n = atomic_load(&g_nr);
+    uintptr_t a = nvn_vm_address(addr), e = a + len; int n = atomic_load(&g_nr);
     if (!len) return;
     for (int i = 0; i < n; i++) {
         range_t *r = rg(i);
@@ -167,7 +167,7 @@ uint64_t nvn_dirty_released(void) { return atomic_load(&g_released); }
 // all after 25 minutes of walking, toward the kernel's limit of 65,530). A range with more than DEFRAG_MP mprotect calls since the last time is mapped again in one piece:
 // every page is made BUSY (a game write faulting on one waits), remap() maps the whole range read-only in one call, the runs that were writable are made writable again
 // (and stamped as written, so a write that waited is the module's to let through), and the protected pages keep their protection. The mappings are then about twice the
-// runs. Run on the thread that protects textures (the replay's); remap() returns 0 when it mapped the range.
+// runs. Run on the thread that protects textures (the replay's).
 // A range the host prepared a write into in the last DEFRAG_QUIET_MS is left for later: the host's own writes (a file read into a pool, which the game does for its
 // streaming) are system calls the kernel fails with EFAULT on a page made read-only under them; Xenoblade Chronicles 3 then inflated a short read and crashed in zlib
 enum { DEFRAG_MP = 4000, DEFRAG_QUIET_MS = 1000 };
@@ -175,7 +175,7 @@ int nvn_dirty_defrag(int (*remap)(void *mem, size_t len)) {
     pthread_mutex_lock(&g_slot_mu);   // keep ranges live and exclude concurrent protection while remapping
     int done = 0, n = atomic_load(&g_nr);
     for (int i = 0; i < n; i++) {
-        range_t *r = rg(i); if (!live_at(i) || atomic_load(&r->nmp) < DEFRAG_MP || r->mem != r->base) continue;   // a pool starting mid-page shares that page: left alone
+        range_t *r = rg(i); if (!live_at(i) || atomic_load(&r->nmp) < DEFRAG_MP || nvn_vm_address((void *)r->mem) != r->base) continue;   // a pool starting mid-page shares that page: left alone
         if ((mach_absolute_time() - atomic_load(&r->prep)) * g_tb.numer / g_tb.denom < (uint64_t)DEFRAG_QUIET_MS * 1000000ull) continue;
         size_t np = (r->end - r->base) >> g_shift;
         uint8_t *was = malloc(np); if (!was) continue;
@@ -187,18 +187,29 @@ int nvn_dirty_defrag(int (*remap)(void *mem, size_t len)) {
             if(acquired!=p+1)break;
         }
         if(acquired!=np){for(size_t p=0;p<acquired;p++)atomic_store(&r->state[p],was[p]);free(was);continue;}
-        int ok = remap((void *)r->base, r->end - r->base) == 0;
-        for (size_t p = 0; ok && p < np; ) {   // the pages that were writable, a run at a time
+        int result = remap((void *)r->mem, r->end - r->base);
+        int changed = result != NVN_DIRTY_REMAP_UNCHANGED, release_all = 0;
+        // A failed remap may have made earlier chunks read-only. Restore
+        // writable runs before clearing BUSY, including in that case.
+        for (size_t p = 0; changed && p < np; ) {
             if (was[p] != PG_NONE) { p++; continue; }
             size_t q = p; while (q < np && was[q] == PG_NONE) q++;
-            mp(r->base + (p << g_shift), (q - p) << g_shift, PROT_READ | PROT_WRITE); p = q;
+            if (mp(r->base + (p << g_shift), (q - p) << g_shift, PROT_READ | PROT_WRITE)) {
+                // Releasing the whole range can avoid splits when there are
+                // too many VMAs to restore the original pattern.
+                if (mp(r->base, r->end - r->base, PROT_READ | PROT_WRITE))
+                    die("dirty-page defrag could not restore writable pool mappings");
+                release_all = 1;
+                break;
+            }
+            p = q;
         }
         for (size_t p = 0; p < np; p++) {
-            if (!ok || was[p] == PG_PROT) { atomic_store(&r->state[p], was[p]); continue; }
+            if (!release_all && (!changed || was[p] == PG_PROT)) { atomic_store(&r->state[p], was[p]); continue; }
             stamp_page(r, p); atomic_store(&r->state[p], PG_NONE);
         }
         free(was);
-        if (ok) { atomic_store(&r->nmp, 0); done++; }
+        if (result == NVN_DIRTY_REMAP_COMPLETE) { atomic_store(&r->nmp, 0); done++; }
     }
     pthread_mutex_unlock(&g_slot_mu);return done;
 }
@@ -235,7 +246,8 @@ void nvn_dirty_add_range(const void *mem, size_t size) {
     }
     { int lv = atomic_fetch_add(&g_live, 1) + 1, pk = atomic_load(&g_live_peak); while (lv > pk && !atomic_compare_exchange_weak(&g_live_peak, &pk, lv)) {} }
     range_t *r = rg(slot);
-    uintptr_t base = (uintptr_t)mem & ~(g_pg - 1), end = ((uintptr_t)mem + size + g_pg - 1) & ~(g_pg - 1);
+    uintptr_t address = nvn_vm_address(mem);
+    uintptr_t base = address & ~(g_pg - 1), end = (address + size + g_pg - 1) & ~(g_pg - 1);
     size_t np = (end - base) >> g_shift;
     _Atomic uint8_t *state = r->state;
     _Atomic uint64_t *gen = r->gen;
@@ -262,18 +274,19 @@ void nvn_dirty_remove_range(const void *mem) {
     pthread_mutex_unlock(&g_slot_mu);
 }
 int nvn_dirty_tracked(const void *addr, size_t len) {
-    return find_span((uintptr_t)addr, len) != NULL;
+    return find_span(nvn_vm_address(addr), len) != NULL;
 }
 // The tracked range holding [addr, addr+len), as a handle a caller keeps (packaged textures: the scan over every range ran twice per texture lookup). NULL = untracked
-const void *nvn_dirty_span(const void *addr, size_t len) { return len ? find_span((uintptr_t)addr, len) : NULL; }
+const void *nvn_dirty_span(const void *addr, size_t len) { return len ? find_span(nvn_vm_address(addr), len) : NULL; }
 // Set read-only: mark the pages BUSY first and mark them PROT only after mprotect has landed (for the order and the invariant see the state notes at the top of the file)
 void nvn_dirty_protect(const void *addr, size_t len) {
     // Keep this descriptor live through the last mprotect. Retirement restores
     // RW under this same mutex; it must not finish between lookup and PG_BUSY.
     pthread_mutex_lock(&g_slot_mu);
-    range_t *r = len ? find_span((uintptr_t)addr, len) : NULL;
+    uintptr_t a = nvn_vm_address(addr);
+    range_t *r = len ? find_span(a, len) : NULL;
     if (!r) { pthread_mutex_unlock(&g_slot_mu); return; }
-    uintptr_t a = (uintptr_t)addr, p = (a - r->base) >> g_shift, q = (a + len - 1 - r->base) >> g_shift;
+    uintptr_t p = (a - r->base) >> g_shift, q = (a + len - 1 - r->base) >> g_shift;
     // Consecutive pages are merged into one mprotect (per-page calls reach thousands per frame on the first upload of large textures; character select page startup frame 5: 4888 calls).
     // Pages already PROT / BUSY break the consecutive run: do not protect again, and do not touch pages another thread is changing.
     // A BUSY page is waited out (the run so far is protected first, so none of ours is BUSY meanwhile) and looked at again: an unprotect in progress leaves the page writable
@@ -289,7 +302,7 @@ void nvn_dirty_protect(const void *addr, size_t len) {
     pthread_mutex_unlock(&g_slot_mu);
 }
 int nvn_dirty_replace_mapping(void *address, size_t size, nvn_dirty_replace_fn replace, void *context) {
-    uintptr_t lo = (uintptr_t)address, hi = lo + size;
+    uintptr_t lo = nvn_vm_address(address), hi = lo + size;
     if (!g_pg || !size || hi < lo || ((lo | size) & (g_pg - 1))) return -1;
     pthread_mutex_lock(&g_slot_mu);
     range_t *r = NULL;
@@ -331,7 +344,7 @@ int nvn_dirty_replace_mapping(void *address, size_t size, nvn_dirty_replace_fn r
 }
 // Buffer copies on the GPU do not fault on CPU-protected texture pages.
 void nvn_dirty_gpu_written(const void *address, size_t size) {
-    uintptr_t lo = (uintptr_t)address, hi = lo + size;
+    uintptr_t lo = nvn_vm_address(address), hi = lo + size;
     if (!size || hi < lo || !g_pg) return;
     pthread_mutex_lock(&g_slot_mu);
     int count = atomic_load(&g_nr);
@@ -351,11 +364,11 @@ void nvn_dirty_gpu_written(const void *address, size_t size) {
 uint64_t nvn_dirty_now(void) { return atomic_load(&g_now); }
 int nvn_dirty_since_span(const void *span, const void *addr, size_t len, uint64_t stamp) {
     if (!len) return 0;
-    range_t *r = (range_t *)span; uintptr_t a0 = (uintptr_t)addr;   // the kept handle still holds the span (a slot reused by another pool over the same memory is as good): no scan
-    if (!r || !atomic_load_explicit(&r->live, memory_order_acquire) || a0 < r->base || a0 + len > r->end) r = find_span(a0, len);
+    range_t *r = (range_t *)span; uintptr_t a = nvn_vm_address(addr);   // the kept handle still holds the span (a slot reused by another pool over the same memory is as good): no scan
+    if (!r || !atomic_load_explicit(&r->live, memory_order_acquire) || a < r->base || a + len > r->end) r = find_span(a, len);
     if (!r) return 1;   // When untracked, conservatively treat as dirty: better to upload more than to show stale content
     if (atomic_load(&r->last) <= stamp) return 0;
-    uintptr_t a = (uintptr_t)addr, p = (a - r->base) >> g_shift, q = (a + len - 1 - r->base) >> g_shift;
+    uintptr_t p = (a - r->base) >> g_shift, q = (a + len - 1 - r->base) >> g_shift;
     for (uintptr_t i = p; i <= q; i++) if (atomic_load(&r->gen[i]) > stamp) return 1;   // The generation of the last write before upload is <= the stamp; any later write must be > the stamp
     return 0;
 }

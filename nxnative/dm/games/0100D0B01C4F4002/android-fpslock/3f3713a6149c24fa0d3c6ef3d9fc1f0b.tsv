@@ -1,0 +1,8 @@
+# Written by nx2android's porter from the FPSLocker-Warehouse config https://raw.githubusercontent.com/masagrator/FPSLocker-Warehouse/575eef0824e3519e6567c3fdb27707136448923a/SaltySD/plugins/FPSLocker/patches/0100D0B01C4F4002/3F3713A6149C24FA.yaml (commit 575eef0824e3, sha256 621818f10f05aefa1461494f510f400504fdbff9857015288e3b59af57c8da4e) (masagrator and contributors); read by hle_fpslock.c (DM_FPS_LOCKS)
+# entry <TAB> value type <TAB> main offsets (all but the last name a pointer) <TAB> values at 30 fps <TAB> at 60 fps <TAB> compare (type, offsets, operator, value; - = always)
+build	3f3713a6149c24fa0d3c6ef3d9fc1f0b
+ALL_FPS entry 1	int32	0x149b7e8	30	62	-
+ALL_FPS entry 2	float	0x1baadf8	32.0	16.0	-
+ALL_FPS entry 3	float	0x1baadfc	42.0	21.0	-
+ALL_FPS entry 4	float	0x1baae14	1.6	0.8	-
+ALL_FPS entry 5	float	0x1baae18	0.8	0.4	-

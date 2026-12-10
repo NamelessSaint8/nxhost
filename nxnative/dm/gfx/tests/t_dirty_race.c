@@ -16,6 +16,7 @@ static void t_before_store(const volatile void *object);
     __c11_atomic_store(object_, desired_, __ATOMIC_SEQ_CST); \
 } while (0)
 #define mprotect t_mprotect
+#define DM_TEST_TAGGED_POOL 1
 #include "../nvn/nvn_dirty.c"
 #undef mprotect
 int mprotect(void *, size_t, int);
@@ -36,7 +37,7 @@ static int g_fail;
 } while (0)
 
 static uint8_t *g_page; static _Atomic int g_armed, g_go, g_b_done;
-static int g_publish_armed, g_observed_clean;
+static int g_publish_armed, g_observed_clean, g_fail_writable_protect;
 static uint8_t *g_publish_page;
 static const volatile void *g_publish_gen;
 static size_t g_publish_len;
@@ -50,6 +51,11 @@ static void t_before_store(const volatile void *object) {
 static void *thread_b(void *arg) { (void)arg; while (!atomic_load(&g_go)) usleep(200); prep_write(g_page, 16); atomic_store(&g_b_done, 1); return NULL; }
 int t_mprotect(void *a, size_t n, int prot) {
     if (prot == PROT_READ && atomic_exchange(&g_armed, 0)) { atomic_store(&g_go, 1); usleep(100000); }   // Before A's mprotect lands: let B in and wait until it runs to the end or gets stuck waiting
+    if (prot == (PROT_READ | PROT_WRITE) && g_fail_writable_protect) {
+        g_fail_writable_protect = 0;
+        errno = ENOMEM;
+        return -1;
+    }
     return mprotect(a, n, prot);
 }
 
@@ -123,7 +129,18 @@ static int replace_run(void *context, size_t offset, size_t size, int read_only)
     return mmap(address, size, read_only ? PROT_READ : PROT_READ | PROT_WRITE,
                 MAP_SHARED | MAP_FIXED, r->fd, (off_t)offset) == address ? 0 : -1;
 }
-static void same_bytes_replacement(size_t pg) {
+static void *g_remap_identity;
+static int remap_protected_pool(void *mem, size_t len) {
+    g_remap_identity = mem;
+    return mprotect((void *)nvn_vm_address(mem), len, PROT_READ);
+}
+static int g_remap_fd, g_remap_partial;
+static int remap_first_chunk(void *mem, size_t len) {
+    void *address = (void *)nvn_vm_address(mem);
+    g_remap_partial = mmap(address, len / 2, PROT_READ, MAP_SHARED | MAP_FIXED, g_remap_fd, 0) == address;
+    return g_remap_partial ? NVN_DIRTY_REMAP_PARTIAL : NVN_DIRTY_REMAP_UNCHANGED;
+}
+static void same_bytes_replacement(size_t pg, int tagged) {
     char name[] = "/tmp/nvn-dirty-replacement-XXXXXX";
     int fd = mkstemp(name);
     if (fd < 0) { perror("mkstemp"); g_fail++; return; }
@@ -135,21 +152,51 @@ static void same_bytes_replacement(size_t pg) {
     if (p == MAP_FAILED || copy == MAP_FAILED) {
         perror("mmap"); g_fail++;
     } else {
+        void *guest = (void *)((uintptr_t)p | (tagged ? UINT64_C(0xb400000000000000) : 0));
         p[0] = 19; p[pg] = 31;
-        nvn_dirty_add_range(p, len);
-        nvn_dirty_protect(p, pg);
+        nvn_dirty_add_range(guest, len);
+        nvn_dirty_protect(guest, pg);
         uint64_t stamp = nvn_dirty_now();
         replacement r = {p, copy, fd};
-        EXPECT("backing replacement succeeds", 0, nvn_dirty_replace_mapping(p, len, replace_run, &r));
+        EXPECT("backing replacement succeeds", 0, nvn_dirty_replace_mapping(guest, len, replace_run, &r));
         EXPECT("byte contents survive", 50, p[0] + p[pg]);
         EXPECT("same bytes do not increment the dirty clock", stamp, nvn_dirty_now());
         p[pg] = 47;
         EXPECT("previously writable page is writable", 47, p[pg]);
         EXPECT("writable page still has its original generation", 0, nvn_dirty_since(p + pg, 1, stamp));
         p[0] = 89;
-        EXPECT("protected page remains tracked after replacement", 1, nvn_dirty_since(p, 1, stamp));
+        EXPECT("protected page remains tracked after replacement", 1, nvn_dirty_since(guest, 1, stamp));
         EXPECT("writes reach the replacement's shared backing", 89, copy[0]);
-        nvn_dirty_remove_range(p);
+        if (tagged) {
+            range_t *range = find_span((uintptr_t)p, len);
+            g_remap_identity = NULL;
+            atomic_store(&range->nmp, DEFRAG_MP);
+            EXPECT("a tagged region can be defragmented", 1, nvn_dirty_defrag(remap_protected_pool));
+            EXPECT("defrag preserves the original pool identity", 1, g_remap_identity == guest);
+
+            nvn_dirty_protect((uint8_t *)guest + pg, pg);
+            g_remap_fd = fd;
+            atomic_store(&range->nmp, DEFRAG_MP);
+            EXPECT("a partial remap does not count as defragmented", 0, nvn_dirty_defrag(remap_first_chunk));
+            EXPECT("the first chunk really became read-only", 1, g_remap_partial);
+            int zero = open("/dev/zero", O_RDONLY);
+            EXPECT("the remapped writable page accepts a kernel write", 1, read(zero, p, 1));
+            EXPECT("the previously protected page remains read-only", -1, read(zero, p + pg, 1));
+            stamp = nvn_dirty_now();
+            p[pg] = 123;
+            EXPECT("the protected page's next CPU write is tracked", 1, nvn_dirty_since(p + pg, 1, stamp));
+
+            stamp = nvn_dirty_now();
+            nvn_dirty_protect((uint8_t *)guest + pg, pg);
+            g_fail_writable_protect = 1;
+            atomic_store(&range->nmp, DEFRAG_MP);
+            EXPECT("a writable-run restoration failure still returns partial", 0, nvn_dirty_defrag(remap_first_chunk));
+            EXPECT("whole-range recovery lets the kernel write both pages", 2, read(zero, p + pg - 1, 2));
+            EXPECT("whole-range recovery invalidates previously protected data", 1, nvn_dirty_since(p + pg, 1, stamp));
+            close(zero);
+        }
+        nvn_dirty_remove_range(guest);
+        EXPECT("pool removal clears the canonical range", 0, nvn_dirty_tracked(p, len));
     }
     if (p != MAP_FAILED) munmap(p, len);
     if (copy != MAP_FAILED) munmap(copy, len);
@@ -181,6 +228,7 @@ int main(void) {
     stamp_order(pg);
     generation_publish(pg, 0);
     generation_publish(pg, 1);
-    same_bytes_replacement(pg);
+    same_bytes_replacement(pg, 0);
+    same_bytes_replacement(pg, 1);
     printf("t_dirty_race: %s\n", g_fail ? "FAILED" : "all passed"); return g_fail != 0;
 }

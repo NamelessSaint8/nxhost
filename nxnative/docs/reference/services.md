@@ -360,6 +360,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Open:** passive reading cannot obtain factory calibration without issuing SPI commands alongside the OS driver. Nominal scales are 4096 counts/G and 70 mdps/count ([protocol research](https://github.com/dekuNukem/Nintendo_Switch_Reverse_Engineering/blob/master/imu_sensor_notes.md)); no automatic bias learning removes slow intentional turns. Sample order follows that research and [Linux hid-nintendo](https://github.com/torvalds/linux/blob/master/drivers/hid/hid-nintendo.c); SDL reverses it. Confirm order, sensitivity, drift and reconnects on hardware before calling the reworked reader device-tested. `t_motion_pro`, `t_motion_pro_mac` and `t_hid` cover decoding, timestamps, ownership, removal, ambiguity and source fallback with synthetic inputs.
 - **Found on:** [Super Mario Galaxy](../../dm/games/010099C022B96000/README.md), docked pointer on a Pro Controller.
 
+### Missing infrared camera reported through the IR service
+
+- **Symptom:** The SDK aborts during startup when it opens `irs` or maps infrared camera status.
+- **Cause:** The SDK probes the infrared camera over HIPC and reads connection state from shared memory.
+- **Fix:** `irs` returns an IR camera handle and a copy of the status-memory handle. The SVC layer maps the status read-only in guest alias memory. The status reports a disconnected camera, and the mapping participates in the usual collision and unmap checks.
+- **Found on:** [L.A. Noire](../../dm/games/0100830004FB6000/README.md).
+
 ### SDK 20 six-axis sensor and amiibo (`nfp`) calls
 
 - **Symptom:** SDK 20 calls that reach a service; `nfp`'s `AttachActivateEvent` / `AttachDeactivateEvent` crashed in the SDK at `sdk+0x3f2a78`.
@@ -588,7 +595,7 @@ Most service calls can be found before they crash, before the first boot or the 
 
 - **Symptom:** SDK 20 calls that reach a service, each one boot; SDK 20's `OpenAudioRenderer` aborts on an ARUID of 0.
 - **Cause:** the SDK's own `applet::GetAppletResourceUserId` returns 0 without am, and SDK 20's `OpenAudioRenderer` aborts on that.
-- **Fix:** `applet::GetAppletResourceUserId` reports 0x80; the VR-mode calls (`pl::IsVrMode` / `BeginVrMode` / `EndVrMode`; `BeginVrMode` returns 0xd08e, the SDK's own refusal); `pctl::CheckStereoVisionPermission` (bool, not permitted: the host has no VR display); `oe::TryPopLaunchParameter` (none) ([The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) 1.9.0, SDK 20.5.22). `oe::GetPreviousProgramIndex` reports −1: launched from the home menu ([The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) 1.4.3).
+- **Fix:** `applet::GetAppletResourceUserId` reports 0x80; the VR-mode calls (`pl::IsVrMode` / `BeginVrMode` / `EndVrMode`; `BeginVrMode` returns 0xd08e, the SDK's own refusal); `pctl::CheckStereoVisionPermission` (bool, not permitted: the host has no VR display); `oe::TryPopLaunchParameter` defaults to an empty queue ([The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md) 1.9.0, SDK 20.5.22). A direct launch can set `DM_LAUNCH_PARAMETER` to the text its launcher passes to `oe::ExecuteProgram`. The first pop with enough buffer space receives the text bytes and byte count. `oe::GetPreviousProgramIndex` reports −1: launched from the home menu ([The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) 1.4.3).
 - **Found on:** [The Legend of Zelda: Breath of the Wild](../../dm/games/01007EF00011E000/README.md), [The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md).
 
 ### CPU overclock calls without an apm session
@@ -605,6 +612,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** `hle_oe.c` now queues 15 only under modes 1 and 2 (or when no mode was set).
 - **Found on:** [Super Mario Galaxy 2](../../dm/games/0100FD8022DAA000/README.md) (one of two causes of the freeze; the other is [Guest clock reads wait while the app is in the background](#guest-clock-reads-wait-while-the-app-is-in-the-background)).
 - **Note:** modes seen: 1 Monster Hunter Rise; 2 Wonder, Breath of the Wild, Tears of the Kingdom, Link's Awakening, Cuphead; 3 Galaxy, Galaxy 2, 3D World, Odyssey.
+
+### Android resumes with the game in focus
+
+- **Symptom:** Returning to the game after another Android activity takes over leaves a black screen while audio continues.
+- **Cause:** The Android foreground callback resumed rendering and reported `OutOfFocus` to the SDK. The game continued to wait for focus.
+- **Fix:** The Android foreground callback now reports `InFocus` after resuming graphics and releasing the guest clock and audio.
+- **Found on:** [L.A. Noire](../../dm/games/0100830004FB6000/README.md).
 
 ### Album calls fail with no album
 

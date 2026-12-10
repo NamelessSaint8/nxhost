@@ -245,6 +245,7 @@ $(B)/t_vorbis_divides: t_vorbis.c ../../third_party/stb_vorbis/stb_vorbis.c | $(
 run: $(B)/t_movie_vpx
 run: $(B)/t_codec_video
 run: $(B)/t_movie_avc
+$(B)/t_movie_vpx $(B)/t_codec_video $(B)/t_movie_avc: ../hle_movie_bridge.h
 $(B)/t_movie_avc: t_movie_avc.c ../hle_movie.c ../hle_movie_avc.c ../hle_movie_avc.h $(GAME_H) ../gen/vpx/libvpx.a | $(B)
 	$(CLANG) -O1 -g -Wno-unused-function -Wno-tautological-compare $(GINC) -I../../third_party/libvpx -I../../third_party/libvpx/config -I../../third_party/stb_vorbis -Wl,-dead_strip -o $@ t_movie_avc.c ../gen/vpx/libvpx.a \
 		-framework AudioToolbox -framework VideoToolbox -framework CoreMedia -framework CoreVideo -framework CoreFoundation
@@ -363,3 +364,13 @@ $(B)/t_sf_buffers: t_sf_buffers.c ../sf_buffers.h | $(B)
 
 $(B)/t_sf: t_sf.c ../hle_sf.c ../sf_buffers.h ../hle.h ../dm.h $(GAME_H) | $(B)
 	$(CLANG) -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -fsanitize=address,undefined $(GINC) -o $@ t_sf.c
+
+$(B)/t_audren_sv: t_audren_sv.c ../hle_audren_sv.c ../hle_sf.c ../sf_buffers.h ../hle.h ../dm.h $(GAME_H) | $(B)
+	$(CLANG) -O1 -g -Wall -Werror -Wno-unused-function $(GINC) -o $@ t_audren_sv.c
+
+.PHONY: audren-service irs-memory
+audren-service: $(B)/t_audren_sv
+	$(B)/t_audren_sv
+irs-memory: $(B)/t_svc_memory
+	$(B)/t_svc_memory --irs-memory
+run: audren-service irs-memory

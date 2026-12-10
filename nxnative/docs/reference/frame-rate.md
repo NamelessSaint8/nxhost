@@ -167,6 +167,14 @@ Frame pacing: the host's frame step, engine frame limiters, present intervals an
 - **Fix:** `pace_desired` keeps the current refresh period and target through differences under one microsecond. A difference of at least one microsecond adopts the new period and restarts the schedule. The raw value remains in `DM_VK_PACE_TRACE`.
 - **Found on:** [Link's Awakening](../../dm/games/01006BB00C6F0000/README.md#android-stutter-follow-up), on the Lenovo Y700 at 120 Hz.
 
+### Android returns to a black screen while the pause menu is open
+
+- **Symptom:** switching away from a paused game on Android and returning can leave the screen black until the pause menu receives input.
+- **Cause:** the app resumes with a new native window. The pause menu still holds the guest, so it cannot provide a frame to the new swapchain.
+- **Fix:** request a redraw of the last frame and the active panel once the app is foregrounded and has a window. Check both lifecycle callbacks because either one can arrive first.
+- **Found on:** [Metal Gear Solid 4](../../dm/games/0100D0B01C4F4002/README.md#android-141) on the Lenovo Y700.
+- **Check:** in Metal Gear Solid 4 on the Lenovo Y700, open the host pause menu or cheat panel, go Home, then reopen the app. The panel should appear before any input, with the game still paused.
+
 ### Present thread rescues a silent display link
 
 - **Symptom:** the app is active and the game keeps running, but the picture freezes while display-link callbacks stop; the log repeatedly drops queued frames.

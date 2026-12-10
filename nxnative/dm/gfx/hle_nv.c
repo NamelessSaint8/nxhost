@@ -25,6 +25,7 @@ HLE_FORCE("_ZN2nv18InitializeGraphicsEPvm", WHY "; pool recorded for nv::GetGrap
 HLE_FORCE("_ZN2nv16FinalizeGraphicsEv", WHY, void, h_nv_Fin, void) { g_nv_pool = (typeof(g_nv_pool)){0}; }
 #ifdef DM_AARCH32_BOOT
 void dm_a32_nv_initialize_graphics(void *host_pool, size_t size) { h_nv_Init(host_pool, size); }
+void dm_a32_nv_init_check(void) { if (!g_nv_pool.inited) die("nv::InitCheck: graphics not initialised (nv::InitializeGraphics was not called)"); }
 void dm_a32_nv_finalize_graphics(void) { h_nv_Fin(); }
 #endif
 // nv::InitCheck aborts unless graphics are initialised. Its own implementation tests the SDK's flag, which nv::InitializeGraphics sets, and that runs on the host instead:

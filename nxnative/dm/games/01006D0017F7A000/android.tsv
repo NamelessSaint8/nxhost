@@ -1,0 +1,13 @@
+# Mario & Luigi: Brothership 1.0.0, the base release.
+status	wip
+tested	1.0.0 Conductor Island opening and first Seedle battle on Lenovo Legion Y700 TB323FU
+package	org.nx2a.marioluigibrothership
+orientation	landscape
+requires	bcn
+setting	docked=1
+env	DM_FPS_PIN=60
+env	DM_PIN_REPLAY=prime
+env	DM_VK_PCACHE_DEFER=1
+env	DM_ANDROID_DEFER_REPORTS=1
+env	DM_VK_RP=0
+benchmark	conductor-beach v0 45 Press Enter once Mario is controllable on the beach.

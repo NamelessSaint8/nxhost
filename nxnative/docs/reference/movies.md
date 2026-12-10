@@ -18,6 +18,13 @@ The SDK's movie library (`movie::Decoder`, `movie::Extractor`), which the host t
 - **Found on:** [Fire Emblem Engage](../../dm/games/0100A6301214E000/README.md): when the movie ends the game continues to its title screen.
 - **Note:** output slots, VP9 decoding and the output format keys are in their own entries ([Packets wait while every output slot is taken](#packets-wait-while-every-output-slot-is-taken), [VP9 on host threads with libvpx](#vp9-on-host-threads-with-libvpx), [Output format keys (`md_format`)](#output-format-keys-md_format)).
 
+### The AArch32 movie decoder uses the host backend
+
+- **Symptom:** A translated AArch32 title reaches the SDK's NVOMX decoder when it plays an MP4, and the host cannot open the NVIDIA device.
+- **Cause:** AArch32 runs the original SDK entry points through Dynarmic. The native decoder replacements use a 64-bit ABI that the translated guest cannot call directly.
+- **Fix:** The AArch32 hook table takes over the complete decoder interface when the SDK exports the required symbols and its buffer accessors match the guest layout. The guest SDK still demuxes the MP4. The bridge passes timestamps, buffer indices, and format metadata to the shared decoder and resolves guest NVN textures through the translator. SDK metadata calls and event signals run through the AArch32 scheduler with guest stack and TLS state.
+- **Found on:** [Ni no Kuni: Wrath of the White Witch](../../dm/games/0100E5600D446000/README.md#android-102).
+
 ### Output format keys (`md_format`)
 
 - **Symptom:** a movie in grey with vertical bands of colour, its luma sharp; or a read far outside guest memory at `main+0x344f74` on the first movie picture (CRI Sofdec2's NV12 → RGB conversion).

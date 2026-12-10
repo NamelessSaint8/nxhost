@@ -15,6 +15,9 @@ enum {
     SERVICE_APM_MANAGER,
     SERVICE_APM_SESSION,
     SERVICE_CSRNG,
+    SERVICE_FSP,
+    SERVICE_AUDOUT_MANAGER,
+    SERVICE_AUDOUT,
     SESSION_BASE = 0xd1000,
     TLS_COMMAND_SIZE = 0x100,
     REPLY_WORDS = 16,
@@ -102,6 +105,9 @@ static int decode_message(const uint8_t bytes[TLS_COMMAND_SIZE], struct message 
     return 0;
 }
 
+static void cmif_reply(uint32_t reply[REPLY_WORDS], uint32_t version, uint32_t token,
+                       uint32_t move_handle, int domain, const uint32_t *output);
+
 static int handle_sm(struct dm_a32_boot_ipc *ipc, struct dm_a32_boot_ipc_session *sessions,
                      struct dm_a32_boot_ipc_session *session, const struct message *m,
                      uint32_t reply[REPLY_WORDS])
@@ -113,19 +119,52 @@ static int handle_sm(struct dm_a32_boot_ipc *ipc, struct dm_a32_boot_ipc_session
         reply[1] = 1;
         return 0;  /* TIPC raw data is one Result word. */
     }
-    if (m->type != TIPC_GET_SERVICE || !session->registered || m->raw_start != 8 || m->raw_end != 16)
-        return fail(ipc, "unsupported sm TIPC request");
+    uint32_t version = 0, token = 0, service_words[2] = {0};
+    int legacy = m->type == CMIF_REQUEST || m->type == CMIF_REQUEST_WITH_CONTEXT;
+    if (legacy) {
+        size_t cmif = m->cmif_start;
+        if (cmif + 16 > m->raw_end || word(m->bytes + cmif) != CMIF_INPUT_MAGIC)
+            return fail(ipc, "invalid legacy sm CMIF header");
+        version = word(m->bytes + cmif + 4);
+        token = word(m->bytes + cmif + 12);
+        switch (word(m->bytes + cmif + 8)) {
+        case 0:
+            session->registered = 1;
+            cmif_reply(reply, version, token, 0, 0, NULL);
+            return 0;
+        case 1:
+            if (!session->registered || cmif + 24 > m->raw_end)
+                return fail(ipc, "legacy sm GetService without registration or service name");
+            service_words[0] = word(m->bytes + cmif + 16);
+            service_words[1] = word(m->bytes + cmif + 20);
+            break;
+        default:
+            return fail(ipc, "unsupported legacy sm CMIF command");
+        }
+    } else if (m->type == TIPC_GET_SERVICE && session->registered &&
+               m->raw_start == 8 && m->raw_end == 16) {
+        memcpy(service_words, m->bytes + 8, sizeof service_words);
+    } else {
+        snprintf(ipc->last_error, sizeof ipc->last_error,
+                 "unsupported sm request type=%u special=%u raw=%u..%u registered=%u",
+                 m->type, m->special, (unsigned)m->raw_start, (unsigned)m->raw_end, session->registered);
+        return -1;
+    }
     uint8_t service_kind;
-    if (!memcmp(m->bytes + 8, "lm\0\0\0\0\0", 8)) {
+    if (!memcmp(service_words, "lm\0\0\0\0\0", 8)) {
         service_kind = SERVICE_LOG_MANAGER;
-    } else if (!memcmp(m->bytes + 8, "apm\0\0\0\0", 8)) {
+    } else if (!memcmp(service_words, "apm\0\0\0\0", 8)) {
         service_kind = SERVICE_APM_MANAGER;
-    } else if (!memcmp(m->bytes + 8, "csrng\0\0", 8)) {
+    } else if (!memcmp(service_words, "csrng\0\0", 8)) {
         service_kind = SERVICE_CSRNG;
+    } else if (!memcmp(service_words, "fsp-srv", 7)) {
+        service_kind = SERVICE_FSP;
+    } else if (!memcmp(service_words, "audout:u", 8)) {
+        service_kind = SERVICE_AUDOUT_MANAGER;
     } else {
         char service[9] = {0};
-        for (unsigned i = 0; i < 8 && m->bytes[8 + i]; ++i) {
-            uint8_t c = m->bytes[8 + i];
+        for (unsigned i = 0; i < 8 && ((const uint8_t *)service_words)[i]; ++i) {
+            uint8_t c = ((const uint8_t *)service_words)[i];
             service[i] = c >= 32 && c < 127 ? (char)c : '?';
         }
         snprintf(ipc->last_error, sizeof ipc->last_error, "unsupported sm service %.8s", service);
@@ -133,9 +172,13 @@ static int handle_sm(struct dm_a32_boot_ipc *ipc, struct dm_a32_boot_ipc_session
     }
     uint32_t handle = open_session(sessions, service_kind);
     if (!handle) return fail(ipc, "bootstrap IPC session table is full");
-    reply[1] = HIPC_SPECIAL | 1;
-    reply[2] = HIPC_MOVE_HANDLE;
-    reply[3] = handle;
+    if (legacy)
+        cmif_reply(reply, version, token, handle, 0, NULL);
+    else {
+        reply[1] = HIPC_SPECIAL | 1;
+        reply[2] = HIPC_MOVE_HANDLE;
+        reply[3] = handle;
+    }
     return 0;
 }
 
@@ -294,13 +337,30 @@ static int handle_cmif(struct dm_a32_boot_ipc *ipc, struct dm_a32_boot_ipc_sessi
         cmif_reply(reply, version, token, 0, domain, NULL);
         return 0;
     }
+    if (service == SERVICE_FSP && command == 1) {
+        // The AArch32 startup records its process ID with fsp-srv. File calls
+        // are already handled by the host, so no service-side PID state exists.
+        cmif_reply(reply, version, token, 0, domain, NULL);
+        return 0;
+    }
+    if (service == SERVICE_AUDOUT_MANAGER && command == 1)
+        return open_cmif_object(ipc, sessions, session, SERVICE_AUDOUT, version, token, reply);
+    if (service == SERVICE_AUDOUT && command == 4) {
+        const uint32_t handle = ipc->create_audio_event ? ipc->create_audio_event(ipc->context) : 0;
+        if (!handle) return fail(ipc, "cannot create audout buffer event");
+        cmif_reply(reply, version, token, handle, 0, NULL);
+        return 0;
+    }
     /* Retail Log and SetDestination accept the call without a logging backend. */
     if (service == SERVICE_LOGGER && ((command == 0 && (word(m->bytes) & 0x00f00000)) ||
                                      (command == 1 && cmif + 20 <= m->raw_end))) {
         cmif_reply(reply, version, token, 0, domain, NULL);
         return 0;
     }
-    return fail(ipc, "unsupported bootstrap CMIF service command");
+    snprintf(ipc->last_error, sizeof ipc->last_error,
+             "unsupported bootstrap CMIF service command service=%u command=%u",
+             service, command);
+    return -1;
 }
 
 static int send_sync(struct dm_a32_boot_ipc *ipc, uint32_t regs[16])

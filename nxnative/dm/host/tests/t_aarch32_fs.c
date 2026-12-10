@@ -35,6 +35,9 @@ static struct {
     int64_t write_offset;
     size_t write_size;
     uint8_t write_data[16];
+    unsigned directory_opens, directory_reads, directory_counts, directory_closes;
+    uint64_t directory_handle;
+    int directory_mode;
 } backend;
 
 static int accessible(const struct dm_a32_cpu *cpu, uint32_t address, size_t size, unsigned access)
@@ -230,6 +233,45 @@ void dm_a32_fs_close_file(uint64_t handle)
     backend.handles[live_slot(handle)] = 0;
     backend.last_closed = handle;
     ++backend.closes;
+}
+
+uint32_t dm_a32_fs_open_directory(uint64_t *host_out, const char *path, int32_t mode)
+{
+    assert(!strcmp(path, "rom:/art/WwiseAudio/") && mode == 3);
+    ++backend.directory_opens;
+    backend.directory_mode = mode;
+    backend.directory_handle = UINT64_C(0x5000000000000120);
+    *host_out = backend.directory_handle;
+    return 0;
+}
+
+uint32_t dm_a32_fs_read_directory(int64_t *host_count, void *host_entries,
+                                  uint64_t handle, int64_t maximum)
+{
+    assert(handle == backend.directory_handle && maximum == 1);
+    ++backend.directory_reads;
+    memset(host_entries, 0, DM_A32_FS_DIRECTORY_ENTRY_SIZE);
+    strcpy((char *)host_entries, "bank.bnk");
+    ((uint8_t *)host_entries)[0x304] = 1;
+    uint64_t size = 0x1234;
+    memcpy((uint8_t *)host_entries + 0x308, &size, sizeof size);
+    *host_count = 1;
+    return 0;
+}
+
+uint32_t dm_a32_fs_directory_entry_count(int64_t *host_count, uint64_t handle)
+{
+    assert(handle == backend.directory_handle);
+    ++backend.directory_counts;
+    *host_count = 1;
+    return 0;
+}
+
+void dm_a32_fs_close_directory(uint64_t handle)
+{
+    assert(handle == backend.directory_handle);
+    ++backend.directory_closes;
+    backend.directory_handle = 0;
 }
 
 static void prepare(struct dm_a32_cpu *cpu)
@@ -441,6 +483,38 @@ static void test_capacity(void)
     assert(open_file(&fs, &cpu, OUTPUT, PATH, 1) == RESULT_OUT_OF_HANDLES);
 }
 
+static void test_directories(void)
+{
+    struct dm_a32_cpu cpu;
+    struct dm_a32_fs fs = {0};
+    prepare(&cpu);
+    memcpy(cpu.bytes + (PATH - BASE), "rom:/art/WwiseAudio/",
+           sizeof "rom:/art/WwiseAudio/");
+    uint32_t regs[16] = {OUTPUT, PATH, 3};
+    assert(dm_a32_fs_dispatch(&fs, &cpu, DM_A32_FS_OPEN_DIRECTORY, regs) == 0);
+    const uint32_t token = (uint32_t)get_number(&cpu, OUTPUT, 4);
+    assert(regs[0] == 0 && token && backend.directory_opens == 1);
+
+    put_u32(&cpu, STACK, 1);
+    put_u32(&cpu, STACK + 4, 0);
+    regs[0] = OUTPUT + 8; regs[1] = BASE + 0x1000; regs[2] = token;
+    regs[3] = 0x12345678; regs[13] = STACK;
+    assert(dm_a32_fs_dispatch(&fs, &cpu, DM_A32_FS_READ_DIRECTORY, regs) == 0);
+    assert(regs[0] == 0 && get_number(&cpu, OUTPUT + 8, 8) == 1);
+    assert(!strcmp((const char *)cpu.bytes + 0x1000, "bank.bnk") &&
+           cpu.bytes[0x1000 + 0x304] == 1 &&
+           get_number(&cpu, BASE + 0x1000 + 0x308, 8) == 0x1234);
+
+    regs[0] = OUTPUT + 16; regs[1] = token;
+    assert(dm_a32_fs_dispatch(&fs, &cpu, DM_A32_FS_COUNT_DIRECTORY, regs) == 0);
+    assert(regs[0] == 0 && get_number(&cpu, OUTPUT + 16, 8) == 1);
+    regs[0] = token;
+    assert(dm_a32_fs_dispatch(&fs, &cpu, DM_A32_FS_CLOSE_DIRECTORY, regs) == 0);
+    assert(backend.directory_reads == 1 && backend.directory_counts == 1 &&
+           backend.directory_closes == 1);
+    dm_a32_fs_cleanup(&fs);
+}
+
 static uint32_t save_call(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, enum dm_a32_fs_call call,
                           uint32_t r0, uint32_t r1, uint64_t value)
 {
@@ -527,6 +601,7 @@ int main(void)
     test_size();
     test_entry_type();
     test_reads();
+    test_directories();
     test_capacity();
     test_save();
 }

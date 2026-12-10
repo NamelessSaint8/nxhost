@@ -117,6 +117,7 @@ class Port:
         self.shader_overrides = ()
         self.guest_vulkan = False
         self.runtime_glslc = False
+        self.ue_inline_decoder = False
         self.ue_shader_archives = False
         self.multi_target = False     # a both run's target: a profile with no android.tsv is a skip for it, not a failure (D-07)
         self.versioned_profile = False
@@ -419,11 +420,15 @@ class Port:
         if self.o.guest_vulkan_shaders is not None and gfx != 'vulkan':
             raise BuildError(f'--guest-vulkan-shaders requires a direct Vulkan game; {self.app_name} uses {gfx}')
         self.ue_shader_archives = gfx == 'nvn' and src['ue_decode'][0]
+        if gfx == 'nvn' and src['ue_legacy'][0]:
+            if sys.platform != 'darwin' or not nsp.apple_silicon():
+                raise BuildError(f'{self.app_name} needs its own decoder to extract inline Unreal shaders. Build on a Mac with Apple silicon and Xcode.')
+            self.ue_inline_decoder = True
         if self.mac:   # the Mac host runs NVN, Vulkan and GL, but porter drives the NVN path (every Android profile's): upstream's script takes the others
             if gfx != 'nvn':
                 raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): porter builds the NVN path for the Mac '
                                  f'(python nxnative/scripts/build_ipa_from_nsp.py <folder> --platform mac-app builds the others)')
-            extra = [k for k in ('glslc_capture', 'oodle_packs', 'ue_legacy') if src[k][0]]
+            extra = [k for k in ('glslc_capture', 'oodle_packs') if src[k][0]]
             if extra:
                 raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({"; ".join(src[k][1] for k in extra)}): '
                                  f'python nxnative/scripts/build_ipa_from_nsp.py <folder> --platform mac-app runs it')
@@ -448,8 +453,8 @@ class Port:
             if sys.platform != 'darwin' or not nsp.apple_silicon():
                 raise BuildError(f'{self.app_name} compiles shaders at runtime. Build on a Mac with Apple silicon and Xcode to capture them.')
             self.runtime_glslc = True
-        for k in ('oodle_packs', 'ue_legacy'):
-            if src[k][0]: raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({src[k][1]}), which a Windows port cannot run yet')
+        if src['oodle_packs'][0]:
+            raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({src["oodle_packs"][1]}), which a Windows port cannot run yet')
 
     # ---- 60 fps (--fps60): the profile's own cap (fps_target: frame-step stubs or hle_fpslock.c's rows), else the community's FPSLocker config of the build ----
     def fps_unlock(self):
@@ -511,10 +516,10 @@ class Port:
         roms = [nsp.rfs.source(self.dirs[v]) for v in sv]
         dlc_roms = sorted(p for p in self.aoc.iterdir() if p.is_dir() or p.suffix == '.img') if self.aoc else []
         oodle = None
-        if ttdat.archives_need_oodle(roms + dlc_roms):
+        if self.ue_inline_decoder or ttdat.archives_need_oodle(roms + dlc_roms):
             if not self.mac:
                 PROG.add(1)
-            decoder = self.ttdat_decoder()
+            decoder = self.mac_shader_decoder()
             oodle = lambda: decoder
         return nsp.split_shaders(PY, NXNATIVE, roms, [self.dirs[v] / 'ExeFS/main' for v in sv], pkg, env, self.logs, self.g,
                                  bool(self.derived or self.provisional), oodle=oodle, dlc_roms=dlc_roms)
@@ -526,9 +531,9 @@ class Port:
         nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', modules, dict(self.env, DM_TARGET='apple'), self.logs, self.g)
         return modules
 
-    def ttdat_decoder(self):
+    def mac_shader_decoder(self):
         if sys.platform != 'darwin' or not nsp.apple_silicon():
-            raise BuildError('TT Games shader extraction uses the game’s Oodle decoder in the Mac host and requires Apple silicon')
+            raise BuildError('Shader extraction uses the game’s decoder in the Mac host and requires Apple silicon')
         modules = self.mac_shader_modules()
         host = nsp.build_mac_host(NXNATIVE, self.work / 'tools/dmhost', self.env, self.logs, self.g)
         return {'DM_OODLE_HOST': str(host), 'DM_OODLE_MODULES': str(modules)}
@@ -543,7 +548,7 @@ class Port:
             return
         if self.runtime_glslc:
             PROG.add(2)
-            # Use the Mac host even when a separate device ran the heap check.
+            # Keep capture on the Mac even when --tool-device is used for the heap check.
             env = {key: value for key, value in self.env.items() if key != 'DM_TOOL_DEVICE'}
             nsp.capture_glslc(NXNATIVE, self.dirs, self.pkg_ver, self.mac_shader_modules(), self.work, env, self.logs, self.g)
         self.split()

@@ -49,6 +49,14 @@ The replay on Metal (`dm/gfx/nvn/nvn_mtl.m`) and the Vulkan and OpenGL layers. E
 - **Fix:** return the builder's stored channel mapping, defaulting to red, green, blue and alpha. The builder and texture getters share the decoder.
 - **Found on:** [Metroid Prime 4: Beyond](../../dm/games/010019A01E2F2000/README.md).
 
+### Vulkan packed texture formats keep their full enum values
+
+- **Symptom:** the text in difficulty choices, tutorials and dialogue is blank.
+- **Cause:** the Vulkan texture format table stored format identifiers in 16 bits. This truncated `VK_FORMAT_A4B4G4R4_UNORM_PACK16`, the font atlas format, before image creation.
+- **Fix:** store `VkFormat` directly and query and enable the 4444 feature on pre-1.3 drivers that expose `VK_EXT_4444_formats`.
+- **Check:** the difficulty menu on Adreno 840 renders the options, descriptions and button instructions with the corrected format table.
+- **Found on:** [Ni no Kuni: Wrath of the White Witch](../../dm/games/0100E5600D446000/README.md).
+
 ### RGB565-family textures in Metal's channel order
 
 - **Symptom:** RGB565, RGB5A1 or RGB5 textures sample with red and blue exchanged: smeared, banded rock, the shapes right and the colours wrong; or what the GPU cleared, drew or copied into such a texture reads back to the game, or samples, with red and blue exchanged.
@@ -586,6 +594,14 @@ Resident Evil 5 renders its 256-texel color table to a 1D texture. Its color pas
 - **The way out:** when a pool cannot be zero-copy, refresh only what the guest changed — the dirty-page tracking that packaged textures already use (`nvn_dirty_*`) — instead of copying the whole pool each submission. Not done yet.
 - **Check:** the log's `memory pool %p +%#llx: copied (zero-copy X MB, copied Y MB)` line: `copied` in the hundreds of MB means every frame pays for it.
 - **Found on:** Skyrim on the Galaxy Tab SM-X230 (Dimensity 6300, Mali-G615 MC2), 2026-11-04. The same pool path is zero-copy on the Y700's Adreno 840.
+
+### Tagged Android pool addresses need canonical mappings
+
+- **Symptom:** `could not be zero-copy (-15)` for a page-aligned NVN pool whose Android ARM64 heap address starts with `0xb4`.
+- **Cause:** the Vulkan hardware-buffer import succeeds. The subsequent `mmap(MAP_FIXED)` receives the tagged CPU pointer and fails. Linux requires an untagged mapping address. [Linux AArch64 tagged-address ABI](https://www.kernel.org/doc/html/next/arm64/tagged-address-abi.html)
+- **Fix:** use the canonical address for pool mappings and dirty-page lookups, including kernel fault addresses. Keep the original pointer for CPU copies and pool identity across remapping and finalization.
+- **Check:** the Y700 startup probe passed the same point without the `-15` fallback. `t_dirty_race` verifies tagged backing replacement, preserved page protections and fault handling. The Android NDK compiled all 267 sources.
+- **Found on:** [Mario & Luigi: Brothership 1.0.0](../../dm/games/01006D0017F7A000/README.md) on the Lenovo Legion Y700 TB323FU.
 
 ### GPUs without BC textures are refused at start
 

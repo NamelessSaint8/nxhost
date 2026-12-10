@@ -8,9 +8,7 @@
 enum {
     SVC_CLOSE_HANDLE = 0x16,
     MAX_WAIT_HANDLES = 64,
-    MAX_SWITCH_CORES = 4,
     // The A32 startup image does not carry the process's virtual core policy.
-    PROCESS_CORE_MASK = (1 << MAX_SWITCH_CORES) - 1,
     PROCESS_IDEAL_CORE = 0,
     CORE_DONT_CARE = -1,
     CORE_USE_PROCESS = -2,
@@ -251,7 +249,7 @@ static int create_thread(struct dm_a32_threads *threads, uint32_t regs[16])
 {
     const uint32_t priority = regs[0], entry = regs[1], arg = regs[2], stack = regs[3];
     const uint32_t core = (int32_t)regs[4] == CORE_USE_PROCESS ? PROCESS_IDEAL_CORE : regs[4];
-    if (core >= MAX_SWITCH_CORES) return resume(regs, RESULT_INVALID_CORE);
+    if (core >= DM_A32_PROCESS_CORE_COUNT) return resume(regs, RESULT_INVALID_CORE);
     if (priority >= 64) return resume(regs, RESULT_INVALID_PRIORITY);
     if (!entry || !stack || (!(entry & 1) && (entry & 3)) ||
         threads->ops.check_entry_stack(threads->ops.context, entry, stack))
@@ -297,13 +295,13 @@ static int set_thread_core_mask(struct dm_a32_threads *threads, uint32_t regs[16
         ideal = PROCESS_IDEAL_CORE;
         mask = UINT64_C(1) << PROCESS_IDEAL_CORE;
     } else {
-        if (mask & ~(uint64_t)PROCESS_CORE_MASK) return resume(regs, RESULT_INVALID_CORE);
+        if (mask & ~(uint64_t)DM_A32_PROCESS_CORE_MASK) return resume(regs, RESULT_INVALID_CORE);
         if (!mask) return resume(regs, RESULT_INVALID_COMBINATION);
         if (ideal == CORE_NO_UPDATE) {
             ideal = target->ideal_core;
             if (ideal < 0) return resume(regs, RESULT_INVALID_COMBINATION);
         }
-        if (ideal < CORE_DONT_CARE || ideal >= MAX_SWITCH_CORES)
+        if (ideal < CORE_DONT_CARE || ideal >= DM_A32_PROCESS_CORE_COUNT)
             return resume(regs, RESULT_INVALID_CORE);
         if (ideal >= 0 && !(mask & (UINT64_C(1) << ideal)))
             return resume(regs, RESULT_INVALID_COMBINATION);
@@ -680,6 +678,10 @@ int dm_a32_threads_svc(struct dm_a32_threads *threads, uint32_t immediate, uint3
         if (!target) return resume(regs, RESULT_INVALID_HANDLE);
         if (target->state != THREAD_CREATED) return resume(regs, RESULT_INVALID_STATE);
         target->state = THREAD_RUNNABLE;
+        // A lower-priority thread pinned to the caller's core cannot preempt it.
+        if (target->priority > self->priority &&
+            target->affinity_mask == (UINT64_C(1) << self->core))
+            return resume(regs, 0);
         regs[0] = 0;
         return DM_A32_SVC_THREAD_YIELD;
     }
@@ -703,6 +705,13 @@ int dm_a32_threads_svc(struct dm_a32_threads *threads, uint32_t immediate, uint3
             regs[1] = target->handle - DM_A32_MAIN_THREAD_HANDLE + 1;
             regs[2] = 0;
         }
+        return resume(regs, 0);
+    }
+    case DM_A32_SVC_SET_THREAD_PRIORITY: {
+        struct guest_thread *target = lookup(threads, regs[0], 1);
+        if (!target) return resume(regs, RESULT_INVALID_HANDLE);
+        if (regs[1] >= 64) return resume(regs, RESULT_INVALID_PRIORITY);
+        target->priority = regs[1];
         return resume(regs, 0);
     }
     case DM_A32_SVC_GET_CURRENT_PROCESSOR_NUMBER:

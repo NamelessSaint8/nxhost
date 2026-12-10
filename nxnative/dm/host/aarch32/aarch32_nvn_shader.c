@@ -6,6 +6,7 @@
 
 enum {
     SHADER_STAGE_STRIDE = 16,
+    SHADER_STAGE_EXT_STRIDE = 24,
     CONTROL_HEADER_SIZE = 0x24,
     CONTROL_LENGTH_OFFSET = 0x20,
     CONTROL_CODE_LENGTH_OFFSET = 0x704,
@@ -65,22 +66,22 @@ static int read_shader_stage(struct dm_a32_cpu *cpu, const uint8_t *entry, uint8
     return 0;
 }
 
-int dm_a32_nvn_read_shader_data(struct dm_a32_cpu *cpu, uint32_t array, unsigned count,
-                               dm_a32_nvn_shader_code_fn resolve_code, void *opaque,
-                               struct dm_a32_nvn_shader_data *out)
+static int read_shader_data(struct dm_a32_cpu *cpu, uint32_t array, unsigned count,
+                            size_t stride, dm_a32_nvn_shader_code_fn resolve_code,
+                            void *opaque, struct dm_a32_nvn_shader_data *out)
 {
     if (!out) return -1;
     memset(out, 0, sizeof *out);
     if (count > sizeof out->stages / sizeof out->stages[0]) return -1;
     if (!count) return 0;
 
-    uint8_t entries[sizeof out->stages / sizeof out->stages[0] * SHADER_STAGE_STRIDE];
-    size_t span = count * SHADER_STAGE_STRIDE;
+    uint8_t entries[sizeof out->stages / sizeof out->stages[0] * SHADER_STAGE_EXT_STRIDE];
+    size_t span = count * stride;
     if (!cpu || !resolve_code || (array & 7) || !guest_range(array, span) ||
         dm_a32_cpu_read(cpu, array, entries, span)) return -1;
 
     for (unsigned i = 0; i < count; ++i) {
-        if (read_shader_stage(cpu, entries + i * SHADER_STAGE_STRIDE, out->controls[i],
+        if (read_shader_stage(cpu, entries + i * stride, out->controls[i],
                               sizeof out->controls[i], resolve_code, opaque, &out->stages[i],
                               &out->owners[i])) {
             memset(out, 0, sizeof *out);
@@ -88,4 +89,18 @@ int dm_a32_nvn_read_shader_data(struct dm_a32_cpu *cpu, uint32_t array, unsigned
         }
     }
     return 0;
+}
+
+int dm_a32_nvn_read_shader_data(struct dm_a32_cpu *cpu, uint32_t array, unsigned count,
+                               dm_a32_nvn_shader_code_fn resolve_code, void *opaque,
+                               struct dm_a32_nvn_shader_data *out)
+{
+    return read_shader_data(cpu, array, count, SHADER_STAGE_STRIDE, resolve_code, opaque, out);
+}
+
+int dm_a32_nvn_read_shader_data_ext(struct dm_a32_cpu *cpu, uint32_t array, unsigned count,
+                                  dm_a32_nvn_shader_code_fn resolve_code, void *opaque,
+                                  struct dm_a32_nvn_shader_data *out)
+{
+    return read_shader_data(cpu, array, count, SHADER_STAGE_EXT_STRIDE, resolve_code, opaque, out);
 }

@@ -46,6 +46,7 @@ void *objmap_del(const void *k) { void *v = objmap_get(k); key = value = NULL; r
 static _Atomic int signals;
 void hle_signal_system_event(void *g) { (void)g; atomic_fetch_add(&signals, 1); dispatch_semaphore_signal(released_event); }
 void hle_bind_system_event(void *g, int c) { (void)g; (void)c; }
+void dm_guest_write_prepare(void *addr, size_t len) { (void)addr; (void)len; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
 void dm_host_helper_qos(qos_class_t q) { (void)q; }
 static int checks, failures;
@@ -58,7 +59,9 @@ static int render(void *out, int count, int with_pcm) {
         gbuf b = {input, sizeof input, (uint64_t)frames * 4};
         if (with_pcm && !h_au_Append(out, &b)) return 0;
         AudioBufferList bl = {.mNumberBuffers = 1, .mBuffers = {{2, frames * 4, played}}};
+        a->backend = BK_AU;   // The fixture supplies the callback instead of opening a device.
         in_callback = 1; au_render(a, NULL, NULL, 0, frames, &bl); in_callback = 0;
+        a->backend = BK_NONE;
         if (with_pcm) {
             int woke = !a->event || wait_for(released_event);
             int same = !memcmp(input, played, (size_t)frames * 4);
@@ -75,6 +78,7 @@ static int render(void *out, int count, int with_pcm) {
 static void *drain_stats(void *unused) { (void)unused; stats_drain(); return NULL; }
 int main(void) {
     setenv("DM_AUDIO", "0", 1); setenv("DM_AUDIO_MUTE", "0", 1);
+    setenv("DM_AUDIO_RING_MS", "0", 1);
     report_entered = dispatch_semaphore_create(0); report_allow = dispatch_semaphore_create(0);
     report_done = dispatch_semaphore_create(0); released_event = dispatch_semaphore_create(0);
     uint32_t out[16] = {0}; uint8_t prm[8] = {0}, ev[64] = {0};

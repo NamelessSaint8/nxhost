@@ -123,6 +123,24 @@ class DeriveProfile(Base):
         nsp.derive_profile(g, self.pdir, 'v65536', self.ex, ['main'], shader_only=True)
         self.assertEqual(derived.table('shader_map.tsv').read_text(), 'generated DLC shader rows\n')
 
+    def test_layer_varying_rules_stay_together_for_the_same_package_build(self):
+        table = 'android-layer-varyings.tsv'
+        rules = '0123456789abcde1 vs 1 0\n0123456789abcde2 gs 1 0\n0123456789abcde3 ps 1 0\n'
+        (self.src / table).write_text(rules)
+        nso(self.ex / 'ExeFS/main', BID)
+        g = game.Game(self.src)
+        nsp.derive_profile(g, self.pdir, 'v0', self.ex, ['main'], shader_only=True)
+        self.assertEqual((self.pdir / table).read_text(), rules)
+
+        self.derive('v65536')
+        self.assertFalse((self.pdir / table).exists())
+
+        self.derive('v0')
+        self.assertEqual((self.pdir / table).read_text(), rules)
+        nso(self.ex / 'ExeFS/main', BID2)
+        self.derive('v0')
+        self.assertFalse((self.pdir / table).exists())
+
     def test_derived_main_without_frame_step_stubs_keeps_the_games_step(self):
         source = self.src / 'game.tsv'; source.write_text(source.read_text() + 'fps_target\t60\n')
         (self.src / 'patches.py').write_text(f'def frame_step(ctx): pass\nFRAME_STEP = {{"{BID}": frame_step}}\n')   # stubs for the registered main only, never run

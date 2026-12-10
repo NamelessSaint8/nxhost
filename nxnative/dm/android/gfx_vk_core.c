@@ -195,6 +195,7 @@ void vk_init(void) {
         {"VK_KHR_shader_terminate_invocation", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_TERMINATE_INVOCATION_FEATURES}, {"VK_EXT_inline_uniform_block", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_INLINE_UNIFORM_BLOCK_FEATURES},
         {"VK_EXT_pipeline_creation_cache_control", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_CREATION_CACHE_CONTROL_FEATURES}, {"VK_KHR_shader_integer_dot_product", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_INTEGER_DOT_PRODUCT_FEATURES},
         {"VK_EXT_private_data", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PRIVATE_DATA_FEATURES},
+        {"VK_EXT_4444_formats", VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_4444_FORMATS_FEATURES_EXT},
         {VK_EXT_DEVICE_FAULT_EXTENSION_NAME, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FAULT_FEATURES_EXT},
         {"VK_EXT_graphics_pipeline_library",VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_GRAPHICS_PIPELINE_LIBRARY_FEATURES_EXT},
         {"VK_KHR_cooperative_matrix",VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_COOPERATIVE_MATRIX_FEATURES_KHR}};   // (VK_EXT_image_robustness: robustImageAccess stays off, as on 1.3)
@@ -435,8 +436,9 @@ static int pool_replace_mapping(void *context, size_t offset, size_t size, int r
     pool_mapping *m = context;
     uint8_t *address = m->address + offset;
     memcpy(m->staging + offset, address, size);
-    if (mmap(address, size, read_only ? PROT_READ : PROT_READ | PROT_WRITE,
-             MAP_SHARED | MAP_FIXED, m->fd, (off_t)offset) != address) return -1;
+    void *mapped_at = (void *)nvn_vm_address(address);
+    if (mmap(mapped_at, size, read_only ? PROT_READ : PROT_READ | PROT_WRITE,
+             MAP_SHARED | MAP_FIXED, m->fd, (off_t)offset) != mapped_at) return -1;
     m->replaced = 1;
     return 0;
 }
@@ -490,9 +492,9 @@ finish:
     if (result) AHardwareBuffer_release(ahb);
     return result;
 }
-// A zero-copy pool's dma-buf mapped again over [mem, mem+len) in one piece per chunk, read-only (nvn_dirty_defrag: the mappings its protection split never merge). 0 = done
+// Map a zero-copy pool's dma-buf again over [mem, mem+len), read-only and in one piece per chunk.
 int vk_pool_remap_ro(void *mem, size_t len) {
-    int rc = 0; uint64_t done = 0;
+    int rc = 0, changed = 0; uint64_t done = 0;
     pthread_rwlock_rdlock(&g_pool_mu);
     for (int i = 0; i < g_npool && !rc; i++) {
         vkpool_t *p = g_pool[i]; if (p->base != (uint64_t)(uintptr_t)mem || p->end - p->base != len) continue;
@@ -500,12 +502,14 @@ int vk_pool_remap_ro(void *mem, size_t len) {
         int sv[2], fds[16], nfd = -1; if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) { rc = -1; break; }
         if (!AHardwareBuffer_sendHandleToUnixSocket(p->ahb, sv[0])) nfd = recv_fds(sv[1], fds, 16);
         close(sv[0]); close(sv[1]);
-        void *at = (void *)(uintptr_t)p->lo; rc = nfd >= 1 && mmap(at, p->hi - p->lo, PROT_READ, MAP_SHARED | MAP_FIXED, fds[0], 0) == at ? 0 : -1;
+        void *at = (void *)nvn_vm_address((void *)(uintptr_t)p->lo);
+        rc = nfd >= 1 && mmap(at, p->hi - p->lo, PROT_READ, MAP_SHARED | MAP_FIXED, fds[0], 0) == at ? 0 : -1;
         for (int k = 0; k < nfd; k++) close(fds[k]);
-        if (!rc) done += p->hi - p->lo;
+        if (!rc) { done += p->hi - p->lo; changed = 1; }
     }
     pthread_rwlock_unlock(&g_pool_mu);
-    return !rc && done == len ? 0 : -1;
+    if (!rc && done == len) return NVN_DIRTY_REMAP_COMPLETE;
+    return changed ? NVN_DIRTY_REMAP_PARTIAL : NVN_DIRTY_REMAP_UNCHANGED;
 }
 static void pool_copy_back(vkpool_t *p) {   // the pages go back to anonymous memory with the buffer's contents (the game may reuse the memory)
     uint64_t size = p->hi - p->lo; uint8_t *mem = (uint8_t *)(uintptr_t)p->lo;
@@ -514,7 +518,8 @@ static void pool_copy_back(vkpool_t *p) {   // the pages go back to anonymous me
     size_t page=(size_t)getpagesize(),chunk=(65536+page-1)/page*page;
     uint8_t *save=malloc(chunk);if(!save)die("[RED] zero-copy pool restore scratch allocation failed");
     for(uint64_t off=0;off<size;off+=chunk){size_t n=size-off<chunk?(size_t)(size-off):chunk;memcpy(save,mem+off,n);
-        if(mmap(mem+off,n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=mem+off)die("[RED] zero-copy pool restore mapping failed: %d",errno);
+        void *at=(void *)nvn_vm_address(mem+off);
+        if(mmap(at,n,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS|MAP_FIXED,-1,0)!=at)die("[RED] zero-copy pool restore mapping failed: %d",errno);
         memcpy(mem+off,save,n);
     }free(save);
 }

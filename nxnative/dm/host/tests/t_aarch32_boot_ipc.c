@@ -109,6 +109,17 @@ int main(void)
     uint32_t lm = reply_at(&guest, 3);
     assert(lm && lm != sm && reply_at(&guest, 4) == 0);
 
+    /* Older SDKs register sm with CMIF command 0 and open services with command 1. */
+    uint32_t legacy_connect[16] = {0, GUEST_BASE};
+    assert(dm_a32_boot_ipc_handle(&ipc, 0x1f, legacy_connect) == 0);
+    uint32_t legacy_sm = legacy_connect[1];
+    REQUEST(&guest, 6, 0x8000000a, 1, 0, 0, 0, 0, 0, sfci, 1, 0, 0, 0, 0, 0);
+    assert(send(&ipc, legacy_sm) == 0);
+    assert(reply_at(&guest, 4) == sfco);
+    REQUEST(&guest, 6, 10, 0, 0, sfci, 1, 1, 0, 0x6d6c, 0);
+    assert(send(&ipc, legacy_sm) == 0);
+    assert(reply_at(&guest, 4) == sfco && reply_at(&guest, 3) != 0);
+
     REQUEST(&guest, 7, 8, 0, 0, sfci, 1, 3, 0);
     assert(send(&ipc, lm) == 0);
     assert(reply_at(&guest, 4) == sfco && reply_at(&guest, 8) == 4096);
@@ -170,6 +181,14 @@ int main(void)
     assert(send(&ipc, csrng) == -1);
     assert(strstr(dm_a32_boot_ipc_error(&ipc), "AArch32 MapAlias"));
     guest.writable_end = 0;
+
+    REQUEST(&guest, 17, 2, 0x2d707366, 0x767273);
+    assert(send(&ipc, sm) == 0);
+    uint32_t fsp = reply_at(&guest, 3);
+    assert(fsp && fsp != sm && fsp != csrng);
+    REQUEST(&guest, 4, 6, 0, 0, sfci, 1, 1, 0);
+    assert(send(&ipc, fsp) == 0);
+    assert(reply_at(&guest, 4) == sfco);
 
     REQUEST(&guest, 17, 2, 0x6c707061, 0x454f7465);  /* appletOE */
     assert(send(&ipc, sm) == -1);
