@@ -1,0 +1,8 @@
+status	wip
+tested	5.0.0 Lenovo Legion Y700 TB323FU (handheld Royal Academy Chronicle Battle)
+package	org.nx2a.inazumaeleven
+orientation	landscape
+requires	bcn
+env	DM_FPS_PIN=60
+env	DM_FRAME_RATE_MENU=game
+benchmark	royal-academy v851968 45 In handheld mode, start Royal Academy is Here! in Chronicle Mode. Dismiss the first objective prompt after kickoff, then move and pass during the sample.
