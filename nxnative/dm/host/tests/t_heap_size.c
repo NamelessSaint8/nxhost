@@ -25,6 +25,10 @@ static _Noreturn void heap_abort(void);
 module_t *g_mod;
 int g_nmod;
 struct dm_flags g_flag;
+pthread_key_t g_keytlr;
+uint32_t dm_sf_new(const char *name) { (void)name; assert(0 && "heap fixture does not open services"); return 0; }
+int dm_sf_close_object(uint32_t handle) { (void)handle; assert(0 && "heap fixture does not close service objects"); return 0; }
+int dm_sf_is_irs_memory(uint32_t handle) { (void)handle; return 0; }
 void hlecount_svc(int num) { (void)num; }
 int svc_thread(int num, uint64_t *regs) { (void)num; (void)regs; return 0; }
 module_t *module_of(const void *p) { (void)p; return NULL; }

@@ -5,6 +5,17 @@ static module_t modules[1];
 module_t *g_mod = modules; int g_nmod = 1;
 static int writes;
 void dm_guest_write_prepare(void *p, size_t n) { (void)p; (void)n; writes++; }
+size_t dm_guest_read(uint64_t addr, void *out, size_t len) {
+    if (addr < 0x1000) return 0;
+    memcpy(out, (const void *)(uintptr_t)addr, len);
+    return len;
+}
+int dm_guest_write(uint64_t addr, const void *src, size_t len) {
+    if (addr < 0x1000) return -1;
+    memcpy((void *)(uintptr_t)addr, src, len);
+    return 0;
+}
+void dm_guest_describe(uint64_t addr, char *out, size_t len) { snprintf(out, len, "address %#llx", (unsigned long long)addr); }
 static int checks, failed;
 #define CHECK(c) do { checks++; if (!(c)) { failed++; fprintf(stderr, "failed line %d: %s\n", __LINE__, #c); } } while (0)
 
