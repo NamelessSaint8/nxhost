@@ -103,7 +103,7 @@ class Ci(unittest.TestCase):   # every workflow file, so the release workflow is
         self.assertEqual(w['jobs']['host-apple']['runs-on'], 'macos-26')
         self.assertEqual(w['jobs']['host-android']['runs-on'], 'ubuntu-22.04')   # x64: build.py would keep linux-x86_64 on an arm64 runner
         for ev in ('push', 'pull_request'):
-            self.assertEqual(sorted(on[ev]['paths']), ['.github/**', 'nxnative/**'], ev)
+            self.assertEqual(sorted(on[ev]['paths']), ['.github/**', 'nxnative/**', 'packaging/**'], ev)
         self.assertIn('workflow_dispatch', on)
         runs = {n: '\n'.join(s['run'] for s in j['steps'] if 'run' in s) for n, j in w['jobs'].items()}
         self.assertIn('make -C nxnative/dm/host GAME=01000A10041EA000', runs['host-apple'])   # the repo's own entry point, never a bespoke clang line
