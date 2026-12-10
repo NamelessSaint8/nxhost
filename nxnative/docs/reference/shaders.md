@@ -288,6 +288,14 @@ ARC version 7 archives use `0x50`-byte entries in Resident Evil 5 and `0x90`-byt
 - **Found on:** [Xenoblade Chronicles 3](../../dm/games/010074F013262000/README.md#files-and-shaders), whose note records the census and runtime key checks; [Xenoblade Chronicles 2](../../dm/games/0100E95004038000/README.md#files-and-shaders), with the same archive and standalone SLCT layouts on SDK 3.5.0; [Xenoblade Chronicles: Definitive Edition](../../dm/games/0100FF500E34A000/README.md#files-and-shaders), with loose containers.
 - **Format references:** [ARH1 layout](https://github.com/roccodev/ard-tools/blob/master/docs/arh1.md), [xc3_lib shader structures](https://github.com/ScanMountGoat/xc3_lib/blob/main/xc3_lib/src/spch.rs). The reader's lengths and keys were checked against the supplied game files.
 
+### Level-5 shader wrappers in CRI CPK archives
+
+- **Symptom:** The shader split omits `.vsb`, `.fsb`, `.gsb` and `.csb` programs in CRI CPK archives.
+- **Cause:** The `NNDXDHSC` version 1 header stores the GPU code range at `+0x48` and the NVN control range at `+0x50`. Each range is a 32-bit offset and size. Both platform variants use the same header.
+- **Fix:** `dxdhsc_shaders` in `shader_split.py` checks the ranges and verifies the NVN code length and stage. It enters each Maxwell shader as a single-stage program and skips the Switch 2 companion when its control section identifies NVN2.
+- **Found on:** [INAZUMA ELEVEN: Victory Road](../../dm/games/0100B36008F90000/README.md).
+- **Check:** `test_dxdhsc.py` covers loose files, archive members, NVN2 companions and invalid ranges.
+
 ### Needle shader containers in main and GFD archives
 
 - **Symptom:** the split finds no shaders, although `main` contains NVN control sections; it reports that no data record or code-address pair identifies their code areas.

@@ -146,6 +146,14 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** read-only mounts now use a per-directory name index built at the first lookup (`dir_index_get` in `hle_fs.c`), which also speeds up every file Wwise opens during play. In listings, now only `.dm-case-*` names (the only ones that carry the xattr) read it, directories take their type from `d_type`, and files use `fstatat` / `openat` relative to the directory.
 - **Found on:** [Fire Emblem Engage](../../dm/games/0100A6301214E000/README.md): with the name index the first frame came at 5.7 s on the Mac; with the listing fix too it comes at 1.8 s on the Mac (9.9 s → expected about 3 s on an iPhone), and the opening movie starts at 7 s instead of 49 s.
 
+### Exact ReadFile with read options
+
+- **Symptom:** `nn::fs::detail::FileAccessor::Read` faults at a low address such as `0xde4` after opening a file from a RomFS image.
+- **Cause:** The SDK's exact `ReadFile` overload with `ReadOption` ran on a host file handle. The SDK interpreted the handle as a pointer to its own file accessor.
+- **Fix:** `h_fs_ReadFileExactOpt` answers this overload through the existing exact read. It passes through I/O errors and fails a short read.
+- **Found on:** [INAZUMA ELEVEN: Victory Road](../../dm/games/0100B36008F90000/README.md) after confirming the initial language settings.
+- **Check:** `t_fs` exercises successful exact reads and short reads from a RomFS image through this overload.
+
 ### ReadFile into write-protected texture pool pages
 
 - **Symptom:** `[RED] fs ReadFile into … failed at +0 (EFAULT): VM region … protection 1`, now and then.
@@ -650,6 +658,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Symptom:** play report calls met entering the save select (3D World); undefined `nn::ldn::` / `nn::socket::` imports with no hook, found from the import list before they were met (Big Brain Academy).
 - **Fix:** hooked (`hle_net.c`, `hle_offline.c`): the `nifm` IP queries with SDK 10's `socket::InAddr` / `in_addr` mangling; `prepo::AddSessionId` / `AddInternetConnectionStatus`; `ldn::GetNetworkConfig`; SDK 11's socket overloads with plain `sockaddr` / `int` arguments (`Connect`, `Accept`, `GetSockName`, `Get` / `SetSockOpt`, `Fcntl`, `Recv`, `Send`).
 - **Found on:** [Super Mario 3D World + Bowser's Fury](../../dm/games/010028600EBDA000/README.md) (SDK 10: `nifm`, `prepo`); [Big Brain Academy: Brain vs. Brain](../../dm/games/0100620012D6E000/README.md) (SDK 11.4.3: LDN, sockets).
+
+### The retail server environment is available offline
+
+- **Symptom:** The SDK aborts with result `0xe8d` after it fails to connect to `nsd:a` and `nsd:u`.
+- **Cause:** `nn::nsd::GetApplicationServerEnvironmentType` opens a service session to read the installed environment. The game uses the enum during initialization even in offline mode.
+- **Fix:** `hle_offline.c` returns `ServerEnvironmentType::Lp` (`1`), which matches the `lp1` environment identifier the host already reports. [NSD command reference](https://switchbrew.org/wiki/Sockets_services#GetApplicationServerEnvironmentType)
+- **Found on:** [INAZUMA ELEVEN: Victory Road](../../dm/games/0100B36008F90000/README.md).
 
 ### Offline play report sends need a completed async context
 
