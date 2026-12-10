@@ -1,5 +1,5 @@
 # The C host compiled in CI, one job per target: the Apple arm64 host through dm/host/Makefile and the Android arm64 host through dm/android/build.py, on every push and pull request that touches
-# nxnative/ or .github/. A break in the host therefore names its target on the push that caused it (QUAL-09, D-09).
+# nxnative/, packaging/ or .github/. A break in the host therefore names its target on the push that caused it (QUAL-09, D-09).
 # A separate workflow file because GitHub's path filters are workflow-level: putting paths: on fork-ci.yml would also skip the four-host Python suite on documentation-only pushes.
 # Two independent jobs, no matrix and no needs:, so one target's failure never hides or cancels the other's verdict; each job's name is the target it compiles, so a red check names that target.
 # Read-only token and no secrets; every action pinned to a commit SHA; checkout keeps no credentials. Values reach run scripts through env:, and the only game is the literal constant below —
@@ -8,9 +8,9 @@ name: host-build
 
 on:
   push:
-    paths: [ 'nxnative/**', '.github/**' ]
+    paths: [ 'nxnative/**', 'packaging/**', '.github/**' ]
   pull_request:
-    paths: [ 'nxnative/**', '.github/**' ]
+    paths: [ 'nxnative/**', 'packaging/**', '.github/**' ]
   workflow_dispatch:
 
 permissions:
