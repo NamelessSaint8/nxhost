@@ -43,6 +43,7 @@ struct dm_flags g_flag;
 pthread_key_t g_keytlr;
 uint32_t dm_sf_new(const char *name) { (void)name;assert(0 && "memory fixture does not issue service IPC");return 0; }
 int dm_sf_close_object(uint32_t handle) { (void)handle; assert(0 && "memory fixture does not close service objects"); return 0; }
+int dm_sf_is_irs_memory(uint32_t handle) { return handle == 0x20000; }
 void hlecount_svc(int num) { (void)num; }
 int svc_thread(int num, uint64_t *regs) { (void)num; (void)regs; return 0; }
 void dm_backtrace(uint64_t fp) { (void)fp; }
@@ -598,9 +599,24 @@ static void tagged_unreal_stack(void) {
 }
 static void *init_worker(void *arg) { *(uint64_t *)arg = info(I_AliasAddr); return NULL; }
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--irs-memory")) {
+        uintptr_t status = info(I_AliasAddr);
+        uint64_t regs[31] = {0x20000, status, DM_IRS_STATUS_SIZE, 1};
+        svc_dispatch(0x13, regs, 0);
+        assert(regs[0] == 0);
+        expect(status, status, DM_IRS_STATUS_SIZE, MEM_STATE_SHARED, 0, 1);
+        for (unsigned i = 0; i < DM_IRS_CAMERA_COUNT; i++)
+            assert(*(const uint32_t *)(status + i * DM_IRS_CAMERA_STRIDE) == 2);
+        assert(pages(1, status, P) == BAD && pages(0, status, P) == BAD);
+        assert(call(0x14, 0x20001, status, DM_IRS_STATUS_SIZE) != 0);
+        assert(call(0x14, 0x20000, status, DM_IRS_STATUS_SIZE) == 0);
+        assert(pages(1, status, P) == 0 && *(const uint32_t *)status == 0);
+        assert(pages(0, status, P) == 0);
+        puts("IRS shared status page passed");
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--tagged-stack-probe")) {
-        stack = info(I_StackAddr);
-        heap = info(I_HeapAddr);
+        stack = info(I_StackAddr); heap = info(I_HeapAddr);
         tagged_unreal_stack();
         puts("tagged Unreal stack mapping and copyback passed");
         return 0;
@@ -636,8 +652,7 @@ int main(int argc, char **argv) {
     for (unsigned i = 0; i < 8; ++i) { assert(!pthread_join(threads[i], NULL)); assert(addresses[i] == addresses[0]); }
     alias = addresses[0]; stack = info(I_StackAddr); heap = info(I_HeapAddr);
     query_gap(); lazy_commit(); alias_lifecycle(); diagnostic_read(); ownership(); module_sources(); module_back_patch(); failures(); release_fallback(); concurrency(); fragmented_queries();
-    guest_helper();
-    tagged_unreal_stack();
+    guest_helper(); tagged_unreal_stack();
     if (!DM_GAME_MEM_MAP_LIMIT) metadata_limit();
 #ifdef TEST_REAL_DIRTY
     dirty_integration();

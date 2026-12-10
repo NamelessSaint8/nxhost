@@ -1,0 +1,35 @@
+# Android profile for the Japanese Master Collection v1.4.1 gameplay program (index 2).
+
+# ---- Identity ----
+title_id	0100D0B01C4F4002
+program_id	0100D0B01C4F4002
+
+# ---- App ----
+name	METAL GEAR SOLID 4: Guns of the Patriots - Master Collection Version
+ipa	MetalGearSolid4GunsOfThePatriotsMasterCollection.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v262144	1.4.1	main=3f3713a6149c24fa0d3c6ef3d9fc1f0b	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v262144
+shader_versions	v262144
+
+# ---- Files ----
+# every module main imports from
+modules	main sdk
+romfs_marker	jp/dat_uncompressed.2.pak
+zip_store	.bank:.bk2:.dar:.dld:.dlz:.pak:.slot:.ssp:.tgs:.ttf:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB − 544 MB of bss (counted as used memory): a 2816 MB heap region
+mem_reserve	0xe0000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+# the decoded shader code archives: the engine's global shaders and the game's material shaders
+shader_groups	ShaderArchive-Global-=global ShaderArchive-=game
+shader_note	METAL GEAR SOLID 4: Guns of the Patriots - Master Collection Version shaders

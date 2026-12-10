@@ -891,6 +891,7 @@ static Result fs_open_file(uint64_t *out, const char *path, int mode, enum fs_ac
         if ((ent->flags & IMG_ENT_DAMAGED) && !(__atomic_fetch_or(&ent->flags, IMG_ENT_REPORTED, __ATOMIC_RELAXED) & IMG_ENT_REPORTED))
             LOG("[RED] fs %s failed the NCA's hash check when it was extracted (a damaged NSP, --allow-damaged); its bytes may be wrong", path);
         *out = FH_OUT(IMG_HANDLE(mi, k));
+        fslog_init();
         if (g_flag.fs) LOG("fs open [%.2fs] %s mode=%d → image entry %lld", (now_ns() - g_t0_ns) / 1e9, path, mode, (long long)k);
         return RES_OK;
     }
@@ -1441,6 +1442,23 @@ HLE_FORCE("_ZN2nn2fs14CloseDirectoryENS0_15DirectoryHandleE", "fsp-srv → close
     dirh_t *h = (dirh_t *)hh; if (h->d) closedir(h->d); if (h->od) closedir(h->od); free(h->snap); free(h);
 }
 
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_open_directory(uint64_t *out, const char *path, int32_t mode)
+{
+    return h_fs_OpenDirectory(out, path, mode);
+}
+
+uint32_t dm_a32_fs_read_directory(int64_t *count, void *entries, uint64_t handle, int64_t maximum)
+{
+    return h_fs_ReadDirectory(count, entries, handle, maximum);
+}
+
+void dm_a32_fs_close_directory(uint64_t handle)
+{
+    h_fs_CloseDirectory(handle);
+}
+#endif
+
 // ---------- Overloads from newer SDKs (SDK 16: MountRom without a cache, ReadFile without the bytes-read output / with read options, directory entry count) ----------
 HLE_FORCE("_ZN2nn2fs8MountRomEPKc", "fsp-srv; rom → host RomFS directory (overload without the cache arguments)", Result, h_fs_MountRom1, const char *name) { return h_fs_MountRom(name, NULL, 0); }
 // ReadFile without the bytes-read output: the read must be complete; a short read (past the end of file) is returned as a failure
@@ -1467,6 +1485,12 @@ HLE_FORCE("_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE", "fsp-srv
     }
     closedir(d); *out = n; return RES_OK;
 }
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_directory_entry_count(int64_t *out, uint64_t handle)
+{
+    return h_fs_DirCount(out, handle);
+}
+#endif
 // Whether save data exists: the host's save directory is created at mount time, so from the game's point of view it always exists (EnsureSaveData always succeeds too)
 HLE_FORCE("_ZN2nn2fs18IsSaveDataExistingERKNS_7account3UidE", "fsp-srv; save data always exists (returns bool)", unsigned, h_fs_SaveExists, const void *uid) { (void)uid; return 1; }
 // File system access log and thread priority: on the real device both ask fsp-srv (the access log switch lives in the service); the host has no access log and priority does not affect pread

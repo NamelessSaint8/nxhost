@@ -694,13 +694,15 @@ void svc_thread_dump(void) {
         // at the SVC wrapper, so the words of its stack that point into a module are listed, nearest first, with x19-x28. The gate block's sp (regs[99]) holds the x29 / x30 the block
         // pushed (x30 = the return address into the wrapper's caller, which the backtrace skips: the wrappers are leaf functions), the guest stack at the SVC follows at +16.
         // Read page by page up to the first unreadable one: a thread waiting near its stack top (a shallow worker) has PROT_NONE stack region above it, and one read would fail whole
-        uint64_t *sr = atomic_load(&t->svc_regs);
+        const uint64_t *saved_regs = t->exited ? NULL : atomic_load(&t->svc_regs);
+        uint64_t sr[100]; vm_size_t sr_size = 0;
         // Not only a waiting thread: one that sleeps or yields in a loop (a movie player polling) is in an SVC too, and its stack is the only place its loop shows
-        if (sr) { uint64_t stk[160]; size_t got = 0; vm_address_t sa = (vm_address_t)sr[99]; const vm_size_t pg = (vm_size_t)getpagesize();
+        if (saved_regs && !vm_read_overwrite(mach_task_self(), (vm_address_t)saved_regs, sizeof sr, (vm_address_t)sr, &sr_size) && sr_size == sizeof sr) {
+            uint64_t stk[160]; size_t got = 0; vm_address_t sa = (vm_address_t)sr[99]; const vm_size_t pg = (vm_size_t)getpagesize();
             while (got < sizeof stk) { vm_size_t n = sizeof stk - got, g4 = 0, room = pg - ((sa + got) & (pg - 1)); if (n > room) n = room;
                 if (vm_read_overwrite(mach_task_self(), sa + got, n, (vm_address_t)((uint8_t *)stk + got), &g4) || g4 != n) break;
                 got += n; }
-            if (got >= 16 && atomic_load(&t->svc_regs) == sr) {   // still in that SVC: the words are its stack, not a later frame's
+            if (got >= 16 && atomic_load(&t->svc_regs) == saved_regs) {   // still in that SVC: the words are its stack, not a later frame's
                 char sl[1100]; int q = snprintf(sl, sizeof sl, "[dm]   %#x guest stack:", t->handle), nfr = 0;
                 for (int i = 0; i < (int)(got / 8) && nfr < 16 && q < (int)sizeof sl - 40; i++) { module_t *m2 = module_of((void *)stk[i]);
                     if (m2 && stk[i] - (uint64_t)m2->base < m2->text_end) { q += snprintf(sl + q, sizeof sl - q, " [%d]%s+%#llx", i * 8, m2->name, stk[i] - (uint64_t)m2->base); nfr++; } }
@@ -1158,6 +1160,24 @@ static int svc_thread_impl(int num, uint64_t *regs) {
 }
 
 // ---------- SystemEvent of the service layer ----------
+uint32_t hle_new_event(uint32_t *write_end) {
+    uint64_t regs[31] = {0};
+    svc_thread_impl(0x45, regs);
+    *write_end = (uint32_t)regs[1];
+    return (uint32_t)regs[2];
+}
+int hle_signal_event_handle(uint32_t write_end) {
+    pthread_mutex_lock(&G);
+    event_t *event = h_peek(write_end, O_EVENT_W);
+    if (event) { event->signaled = 1; wake_sync_waiters(event); }
+    pthread_mutex_unlock(&G);
+    return event != NULL;
+}
+void hle_close_event_handle(uint32_t handle) {
+    uint64_t regs[31] = {handle};
+    svc_thread_impl(0x16, regs);
+}
+
 // Real device: the service hands the read end of a kernel event to the client, and the guest waits on it through SDK nn::os. Host: on a guest thread, call the SDK's own
 // CreateSystemEvent(inter-process=true), and the SDK creates the kernel event through SVC 0x45; the write-end handle is recorded, after which any thread (including the host audio thread) can signal it.
 // The binding table (g_se) sits with the handle table at the top: CloseHandle unbinds through it

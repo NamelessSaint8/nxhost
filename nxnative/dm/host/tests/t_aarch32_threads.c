@@ -118,6 +118,20 @@ static void select_thread(struct dm_a32_threads *threads, int rotate, uint32_t h
     assert(dm_a32_threads_handle(threads) == handle);
 }
 
+static void test_start_lower_priority_on_same_core(void)
+{
+    struct fixture f = {0};
+    struct dm_a32_threads *threads = new_threads(&f);
+    const uint32_t worker = create_worker(threads, ARM_ENTRY, 45);
+    assert(svc(threads, DM_A32_SVC_SET_THREAD_CORE_MASK, worker, 0, 1, 0, 0) == DM_A32_SVC_RESUME);
+    assert(dm_a32_threads_current(threads)->regs[0] == 0);
+    assert(svc(threads, DM_A32_SVC_START_THREAD, worker, 0, 0, 0, 0) == DM_A32_SVC_RESUME);
+    assert(dm_a32_threads_current(threads)->regs[0] == 0);
+    select_thread(threads, 0, DM_A32_MAIN_THREAD_HANDLE);
+    select_thread(threads, 1, worker);
+    dm_a32_threads_destroy(threads);
+}
+
 static void test_thread_lifecycle(void)
 {
     struct fixture f = {0};
@@ -150,6 +164,14 @@ static void test_thread_lifecycle(void)
     assert(child->fpscr == main->fpscr && child->tls_readonly == TLS_BASE + 0x200 && child->tls_readwrite == 0);
     assert(svc(threads, DM_A32_SVC_GET_THREAD_PRIORITY, 0, 0xffff8000, 0, 0, 0) == DM_A32_SVC_RESUME);
     assert(child->regs[0] == 0 && child->regs[1] == 41);
+    assert(svc(threads, DM_A32_SVC_SET_THREAD_PRIORITY, 0xffff8000, 39, 0, 0, 0) == DM_A32_SVC_RESUME);
+    assert(child->regs[0] == 0);
+    assert(svc(threads, DM_A32_SVC_GET_THREAD_PRIORITY, 0, 0xffff8000, 0, 0, 0) == DM_A32_SVC_RESUME);
+    assert(child->regs[0] == 0 && child->regs[1] == 39);
+    assert(svc(threads, DM_A32_SVC_SET_THREAD_PRIORITY, 0xffff8000, 64, 0, 0, 0) == DM_A32_SVC_RESUME);
+    assert(child->regs[0] == 0xe001);
+    assert(svc(threads, DM_A32_SVC_SET_THREAD_PRIORITY, 0xffff7fff, 39, 0, 0, 0) == DM_A32_SVC_RESUME);
+    assert(child->regs[0] == 0xe401);
     assert(svc(threads, DM_A32_SVC_GET_CURRENT_PROCESSOR_NUMBER, 0, 0, 0, 0, 0) == DM_A32_SVC_RESUME);
     assert(child->regs[0] == 1);
     assert(svc(threads, CLOSE_HANDLE, worker, 0, 0, 0, 0) == DM_A32_SVC_RESUME);
@@ -627,6 +649,7 @@ static void test_notification_delivery(void)
 
 int main(void)
 {
+    test_start_lower_priority_on_same_core();
     test_thread_lifecycle();
     test_waits_and_timers();
     test_thread_core_masks();

@@ -100,9 +100,11 @@ One row per profile; the notes are each profile's `README.md`.
 | [Hollow Knight: Silksong](010013C00E930000/README.md) | `010013C00E930000` | 1.0.30000 | 20.5.8 | Unity 6000.0.50f1 IL2CPP | NVN |
 | [Hyrule Warriors: Age of Calamity](01002B00111A2000/README.md) | `01002B00111A2000` | 1.3.0 | 9.6.0 | Koei Tecmo's KTGL | NVN |
 | [Hyrule Warriors: Definitive Edition](0100AE00096EA000/README.md) | `0100AE00096EA000` | 1.0.1 | 3.5.1 | Koei Tecmo's KTGL | NVN |
+| [INAZUMA ELEVEN: Victory Road](0100B36008F90000/README.md) | `0100B36008F90000` | 5.0.0 | 20.5.15 | Level-5's engine, CRIWARE | NVN |
 | [Kingdom Hearts Final Mix](010090C022978001/README.md) | `010090C022978001` | 1.0.0 (collection program 1) | 20.5.24 | Square Enix | Vulkan |
 | [Kirby and the Forgotten Land](01004D300C5AE000/README.md) | `01004D300C5AE000` | 1.1.0 | 11.4.0 | HAL Laboratory's engine (NintendoWare) | NVN |
 | [Luigi's Mansion 3](0100DCA0064A6000/README.md) | `0100DCA0064A6000` | 1.4.0 | 7.3.2 | Next Level Games' engine | NVN |
+| [Mario & Luigi: Brothership](01006D0017F7A000/README.md) | `01006D0017F7A000` | 1.0.0 | 12.3.2 | Unreal Engine 4.27.2, Wwise | NVN |
 | [Mario Golf: Super Rush](0100C9C00E25C000/README.md) | `0100C9C00E25C000` | 4.0.0 | 11.4.0 | Camelot's engine, NintendoWare | NVN |
 | [Mario Kart 8 Deluxe](0100152000022000/README.md) | `0100152000022000` | 4.0.0, 4.0.1 | 4.4.0 | Nintendo (sead / agl / gsys, NintendoWare, Pia) | NVN |
 | [Mario + Rabbids Kingdom Battle](010067300059A000/README.md) | `010067300059A000` | 1.9.589692 | 4.4.0 | Ubisoft Snowdrop | NVN |
@@ -184,13 +186,17 @@ One row per profile; the notes are each profile's `README.md`.
 | Game | Title ID | Build | Runtime | Graphics |
 |---|---|---|---|---|
 | [INAZUMA ELEVEN: Victory Road](0100B36008F90000/README.md) | `0100B36008F90000` | 5.0.0 | Native AArch64 | NVN |
+| [L.A. Noire](0100830004FB6000/README.md) | `0100830004FB6000` | 1.2 | Native AArch64 | NVN |
 | [LEGO Star Wars: The Skywalker Saga](010042D00D900000/README.md) | `010042D00D900000` | 1.10.0 | Native AArch64 | NVN |
 | [Luigi’s Mansion 2 HD](010048701995E000/README.md) | `010048701995E000` | 1.0.0 | AArch32 translated by Dynarmic | NVN |
+| [Mario & Luigi: Brothership](01006D0017F7A000/README.md) | `01006D0017F7A000` | 1.0.0 | Native AArch64 | NVN |
 | [Mario Tennis Aces](0100BDE00862A000/README.md) | `0100BDE00862A000` | 3.1.1 | Native AArch64 | NVN |
 | [Metal Gear Solid — Master Collection Version](0100C1301A9C2000/README.md) | `0100C1301A9C2000` | 3.0.0 | Native AArch64 | NVN |
 | [Metal Gear Solid 2: Sons of Liberty](0100A4301AA0C001/README.md) | `0100A4301AA0C001` | 2.1.0 | Native AArch64 | NVN |
 | [Metal Gear Solid 3: Snake Eater](010047F01AA10001/README.md) | `010047F01AA10001` | 3.0.0 | Native AArch64 | NVN |
+| [Metal Gear Solid 4: Guns of the Patriots](0100D0B01C4F4002/README.md) | `0100D0B01C4F4002` | 1.4.1 | Native AArch64 | NVN |
 | [Metroid Prime 4: Beyond](010019A01E2F2000/README.md) | `010019A01E2F2000` | 1.1.0 | Native AArch64 | NVN |
+| [Ni no Kuni: Wrath of the White Witch](0100E5600D446000/README.md) | `0100E5600D446000` | 1.0.2 | AArch32 translated by Dynarmic | NVN |
 | [Princess Peach: Showtime!](01007A3009184000/README.md) | `01007A3009184000` | 1.0.0 | Native AArch64 | NVN |
 | [Resident Evil 5](010018100CD46000/README.md) | `010018100CD46000` | 1.0.0 | Native AArch64 | NVN |
 

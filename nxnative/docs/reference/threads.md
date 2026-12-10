@@ -37,6 +37,21 @@ Guest threads, their synchronization and how the host schedules them. Each entry
 - **Cause:** a `SetThreadCoreMask` that pins a thread to other cores (ideal core −3 = keep) left the ideal core outside the new mask, so `GetCurrentProcessorNumber` reported a core the thread cannot run on.
 - **Fix:** the host moves the ideal core into the new mask, as Horizon does, so `GetCurrentProcessorNumber` reports a core the thread can run on.
 
+### AArch32 thread startup preserves the higher-priority caller
+
+- **Symptom:** the game keeps presenting black frames after confirming New Game.
+- **Cause:** AArch32 `StartThread` always rotated to another runnable thread. The transition worker, pinned to the caller's core at a lower priority, cleared the job state before the caller set it to busy. The caller then waited for a completion that had already happened.
+- **Fix:** mark the worker runnable and return to the caller when a lower-priority worker is pinned to its core. The scheduler can run it when the caller yields or blocks.
+- **Check:** the AArch32 thread test verifies that the caller keeps running immediately after `StartThread` and that the worker runs on the next explicit rotation.
+- **Found on:** [Ni no Kuni: Wrath of the White Witch](../../dm/games/0100E5600D446000/README.md).
+
+### AArch32 GetInfo reports the process core mask
+
+- **Symptom:** the AArch32 runner stops at `GetInfo` type 0 when the title starts its in-game workers.
+- **Cause:** the thread SVCs exposed a virtual CPU topology, and the matching process information query was missing.
+- **Fix:** return the same process core mask that AArch32 thread affinity validation uses.
+- **Found on:** [Ni no Kuni: Wrath of the White Witch](../../dm/games/0100E5600D446000/README.md).
+
 ### Ideal core −2 resolves to the process default core
 
 - **Symptom:** crash indexing a per-core table with a huge offset (index −2).

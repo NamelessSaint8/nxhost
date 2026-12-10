@@ -1,0 +1,9 @@
+# Ni no Kuni: Wrath of the White Witch 1.0.2. Provisional translated AArch32 profile.
+status	experimental
+package	org.nx2a.ninokuni1.a32boot
+runtime	aarch32
+orientation	landscape
+env	DM_A32_BOOT_SECONDS=0
+env	DM_PIN_REPLAY=prime
+env	DM_VK_SYNC_PRESENT=1
+benchmark	motorville v131072 45 After the opening and the talk tutorial, walk Oliver back and forth on the sidewalk outside Leila's Milk Bar.

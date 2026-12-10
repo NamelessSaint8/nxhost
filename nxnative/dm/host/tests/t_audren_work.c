@@ -65,6 +65,7 @@ static void sdk_close(void *obj, void *state) {
     closes++;
 }
 void *guest_sym(const char *name) {
+    if (!strcmp(name, "_ZN2nn5audio29ExecuteAudioRendererRenderingENS0_19AudioRendererHandleE")) return sdk_size;
     if (!strcmp(name, hle_force_h_ar_WorkSize.name)) return sdk_size;
     if (!strcmp(name, hle_force_h_ar_Open.name)) return sdk_open_ev;
     if (!strcmp(name, hle_force_h_ar_Open0.name)) return sdk_open;
@@ -84,7 +85,7 @@ void *dm_guest_thread_spawn(void (*fn)(void *), void *arg, int prio, size_t stac
     (void)fn; (void)arg; (void)prio; (void)stack; starts++; return (void *)1;
 }
 void dm_guest_thread_join(void *tt) {
-    assert(tt == (void *)1 && !atomic_load(&g_open));
+    assert(tt == (void *)1 && !atomic_load(&g_running));
     assert(((uint8_t *)sdk_work)[SDK_WORK - 1] == 0x5a);   // storage also survives the render thread
     joins++;
 }
@@ -148,7 +149,7 @@ int main(void) {
         assert(!memcmp(param, saved, sizeof param));
         if (route) {
             assert((uint8_t *)sdk_event >= (uint8_t *)g_rev && (uint8_t *)sdk_event < (uint8_t *)(g_rev + 4));
-            assert(g_handle[1] == (event_in_handle ? sdk_event : (uint8_t *)sdk_work + 0x80));
+            assert(g_ar[0].handle[1] == (event_in_handle ? sdk_event : (uint8_t *)sdk_work + 0x80));
             memset(event, 0xee, sizeof event);   // the game may reuse its object at once (LEGO Star Wars: on its stack; Little Nightmares): nothing refers to it
         }
         int d = event_destroys;
@@ -182,7 +183,21 @@ int main(void) {
         assert(handle[0] == work && allocations == a && !map_key);
         h_ar_Close(handle[0], handle[1]);
     }
+    void *second_work, *second[2];
+    assert(!posix_memalign(&second_work, WORK_PAGE, SDK_WORK));
+    s = starts;
+    assert(!h_ar_Open0(handle, param, work, SDK_WORK));
+    assert(!h_ar_Open0(second, param, second_work, SDK_WORK));
+    assert(starts == s + 1 && joins == s);
+    sdk_work = work;
+    h_ar_Close(handle[0], handle[1]);
+    assert(!g_ar[0].handle[0] && g_ar[1].handle[0] == second[0] && atomic_load(&g_running));
+    assert(joins == s);
+    sdk_work = second_work;
+    h_ar_Close(second[0], second[1]);
+    assert(!g_ar[1].handle[0] && !atomic_load(&g_running) && joins == starts);
+    free(second_work);
     free(work);
-    puts("audren work buffer: Horizon sizing fixtures, both opens, nested open, failures and close lifetime passed");
+    puts("audren work buffer: Horizon sizing, nested open, failures and concurrent renderer close lifetime passed");
     return 0;
 }

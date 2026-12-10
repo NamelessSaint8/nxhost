@@ -1,0 +1,6 @@
+# The LUT's 32 layer indices travel in location 1.x. Carry the numeric value
+# through all three stages because the Adreno 840 loses subnormal float payloads.
+# shader key	stage	location	component (0 = x)
+25dadade83d69970	vs	1	0
+439bed623be839b2	gs	1	0
+a7aa2c119e1ea39f	ps	1	0

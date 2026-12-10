@@ -22,6 +22,7 @@ void hle_signal_system_event(void *g) {
 void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; }
 module_t *module_of(const void *p) { (void)p; return NULL; }   // call sites in the log: no guest modules in the unit test
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }   // hle_svc.c: no guest address space in the unit test, so the big-stack take-overs (Start / Stop / CloseAudioOut, hle_bigstack.c) run on the calling host stack
+void dm_guest_write_prepare(void *addr, size_t len) { (void)addr; (void)len; }   // fixture buffers are writable host memory
 void dm_host_helper_qos(qos_class_t q) { (void)q; }   // hle_thread.c: the helper threads keep the default class in the unit test
 
 typedef struct {
@@ -45,8 +46,8 @@ static uint64_t available_bytes(aout *a) {
     uint32_t qh = atomic_load_explicit(&a->q_head, memory_order_relaxed);
     uint32_t qt = atomic_load_explicit(&a->q_tail, memory_order_acquire);
     if (qh == qt) return 0;
-    uint64_t bytes = a->q[qh & (QMAX - 1)]->size - a->pos;
-    for (uint32_t i = qh + 1; i != qt; i++) bytes += a->q[i & (QMAX - 1)]->size;
+    uint64_t bytes = a->q[qh & (QMAX - 1)].size - a->pos;
+    for (uint32_t i = qh + 1; i != qt; i++) bytes += a->q[i & (QMAX - 1)].size;
     return bytes;
 }
 
@@ -117,7 +118,35 @@ static int stop_pending(void) {
     printf("Stop releases partial/pending buffers in order, signals and preserves pre-start buffers: %s\n",failed?"FAIL":"PASS");
     atomic_store(&g_sig,0); return failed;
 }
+static int renderer_buffer_clock(void) {
+    // Use synthetic callbacks so the release cadence is checked independently of the audio device.
+    setenv("DM_AUDIO", "0", 1);
+    setenv("DM_AUDIO_RING_MS", "80", 1);
+    void *out = dm_pcmout_open(2);
+    aout *a = ao(out);
+    atomic_store(&a->state, STATE_STARTED);
+    int16_t pcm[4][240 * 2] = {{0}};
+    gbuf buffers[4];
+    for (size_t i = 0; i < 4; i++) {
+        pcm[i][0] = (int16_t)(i + 1);
+        buffers[i] = (gbuf){pcm[i], sizeof pcm[i], sizeof pcm[i]};
+        if (!dm_pcmout_append(out, &buffers[i])) return 1;
+    }
+    for (size_t i = 0; i < 4; i++) {
+        int16_t device[240 * 2];
+        pull(a, (uint8_t *)device, sizeof device);
+        if (device[0] != pcm[i][0] || dm_pcmout_released(out) != &buffers[i] || dm_pcmout_released(out)) {
+            fprintf(stderr, "AudioRenderer did not play and release exactly one buffer per device block\n");
+            return 1;
+        }
+    }
+    dm_pcmout_close(out);
+    return 0;
+}
+
 int main(void) {
+    if (renderer_buffer_clock()) return 1;
+    setenv("DM_AUDIO_RING_MS", "0", 1);   // The queue tests consume PCM immediately.
     if (stop_pending()) return 1;
     char out[64], ev[64]; uint8_t prm[16];
     test_ctx t = {0};

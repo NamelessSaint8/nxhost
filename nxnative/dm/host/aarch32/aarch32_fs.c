@@ -17,12 +17,21 @@ enum {
     RESULT_PATH_NOT_FOUND = 0x202,
     RESULT_OUT_OF_HANDLES = 0xd201,
     RESULT_INVALID_POINTER = 0xe601,
+    RESULT_OUT_OF_RANGE = 0xee01,
 };
 
 static int result(uint32_t regs[16], uint32_t value)
 {
     regs[0] = value;
     return 0;
+}
+
+static struct dm_a32_fs_directory *lookup_directory(struct dm_a32_fs *fs, uint32_t token)
+{
+    if (!token) return NULL;
+    for (unsigned i = 0; i < DM_A32_FS_DIRECTORY_LIMIT; ++i)
+        if (fs->directories[i].guest_handle == token) return &fs->directories[i];
+    return NULL;
 }
 
 static uint32_t load_u32(const uint8_t bytes[4])
@@ -112,10 +121,26 @@ static void close_file(struct dm_a32_fs_file *file)
     *file = (struct dm_a32_fs_file){0};
 }
 
+static void close_directory(struct dm_a32_fs_directory *directory)
+{
+    dm_a32_fs_close_directory(directory->host_handle);
+    *directory = (struct dm_a32_fs_directory){0};
+}
+
 void dm_a32_fs_cleanup(struct dm_a32_fs *fs)
 {
     for (unsigned i = 0; i < DM_A32_FS_FILE_LIMIT; ++i)
         if (fs->files[i].guest_handle) close_file(&fs->files[i]);
+    for (unsigned i = 0; i < DM_A32_FS_DIRECTORY_LIMIT; ++i)
+        if (fs->directories[i].guest_handle) close_directory(&fs->directories[i]);
+}
+
+static int next_guest_handle(struct dm_a32_fs *fs, uint32_t *token)
+{
+    if (fs->last_guest_handle > UINT32_MAX - 4) return -1;
+    *token = fs->last_guest_handle ? fs->last_guest_handle + 4 : FIRST_GUEST_FILE;
+    fs->last_guest_handle = *token;
+    return 0;
 }
 
 static int open_file(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs[16])
@@ -129,7 +154,6 @@ static int open_file(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs
                 !(mode & (FILE_OPEN_READ | FILE_OPEN_WRITE)) ||
                 ((mode & FILE_OPEN_APPEND) && !(mode & FILE_OPEN_WRITE))) : mode != FILE_OPEN_READ)
         return result(regs, RESULT_FS_FAILURE);
-    if (fs->last_guest_handle > UINT32_MAX - 4) return result(regs, RESULT_OUT_OF_HANDLES);
     struct dm_a32_fs_file *slot = NULL;
     for (unsigned i = 0; i < DM_A32_FS_FILE_LIMIT; ++i) {
         if (!fs->files[i].guest_handle) {
@@ -145,8 +169,11 @@ static int open_file(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs
     if (rc) return result(regs, rc);
     // Recycle table slots, never token values, including after a failed copy
     // to the guest output. Host handles may have significant high bits.
-    const uint32_t token = fs->last_guest_handle ? fs->last_guest_handle + 4 : FIRST_GUEST_FILE;
-    fs->last_guest_handle = token;
+    uint32_t token;
+    if (next_guest_handle(fs, &token)) {
+        dm_a32_fs_close_file(handle);
+        return result(regs, RESULT_OUT_OF_HANDLES);
+    }
     if (write_number(cpu, output, token, 4)) {
         dm_a32_fs_close_file(handle);
         return result(regs, RESULT_INVALID_POINTER);
@@ -154,6 +181,77 @@ static int open_file(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs
     *slot = (struct dm_a32_fs_file){.host_handle = handle, .guest_handle = token,
                                    .mode = (uint8_t)mode, .save = (uint8_t)save};
     return result(regs, 0);
+}
+
+static int open_directory(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs[16])
+{
+    const uint32_t output = regs[0], mode = regs[2];
+    if (!writable_output(cpu, output, 4)) return result(regs, RESULT_INVALID_POINTER);
+    char path[PATH_CAPACITY];
+    if (copy_path(cpu, regs[1], path)) return result(regs, RESULT_INVALID_POINTER);
+    struct dm_a32_fs_directory *slot = NULL;
+    for (unsigned i = 0; i < DM_A32_FS_DIRECTORY_LIMIT; ++i) {
+        if (!fs->directories[i].guest_handle) {
+            slot = &fs->directories[i];
+            break;
+        }
+    }
+    if (!slot) return result(regs, RESULT_OUT_OF_HANDLES);
+    uint32_t token;
+    if (next_guest_handle(fs, &token)) return result(regs, RESULT_OUT_OF_HANDLES);
+    uint64_t host = 0;
+    uint32_t rc = dm_a32_fs_open_directory(&host, path, (int32_t)mode);
+    if (rc) return result(regs, rc);
+    if (write_number(cpu, output, token, 4)) {
+        dm_a32_fs_close_directory(host);
+        return result(regs, RESULT_INVALID_POINTER);
+    }
+    *slot = (struct dm_a32_fs_directory){.host_handle = host, .guest_handle = token};
+    return result(regs, 0);
+}
+
+static int read_directory(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs[16])
+{
+    const uint32_t count_output = regs[0], entries = regs[1], token = regs[2];
+    uint8_t arguments[8];
+    if (!regs[13] || dm_a32_cpu_read(cpu, regs[13], arguments, sizeof arguments))
+        return result(regs, RESULT_INVALID_POINTER);
+    const int64_t maximum64 = (int64_t)((uint64_t)load_u32(arguments + 4) << 32 |
+                                        load_u32(arguments));
+    if (maximum64 < 0 || maximum64 > INT32_MAX) return result(regs, RESULT_OUT_OF_RANGE);
+    const int32_t maximum = (int32_t)maximum64;
+    struct dm_a32_fs_directory *directory = lookup_directory(fs, token);
+    if (!directory) return result(regs, RESULT_FS_FAILURE);
+    if (!writable_output(cpu, count_output, 8) ||
+        (maximum && (!entries || (uint64_t)entries +
+                    (uint64_t)(uint32_t)maximum * DM_A32_FS_DIRECTORY_ENTRY_SIZE >
+                    UINT64_C(1) << 32)))
+        return result(regs, RESULT_INVALID_POINTER);
+    const size_t capacity = (size_t)(uint32_t)maximum * DM_A32_FS_DIRECTORY_ENTRY_SIZE;
+    uint8_t *buffer = capacity ? malloc(capacity) : NULL;
+    if (capacity && !buffer) return result(regs, RESULT_FS_FAILURE);
+    int64_t count = 0;
+    uint32_t rc = dm_a32_fs_read_directory(&count, buffer, directory->host_handle, maximum);
+    if (!rc && ((count < 0 || (uint64_t)count > (uint32_t)maximum) ||
+                (count && dm_a32_cpu_write(cpu, entries, buffer,
+                    (size_t)count * DM_A32_FS_DIRECTORY_ENTRY_SIZE))))
+        rc = RESULT_INVALID_POINTER;
+    if (!rc && write_number(cpu, count_output, (uint64_t)count, 8)) rc = RESULT_INVALID_POINTER;
+    free(buffer);
+    return result(regs, rc);
+}
+
+static int count_directory(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs[16])
+{
+    const uint32_t output = regs[0];
+    const struct dm_a32_fs_directory *directory = lookup_directory(fs, regs[1]);
+    if (!directory) return result(regs, RESULT_FS_FAILURE);
+    if (!writable_output(cpu, output, 8)) return result(regs, RESULT_INVALID_POINTER);
+    int64_t count = 0;
+    uint32_t rc = dm_a32_fs_directory_entry_count(&count, directory->host_handle);
+    if (!rc && (count < 0 || count > INT32_MAX || write_number(cpu, output, (uint64_t)count, 8)))
+        rc = RESULT_INVALID_POINTER;
+    return result(regs, rc);
 }
 
 static int get_size(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs[16])
@@ -343,6 +441,14 @@ int dm_a32_fs_dispatch(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu,
         struct dm_a32_fs_file *file = lookup(fs, regs[0]);
         if (file) close_file(file);
         return 0; // Close returns void. A null or stale token has no live host handle.
+    }
+    case DM_A32_FS_OPEN_DIRECTORY: return open_directory(fs, cpu, regs);
+    case DM_A32_FS_READ_DIRECTORY: return read_directory(fs, cpu, regs);
+    case DM_A32_FS_COUNT_DIRECTORY: return count_directory(fs, cpu, regs);
+    case DM_A32_FS_CLOSE_DIRECTORY: {
+        struct dm_a32_fs_directory *directory = lookup_directory(fs, regs[0]);
+        if (directory) close_directory(directory);
+        return 0;
     }
     }
     return -1;

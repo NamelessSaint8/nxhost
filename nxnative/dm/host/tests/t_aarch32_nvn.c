@@ -4,6 +4,7 @@
 #include "nvn_protos.h"
 
 #include <assert.h>
+#include <stdlib.h>
 #include <string.h>
 
 enum {
@@ -30,6 +31,33 @@ enum {
 struct dm_a32_cpu { uint8_t memory[0x6000]; unsigned pinned; };
 static struct dm_a32_cpu *pool_cpu;
 static unsigned pin_calls, unpin_calls;
+
+void (*g_nvn_on_shader)(const uint8_t key[8], const void *control, uint64_t data, uint32_t ncode);
+
+int dm_a32_cpu_add_hook(struct dm_a32_cpu *cpu, uint32_t address, uint32_t expected,
+                       uint32_t id, int return_to_caller)
+{
+    (void)cpu; (void)address; (void)expected; (void)id; (void)return_to_caller;
+    return -1;   // the fixture dispatches entry points directly
+}
+
+int prog_key(const prog_t *program, unsigned stage, uint8_t key[8])
+{
+    (void)program; (void)stage; (void)key;
+    return 0;   // this fixture does not capture shaders
+}
+
+int prog_stage(const prog_t *program, unsigned stage)
+{
+    (void)program; (void)stage;
+    return -1;
+}
+
+void nvn_ctl_lens(const void *control, uint32_t *control_size, uint32_t *code_size)
+{
+    *control_size = 0x880;
+    memcpy(code_size, (const uint8_t *)control + 0x704, sizeof *code_size);
+}
 
 void *dm_a32_cpu_writable_span(struct dm_a32_cpu *cpu, uint32_t address, size_t size)
 {
@@ -258,7 +286,6 @@ static void pool_finalize(NVNmemoryPool *p)
     assert(pool_cpu->pinned & bit);
     if (bit == 2 && !command_ring.active) assert(finalized == 1); // Fatal-run cleanup releases command buffers first.
     if (bit == 1 && pool_finalizes) assert(texture_finalized == 4);
-    if (bit == 4) assert(programs_finalized >= 1);
     ++pool_finalizes;
 }
 
@@ -338,10 +365,18 @@ static void texture_builder_size(NVNtextureBuilder *b, int width, int height)
 {
     assert(b == texture_builder && width == 8 && height == 4);
 }
+static void texture_builder_size_3d(NVNtextureBuilder *b, int width, int height, int depth)
+{
+    assert(b == texture_builder && width == 8 && height == 4 && depth == 2);
+}
 static void texture_builder_levels(NVNtextureBuilder *b, int levels) { assert(b == texture_builder && levels == 1); }
 static void texture_builder_format(NVNtextureBuilder *b, NVNformat format)
 {
     assert(b == texture_builder && format == NVN_FORMAT_RGBA8);
+}
+static void texture_builder_samples(NVNtextureBuilder *b, int samples)
+{
+    assert(b == texture_builder && samples == 4);
 }
 static void texture_builder_flags(NVNtextureBuilder *b, int flags) { assert(b == texture_builder && flags == 1); }
 static void texture_builder_swizzle(NVNtextureBuilder *b, NVNtextureSwizzle r, NVNtextureSwizzle g,
@@ -349,6 +384,19 @@ static void texture_builder_swizzle(NVNtextureBuilder *b, NVNtextureSwizzle r, N
 {
     assert(b == texture_builder && r == NVN_TEXTURE_SWIZZLE_R && g == NVN_TEXTURE_SWIZZLE_R &&
            blue == NVN_TEXTURE_SWIZZLE_R && alpha == NVN_TEXTURE_SWIZZLE_G);
+}
+static void texture_builder_depth_stencil(NVNtextureBuilder *b, NVNtextureDepthStencilMode mode)
+{
+    assert(b == texture_builder && mode == NVN_TEXTURE_DEPTH_STENCIL_MODE_STENCIL);
+}
+static void texture_builder_layout(NVNtextureBuilder *b, const NVNpackagedTextureLayout *layout)
+{
+    assert(b == texture_builder);
+    if (layout) assert(layout->layout[0] == 3);
+}
+static void texture_builder_gl_name(NVNtextureBuilder *b, uint32_t name)
+{
+    assert(b == texture_builder && name == 42);
 }
 static size_t texture_builder_storage_alignment(const NVNtextureBuilder *b) { assert(b == texture_builder); return 32; }
 static size_t texture_builder_storage_size(const NVNtextureBuilder *b) { assert(b == texture_builder); return 160; }
@@ -516,6 +564,7 @@ static void color_blend_enable(NVNcolorState *s, int index, uint32_t enabled)
     assert(index == 3 && enabled == 1);
     store_state(s, state_word(s) | 0x100);
 }
+static void color_logic_op(NVNcolorState *s, NVNlogicOp op) { store_state(s, state_word(s) | (uint32_t)op << 20); }
 static void channel_mask_defaults(NVNchannelMaskState *s) { store_state(s, 0x12340000); }
 static void channel_mask(NVNchannelMaskState *s, int index, uint32_t r, uint32_t g, uint32_t b, uint32_t a)
 {
@@ -570,6 +619,14 @@ static void blend_func(NVNblendState *s, NVNblendFunc src_rgb, NVNblendFunc dst_
     const uint64_t word = state_double_word(s) | UINT64_C(0xabcd00000000);
     memcpy(s, &word, sizeof word);
 }
+static void blend_equation(NVNblendState *s, NVNblendEquation rgb, NVNblendEquation alpha)
+{
+    store_state(s, state_word(s) | (uint32_t)rgb << 8 | (uint32_t)alpha << 12);
+}
+static void blend_advanced_mode(NVNblendState *s, NVNblendAdvancedMode mode) { (void)s; (void)mode; }
+static void blend_advanced_overlap(NVNblendState *s, NVNblendAdvancedOverlap overlap) { (void)s; (void)overlap; }
+static void blend_advanced_premultiplied(NVNblendState *s, uint32_t enabled) { (void)s; (void)enabled; }
+static void blend_advanced_normalized(NVNblendState *s, uint32_t enabled) { (void)s; (void)enabled; }
 
 static void sampler_builder_device(NVNsamplerBuilder *b, NVNdevice *d) { assert(d == device); sampler_builder = b; }
 static void sampler_builder_defaults(NVNsamplerBuilder *b) { assert(b == sampler_builder); }
@@ -612,6 +669,9 @@ static void stream_stride(NVNvertexStreamState *s, ptrdiff_t stride)
     const uint64_t value = UINT64_C(0x11223344ffffffff);
     memcpy(s, &value, sizeof value);
 }
+static void stream_divisor(NVNvertexStreamState *s, int divisor) { assert(divisor == 4); (void)s; }
+static ptrdiff_t stream_get_stride(const NVNvertexStreamState *s) { (void)s; return 16; }
+static int stream_get_divisor(const NVNvertexStreamState *s) { (void)s; return 4; }
 static void attrib_defaults(NVNvertexAttribState *s) { store_state(s, 0x100); }
 static void attrib_format(NVNvertexAttribState *s, NVNformat format, ptrdiff_t offset)
 {
@@ -639,6 +699,7 @@ static NVNboolean program_set_shaders(NVNprogram *p, int count, const NVNshaderD
     program_control = stages[0].control;
     assert(program_control != dm_a32_cpu_writable_span(pool_cpu, SHADER_CONTROL, 0x880));
     assert(program_control[0x140] == 0xa6);
+    ((prog_t *)p)->sd[0] = stages[0];
     ++program_shaders;
     return 1;
 }
@@ -646,7 +707,7 @@ static NVNboolean program_set_shaders(NVNprogram *p, int count, const NVNshaderD
 static void program_finalize(NVNprogram *p)
 {
     assert(p == program);
-    if (!programs_finalized) assert((pool_cpu->pinned & 4) && program_control[0x140] == 0xa6);
+    if (!programs_finalized) assert(program_control[0x140] == 0xa6);
     ++programs_finalized;
 }
 
@@ -848,6 +909,13 @@ static void command_bind_texture(NVNcommandBuffer *c, NVNshaderStage stage, int 
     assert(handle == (7u | UINT64_C(0x1009) << 20));
     ++texture_binds;
 }
+static void command_bind_textures(NVNcommandBuffer *c, NVNshaderStage stage, int first, int count,
+                                  const NVNtextureHandle *handles)
+{
+    assert(c == command_buffer && recording && stage == NVN_SHADER_STAGE_FRAGMENT && first == 3 && count == 2);
+    assert(handles[0] == (7u | UINT64_C(0x1009) << 20) && handles[1] == handles[0] + 1);
+    texture_binds += count;
+}
 
 static void command_bind_uniform(NVNcommandBuffer *c, NVNshaderStage stage, int index,
                                  NVNbufferAddress address, size_t size)
@@ -991,6 +1059,11 @@ static NVNboolean queue_wait_sync(NVNqueue *q, const NVNsync *s)
     return 1;
 }
 
+static void unexpected_native_call(void)
+{
+    abort();
+}
+
 void *dm_a32_nvn_native_proc(const char *name)
 {
 #define MOCK(proc, implementation) \
@@ -1027,10 +1100,15 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnTextureBuilderSetDefaults, texture_builder_defaults)
     MOCK(nvnTextureBuilderSetTarget, texture_builder_target)
     MOCK(nvnTextureBuilderSetSize2D, texture_builder_size)
+    MOCK(nvnTextureBuilderSetSize3D, texture_builder_size_3d)
     MOCK(nvnTextureBuilderSetLevels, texture_builder_levels)
     MOCK(nvnTextureBuilderSetFormat, texture_builder_format)
+    MOCK(nvnTextureBuilderSetSamples, texture_builder_samples)
     MOCK(nvnTextureBuilderSetFlags, texture_builder_flags)
     MOCK(nvnTextureBuilderSetSwizzle, texture_builder_swizzle)
+    MOCK(nvnTextureBuilderSetDepthStencilMode, texture_builder_depth_stencil)
+    MOCK(nvnTextureBuilderSetPackagedTextureLayout, texture_builder_layout)
+    MOCK(nvnTextureBuilderSetGLTextureName, texture_builder_gl_name)
     MOCK(nvnTextureBuilderGetStorageAlignment, texture_builder_storage_alignment)
     MOCK(nvnTextureBuilderGetStorageSize, texture_builder_storage_size)
     MOCK(nvnTextureBuilderSetStorage, texture_builder_storage)
@@ -1074,6 +1152,7 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnCommandBufferSetStencilRef, command_stencil_ref)
     MOCK(nvnCommandBufferSetStencilValueMask, command_stencil_value_mask)
     MOCK(nvnCommandBufferBindTexture, command_bind_texture)
+    MOCK(nvnCommandBufferBindTextures, command_bind_textures)
     MOCK(nvnCommandBufferBindUniformBuffer, command_bind_uniform)
     MOCK(nvnCommandBufferBindVertexStreamState, command_bind_vertex_stream)
     MOCK(nvnCommandBufferBindVertexAttribState, command_bind_vertex_attrib)
@@ -1091,6 +1170,7 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnColorStateSetDefaults, color_defaults)
     MOCK(nvnColorStateSetAlphaTest, color_alpha_test)
     MOCK(nvnColorStateSetBlendEnable, color_blend_enable)
+    MOCK(nvnColorStateSetLogicOp, color_logic_op)
     MOCK(nvnChannelMaskStateSetDefaults, channel_mask_defaults)
     MOCK(nvnChannelMaskStateSetChannelMask, channel_mask)
     MOCK(nvnDepthStencilStateSetDefaults, depth_stencil_defaults)
@@ -1103,6 +1183,11 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnBlendStateSetDefaults, blend_defaults)
     MOCK(nvnBlendStateSetBlendTarget, blend_target)
     MOCK(nvnBlendStateSetBlendFunc, blend_func)
+    MOCK(nvnBlendStateSetBlendEquation, blend_equation)
+    MOCK(nvnBlendStateSetAdvancedMode, blend_advanced_mode)
+    MOCK(nvnBlendStateSetAdvancedOverlap, blend_advanced_overlap)
+    MOCK(nvnBlendStateSetAdvancedPremultipliedSrc, blend_advanced_premultiplied)
+    MOCK(nvnBlendStateSetAdvancedNormalizedDst, blend_advanced_normalized)
     MOCK(nvnSamplerBuilderSetDevice, sampler_builder_device)
     MOCK(nvnSamplerBuilderSetDefaults, sampler_builder_defaults)
     MOCK(nvnSamplerBuilderSetWrapMode, sampler_builder_wrap)
@@ -1116,6 +1201,9 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnSamplerPoolRegisterSampler, sampler_register)
     MOCK(nvnVertexStreamStateSetDefaults, stream_defaults)
     MOCK(nvnVertexStreamStateSetStride, stream_stride)
+    MOCK(nvnVertexStreamStateSetDivisor, stream_divisor)
+    MOCK(nvnVertexStreamStateGetStride, stream_get_stride)
+    MOCK(nvnVertexStreamStateGetDivisor, stream_get_divisor)
     MOCK(nvnVertexAttribStateSetDefaults, attrib_defaults)
     MOCK(nvnVertexAttribStateSetFormat, attrib_format)
     MOCK(nvnVertexAttribStateSetStreamIndex, attrib_stream)
@@ -1140,7 +1228,7 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnQueueFinalize, queue_finalize)
     MOCK(nvnDeviceFinalize, device_finalize)
 #undef MOCK
-    return NULL;
+    return (void *)unexpected_native_call;
 }
 
 static int dispatch(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, const char *name, uint32_t regs[16])
@@ -1321,10 +1409,11 @@ static void test_buffer_pool_replacement(struct dm_a32_nvn *nvn, struct dm_a32_c
 static void test_command_ring(void)
 {
     struct dm_a32_cpu cpu = {0};
+    uint32_t veneers[1024] = {0};
     pool_cpu = &cpu;
     finalized = 0;
     command_ring.active = 1;
-    struct dm_a32_nvn *nvn = dm_a32_nvn_create(VENEERS);
+    struct dm_a32_nvn *nvn = dm_a32_nvn_create(VENEERS, &cpu, veneers);
     assert(nvn);
 
     uint32_t regs[16] = {BUILDER};
@@ -1358,10 +1447,10 @@ static void test_command_ring(void)
     assert(command_ring.releases == 0 && submit_ring_slot(nvn, &cpu, submitted_token) == 0);
     command_ring.timeout = 0;
     fence_ring_slot(nvn, &cpu);
+    assert(command_ring.releases == 1 && submit_ring_slot(nvn, &cpu, submitted_token) == -1);
 
     const uint64_t other = record_ring_slot(nvn, &cpu, 128);
     const uint64_t overlap = record_ring_slot(nvn, &cpu, 64);
-    assert(command_ring.releases == 0);
     const uint64_t replacement = record_ring_slot(nvn, &cpu, 0);
     assert(command_ring.releases == 1);
     assert(replacement != submitted_token && submit_ring_slot(nvn, &cpu, submitted_token) == -1);
@@ -1386,9 +1475,10 @@ static void test_command_ring(void)
 int main(void)
 {
     struct dm_a32_cpu cpu = {0};
+    uint32_t veneers[1024] = {0};
     pool_cpu = &cpu;
     memset(cpu.memory, 0xaa, sizeof cpu.memory);
-    struct dm_a32_nvn *nvn = dm_a32_nvn_create(VENEERS);
+    struct dm_a32_nvn *nvn = dm_a32_nvn_create(VENEERS, &cpu, veneers);
     assert(nvn);
 
     const char property[] = "nvnDeviceGetInteger";
@@ -1773,11 +1863,13 @@ int main(void)
     assert(dispatch(nvn, &cpu, "nvnProgramSetShaders", regs) == -1 && program_shaders == 1);
     assert(program_control[0x140] == 0xa6);
     regs[0] = SHADER_POOL;
-    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == -1 && pool_finalizes == 1);
+    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == 0 && pool_finalizes == 2);
+    assert(!(cpu.pinned & 4));
+    const void *copied_shader = (const void *)(uintptr_t)((const prog_t *)program)->sd[0].data;
+    assert(copied_shader != dm_a32_cpu_writable_span(&cpu, SHADER_STORAGE + 0x80, 0x80));
+    assert(state_word(copied_shader) == 0x12345678);
     regs[0] = PROGRAM;
     assert(dispatch(nvn, &cpu, "nvnProgramFinalize", regs) == 0 && programs_finalized == 1);
-    regs[0] = SHADER_POOL;
-    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == 0 && pool_finalizes == 2);
 
     regs[0] = POOL_BUILDER; regs[1] = 0x22;
     assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetFlags", regs) == 0);
@@ -2084,7 +2176,6 @@ int main(void)
     assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == -1 && !submitted);
     regs[2] = COMMAND_ARRAY;
     assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == 0 && submitted == 1);
-    assert(dispatch(nvn, &cpu, "nvnQueueFinish", regs) == 0 && finished == 1);
     regs[0] = DEVICE; regs[2] = first_low; regs[3] = first_high;
     assert(dispatch(nvn, &cpu, "nvnDeviceFinalizeCommandHandle", regs) == 0 && command_handles_finalized == 1);
     regs[0] = PROGRAM;
@@ -2101,6 +2192,8 @@ int main(void)
     assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == -1 && submitted == 1);
     regs[1] = 1; regs[2] = COMMAND_ARRAY + 8;
     assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == 0 && submitted == 2);
+    assert(dispatch(nvn, &cpu, "nvnQueueFinish", regs) == 0 && finished == 1);
+    assert(dispatch(nvn, &cpu, "nvnQueueSubmitCommands", regs) == -1 && submitted == 2);
     assert(cpu.memory[REPLACEMENT_STORAGE - GUEST_PAGE] == 0xaa);
 
     // Both builders reused one guest stack slot. Only the integer query wrote guest bytes.
@@ -2112,7 +2205,7 @@ int main(void)
     assert(window_finalized == 2);
     assert(sampler_finalized == 2);
     assert(buffer_finalizes == 2);
-    assert(finished == 2);
+    assert(finished == 1);
     assert(retired_grants == 2);
     test_command_ring();
     return 0;

@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import struct
 import tempfile
 
@@ -20,13 +21,22 @@ INIT_NAMES = frozenset({
     b'_ZN2nn2fs24InitializeForApplicationEv',
     b'_ZN2nn4pctl10InitializeEv',
     b'_ZN2nn4diag34InitializeApplicationAbortObserverEv',
+    b'_ZN2nn4diag6detail18OnAssertionFailureENS0_13AssertionTypeEPKcS4_S4_iS4_z',
+    b'_ZN2nn4diag6detail10VAbortImplEPKcS3_S3_iPKNS_6ResultEPKNS_2os17UserExceptionInfoES3_St9__va_list',
+    b'_ZN2nn4diag6detail5AbortEPKNS_6ResultE',
     b'_ZN2nn2fs25EnableGlobalFileDataCacheEPvj',
+    b'_ZN2nn2fs6detail18IsEnabledAccessLogEj',
+    b'_ZN2nn2fs6detail18IsEnabledAccessLogEv',
     b'_ZN2nn2oe20SetFocusHandlingModeENS0_17FocusHandlingModeE',
     b'_ZN2nn2oe38SetUserInactivityDetectionTimeExtendedEb',
     b'_ZN2nn2oe42SetOperationModeChangedNotificationEnabledEb',
+    b'_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb',
     b'_ZN2nn2oe16GetOperationModeEv',
+    b'_ZN2nn2oe18GetPerformanceModeEv',
+    b'_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_',
     b'_ZN2nn2oe18GetDesiredLanguageEv',
     b'_ZN2nn2oe22PopNotificationMessageEv',
+    b'_ZN2nn2oe25TryPopNotificationMessageEPj',
     b'_ZN2nn3apm27SetPerformanceConfigurationENS0_15PerformanceModeENS0_24PerformanceConfigurationE',
     b'_ZN2nn4time10InitializeEv',
     b'_ZN2nn4time13ClockSnapshot29CreateWithStandardSystemClockEPS1_',
@@ -36,7 +46,9 @@ INIT_NAMES = frozenset({
     b'_ZN2nn4nifm10InitializeEv',
     b'_ZN2nn3ssl10InitializeEv',
     b'_ZN2nn5prepo10PlayReport4SaveERKNS_7account3UidE',
+    b'_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22ShowOfflineHtmlPageArgE',
     b'_ZN2nn7account10InitializeEv',
+    b'_ZN2nn7account19OpenPreselectedUserEPNS0_10UserHandleE',
     b'_ZN2nn7account22TryOpenPreselectedUserEPNS0_10UserHandleE',
     b'_ZN2nn7account17GetLastOpenedUserEPNS0_3UidE',
     b'_ZN2nn7account8OpenUserEPNS0_10UserHandleERKNS0_3UidE',
@@ -46,6 +58,9 @@ INIT_NAMES = frozenset({
     b'_ZN2nn7account9CloseUserERKNS0_10UserHandleE',
     b'_ZN2nn5audio41GetActiveAudioDeviceChannelCountForOutputEv',
     b'_ZN2nn5audio24GetActiveAudioDeviceNameEPNS0_15AudioDeviceNameE',
+    b'_ZN2nn2os33AttachReadableHandleToSystemEventEPNS0_15SystemEventTypeEjbNS0_14EventClearModeE',
+    b'_ZN2nn5audio32CreateAudioRendererManagerByHipcEv',
+    b'_ZN2nn5audio31CreateAudioRendererManagerByDfcEv',
     b'_ZN2nn5audio19OpenDefaultAudioOutEPNS0_8AudioOutERKNS0_17AudioOutParameterE',
     b'_ZN2nn5audio13StartAudioOutEPNS0_8AudioOutE',
     b'_ZN2nn5audio12StopAudioOutEPNS0_8AudioOutE',
@@ -63,15 +78,31 @@ INIT_NAMES = frozenset({
     b'_ZN2nn2fs8ReadFileEPjNS0_10FileHandleExPvj',
     b'_ZN2nn2fs8ReadFileENS0_10FileHandleExPvj',
     b'_ZN2nn2fs9CloseFileENS0_10FileHandleE',
+    b'_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci',
+    b'_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandleEl',
+    b'_ZN2nn2fs13ReadDirectoryEPxPNS0_14DirectoryEntryENS0_15DirectoryHandleEx',
+    b'_ZN2nn2fs14CloseDirectoryENS0_15DirectoryHandleE',
+    b'_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE',
+    b'_ZN2nn2fs22GetDirectoryEntryCountEPxNS0_15DirectoryHandleE',
     b'_ZN2nn2fs12GetEntryTypeEPNS0_18DirectoryEntryTypeEPKc',
     b'_ZN2nn2fs14EnsureSaveDataERKNS_7account3UidE',
     b'_ZN2nn2fs13MountSaveDataEPKcRKNS_7account3UidE',
+    b'_ZN2nn2fs7UnmountEPKc',
     b'_ZN2nn2fs10CreateFileEPKcx',
     b'_ZN2nn2fs9WriteFileENS0_10FileHandleExPKvjRKNS0_11WriteOptionE',
     b'_ZN2nn2fs6CommitEPKc',
     b'_ZN2nn2fs9FlushFileENS0_10FileHandleE',
     b'_ZN2nn2fs11SetFileSizeENS0_10FileHandleEx',
     b'_ZN2nv18InitializeGraphicsEPvj',
+    b'_ZN2nv9InitCheckEv',
+    b'NvOsDrvOpen',
+    b'NvOsDrvClose',
+    b'NvOsDrvIoctl',
+    b'NvOsDrvIoctl2',
+    b'NvOsDrvIoctl3',
+    b'NvOsDrvMapSharedMem',
+    b'_Z17NvOsDrvQueryEventijPN2nn2os15SystemEventTypeE',
+    b'_ZN2nn2am17GetSelfControllerEv',
     b'_ZN2nn2vi10InitializeEv',
     b'_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE',
     b'_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayE',
@@ -90,6 +121,7 @@ INIT_NAMES = frozenset({
     b'_ZN2nn3hid21InitializeTouchScreenEv',
     b'_ZN2nn3hid20GetTouchScreenStatesILj16EEEiPNS0_16TouchScreenStateIXT_EEEi',
     b'_ZN2nn3hid22GetSixAxisSensorStatesEPNS0_18SixAxisSensorStateEiRKNS0_19SixAxisSensorHandleE',
+    b'_ZN2nn3hid6detail21GetSixAxisSensorStateEPNS0_18SixAxisSensorStateERKNS0_19SixAxisSensorHandleE',
     b'_ZN2nn3hid23GetSixAxisSensorHandlesEPNS0_19SixAxisSensorHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE',
     b'_ZN2nn3hid18StartSixAxisSensorERKNS0_19SixAxisSensorHandleE',
     b'_ZN2nn3hid17StopSixAxisSensorERKNS0_19SixAxisSensorHandleE',
@@ -97,18 +129,40 @@ INIT_NAMES = frozenset({
     b'_ZN2nn3hid25EnableSixAxisSensorFusionERKNS0_19SixAxisSensorHandleEb',
     b'_ZN2nn3hid25GetVibrationDeviceHandlesEPNS0_21VibrationDeviceHandleEiRKjNS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE',
     b'_ZN2nn3hid25InitializeVibrationDeviceERKNS0_21VibrationDeviceHandleE',
+    b'_ZN2nn3hid6detail15PermitVibrationEb',
+    b'_ZN2nn3hid6detail22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE',
+    b'_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE',
     b'_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi',
 })
 OPUS_WORK_SIZE_PAIR = frozenset({
     '_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEiii',
     '_ZN2nn5codec28GetOpusDecoderWorkBufferSizeEii',
 })
+NV_INIT_CHECK = '__nx_aarch32_nv_init_check'
+NV_INIT_CHECK_PREFIX = bytes.fromhex('00482de90db0a0e108d04de274009fe500008fe00410d0e5000051e3')
 MAIN_NAME = b'nnMain'
+MOVIE_SYMBOLS = {
+    label.encode(): kind for kind, label in re.findall(
+        r'^A32_MOVIE_SYMBOL\((\w+), "([^"]+)"\)$',
+        (Path(__file__).resolve().parent.parent / 'host/aarch32/aarch32_movie_symbols.h').read_text(),
+        re.MULTILINE,
+    )
+}
+MOVIE_VTABLE = b'_ZTVN5movie7DecoderE'
+MOVIE_ALIASES = {'CONSTRUCT_BASE': 'CONSTRUCT', 'DESTROY_BASE': 'DESTROY'}
+# The bridge reads these Buffer fields directly. Require the SDK's own
+# accessors to use the layout before emitting any decoder hooks.
+MOVIE_BUFFER_LAYOUT = {
+    b'_ZNK5movie6Buffer4DataEv': (0xe5901000, 0xe5900020, 0xe0800001, 0xe12fff1e),
+    b'_ZNK5movie6Buffer4SizeEv': (0xe5900004, 0xe12fff1e),
+    b'_ZNK5movie6Buffer8CapacityEv': (0xe5900014, 0xe12fff1e),
+    b'_ZNK5movie6Buffer10GetNvnSyncEv': (0xe5900028, 0xe12fff1e),
+}
 ELF32_DYNAMIC = struct.Struct('<II')
 ELF32_SYMBOL = struct.Struct('<IIIBBH')
 DT_HASH, DT_STRTAB, DT_SYMTAB, DT_STRSZ, DT_SYMENT = 4, 5, 6, 10, 11
 DT_SYMBOL_TAGS = frozenset({DT_HASH, DT_STRTAB, DT_SYMTAB, DT_STRSZ, DT_SYMENT})
-STT_FUNC = 2
+STT_OBJECT, STT_FUNC = 1, 2
 
 
 def span_limit(plan, offset, size, what):
@@ -157,9 +211,13 @@ def module_hooks(plan, image):
     span_limit(plan, symbols, count * ELF32_SYMBOL.size, 'ELF32 symbol table')
     span_limit(plan, strings, str_size, 'ELF32 symbol string table')
     str_end = strings + str_size
-    names = INIT_NAMES | {MAIN_NAME} if plan.path.name == 'main' else INIT_NAMES
+    names = INIT_NAMES | MOVIE_SYMBOLS.keys() | MOVIE_BUFFER_LAYOUT.keys()
+    if plan.path.name == 'main':
+        names |= {MAIN_NAME}
     max_name = max(map(len, names))
     text_end = plan.segments[0].file_size
+    movie_rows = []
+    movie_layout = set()
     for index in range(1, count):
         entry = symbols + index * ELF32_SYMBOL.size
         name, value, size, info, _, section = ELF32_SYMBOL.unpack_from(image, entry)
@@ -169,15 +227,49 @@ def module_hooks(plan, image):
         end = image.find(b'\0', start, str_end)
         if end < 0:
             raise ValueError(f'{plan.path}: symbol {index} has an unterminated ELF32 name')
-        if end - start > max_name or not section or (info & 15) != STT_FUNC or info >> 4 not in (1, 2):
+        if end - start > max_name or not section or info >> 4 not in (1, 2):
             continue
         label = bytes(image[start:end])
+        if label == MOVIE_VTABLE and (info & 15) == STT_OBJECT:
+            span_limit(plan, value, 12, 'AArch32 movie decoder vtable')
+        elif (info & 15) != STT_FUNC or value & 3 or value + 4 > text_end or 0 < size < 4:
+            continue
         # The first milestone hooks only 4-byte aligned A32 instructions.
         # Thumb symbols have bit 0 set and never produce an A32 row.
-        if label not in names or value & 3 or value + 4 > text_end or 0 < size < 4:
+        if label not in names:
+            continue
+        if label in MOVIE_BUFFER_LAYOUT:
+            words = MOVIE_BUFFER_LAYOUT[label]
+            if value + 4 * len(words) <= text_end and struct.unpack_from(f'<{len(words)}I', image, value) == words:
+                movie_layout.add(label)
             continue
         first_word, = struct.unpack_from('<I', image, value)
-        yield plan.address + value, first_word, label.decode('ascii')
+        row = plan.address + value, first_word, label.decode('ascii')
+        if label in MOVIE_SYMBOLS and label not in (b'_ZdlPv', b'_ZN2nn2os11SignalEventEPNS0_9EventTypeE'):
+            movie_rows.append(row)
+        else:
+            yield row
+    if movie_layout == MOVIE_BUFFER_LAYOUT.keys():
+        yield from movie_rows
+
+def internal_hooks(plan, image):
+    if plan.path.name != 'sdk':
+        return
+    text = image[:plan.segments[0].file_size]
+    found = []
+    start = 0
+    while True:
+        offset = text.find(NV_INIT_CHECK_PREFIX, start)
+        if offset < 0:
+            break
+        if not offset & 3:
+            found.append(offset)
+        start = offset + 1
+    if len(found) > 1:
+        raise ValueError(f'{plan.path}: ambiguous internal AArch32 nv::InitCheck signature')
+    if found:
+        first_word, = struct.unpack_from('<I', image, found[0])
+        yield plan.address + found[0], first_word, NV_INIT_CHECK
 
 
 def build_hooks(exefs):
@@ -185,18 +277,36 @@ def build_hooks(exefs):
     check_npdm(exefs / 'main.npdm')
     address = CODE_BASE
     by_name, by_address = {}, {}
+    movie = {}
     for name in MODULE_NAMES:
         path = exefs / name
         if name not in ('rtld', 'main') and not path.exists():
             continue
         plan, address = module_layout(path, address)
-        for hook in module_hooks(plan, read_module(plan)):
+        image = read_module(plan)
+        for hook in (*module_hooks(plan, image), *internal_hooks(plan, image)):
             guest, _, label = hook
+            movie_kind = MOVIE_SYMBOLS.get(label.encode())
+            if movie_kind:
+                movie.setdefault(movie_kind, set()).add(hook)
+                continue
             if by_name.setdefault(label, hook) != hook or by_address.setdefault(guest, hook) != hook:
                 raise ValueError(f'{path}: ambiguous AArch32 hook {label} at {guest:#x}')
     if not OPUS_WORK_SIZE_PAIR <= by_name.keys():
         for label in OPUS_WORK_SIZE_PAIR:
             by_name.pop(label, None)
+    # Install the complete decoder takeover as a unit. A build can expose only
+    # part of this SDK ABI, or omit the movie module altogether.
+    required = set(MOVIE_SYMBOLS.values()) - MOVIE_ALIASES.keys()
+    if required <= movie.keys() and all(len(rows) == 1 for rows in movie.values()):
+        for kind, (hook,) in movie.items():
+            guest, _, label = hook
+            alias = MOVIE_ALIASES.get(kind)
+            if alias and guest == next(iter(movie[alias]))[0]:
+                continue
+            if guest in by_address:
+                raise ValueError(f'ambiguous AArch32 movie hook {label} at {guest:#x}')
+            by_address[guest] = by_name[label] = hook
     return sorted(by_name.values())
 
 

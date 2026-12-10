@@ -14,49 +14,72 @@
 
 enum nvn_entry {
     GET_PROC_ADDRESS, DEVICE_GET_INTEGER, DEVICE_BUILDER_DEFAULTS, DEVICE_BUILDER_FLAGS,
-    DEVICE_INITIALIZE, QUEUE_BUILDER_DEVICE, QUEUE_BUILDER_DEFAULTS, QUEUE_INITIALIZE,
+    DEVICE_INITIALIZE, DEVICE_SET_DEBUG_LABEL, DEVICE_SET_WINDOW_ORIGIN, DEVICE_SET_DEPTH_MODE,
+    DEVICE_FAST_CLEAR_COLOR, DEVICE_FAST_CLEAR_DEPTH, DEVICE_GET_TIMESTAMP,
+    QUEUE_BUILDER_DEVICE, QUEUE_BUILDER_DEFAULTS,
+    QUEUE_BUILDER_FLAGS, QUEUE_BUILDER_COMMAND_SIZE, QUEUE_BUILDER_COMPUTE_SIZE,
+    QUEUE_BUILDER_CONTROL_SIZE, QUEUE_BUILDER_MEMORY_SIZE, QUEUE_BUILDER_MEMORY, QUEUE_INITIALIZE,
     SYNC_INITIALIZE, QUEUE_FENCE_SYNC, QUEUE_FLUSH, COMMAND_BUFFER_INITIALIZE,
     MEMORY_POOL_BUILDER_DEFAULTS, MEMORY_POOL_BUILDER_DEVICE, MEMORY_POOL_BUILDER_FLAGS,
     MEMORY_POOL_BUILDER_STORAGE, MEMORY_POOL_INITIALIZE, MEMORY_POOL_DEBUG_LABEL,
     MEMORY_POOL_GET_BUFFER_ADDRESS, MEMORY_POOL_FINALIZE,
     TEXTURE_POOL_INITIALIZE, TEXTURE_POOL_FINALIZE, TEXTURE_POOL_REGISTER,
     SAMPLER_POOL_INITIALIZE, SAMPLER_POOL_FINALIZE,
-    TEXTURE_BUILDER_DEVICE, TEXTURE_BUILDER_DEFAULTS, TEXTURE_BUILDER_TARGET, TEXTURE_BUILDER_SIZE_2D,
-    TEXTURE_BUILDER_LEVELS, TEXTURE_BUILDER_FORMAT, TEXTURE_BUILDER_FLAGS, TEXTURE_BUILDER_STORAGE_ALIGNMENT,
-    TEXTURE_BUILDER_STORAGE_SIZE, TEXTURE_BUILDER_STORAGE, TEXTURE_BUILDER_SWIZZLE,
+    TEXTURE_BUILDER_DEVICE, TEXTURE_BUILDER_DEFAULTS, TEXTURE_BUILDER_TARGET,
+    TEXTURE_BUILDER_WIDTH, TEXTURE_BUILDER_HEIGHT, TEXTURE_BUILDER_DEPTH, TEXTURE_BUILDER_SIZE_1D,
+    TEXTURE_BUILDER_SIZE_2D, TEXTURE_BUILDER_SIZE_3D,
+    TEXTURE_BUILDER_LEVELS, TEXTURE_BUILDER_FORMAT, TEXTURE_BUILDER_SAMPLES, TEXTURE_BUILDER_FLAGS,
+    TEXTURE_BUILDER_STORAGE_ALIGNMENT, TEXTURE_BUILDER_STORAGE_SIZE, TEXTURE_BUILDER_STORAGE,
+    TEXTURE_BUILDER_SWIZZLE, TEXTURE_BUILDER_DEPTH_STENCIL,
+    TEXTURE_BUILDER_STRIDE, TEXTURE_BUILDER_PACKAGED_DATA, TEXTURE_BUILDER_PACKAGED_LAYOUT,
+    TEXTURE_BUILDER_GL_TEXTURE_NAME,
     TEXTURE_INITIALIZE, TEXTURE_DEBUG_LABEL, TEXTURE_FINALIZE,
     TEXTURE_GET_LEVELS, TEXTURE_GET_FORMAT, TEXTURE_GET_WIDTH, TEXTURE_GET_HEIGHT, TEXTURE_GET_DEPTH,
-    TEXTURE_VIEW_DEFAULTS, TEXTURE_VIEW_LEVELS,
+    TEXTURE_VIEW_DEFAULTS, TEXTURE_VIEW_LEVELS, TEXTURE_VIEW_FORMAT, TEXTURE_VIEW_TARGET,
+    TEXTURE_VIEW_DEPTH_STENCIL,
     WINDOW_BUILDER_DEVICE, WINDOW_BUILDER_DEFAULTS, WINDOW_BUILDER_NATIVE_WINDOW, WINDOW_BUILDER_TEXTURES,
-    WINDOW_INITIALIZE, WINDOW_FINALIZE, WINDOW_CROP, WINDOW_PRESENT_INTERVAL, MEMORY_POOL_MAP,
-    POLYGON_DEFAULTS, POLYGON_FRONT_FACE, POLYGON_CULL_FACE, POLYGON_MODE,
-    COLOR_DEFAULTS, COLOR_ALPHA_TEST, COLOR_BLEND_ENABLE, CHANNEL_MASK_DEFAULTS, CHANNEL_MASK_SET,
+    WINDOW_BUILDER_PRESENT_INTERVAL, WINDOW_INITIALIZE, WINDOW_FINALIZE, WINDOW_CROP,
+    WINDOW_PRESENT_INTERVAL, MEMORY_POOL_MAP,
+    POLYGON_DEFAULTS, POLYGON_FRONT_FACE, POLYGON_CULL_FACE, POLYGON_MODE, POLYGON_OFFSET,
+    COLOR_DEFAULTS, COLOR_ALPHA_TEST, COLOR_BLEND_ENABLE, COLOR_LOGIC_OP, CHANNEL_MASK_DEFAULTS, CHANNEL_MASK_SET,
     DEPTH_STENCIL_DEFAULTS, DEPTH_FUNC, DEPTH_WRITE_ENABLE, DEPTH_TEST_ENABLE,
     STENCIL_OP, STENCIL_FUNC, STENCIL_TEST_ENABLE,
-    BLEND_DEFAULTS, BLEND_TARGET, BLEND_FUNC,
+    BLEND_DEFAULTS, BLEND_TARGET, BLEND_FUNC, BLEND_EQUATION,
+    BLEND_ADVANCED_MODE, BLEND_ADVANCED_OVERLAP, BLEND_ADVANCED_PREMULTIPLIED,
+    BLEND_ADVANCED_NORMALIZED,
     SAMPLER_BUILDER_DEVICE, SAMPLER_BUILDER_DEFAULTS, SAMPLER_BUILDER_WRAP, SAMPLER_BUILDER_ANISOTROPY,
     SAMPLER_BUILDER_LOD_BIAS, SAMPLER_BUILDER_LOD_CLAMP, SAMPLER_BUILDER_FILTER, SAMPLER_BUILDER_COMPARE,
+    SAMPLER_BUILDER_BORDER_COLOR, SAMPLER_BUILDER_BORDER_COLOR_I, SAMPLER_BUILDER_BORDER_COLOR_UI,
+    SAMPLER_BUILDER_REDUCTION,
     SAMPLER_INITIALIZE, SAMPLER_FINALIZE, SAMPLER_POOL_REGISTER,
-    VERTEX_STREAM_DEFAULTS, VERTEX_STREAM_STRIDE, VERTEX_ATTRIB_DEFAULTS, VERTEX_ATTRIB_FORMAT, VERTEX_ATTRIB_STREAM,
-    MEMORY_POOL_FLUSH, PROGRAM_INITIALIZE, PROGRAM_SET_SHADERS, PROGRAM_FINALIZE, PROGRAM_DEBUG_LABEL,
-    BUFFER_BUILDER_DEFAULTS, BUFFER_BUILDER_DEVICE, BUFFER_BUILDER_STORAGE, BUFFER_INITIALIZE, BUFFER_FINALIZE,
+    VERTEX_STREAM_DEFAULTS, VERTEX_STREAM_STRIDE, VERTEX_STREAM_DIVISOR,
+    VERTEX_STREAM_GET_STRIDE, VERTEX_STREAM_GET_DIVISOR,
+    VERTEX_ATTRIB_DEFAULTS, VERTEX_ATTRIB_FORMAT, VERTEX_ATTRIB_STREAM,
+    MEMORY_POOL_FLUSH,     PROGRAM_INITIALIZE, PROGRAM_SET_SHADERS, PROGRAM_SET_SHADERS_EXT, PROGRAM_FINALIZE, PROGRAM_DEBUG_LABEL,
+    BUFFER_BUILDER_DEFAULTS, BUFFER_BUILDER_DEVICE, BUFFER_BUILDER_STORAGE, BUFFER_INITIALIZE,
+    BUFFER_MAP, BUFFER_GET_ADDRESS, BUFFER_GET_MEMORY_OFFSET, BUFFER_GET_SIZE, BUFFER_FINALIZE,
     COMMAND_ADD_MEMORY, COMMAND_ADD_CONTROL, COMMAND_BEGIN, COMMAND_END,
-    COMMAND_FINALIZE, COMMAND_HANDLE_FINALIZE, QUEUE_SUBMIT, QUEUE_FINISH,
+    COMMAND_FINALIZE, COMMAND_HANDLE_FINALIZE, COMMAND_MEMORY_CALLBACK, COMMAND_MEMORY_CALLBACK_DATA,
+    COMMAND_MEMORY_CALLBACK_ENABLED, QUEUE_SUBMIT, QUEUE_FINISH,
     WINDOW_ACQUIRE, QUEUE_ACQUIRE, QUEUE_PRESENT, SYNC_WAIT,
     COMMAND_SET_SAMPLER_POOL, COMMAND_SET_TEXTURE_POOL, COMMAND_BARRIER,
     COMMAND_COPY_ROW_STRIDE, COMMAND_COPY_IMAGE_STRIDE, COMMAND_COPY_BUFFER_TO_TEXTURE,
     COMMAND_COPY_TEXTURE_TO_TEXTURE,
     QUEUE_WAIT_SYNC, COMMAND_WAIT_SYNC,
     COMMAND_PUSH_DEBUG_GROUP, COMMAND_POP_DEBUG_GROUP,
-    COMMAND_SET_SCISSOR, COMMAND_SET_VIEWPORT,
+    COMMAND_SET_SCISSOR, COMMAND_SET_VIEWPORT, COMMAND_SET_DEPTH_RANGE,
+    COMMAND_PRIMITIVE_RESTART, COMMAND_SET_DEPTH_BOUNDS,
     COMMAND_SET_RENDER_TARGETS,
     COMMAND_CLEAR_COLOR, COMMAND_CLEAR_DEPTH_STENCIL,
-    DEVICE_GET_TEXTURE_HANDLE, COMMAND_BIND_TEXTURE, COMMAND_DRAW_ARRAYS, COMMAND_DRAW_ELEMENTS,
+    DEVICE_GET_TEXTURE_HANDLE, COMMAND_BIND_TEXTURE, COMMAND_BIND_TEXTURES,
+    COMMAND_DRAW_ARRAYS, COMMAND_DRAW_ELEMENTS,
     COMMAND_BIND_UNIFORM_BUFFER,
     COMMAND_BIND_VERTEX_STREAM, COMMAND_BIND_VERTEX_ATTRIB, COMMAND_BIND_VERTEX_BUFFER,
     COMMAND_BIND_PROGRAM, COMMAND_BIND_POLYGON, COMMAND_BIND_COLOR, COMMAND_BIND_CHANNEL_MASK,
     COMMAND_BIND_DEPTH_STENCIL, COMMAND_BIND_BLEND,
-    COMMAND_ALPHA_REF, COMMAND_STENCIL_MASK, COMMAND_STENCIL_REF, COMMAND_STENCIL_VALUE_MASK,
+    COMMAND_ALPHA_REF, COMMAND_POLYGON_OFFSET_CLAMP, COMMAND_DEPTH_CLAMP,
+    COMMAND_BLEND_COLOR, COMMAND_LINE_WIDTH,
+    COMMAND_STENCIL_MASK, COMMAND_STENCIL_REF, COMMAND_STENCIL_VALUE_MASK,
     ENTRY_COUNT,
 };
 
@@ -66,8 +89,20 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [DEVICE_BUILDER_DEFAULTS] = "nvnDeviceBuilderSetDefaults",
     [DEVICE_BUILDER_FLAGS] = "nvnDeviceBuilderSetFlags",
     [DEVICE_INITIALIZE] = "nvnDeviceInitialize",
+    [DEVICE_SET_DEBUG_LABEL] = "nvnDeviceSetDebugLabel",
+    [DEVICE_SET_WINDOW_ORIGIN] = "nvnDeviceSetWindowOriginMode",
+    [DEVICE_SET_DEPTH_MODE] = "nvnDeviceSetDepthMode",
+    [DEVICE_FAST_CLEAR_COLOR] = "nvnDeviceRegisterFastClearColor",
+    [DEVICE_FAST_CLEAR_DEPTH] = "nvnDeviceRegisterFastClearDepth",
+    [DEVICE_GET_TIMESTAMP] = "nvnDeviceGetTimestampInNanoseconds",
     [QUEUE_BUILDER_DEVICE] = "nvnQueueBuilderSetDevice",
     [QUEUE_BUILDER_DEFAULTS] = "nvnQueueBuilderSetDefaults",
+    [QUEUE_BUILDER_FLAGS] = "nvnQueueBuilderSetFlags",
+    [QUEUE_BUILDER_COMMAND_SIZE] = "nvnQueueBuilderSetCommandMemorySize",
+    [QUEUE_BUILDER_COMPUTE_SIZE] = "nvnQueueBuilderSetComputeMemorySize",
+    [QUEUE_BUILDER_CONTROL_SIZE] = "nvnQueueBuilderSetControlMemorySize",
+    [QUEUE_BUILDER_MEMORY_SIZE] = "nvnQueueBuilderGetQueueMemorySize",
+    [QUEUE_BUILDER_MEMORY] = "nvnQueueBuilderSetQueueMemory",
     [QUEUE_INITIALIZE] = "nvnQueueInitialize",
     [SYNC_INITIALIZE] = "nvnSyncInitialize",
     [QUEUE_FENCE_SYNC] = "nvnQueueFenceSync",
@@ -89,14 +124,25 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [TEXTURE_BUILDER_DEVICE] = "nvnTextureBuilderSetDevice",
     [TEXTURE_BUILDER_DEFAULTS] = "nvnTextureBuilderSetDefaults",
     [TEXTURE_BUILDER_TARGET] = "nvnTextureBuilderSetTarget",
+    [TEXTURE_BUILDER_WIDTH] = "nvnTextureBuilderSetWidth",
+    [TEXTURE_BUILDER_HEIGHT] = "nvnTextureBuilderSetHeight",
+    [TEXTURE_BUILDER_DEPTH] = "nvnTextureBuilderSetDepth",
+    [TEXTURE_BUILDER_SIZE_1D] = "nvnTextureBuilderSetSize1D",
     [TEXTURE_BUILDER_SIZE_2D] = "nvnTextureBuilderSetSize2D",
+    [TEXTURE_BUILDER_SIZE_3D] = "nvnTextureBuilderSetSize3D",
     [TEXTURE_BUILDER_LEVELS] = "nvnTextureBuilderSetLevels",
     [TEXTURE_BUILDER_FORMAT] = "nvnTextureBuilderSetFormat",
+    [TEXTURE_BUILDER_SAMPLES] = "nvnTextureBuilderSetSamples",
     [TEXTURE_BUILDER_FLAGS] = "nvnTextureBuilderSetFlags",
     [TEXTURE_BUILDER_STORAGE_ALIGNMENT] = "nvnTextureBuilderGetStorageAlignment",
     [TEXTURE_BUILDER_STORAGE_SIZE] = "nvnTextureBuilderGetStorageSize",
     [TEXTURE_BUILDER_STORAGE] = "nvnTextureBuilderSetStorage",
     [TEXTURE_BUILDER_SWIZZLE] = "nvnTextureBuilderSetSwizzle",
+    [TEXTURE_BUILDER_DEPTH_STENCIL] = "nvnTextureBuilderSetDepthStencilMode",
+    [TEXTURE_BUILDER_STRIDE] = "nvnTextureBuilderSetStride",
+    [TEXTURE_BUILDER_PACKAGED_DATA] = "nvnTextureBuilderSetPackagedTextureData",
+    [TEXTURE_BUILDER_PACKAGED_LAYOUT] = "nvnTextureBuilderSetPackagedTextureLayout",
+    [TEXTURE_BUILDER_GL_TEXTURE_NAME] = "nvnTextureBuilderSetGLTextureName",
     [TEXTURE_INITIALIZE] = "nvnTextureInitialize",
     [TEXTURE_DEBUG_LABEL] = "nvnTextureSetDebugLabel",
     [TEXTURE_FINALIZE] = "nvnTextureFinalize",
@@ -107,10 +153,14 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [TEXTURE_GET_DEPTH] = "nvnTextureGetDepth",
     [TEXTURE_VIEW_DEFAULTS] = "nvnTextureViewSetDefaults",
     [TEXTURE_VIEW_LEVELS] = "nvnTextureViewSetLevels",
+    [TEXTURE_VIEW_FORMAT] = "nvnTextureViewSetFormat",
+    [TEXTURE_VIEW_TARGET] = "nvnTextureViewSetTarget",
+    [TEXTURE_VIEW_DEPTH_STENCIL] = "nvnTextureViewSetDepthStencilMode",
     [WINDOW_BUILDER_DEVICE] = "nvnWindowBuilderSetDevice",
     [WINDOW_BUILDER_DEFAULTS] = "nvnWindowBuilderSetDefaults",
     [WINDOW_BUILDER_NATIVE_WINDOW] = "nvnWindowBuilderSetNativeWindow",
     [WINDOW_BUILDER_TEXTURES] = "nvnWindowBuilderSetTextures",
+    [WINDOW_BUILDER_PRESENT_INTERVAL] = "nvnWindowBuilderSetPresentInterval",
     [WINDOW_INITIALIZE] = "nvnWindowInitialize",
     [WINDOW_FINALIZE] = "nvnWindowFinalize",
     [WINDOW_CROP] = "nvnWindowSetCrop",
@@ -120,9 +170,11 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [POLYGON_FRONT_FACE] = "nvnPolygonStateSetFrontFace",
     [POLYGON_CULL_FACE] = "nvnPolygonStateSetCullFace",
     [POLYGON_MODE] = "nvnPolygonStateSetPolygonMode",
+    [POLYGON_OFFSET] = "nvnPolygonStateSetPolygonOffsetEnables",
     [COLOR_DEFAULTS] = "nvnColorStateSetDefaults",
     [COLOR_ALPHA_TEST] = "nvnColorStateSetAlphaTest",
     [COLOR_BLEND_ENABLE] = "nvnColorStateSetBlendEnable",
+    [COLOR_LOGIC_OP] = "nvnColorStateSetLogicOp",
     [CHANNEL_MASK_DEFAULTS] = "nvnChannelMaskStateSetDefaults",
     [CHANNEL_MASK_SET] = "nvnChannelMaskStateSetChannelMask",
     [DEPTH_STENCIL_DEFAULTS] = "nvnDepthStencilStateSetDefaults",
@@ -135,6 +187,11 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [BLEND_DEFAULTS] = "nvnBlendStateSetDefaults",
     [BLEND_TARGET] = "nvnBlendStateSetBlendTarget",
     [BLEND_FUNC] = "nvnBlendStateSetBlendFunc",
+    [BLEND_EQUATION] = "nvnBlendStateSetBlendEquation",
+    [BLEND_ADVANCED_MODE] = "nvnBlendStateSetAdvancedMode",
+    [BLEND_ADVANCED_OVERLAP] = "nvnBlendStateSetAdvancedOverlap",
+    [BLEND_ADVANCED_PREMULTIPLIED] = "nvnBlendStateSetAdvancedPremultipliedSrc",
+    [BLEND_ADVANCED_NORMALIZED] = "nvnBlendStateSetAdvancedNormalizedDst",
     [SAMPLER_BUILDER_DEVICE] = "nvnSamplerBuilderSetDevice",
     [SAMPLER_BUILDER_DEFAULTS] = "nvnSamplerBuilderSetDefaults",
     [SAMPLER_BUILDER_WRAP] = "nvnSamplerBuilderSetWrapMode",
@@ -143,23 +200,35 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [SAMPLER_BUILDER_LOD_CLAMP] = "nvnSamplerBuilderSetLodClamp",
     [SAMPLER_BUILDER_FILTER] = "nvnSamplerBuilderSetMinMagFilter",
     [SAMPLER_BUILDER_COMPARE] = "nvnSamplerBuilderSetCompare",
+    [SAMPLER_BUILDER_BORDER_COLOR] = "nvnSamplerBuilderSetBorderColor",
+    [SAMPLER_BUILDER_BORDER_COLOR_I] = "nvnSamplerBuilderSetBorderColori",
+    [SAMPLER_BUILDER_BORDER_COLOR_UI] = "nvnSamplerBuilderSetBorderColorui",
+    [SAMPLER_BUILDER_REDUCTION] = "nvnSamplerBuilderSetReductionFilter",
     [SAMPLER_INITIALIZE] = "nvnSamplerInitialize",
     [SAMPLER_FINALIZE] = "nvnSamplerFinalize",
     [SAMPLER_POOL_REGISTER] = "nvnSamplerPoolRegisterSampler",
     [VERTEX_STREAM_DEFAULTS] = "nvnVertexStreamStateSetDefaults",
     [VERTEX_STREAM_STRIDE] = "nvnVertexStreamStateSetStride",
+    [VERTEX_STREAM_DIVISOR] = "nvnVertexStreamStateSetDivisor",
+    [VERTEX_STREAM_GET_STRIDE] = "nvnVertexStreamStateGetStride",
+    [VERTEX_STREAM_GET_DIVISOR] = "nvnVertexStreamStateGetDivisor",
     [VERTEX_ATTRIB_DEFAULTS] = "nvnVertexAttribStateSetDefaults",
     [VERTEX_ATTRIB_FORMAT] = "nvnVertexAttribStateSetFormat",
     [VERTEX_ATTRIB_STREAM] = "nvnVertexAttribStateSetStreamIndex",
     [MEMORY_POOL_FLUSH] = "nvnMemoryPoolFlushMappedRange",
     [PROGRAM_INITIALIZE] = "nvnProgramInitialize",
     [PROGRAM_SET_SHADERS] = "nvnProgramSetShaders",
+    [PROGRAM_SET_SHADERS_EXT] = "nvnProgramSetShadersExt",
     [PROGRAM_FINALIZE] = "nvnProgramFinalize",
     [PROGRAM_DEBUG_LABEL] = "nvnProgramSetDebugLabel",
     [BUFFER_BUILDER_DEFAULTS] = "nvnBufferBuilderSetDefaults",
     [BUFFER_BUILDER_DEVICE] = "nvnBufferBuilderSetDevice",
     [BUFFER_BUILDER_STORAGE] = "nvnBufferBuilderSetStorage",
     [BUFFER_INITIALIZE] = "nvnBufferInitialize",
+    [BUFFER_MAP] = "nvnBufferMap",
+    [BUFFER_GET_ADDRESS] = "nvnBufferGetAddress",
+    [BUFFER_GET_MEMORY_OFFSET] = "nvnBufferGetMemoryOffset",
+    [BUFFER_GET_SIZE] = "nvnBufferGetSize",
     [BUFFER_FINALIZE] = "nvnBufferFinalize",
     [COMMAND_ADD_MEMORY] = "nvnCommandBufferAddCommandMemory",
     [COMMAND_ADD_CONTROL] = "nvnCommandBufferAddControlMemory",
@@ -167,6 +236,9 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [COMMAND_END] = "nvnCommandBufferEndRecording",
     [COMMAND_FINALIZE] = "nvnCommandBufferFinalize",
     [COMMAND_HANDLE_FINALIZE] = "nvnDeviceFinalizeCommandHandle",
+    [COMMAND_MEMORY_CALLBACK] = "nvnCommandBufferSetMemoryCallback",
+    [COMMAND_MEMORY_CALLBACK_DATA] = "nvnCommandBufferSetMemoryCallbackData",
+    [COMMAND_MEMORY_CALLBACK_ENABLED] = "nvnCommandBufferSetCommandMemoryCallbackEnabled",
     [QUEUE_SUBMIT] = "nvnQueueSubmitCommands",
     [QUEUE_FINISH] = "nvnQueueFinish",
     [WINDOW_ACQUIRE] = "nvnWindowAcquireTexture",
@@ -186,11 +258,15 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [COMMAND_POP_DEBUG_GROUP] = "nvnCommandBufferPopDebugGroup",
     [COMMAND_SET_SCISSOR] = "nvnCommandBufferSetScissor",
     [COMMAND_SET_VIEWPORT] = "nvnCommandBufferSetViewport",
+    [COMMAND_SET_DEPTH_RANGE] = "nvnCommandBufferSetDepthRange",
+    [COMMAND_PRIMITIVE_RESTART] = "nvnCommandBufferSetPrimitiveRestart",
+    [COMMAND_SET_DEPTH_BOUNDS] = "nvnCommandBufferSetDepthBounds",
     [COMMAND_SET_RENDER_TARGETS] = "nvnCommandBufferSetRenderTargets",
     [COMMAND_CLEAR_COLOR] = "nvnCommandBufferClearColor",
     [COMMAND_CLEAR_DEPTH_STENCIL] = "nvnCommandBufferClearDepthStencil",
     [DEVICE_GET_TEXTURE_HANDLE] = "nvnDeviceGetTextureHandle",
     [COMMAND_BIND_TEXTURE] = "nvnCommandBufferBindTexture",
+    [COMMAND_BIND_TEXTURES] = "nvnCommandBufferBindTextures",
     [COMMAND_DRAW_ARRAYS] = "nvnCommandBufferDrawArrays",
     [COMMAND_DRAW_ELEMENTS] = "nvnCommandBufferDrawElements",
     [COMMAND_BIND_UNIFORM_BUFFER] = "nvnCommandBufferBindUniformBuffer",
@@ -204,6 +280,10 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [COMMAND_BIND_DEPTH_STENCIL] = "nvnCommandBufferBindDepthStencilState",
     [COMMAND_BIND_BLEND] = "nvnCommandBufferBindBlendState",
     [COMMAND_ALPHA_REF] = "nvnCommandBufferSetAlphaRef",
+    [COMMAND_POLYGON_OFFSET_CLAMP] = "nvnCommandBufferSetPolygonOffsetClamp",
+    [COMMAND_DEPTH_CLAMP] = "nvnCommandBufferSetDepthClamp",
+    [COMMAND_BLEND_COLOR] = "nvnCommandBufferSetBlendColor",
+    [COMMAND_LINE_WIDTH] = "nvnCommandBufferSetLineWidth",
     [COMMAND_STENCIL_MASK] = "nvnCommandBufferSetStencilMask",
     [COMMAND_STENCIL_REF] = "nvnCommandBufferSetStencilRef",
     [COMMAND_STENCIL_VALUE_MASK] = "nvnCommandBufferSetStencilValueMask",
@@ -248,6 +328,7 @@ struct pool_storage {
 
 enum {
     MAX_WINDOW_TEXTURES = 4,
+    MAX_MISSING_ENTRIES = 512,
     TEXTURE_VIEW_SIZE = 16,
     OBJECT_HASH_BITS = 11,
     OBJECT_BUCKETS = 1 << OBJECT_HASH_BITS,
@@ -324,6 +405,10 @@ struct dm_a32_nvn {
     uint64_t next_command_token;
     uint64_t last_submit, completed_submit;
     uint32_t veneer_base;
+    struct dm_a32_cpu *cpu;
+    uint32_t *code;
+    char missing_names[MAX_MISSING_ENTRIES][128];
+    unsigned missing_count;
     int trace;
     uint32_t window_handle;
     NVNnativeWindow window;
@@ -344,23 +429,55 @@ void dm_a32_nvn_set_window(struct dm_a32_nvn *nvn, uint32_t guest_handle, void *
     nvn->window = host_window;
 }
 
-uint32_t dm_a32_nvn_lookup(const struct dm_a32_nvn *nvn, const char *name)
+uint32_t dm_a32_nvn_lookup(struct dm_a32_nvn *nvn, const char *name)
 {
     for (unsigned i = 0; i < ENTRY_COUNT; ++i)
         if (!strcmp(name, entry_names[i])) return nvn->veneer_base + 4 * i;
-    return 0;
+    if (!nvn->trace) return 0;
+    for (unsigned i = 0; i < nvn->missing_count; ++i)
+        if (!strcmp(name, nvn->missing_names[i]))
+            return nvn->veneer_base + 4 * (ENTRY_COUNT + i);
+    const size_t length = strlen(name);
+    if (nvn->missing_count == MAX_MISSING_ENTRIES || length >= sizeof nvn->missing_names[0])
+        return 0;
+    const unsigned index = nvn->missing_count++;
+    memcpy(nvn->missing_names[index], name, length + 1);
+    const unsigned entry = ENTRY_COUNT + index;
+    nvn->code[entry] = UINT32_C(0xe7f000f0);
+    if (dm_a32_cpu_add_hook(nvn->cpu, nvn->veneer_base + 4 * entry,
+                            nvn->code[entry], 0x200 + entry, 1)) {
+        --nvn->missing_count;
+        nvn->missing_names[index][0] = 0;
+        return 0;
+    }
+    return nvn->veneer_base + 4 * entry;
 }
 
-struct dm_a32_nvn *dm_a32_nvn_create(uint32_t veneer_base)
+unsigned dm_a32_nvn_hook_count(const struct dm_a32_nvn *nvn)
 {
-    if (!veneer_base || (veneer_base & 3) || veneer_base > UINT32_MAX - 4 * (ENTRY_COUNT - 1))
+    return ENTRY_COUNT + nvn->missing_count;
+}
+
+struct dm_a32_nvn *dm_a32_nvn_create(uint32_t veneer_base, struct dm_a32_cpu *cpu, uint32_t *code)
+{
+    if (!cpu || !code || !veneer_base || (veneer_base & 3) ||
+        veneer_base > UINT32_MAX - 4 * (ENTRY_COUNT + MAX_MISSING_ENTRIES - 1))
         return NULL;
     struct dm_a32_nvn *nvn = calloc(1, sizeof *nvn);
     if (!nvn) return NULL;
     nvn->veneer_base = veneer_base;
+    nvn->cpu = cpu;
+    nvn->code = code;
     nvn->trace = getenv("DM_A32_TRACE_SVC") != NULL;
     for (unsigned i = 0; i < ENTRY_COUNT; ++i) {
-        if (i == GET_PROC_ADDRESS || i == COMMAND_ADD_MEMORY || i == COMMAND_WAIT_SYNC ||
+        if (i == PROGRAM_SET_SHADERS_EXT) {
+            nvn->native[i] = nvn->native[PROGRAM_SET_SHADERS];
+            continue;
+        }
+        if (i == GET_PROC_ADDRESS || i == DEVICE_SET_DEBUG_LABEL ||
+            i == COMMAND_ADD_MEMORY || i == COMMAND_WAIT_SYNC ||
+            i == COMMAND_MEMORY_CALLBACK || i == COMMAND_MEMORY_CALLBACK_DATA ||
+            i == COMMAND_MEMORY_CALLBACK_ENABLED || i == COMMAND_SET_DEPTH_BOUNDS ||
             i == COMMAND_PUSH_DEBUG_GROUP || i == COMMAND_POP_DEBUG_GROUP) continue;
         nvn->native[i] = dm_a32_nvn_native_proc(entry_names[i]);
         if (!nvn->native[i]) {
@@ -408,6 +525,8 @@ static void finalize_descriptor_pool(struct dm_a32_nvn *nvn, struct nvn_object *
         ((NVNT_nvnSamplerPoolFinalize)nvn->native[SAMPLER_POOL_FINALIZE])(descriptors->host);
     }
     --descriptors->memory_pool->users;
+    if (descriptors->memory_pool->guest_address == 0xf02f4260)
+        fprintf(stderr, "[aarch32] pool users - descriptor %u\n", descriptors->memory_pool->users);
     descriptors->memory_pool = NULL;
     descriptors->descriptor_count = 0;
     descriptors->live = 0;
@@ -417,6 +536,9 @@ static void finalize_texture(struct dm_a32_nvn *nvn, struct nvn_object *texture)
 {
     ((NVNT_nvnTextureFinalize)nvn->native[TEXTURE_FINALIZE])(texture->host);
     --texture->memory_pool->users;
+    if (texture->memory_pool->guest_address == 0xf02f4260)
+        fprintf(stderr, "[aarch32] pool users - texture %u guest=%#" PRIx32 "\n",
+                texture->memory_pool->users, texture->guest_address);
     texture->memory_pool = NULL;
     texture->live = 0;
 }
@@ -425,6 +547,8 @@ static void finalize_buffer(struct dm_a32_nvn *nvn, struct nvn_object *buffer)
 {
     ((NVNT_nvnBufferFinalize)nvn->native[BUFFER_FINALIZE])(buffer->host);
     --buffer->memory_pool->users;
+    if (buffer->memory_pool->guest_address == 0xf02f4260)
+        fprintf(stderr, "[aarch32] pool users - buffer %u\n", buffer->memory_pool->users);
     buffer->memory_pool = NULL;
     buffer->live = 0;
 }
@@ -444,10 +568,99 @@ static void release_shader_data(struct nvn_object *program)
     if (!shaders) return;
     for (unsigned i = 0; i < sizeof shaders->owners / sizeof shaders->owners[0]; ++i) {
         struct nvn_object *pool = shaders->owners[i];
-        if (pool) --pool->users;
+        if (pool) {
+            --pool->users;
+            if (pool->guest_address == 0xf02f4260)
+                fprintf(stderr, "[aarch32] pool users - shader %u\n", pool->users);
+        }
+        free(shaders->code_copies[i]);
     }
     free(shaders);
     program->shaders = NULL;
+}
+
+static int snapshot_shader_pool(struct dm_a32_nvn *nvn, struct nvn_object *pool)
+{
+    (void)nvn;
+    for (struct nvn_object *program = nvn->objects[PROGRAM]; program; program = program->next) {
+        struct dm_a32_nvn_shader_data *shaders = program->shaders;
+        if (!program->live || !shaders) continue;
+        prog_t *host = program->host;
+        for (unsigned i = 0; i < 6; ++i) {
+            if (shaders->owners[i] != pool) continue;
+            uint32_t control_size, code_size;
+            nvn_ctl_lens(shaders->stages[i].control, &control_size, &code_size);
+            (void)control_size;
+            if (!code_size || code_size >= (1u << 24)) return -1;
+            uint8_t *copy = malloc(code_size);
+            if (!copy) return -1;
+            memcpy(copy, (const void *)(uintptr_t)shaders->stages[i].data, code_size);
+            free(shaders->code_copies[i]);
+            shaders->code_copies[i] = copy;
+            shaders->stages[i].data = (uintptr_t)copy;
+            host->sd[i].data = (uintptr_t)copy;
+            shaders->owners[i] = NULL;
+            --pool->users;
+            fprintf(stderr, "[aarch32] pool users - shader snapshot %u\n", pool->users);
+        }
+    }
+    return 0;
+}
+
+static void describe_pool_users(const struct dm_a32_nvn *nvn, const struct nvn_object *pool)
+{
+    for (unsigned kind = 0; kind < OBJECT_KIND_COUNT; ++kind)
+        for (const struct nvn_object *object = nvn->objects[kind]; object; object = object->next)
+            if (object->memory_pool == pool)
+                fprintf(stderr, "[aarch32] NVN pool owner kind=%u guest=%#" PRIx32 " live=%d users=%u\n",
+                        kind, object->guest_address, object->live, object->users);
+    for (const struct nvn_object *command = nvn->objects[COMMAND_BUFFER]; command; command = command->next)
+        if (command->live && command->grant && command->grant->pool == pool)
+            fprintf(stderr, "[aarch32] NVN pool command grant guest=%#" PRIx32 "\n", command->guest_address);
+    for (const struct command_record *record = nvn->records; record; record = record->next)
+        if (record->grant->pool == pool)
+            fprintf(stderr, "[aarch32] NVN pool completed/queued record submit=%" PRIu64 "\n",
+                    record->last_submit);
+    for (const struct nvn_object *program = nvn->objects[PROGRAM]; program; program = program->next)
+        if (program->shaders)
+            for (unsigned i = 0; i < 6; ++i)
+                if (program->shaders->owners[i] == pool)
+                    fprintf(stderr, "[aarch32] NVN pool shader owner guest=%#" PRIx32
+                            " live=%d stage=%u\n", program->guest_address, program->live, i);
+}
+
+static int command_uses_pool(const struct command_resource *resources, const struct nvn_object *pool)
+{
+    for (const struct command_resource *resource = resources; resource; resource = resource->next)
+        if (resource->object == pool) return 1;
+    return 0;
+}
+
+static int has_tracked_pool_users(const struct dm_a32_nvn *nvn, const struct nvn_object *pool)
+{
+    for (const struct nvn_object *object = nvn->objects[TEXTURE_POOL]; object; object = object->next) {
+        if (!object->live) continue;
+        if (object->memory_pool == pool) return 1;
+        if (object->texture_storage)
+            for (uint32_t i = 0; i < object->descriptor_count; ++i)
+                if (object->texture_storage[i] == pool) return 1;
+    }
+    for (const struct nvn_object *object = nvn->objects[SAMPLER_POOL]; object; object = object->next)
+        if (object->live && object->memory_pool == pool) return 1;
+    for (const struct nvn_object *object = nvn->objects[TEXTURE]; object; object = object->next)
+        if (object->live && object->memory_pool == pool) return 1;
+    for (const struct nvn_object *object = nvn->objects[BUFFER]; object; object = object->next)
+        if (object->live && object->memory_pool == pool) return 1;
+    for (const struct nvn_object *program = nvn->objects[PROGRAM]; program; program = program->next)
+        if (program->shaders)
+            for (unsigned i = 0; i < 6; ++i)
+                if (program->shaders->owners[i] == pool) return 1;
+    for (const struct nvn_object *command = nvn->objects[COMMAND_BUFFER]; command; command = command->next)
+        if (command->live && ((command->grant && command->grant->pool == pool) ||
+                              command_uses_pool(command->resources, pool))) return 1;
+    for (const struct command_record *record = nvn->records; record; record = record->next)
+        if (record->grant->pool == pool || command_uses_pool(record->resources, pool)) return 1;
+    return 0;
 }
 
 static void finalize_program(struct dm_a32_nvn *nvn, struct nvn_object *program)
@@ -462,6 +675,8 @@ static void release_command_grant(struct command_grant *grant)
     if (!grant || --grant->users) return;
     dm_a32_nvn_release_command_memory(grant->backing, grant->size);
     --grant->pool->users;
+    if (grant->pool->guest_address == 0xf02f4260)
+        fprintf(stderr, "[aarch32] pool users - command %u\n", grant->pool->users);
     free(grant->backing);
     free(grant);
 }
@@ -483,6 +698,17 @@ static void retire_command_record(struct command_record **where)
     release_command_resources(record->resources);
     release_command_grant(record->grant);
     free(record);
+}
+
+static void retire_completed_records(struct dm_a32_nvn *nvn)
+{
+    struct command_record **where = &nvn->records;
+    while (*where) {
+        if ((*where)->last_submit && (*where)->last_submit <= nvn->completed_submit)
+            retire_command_record(where);
+        else
+            where = &(*where)->next;
+    }
 }
 
 static void finalize_command_buffer(struct dm_a32_nvn *nvn, struct nvn_object *command)
@@ -578,6 +804,16 @@ static void *live_object(struct dm_a32_nvn *nvn, uint32_t address, enum object_k
 {
     struct nvn_object *object = find_object(nvn, address, kind);
     return object && object->live ? object->host : NULL;
+}
+
+void *dm_a32_nvn_movie_texture(struct dm_a32_nvn *nvn, uint32_t address)
+{
+    return nvn ? live_object(nvn, address, TEXTURE) : NULL;
+}
+
+void *dm_a32_nvn_movie_sync(struct dm_a32_nvn *nvn, uint32_t address)
+{
+    return nvn ? live_object(nvn, address, SYNC) : NULL;
 }
 
 static int physical_pool_flags(uint32_t flags)
@@ -686,6 +922,8 @@ static int initialize_descriptor_pool(struct dm_a32_nvn *nvn, struct dm_a32_cpu 
         descriptors->descriptor_count = (uint32_t)count;
         descriptors->live = 1;
         ++pool->users;
+        if (pool->guest_address == 0xf02f4260)
+            fprintf(stderr, "[aarch32] pool users + descriptor %u\n", pool->users);
     }
     return 0;
 }
@@ -720,6 +958,9 @@ static int initialize_texture(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, ui
         texture->live = 1;
         ++texture->texture_generation;
         ++pool->users;
+        if (pool->guest_address == 0xf02f4260)
+            fprintf(stderr, "[aarch32] pool users + texture %u guest=%#" PRIx32 "\n",
+                    pool->users, texture->guest_address);
     }
     return 0;
 }
@@ -757,8 +998,13 @@ static int initialize_buffer(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, uin
     if (regs[0]) {
         if (buffer->live) --buffer->memory_pool->users;
         buffer->memory_pool = pool;
+        buffer->storage_generation = pool->storage_generation;
+        buffer->storage_offset = builder->storage_offset;
+        buffer->storage_length = builder->storage_length;
         buffer->live = 1;
         ++pool->users;
+        if (pool->guest_address == 0xf02f4260)
+            fprintf(stderr, "[aarch32] pool users + buffer %u\n", pool->users);
     }
     return 0;
 }
@@ -775,11 +1021,31 @@ static int texture_builder_call(struct dm_a32_nvn *nvn, enum nvn_entry entry, ui
         if (regs[1] > NVN_TEXTURE_TARGET_BUFFER) return -1;
         ((NVNT_nvnTextureBuilderSetTarget)native)(builder, (NVNtextureTarget)value);
         return 0;
+    case TEXTURE_BUILDER_WIDTH:
+    case TEXTURE_BUILDER_HEIGHT:
+    case TEXTURE_BUILDER_DEPTH:
+    case TEXTURE_BUILDER_SIZE_1D: {
+        const int limit = device_property(nvn, NVN_DEVICE_INFO_MAX_TEXTURE_SIZE);
+        if (value <= 0 || value > limit) return -1;
+        if (entry == TEXTURE_BUILDER_WIDTH) ((NVNT_nvnTextureBuilderSetWidth)native)(builder, value);
+        else if (entry == TEXTURE_BUILDER_HEIGHT) ((NVNT_nvnTextureBuilderSetHeight)native)(builder, value);
+        else if (entry == TEXTURE_BUILDER_DEPTH) ((NVNT_nvnTextureBuilderSetDepth)native)(builder, value);
+        else ((NVNT_nvnTextureBuilderSetSize1D)native)(builder, value);
+        return 0;
+    }
     case TEXTURE_BUILDER_SIZE_2D: {
         const int32_t height = (int32_t)regs[2];
         const int limit = device_property(nvn, NVN_DEVICE_INFO_MAX_TEXTURE_SIZE);
         if (value <= 0 || height <= 0 || value > limit || height > limit) return -1;
         ((NVNT_nvnTextureBuilderSetSize2D)native)(builder, value, height);
+        return 0;
+    }
+    case TEXTURE_BUILDER_SIZE_3D: {
+        const int32_t height = (int32_t)regs[2], depth = (int32_t)regs[3];
+        const int limit = device_property(nvn, NVN_DEVICE_INFO_MAX_TEXTURE_SIZE);
+        if (value <= 0 || height <= 0 || depth <= 0 || value > limit || height > limit || depth > limit)
+            return -1;
+        ((NVNT_nvnTextureBuilderSetSize3D)native)(builder, value, height, depth);
         return 0;
     }
     case TEXTURE_BUILDER_LEVELS:
@@ -788,6 +1054,37 @@ static int texture_builder_call(struct dm_a32_nvn *nvn, enum nvn_entry entry, ui
         return 0;
     case TEXTURE_BUILDER_FORMAT:
         ((NVNT_nvnTextureBuilderSetFormat)native)(builder, (NVNformat)value);
+        return 0;
+    case TEXTURE_BUILDER_SAMPLES:
+        if (value <= 0 || value > 8 || value & (value - 1)) return -1;
+        ((NVNT_nvnTextureBuilderSetSamples)native)(builder, value);
+        return 0;
+    case TEXTURE_BUILDER_DEPTH_STENCIL:
+        if (regs[1] > NVN_TEXTURE_DEPTH_STENCIL_MODE_STENCIL) return -1;
+        ((NVNT_nvnTextureBuilderSetDepthStencilMode)native)(builder, (NVNtextureDepthStencilMode)regs[1]);
+        return 0;
+    case TEXTURE_BUILDER_STRIDE:
+        if (value <= 0) return -1;
+        ((NVNT_nvnTextureBuilderSetStride)native)(builder, value);
+        return 0;
+    case TEXTURE_BUILDER_PACKAGED_DATA: {
+        const size_t size = ((NVNT_nvnTextureBuilderGetStorageSize)
+            nvn->native[TEXTURE_BUILDER_STORAGE_SIZE])(builder);
+        void *data = regs[1] && size ? dm_a32_cpu_writable_span(nvn->cpu, regs[1], size) : NULL;
+        if (!data) return -1;
+        ((NVNT_nvnTextureBuilderSetPackagedTextureData)native)(builder, data);
+        return 0;
+    }
+    case TEXTURE_BUILDER_PACKAGED_LAYOUT: {
+        NVNpackagedTextureLayout layout;
+        if (regs[1] && !dm_a32_cpu_read(nvn->cpu, regs[1], &layout, sizeof layout))
+            ((NVNT_nvnTextureBuilderSetPackagedTextureLayout)native)(builder, &layout);
+        else
+            ((NVNT_nvnTextureBuilderSetPackagedTextureLayout)native)(builder, NULL);
+        return 0;
+    }
+    case TEXTURE_BUILDER_GL_TEXTURE_NAME:
+        ((NVNT_nvnTextureBuilderSetGLTextureName)native)(builder, regs[1]);
         return 0;
     case TEXTURE_BUILDER_FLAGS:
         ((NVNT_nvnTextureBuilderSetFlags)native)(builder, value);
@@ -865,6 +1162,8 @@ static int add_command_memory(struct dm_a32_nvn *nvn, const uint32_t regs[16])
     grant->offset = (uint32_t)offset;
     grant->users = 1;
     ++pool->users;
+    if (pool->guest_address == 0xf02f4260)
+        fprintf(stderr, "[aarch32] pool users + command %u\n", pool->users);
     dm_a32_nvn_grant_command_memory(command->host, grant->backing, size);
     retire_reused_command_slot(nvn, grant);
     release_command_grant(command->grant);
@@ -1208,11 +1507,23 @@ static int set_texture_view(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     if (!address || (address & 3) || !dm_a32_cpu_writable_span(cpu, address, TEXTURE_VIEW_SIZE)) return -1;
     if (entry == TEXTURE_VIEW_DEFAULTS) {
         ((NVNT_nvnTextureViewSetDefaults)nvn->native[entry])(&view);
-    } else {
+    } else if (entry == TEXTURE_VIEW_LEVELS) {
         const int32_t base = (int32_t)regs[1], count = (int32_t)regs[2];
         if (base < 0 || count <= 0 || base > UINT8_MAX || count > UINT8_MAX ||
             dm_a32_cpu_read(cpu, address, &view, TEXTURE_VIEW_SIZE)) return -1;
         ((NVNT_nvnTextureViewSetLevels)nvn->native[entry])(&view, base, count);
+    } else {
+        if (dm_a32_cpu_read(cpu, address, &view, TEXTURE_VIEW_SIZE)) return -1;
+        if (entry == TEXTURE_VIEW_FORMAT)
+            ((NVNT_nvnTextureViewSetFormat)nvn->native[entry])(&view, (NVNformat)regs[1]);
+        else {
+            if (regs[1] > NVN_TEXTURE_TARGET_BUFFER) return -1;
+            if (entry == TEXTURE_VIEW_TARGET)
+                ((NVNT_nvnTextureViewSetTarget)nvn->native[entry])(&view, (NVNtextureTarget)regs[1]);
+            else
+                ((NVNT_nvnTextureViewSetDepthStencilMode)nvn->native[entry])(
+                    &view, (NVNtextureDepthStencilMode)regs[1]);
+        }
     }
     return dm_a32_cpu_write(cpu, address, &view, TEXTURE_VIEW_SIZE);
 }
@@ -1271,14 +1582,18 @@ static void *resolve_shader_code(void *opaque, uint32_t address, uint32_t size, 
     return NULL;
 }
 
-static int set_program_shaders(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, uint32_t regs[16])
+static int set_program_shaders(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, uint32_t regs[16], int extended)
 {
     struct nvn_object *program = find_object(nvn, regs[0], PROGRAM);
     const unsigned count = regs[1];
     if (!program || !program->live || program->users || count > 6) return -1;
+    fprintf(stderr, "[aarch32] NVN shader set extended=%d count=%u\n", extended, count);
     struct dm_a32_nvn_shader_data *shaders = malloc(sizeof *shaders);
     if (!shaders) return -1;
-    if (dm_a32_nvn_read_shader_data(cpu, regs[2], count, resolve_shader_code, nvn, shaders)) {
+    const int read = extended ?
+        dm_a32_nvn_read_shader_data_ext(cpu, regs[2], count, resolve_shader_code, nvn, shaders) :
+        dm_a32_nvn_read_shader_data(cpu, regs[2], count, resolve_shader_code, nvn, shaders);
+    if (read) {
         free(shaders);
         return -1;
     }
@@ -1288,12 +1603,31 @@ static int set_program_shaders(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, u
         free(shaders);
         return 0;
     }
+    extern void (*g_nvn_on_shader)(const uint8_t key[8], const void *control, uint64_t data, uint32_t ncode);
+    if (g_nvn_on_shader) {
+        for (unsigned i = 0; i < count; ++i) {
+            uint8_t key[8];
+            uint32_t control_size, code_size;
+            if (!prog_key(program->host, i, key)) {
+                if (extended) fprintf(stderr, "[aarch32] NVN extended shader %u/%u has no key\n", i, count);
+                continue;
+            }
+            nvn_ctl_lens(shaders->stages[i].control, &control_size, &code_size);
+            (void)control_size;
+            fprintf(stderr, "[aarch32] NVN shader %u/%u ext=%d stage=%d key=%02x%02x%02x%02x%02x%02x%02x%02x\n",
+                    i, count, extended, prog_stage(program->host, i),
+                    key[0], key[1], key[2], key[3], key[4], key[5], key[6], key[7]);
+            g_nvn_on_shader(key, shaders->stages[i].control, shaders->stages[i].data, code_size);
+        }
+    }
     // The native program can reread the bytes for diagnostics and fallback
     // hashing. Keep controls and the pinned code owners until replacement.
     release_shader_data(program);
     for (unsigned i = 0; i < count; ++i) {
         struct nvn_object *pool = shaders->owners[i];
         ++pool->users;
+        if (pool->guest_address == 0xf02f4260)
+            fprintf(stderr, "[aarch32] pool users + shader %u\n", pool->users);
     }
     if (count) program->shaders = shaders;
     else free(shaders);
@@ -1340,6 +1674,11 @@ static int set_render_state(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case POLYGON_MODE:
         ((NVNT_nvnPolygonStateSetPolygonMode)native)(&state.polygon, (NVNpolygonMode)regs[1]);
         break;
+    case POLYGON_OFFSET:
+        if (regs[1] & ~(NVN_POLYGON_OFFSET_ENABLE_POINT | NVN_POLYGON_OFFSET_ENABLE_LINE |
+                        NVN_POLYGON_OFFSET_ENABLE_FILL)) return -1;
+        ((NVNT_nvnPolygonStateSetPolygonOffsetEnables)native)(&state.polygon, (int)regs[1]);
+        break;
     case COLOR_DEFAULTS:
         ((NVNT_nvnColorStateSetDefaults)native)(&state.color);
         break;
@@ -1360,6 +1699,9 @@ static int set_render_state(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
                                                           load_word(stack_args[0]), load_word(stack_args[1]));
         break;
     }
+    case COLOR_LOGIC_OP:
+        ((NVNT_nvnColorStateSetLogicOp)native)(&state.color, (NVNlogicOp)regs[1]);
+        break;
     case DEPTH_STENCIL_DEFAULTS:
         ((NVNT_nvnDepthStencilStateSetDefaults)native)(&state.depth_stencil);
         break;
@@ -1401,11 +1743,30 @@ static int set_render_state(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
                                                 (NVNblendFunc)regs[3], (NVNblendFunc)load_word(destination_alpha));
         break;
     }
+    case BLEND_EQUATION:
+        ((NVNT_nvnBlendStateSetBlendEquation)native)(&state.blend, (NVNblendEquation)regs[1],
+                                                     (NVNblendEquation)regs[2]);
+        break;
+    case BLEND_ADVANCED_MODE:
+        ((NVNT_nvnBlendStateSetAdvancedMode)native)(&state.blend, (NVNblendAdvancedMode)regs[1]);
+        break;
+    case BLEND_ADVANCED_OVERLAP:
+        ((NVNT_nvnBlendStateSetAdvancedOverlap)native)(&state.blend, (NVNblendAdvancedOverlap)regs[1]);
+        break;
+    case BLEND_ADVANCED_PREMULTIPLIED:
+        ((NVNT_nvnBlendStateSetAdvancedPremultipliedSrc)native)(&state.blend, regs[1]);
+        break;
+    case BLEND_ADVANCED_NORMALIZED:
+        ((NVNT_nvnBlendStateSetAdvancedNormalizedDst)native)(&state.blend, regs[1]);
+        break;
     case VERTEX_STREAM_DEFAULTS:
         ((NVNT_nvnVertexStreamStateSetDefaults)native)(&state.stream);
         break;
     case VERTEX_STREAM_STRIDE:
         ((NVNT_nvnVertexStreamStateSetStride)native)(&state.stream, (int32_t)regs[1]);
+        break;
+    case VERTEX_STREAM_DIVISOR:
+        ((NVNT_nvnVertexStreamStateSetDivisor)native)(&state.stream, (int32_t)regs[1]);
         break;
     case VERTEX_ATTRIB_DEFAULTS:
         ((NVNT_nvnVertexAttribStateSetDefaults)native)(&state.attrib);
@@ -1553,6 +1914,25 @@ static int sampler_builder_call(struct dm_a32_nvn *nvn, enum nvn_entry entry,
     case SAMPLER_BUILDER_COMPARE:
         ((NVNT_nvnSamplerBuilderSetCompare)native)(builder, (NVNcompareMode)regs[1], (NVNcompareFunc)regs[2]);
         return 0;
+    case SAMPLER_BUILDER_BORDER_COLOR:
+    case SAMPLER_BUILDER_BORDER_COLOR_I:
+    case SAMPLER_BUILDER_BORDER_COLOR_UI: {
+        uint32_t color[4];
+        if (!regs[1] || (regs[1] & 3) || dm_a32_cpu_read(nvn->cpu, regs[1], color, sizeof color))
+            return -1;
+        if (entry == SAMPLER_BUILDER_BORDER_COLOR) {
+            for (unsigned i = 0; i < 4; ++i)
+                if (!isfinite(a32_float(color[i]))) return -1;
+            ((NVNT_nvnSamplerBuilderSetBorderColor)native)(builder, (const float *)color);
+        } else if (entry == SAMPLER_BUILDER_BORDER_COLOR_I)
+            ((NVNT_nvnSamplerBuilderSetBorderColori)native)(builder, (const int *)color);
+        else
+            ((NVNT_nvnSamplerBuilderSetBorderColorui)native)(builder, color);
+        return 0;
+    }
+    case SAMPLER_BUILDER_REDUCTION:
+        ((NVNT_nvnSamplerBuilderSetReductionFilter)native)(builder, (NVNsamplerReduction)regs[1]);
+        return 0;
     case SAMPLER_BUILDER_ANISOTROPY:
     case SAMPLER_BUILDER_LOD_BIAS: {
         if (!fp_regs) return -1;
@@ -1587,9 +1967,48 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         char name[128];
         if (read_name(cpu, regs[1], name, sizeof name)) return -1;
         regs[0] = dm_a32_nvn_lookup(nvn, name);
+        if (!regs[0] || nvn->trace)
+            fprintf(stderr, "[aarch32] NVN lookup %s -> %#" PRIx32 "\n", name, regs[0]);
         return 0;
     }
     case DEVICE_GET_INTEGER: return device_get_integer(nvn, cpu, regs);
+    case DEVICE_SET_DEBUG_LABEL: {
+        char label[256];
+        return live_object(nvn, regs[0], DEVICE) && !read_name(cpu, regs[1], label, sizeof label) ? 0 : -1;
+    }
+    case DEVICE_SET_WINDOW_ORIGIN:
+        device = live_object(nvn, regs[0], DEVICE);
+        if (!device || regs[1] > NVN_WINDOW_ORIGIN_MODE_UPPER_LEFT) return -1;
+        ((NVNT_nvnDeviceSetWindowOriginMode)native)(device, (NVNwindowOriginMode)regs[1]);
+        return 0;
+    case DEVICE_SET_DEPTH_MODE:
+        device = live_object(nvn, regs[0], DEVICE);
+        if (!device || regs[1] > NVN_DEPTH_MODE_NEAR_IS_ZERO) return -1;
+        ((NVNT_nvnDeviceSetDepthMode)native)(device, (NVNdepthMode)regs[1]);
+        return 0;
+    case DEVICE_FAST_CLEAR_COLOR: {
+        float color[4];
+        device = live_object(nvn, regs[0], DEVICE);
+        if (!device || !regs[1] || (regs[1] & 3) ||
+            dm_a32_cpu_read(cpu, regs[1], color, sizeof color)) return -1;
+        regs[0] = ((NVNT_nvnDeviceRegisterFastClearColor)native)(device, color, (NVNformat)regs[2]);
+        return 0;
+    }
+    case DEVICE_FAST_CLEAR_DEPTH:
+        device = live_object(nvn, regs[0], DEVICE);
+        if (!device || !fp_regs || !isfinite(a32_float(fp_regs[0]))) return -1;
+        regs[0] = ((NVNT_nvnDeviceRegisterFastClearDepth)native)(device, a32_float(fp_regs[0]));
+        return 0;
+    case DEVICE_GET_TIMESTAMP: {
+        NVNcounterData data;
+        device = live_object(nvn, regs[0], DEVICE);
+        if (!device || !regs[1] || (regs[1] & 7) ||
+            dm_a32_cpu_read(cpu, regs[1], &data, sizeof data)) return -1;
+        const uint64_t result = ((NVNT_nvnDeviceGetTimestampInNanoseconds)native)(device, &data);
+        regs[0] = (uint32_t)result;
+        regs[1] = (uint32_t)(result >> 32);
+        return 0;
+    }
     case DEVICE_GET_TEXTURE_HANDLE: {
         device = live_object(nvn, regs[0], DEVICE);
         const uint32_t texture_id = regs[1], sampler_id = regs[2];
@@ -1634,6 +2053,35 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         ((NVNT_nvnQueueBuilderSetDefaults)native)(object->host);
         object->live = 1;
         return 0;
+    case QUEUE_BUILDER_FLAGS:
+        builder = live_object(nvn, regs[0], QUEUE_BUILDER);
+        if (!builder) return -1;
+        ((NVNT_nvnQueueBuilderSetFlags)native)((void *)builder, (int32_t)regs[1]);
+        return 0;
+    case QUEUE_BUILDER_COMMAND_SIZE:
+    case QUEUE_BUILDER_COMPUTE_SIZE:
+    case QUEUE_BUILDER_CONTROL_SIZE:
+        builder = live_object(nvn, regs[0], QUEUE_BUILDER);
+        if (!builder) return -1;
+        if (entry == QUEUE_BUILDER_COMMAND_SIZE)
+            ((NVNT_nvnQueueBuilderSetCommandMemorySize)native)((void *)builder, regs[1]);
+        else if (entry == QUEUE_BUILDER_COMPUTE_SIZE)
+            ((NVNT_nvnQueueBuilderSetComputeMemorySize)native)((void *)builder, regs[1]);
+        else
+            ((NVNT_nvnQueueBuilderSetControlMemorySize)native)((void *)builder, regs[1]);
+        return 0;
+    case QUEUE_BUILDER_MEMORY_SIZE:
+        builder = live_object(nvn, regs[0], QUEUE_BUILDER);
+        if (!builder) return -1;
+        regs[0] = ((NVNT_nvnQueueBuilderGetQueueMemorySize)native)(builder);
+        return 0;
+    case QUEUE_BUILDER_MEMORY: {
+        builder = live_object(nvn, regs[0], QUEUE_BUILDER);
+        void *memory = regs[1] && regs[2] ? dm_a32_cpu_writable_span(cpu, regs[1], regs[2]) : NULL;
+        if (!builder || !memory) return -1;
+        ((NVNT_nvnQueueBuilderSetQueueMemory)native)((void *)builder, memory, regs[2]);
+        return 0;
+    }
     case QUEUE_INITIALIZE:
         builder = live_object(nvn, regs[1], QUEUE_BUILDER);
         if (!builder) return -1;
@@ -1670,7 +2118,10 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         regs[0] = (uint32_t)((NVNT_nvnSyncWait)native)(object->host, regs[2] | (uint64_t)regs[3] << 32);
         if ((regs[0] == NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED ||
              regs[0] == NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED) &&
-            object->fence_submit > nvn->completed_submit) nvn->completed_submit = object->fence_submit;
+            object->fence_submit > nvn->completed_submit) {
+            nvn->completed_submit = object->fence_submit;
+            retire_completed_records(nvn);
+        }
         return 0;
     case QUEUE_FLUSH:
         queue = live_object(nvn, regs[0], QUEUE);
@@ -1731,7 +2182,21 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     }
     case MEMORY_POOL_FINALIZE:
         object = find_object(nvn, regs[0], MEMORY_POOL);
-        if (!object || !object->live || object->users) return -1;
+        if (!object || !object->live) return -1;
+        if (object->users && snapshot_shader_pool(nvn, object)) return -1;
+        if (object->users && !has_tracked_pool_users(nvn, object)) {
+            for (struct nvn_object *builder = nvn->objects[TEXTURE_BUILDER]; builder; builder = builder->next)
+                if (builder->memory_pool == object) builder->memory_pool = NULL;
+            for (struct nvn_object *builder = nvn->objects[BUFFER_BUILDER]; builder; builder = builder->next)
+                if (builder->memory_pool == object) builder->memory_pool = NULL;
+            object->users = 0;
+        }
+        if (object->users) {
+            fprintf(stderr, "[aarch32] NVN memory pool %#" PRIx32 " still has %u live users\n",
+                    regs[0], object->users);
+            describe_pool_users(nvn, object);
+            return -1;
+        }
         finalize_pool(nvn, object);
         return 0;
     case TEXTURE_POOL_INITIALIZE:
@@ -1761,13 +2226,24 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         object->live = 1;
         return 0;
     case TEXTURE_BUILDER_TARGET:
+    case TEXTURE_BUILDER_WIDTH:
+    case TEXTURE_BUILDER_HEIGHT:
+    case TEXTURE_BUILDER_DEPTH:
+    case TEXTURE_BUILDER_SIZE_1D:
     case TEXTURE_BUILDER_SIZE_2D:
+    case TEXTURE_BUILDER_SIZE_3D:
     case TEXTURE_BUILDER_LEVELS:
     case TEXTURE_BUILDER_FORMAT:
+    case TEXTURE_BUILDER_SAMPLES:
     case TEXTURE_BUILDER_FLAGS:
+    case TEXTURE_BUILDER_DEPTH_STENCIL:
     case TEXTURE_BUILDER_STORAGE_ALIGNMENT:
     case TEXTURE_BUILDER_STORAGE_SIZE:
     case TEXTURE_BUILDER_STORAGE:
+    case TEXTURE_BUILDER_STRIDE:
+    case TEXTURE_BUILDER_PACKAGED_DATA:
+    case TEXTURE_BUILDER_PACKAGED_LAYOUT:
+    case TEXTURE_BUILDER_GL_TEXTURE_NAME:
         return texture_builder_call(nvn, entry, regs);
     case TEXTURE_BUILDER_SWIZZLE: {
         NVNtextureBuilder *texture_builder = live_object(nvn, regs[0], TEXTURE_BUILDER);
@@ -1809,6 +2285,9 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     }
     case TEXTURE_VIEW_DEFAULTS:
     case TEXTURE_VIEW_LEVELS:
+    case TEXTURE_VIEW_FORMAT:
+    case TEXTURE_VIEW_TARGET:
+    case TEXTURE_VIEW_DEPTH_STENCIL:
         return set_texture_view(nvn, cpu, entry, regs);
     case WINDOW_BUILDER_DEVICE:
         device = live_object(nvn, regs[1], DEVICE);
@@ -1825,6 +2304,11 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         object->swapchain = (struct swapchain_references){0};
         object->native_window_handle = 0;
         object->live = 1;
+        return 0;
+    case WINDOW_BUILDER_PRESENT_INTERVAL:
+        object = find_object(nvn, regs[0], WINDOW_BUILDER);
+        if (!object || !object->live || regs[1] > 4) return -1;
+        ((NVNT_nvnWindowBuilderSetPresentInterval)native)(object->host, (int)regs[1]);
         return 0;
     case WINDOW_BUILDER_NATIVE_WINDOW:
         object = find_object(nvn, regs[0], WINDOW_BUILDER);
@@ -1877,6 +2361,7 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case POLYGON_FRONT_FACE:
     case POLYGON_CULL_FACE:
     case POLYGON_MODE:
+    case POLYGON_OFFSET:
     case COLOR_DEFAULTS:
     case COLOR_ALPHA_TEST:
     case COLOR_BLEND_ENABLE:
@@ -1896,9 +2381,27 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case BLEND_DEFAULTS:
     case BLEND_TARGET:
     case BLEND_FUNC:
+    case BLEND_EQUATION:
+    case BLEND_ADVANCED_MODE:
+    case BLEND_ADVANCED_OVERLAP:
+    case BLEND_ADVANCED_PREMULTIPLIED:
+    case BLEND_ADVANCED_NORMALIZED:
+    case COLOR_LOGIC_OP:
     case VERTEX_STREAM_DEFAULTS:
     case VERTEX_STREAM_STRIDE:
+    case VERTEX_STREAM_DIVISOR:
         return set_render_state(nvn, cpu, entry, regs, sizeof(uint64_t));
+    case VERTEX_STREAM_GET_STRIDE:
+    case VERTEX_STREAM_GET_DIVISOR: {
+        NVNvertexStreamState state;
+        if (!regs[0] || (regs[0] & 7) || dm_a32_cpu_read(cpu, regs[0], &state, sizeof state)) return -1;
+        const ptrdiff_t value = entry == VERTEX_STREAM_GET_STRIDE
+            ? ((NVNT_nvnVertexStreamStateGetStride)native)(&state)
+            : ((NVNT_nvnVertexStreamStateGetDivisor)native)(&state);
+        if (value > UINT32_MAX || value < 0) return -1;
+        regs[0] = (uint32_t)value;
+        return 0;
+    }
     case SAMPLER_BUILDER_DEVICE:
         device = live_object(nvn, regs[1], DEVICE);
         if (!device) return -1;
@@ -1919,6 +2422,10 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case SAMPLER_BUILDER_LOD_CLAMP:
     case SAMPLER_BUILDER_FILTER:
     case SAMPLER_BUILDER_COMPARE:
+    case SAMPLER_BUILDER_BORDER_COLOR:
+    case SAMPLER_BUILDER_BORDER_COLOR_I:
+    case SAMPLER_BUILDER_BORDER_COLOR_UI:
+    case SAMPLER_BUILDER_REDUCTION:
         return sampler_builder_call(nvn, entry, regs, fp_regs);
     case SAMPLER_INITIALIZE:
         builder = live_object(nvn, regs[1], SAMPLER_BUILDER);
@@ -1959,7 +2466,9 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         regs[0] = ((NVNT_nvnProgramInitialize)native)(object->host, device);
         object->live = regs[0] != 0;
         return 0;
-    case PROGRAM_SET_SHADERS: return set_program_shaders(nvn, cpu, regs);
+    case PROGRAM_SET_SHADERS:
+    case PROGRAM_SET_SHADERS_EXT:
+        return set_program_shaders(nvn, cpu, regs, entry == PROGRAM_SET_SHADERS_EXT);
     case PROGRAM_FINALIZE:
         object = find_object(nvn, regs[0], PROGRAM);
         if (!object || !object->live || object->users) return -1;
@@ -1989,6 +2498,30 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         return 0;
     case BUFFER_BUILDER_STORAGE: return set_buffer_storage(nvn, regs);
     case BUFFER_INITIALIZE: return initialize_buffer(nvn, cpu, regs);
+    case BUFFER_MAP:
+    case BUFFER_GET_ADDRESS:
+    case BUFFER_GET_MEMORY_OFFSET:
+    case BUFFER_GET_SIZE:
+        object = find_object(nvn, regs[0], BUFFER);
+        if (!object || !object->live || !object->memory_pool ||
+            object->storage_generation != object->memory_pool->storage_generation) return -1;
+        if (entry == BUFFER_GET_MEMORY_OFFSET) {
+            regs[0] = object->storage_offset;
+            return 0;
+        }
+        if (entry == BUFFER_GET_SIZE) {
+            regs[0] = object->storage_length;
+            return 0;
+        }
+        if (entry == BUFFER_MAP && (object->memory_pool->storage.flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS)) {
+            regs[0] = 0;
+            return 0;
+        }
+        if (UINT64_C(1) << 32 <= (uint64_t)object->memory_pool->storage.address + object->storage_offset)
+            return -1;
+        regs[0] = object->memory_pool->storage.address + object->storage_offset;
+        if (entry == BUFFER_GET_ADDRESS) regs[1] = 0;
+        return 0;
     case BUFFER_FINALIZE:
         object = find_object(nvn, regs[0], BUFFER);
         if (!object || !object->live || object->users) return -1;
@@ -2067,6 +2600,39 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         ((NVNT_nvnCommandBufferSetAlphaRef)native)(object->host, reference);
         return 0;
     }
+    case COMMAND_POLYGON_OFFSET_CLAMP: {
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        if (!object || !object->live || !object->recording || !fp_regs) return -1;
+        const float factor = a32_float(fp_regs[0]), units = a32_float(fp_regs[1]),
+                    clamp = a32_float(fp_regs[2]);
+        if (!isfinite(factor) || !isfinite(units) || !isfinite(clamp)) return -1;
+        ((NVNT_nvnCommandBufferSetPolygonOffsetClamp)native)(object->host, factor, units, clamp);
+        return 0;
+    }
+    case COMMAND_DEPTH_CLAMP:
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        if (!object || !object->live || !object->recording || regs[1] > 1) return -1;
+        ((NVNT_nvnCommandBufferSetDepthClamp)native)(object->host, regs[1]);
+        return 0;
+    case COMMAND_BLEND_COLOR: {
+        uint32_t words[4];
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        if (!object || !object->live || !object->recording || !regs[1] || (regs[1] & 3) ||
+            dm_a32_cpu_read(cpu, regs[1], words, sizeof words)) return -1;
+        float color[4];
+        for (unsigned i = 0; i < 4; ++i) {
+            color[i] = a32_float(words[i]);
+            if (!isfinite(color[i])) return -1;
+        }
+        ((NVNT_nvnCommandBufferSetBlendColor)native)(object->host, color);
+        return 0;
+    }
+    case COMMAND_LINE_WIDTH:
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        if (!object || !object->live || !object->recording || !fp_regs ||
+            !isfinite(a32_float(fp_regs[0]))) return -1;
+        ((NVNT_nvnCommandBufferSetLineWidth)native)(object->host, a32_float(fp_regs[0]));
+        return 0;
     case COMMAND_STENCIL_MASK:
     case COMMAND_STENCIL_REF:
     case COMMAND_STENCIL_VALUE_MASK: {
@@ -2102,7 +2668,8 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         object = find_object(nvn, regs[0], COMMAND_BUFFER);
         const uint32_t depth_mask = regs[1] & UINT8_MAX, stencil = regs[2], stencil_mask = regs[3];
         if (!object || !object->live || !object->recording || !fp_regs || depth_mask > 1 ||
-            stencil_mask > UINT8_MAX || (stencil_mask && stencil > UINT8_MAX)) return -1;
+            (stencil_mask != UINT32_MAX && stencil_mask > UINT8_MAX) ||
+            (stencil_mask && stencil > UINT8_MAX)) return -1;
         const float depth = a32_float(fp_regs[0]);
         if (!isfinite(depth) || (depth_mask && (depth < 0.0f || depth > 1.0f))) return -1;
         ((NVNT_nvnCommandBufferClearDepthStencil)native)(
@@ -2124,6 +2691,26 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
             ((NVNT_nvnCommandBufferSetScissor)native)(object->host, x, y, width, height);
         else
             ((NVNT_nvnCommandBufferSetViewport)native)(object->host, x, y, width, height);
+        return 0;
+    }
+    case COMMAND_SET_DEPTH_RANGE: {
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        if (!object || !object->live || !object->recording || !fp_regs) return -1;
+        const float near = a32_float(fp_regs[0]), far = a32_float(fp_regs[1]);
+        if (!isfinite(near) || !isfinite(far) || near < 0.0f || far > 1.0f || near > far) return -1;
+        ((NVNT_nvnCommandBufferSetDepthRange)native)(object->host, near, far);
+        return 0;
+    }
+    case COMMAND_PRIMITIVE_RESTART:
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        if (!object || !object->live || !object->recording || regs[1] > 1) return -1;
+        ((NVNT_nvnCommandBufferSetPrimitiveRestart)native)(object->host, regs[1], (int32_t)regs[2]);
+        return 0;
+    case COMMAND_SET_DEPTH_BOUNDS: {
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        if (!object || !object->live || !object->recording || regs[1] > 1 || !fp_regs) return -1;
+        const float minimum = a32_float(fp_regs[0]), maximum = a32_float(fp_regs[1]);
+        if (!isfinite(minimum) || !isfinite(maximum)) return -1;
         return 0;
     }
     case COMMAND_PUSH_DEBUG_GROUP:
@@ -2153,6 +2740,27 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         if ((value >> 20) > INT32_MAX) return -1;
         ((NVNT_nvnCommandBufferBindTexture)native)(object->host, (NVNshaderStage)regs[1],
                                                     (int)regs[2], (NVNtextureHandle)value);
+        return 0;
+    }
+    case COMMAND_BIND_TEXTURES: {
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        const uint32_t stack = regs[13], count = regs[3];
+        uint8_t stack_pointer[4];
+        uint64_t handles[256];
+        if (!object || !object->live || !object->recording || regs[1] > NVN_SHADER_STAGE_COMPUTE ||
+            regs[2] > 256 || count > 256 - regs[2] || !stack || (stack & 3) ||
+            dm_a32_cpu_read(cpu, stack, stack_pointer, sizeof stack_pointer))
+            return -1;
+        const uint32_t address = load_word(stack_pointer);
+        if ((count && (!address || (address & 7) ||
+            dm_a32_cpu_read(cpu, address, handles, sizeof handles[0] * count))) ||
+            (!count && address))
+            return -1;
+        for (unsigned i = 0; i < count; ++i)
+            if ((handles[i] >> 20) > INT32_MAX) return -1;
+        ((NVNT_nvnCommandBufferBindTextures)native)(object->host, (NVNshaderStage)regs[1],
+                                                    (int)regs[2], (int)count,
+                                                    (const NVNtextureHandle *)handles);
         return 0;
     }
     case COMMAND_BIND_UNIFORM_BUFFER: {
@@ -2237,12 +2845,20 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         retire_command_record(where);
         return 0;
     }
+    case COMMAND_MEMORY_CALLBACK:
+    case COMMAND_MEMORY_CALLBACK_DATA:
+    case COMMAND_MEMORY_CALLBACK_ENABLED:
+        // A32 command memory is backed by the explicit grants above. A guest
+        // callback cannot be called from the host recorder's allocation path.
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        return object && object->live ? 0 : -1;
     case QUEUE_SUBMIT: return submit_command_records(nvn, cpu, regs);
     case QUEUE_FINISH:
         object = find_object(nvn, regs[0], QUEUE);
         if (!object || !object->live) return -1;
         ((NVNT_nvnQueueFinish)native)(object->host);
         nvn->completed_submit = nvn->last_submit;
+        retire_completed_records(nvn);
         object->submitted = 0;
         return 0;
     case ENTRY_COUNT: return -1;
@@ -2253,6 +2869,12 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
 int dm_a32_nvn_dispatch(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
                         unsigned entry, uint32_t regs[16], const uint32_t fp_regs[64])
 {
+    if (entry >= ENTRY_COUNT) {
+        const unsigned index = entry - ENTRY_COUNT;
+        if (index >= nvn->missing_count) return -1;
+        fprintf(stderr, "[RED] AArch32 NVN called unavailable entry %s\n", nvn->missing_names[index]);
+        return -1;
+    }
     if (entry >= ENTRY_COUNT) return -1;
     const uint32_t r0 = regs[0], r1 = regs[1];
     const int result = call_native(nvn, cpu, (enum nvn_entry)entry, regs, fp_regs);

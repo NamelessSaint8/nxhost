@@ -23,7 +23,7 @@ enum { BK_NONE, BK_AU, BK_NULL };   // what is consuming an output's queue right
 #ifdef DM_AARCH32_BOOT
 typedef struct dm_a32_audio_host_buffer gbuf;
 #else
-typedef struct { void *ptr; uint64_t cap, size; } gbuf;     // The first 24 bytes written into the guest AudioOutBuffer
+typedef aout_buf gbuf;     // The first 24 bytes written into the guest AudioOutBuffer
 #endif
 #define QMAX 64
 #define RELMAX QMAX                    // Released max = number of in-flight buffers (the game must take a buffer back before it can append again), same limit as pending
@@ -412,13 +412,13 @@ HLE_FORCE("_ZN2nn5audio13ListAudioOutsEPNS0_12AudioOutInfoEi", "audio output dev
 // its GetAudioOutSampleRate / ChannelCount / SampleFormat are single loads from there); CloseAudioOut sets the state to stopped and leaves the rest. Code outside the SDK reads these fields too:
 // middleware that checks the first word before it stops and closes its output skipped the close while the host left it zero, freed the PCM buffers and the host's consumer read freed memory (Luigi's Mansion 3, PR #109)
 static void au_info(void *g, int ch, int state) { uint32_t *f = g; f[0] = RATE; f[1] = (uint32_t)ch; f[2] = FMT_PCM16; f[3] = (uint32_t)state; }
-static Result au_try_open(void *g, void *ev, const char *name, int ch, void *lr) {
+static Result au_try_open(void *g, void *ev, const char *name, int ch, void *lr, bool smooth) {
     static _Atomic int nopen;
     aout *a = calloc(1, sizeof *a);
     if (!a) return RES_FAIL;
     if (pthread_mutex_init(&a->m, NULL)) { free(a); return RES_FAIL; }
     a->event = ev; a->ch = ch;
-    { const char *e = getenv("DM_AUDIO_RING_MS"); int ms = e ? atoi(e) : 80;   // the smoothing ring's lead; 0 plays straight from the guest's queue (the old behaviour)
+    if (smooth) { const char *e = getenv("DM_AUDIO_RING_MS"); int ms = e ? atoi(e) : 80;   // 0 plays straight from the guest's queue
       if (ms > 0) { a->ring_cap = (uint32_t)((uint64_t)RATE * (ms + 320) / 1000 * ch * 2); a->ring_lead = (uint32_t)((uint64_t)RATE * ms / 1000 * ch * 2);
                     if ((a->ring = malloc(a->ring_cap))) a->ring_pre = 1; else a->ring_cap = a->ring_lead = 0; } }
     atomic_init(&a->state, STATE_STOPPED); atomic_init(&a->vol, 0x3f800000u);
@@ -472,7 +472,7 @@ static Result au_open_at(void *g, void *ev, const char *name, const uint8_t *par
     int ch = *(const uint16_t *)(param + 4); int rate = *(const int32_t *)param;
     if (!ch) ch = 2;
     if (rate && rate != RATE) die("AudioOut sample rate %d not supported (48 kHz only)", rate);
-    Result result = au_try_open(g, ev, name, ch, lr);
+    Result result = au_try_open(g, ev, name, ch, lr, true);
     if (result) die("AudioOut cannot open (maximum of %d outputs)", AOMAX);
     return result;
 }
@@ -660,8 +660,10 @@ HLE_FORCE("_ZN2nn5audio22GetAudioInSampleFormatEPKNS0_7AudioInE", "recording sam
 
 // Host-internal PCM output (used by the in-process audio renderer, see hle_audren.c): the same AudioOut machinery (real output / silent sink / background take-over), keyed by a host-allocated dummy object
 void *dm_pcmout_open(int ch) {
-    void *key = calloc(1, 64); uint8_t param[8] = {0}; *(uint16_t *)(param + 4) = (uint16_t)ch;
-    if (au_open_at(key, NULL, "AudioRenderer", param, NULL)) die("host PCM output cannot be opened");
+    void *key = calloc(1, 64);
+    // Buffer releases clock the renderer. Draining several frames into a smoothing
+    // ring at once collapses their auto-clear events and makes the guest miss ticks.
+    if (!key || au_try_open(key, NULL, "AudioRenderer", ch ? ch : 2, NULL, false)) die("host PCM output cannot be opened");
     ao(key)->rel_sem = dispatch_semaphore_create(0);
     return key;
 }
@@ -676,7 +678,7 @@ void *dm_pcmout_released(void *k) { return h_au_Released(k); }
 void *dm_a32_audio_host_open(unsigned channels) {
     if (!channels || channels > 8) return NULL;
     void *key = calloc(1, 4 * sizeof(uint32_t));
-    if (key && au_try_open(key, NULL, "DeviceOut", (int)channels, NULL)) {
+    if (key && au_try_open(key, NULL, "DeviceOut", (int)channels, NULL, true)) {
         free(key);
         return NULL;
     }

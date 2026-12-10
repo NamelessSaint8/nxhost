@@ -20,8 +20,9 @@ static int pool_cpu_file(void *memory,uint64_t size) {
         offset+=(uint64_t)written;
     }
     if(fdatasync(fd)){int error=errno;close(fd);die("[RED] sync canonical CPU backing: %s",strerror(error));}
-    void *mapped=mmap(memory,(size_t)size,PROT_READ|PROT_WRITE,MAP_FIXED|MAP_SHARED,fd,0);int error=errno;close(fd);
-    if(mapped==MAP_FAILED || mapped!=memory)die("[RED] map canonical CPU backing: %s",strerror(error));
+    void *address=(void *)nvn_vm_address(memory);
+    void *mapped=mmap(address,(size_t)size,PROT_READ|PROT_WRITE,MAP_FIXED|MAP_SHARED,fd,0);int error=errno;close(fd);
+    if(mapped!=address)die("[RED] map canonical CPU backing: %s",strerror(error));
     clock_gettime(CLOCK_MONOTONIC,&end);
     VKLOG("CPU canonical file backing: %.2f MiB, %.2f ms (same address/content; reclaimable file pages)",size/1048576.0,(end.tv_sec-begin.tv_sec)*1000.0+(end.tv_nsec-begin.tv_nsec)/1e6);
     return 1;

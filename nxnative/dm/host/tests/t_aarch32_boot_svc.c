@@ -16,6 +16,7 @@ struct fixture {
     uint32_t heap_size;
     unsigned map_calls;
     int last_map_was_unmap;
+    unsigned transfer_map_calls;
     uint32_t last_thread_svc;
 };
 
@@ -158,12 +159,25 @@ static int thread_svc(void *context, uint32_t immediate, uint32_t regs[16])
         regs[0] = 0;
         regs[1] = 37;
         return DM_A32_SVC_RESUME;
+    case DM_A32_SVC_SET_THREAD_PRIORITY:
+        assert(regs[0] == WORKER_HANDLE && regs[1] == 42);
+        regs[0] = 0;
+        return DM_A32_SVC_RESUME;
     case DM_A32_SVC_GET_THREAD_ID:
         return DM_A32_SVC_ERROR;
     default:
         assert(0);
         return DM_A32_SVC_ERROR;
     }
+}
+
+static int map_transfer_memory(void *context, uint32_t dst, uint32_t src,
+                               uint64_t size, int unmap)
+{
+    struct fixture *f = context;
+    assert(dst == 0x90001000 && src == 0x80001000 && size == 0x26000);
+    f->transfer_map_calls++;
+    return 0;
 }
 
 int main(void)
@@ -173,6 +187,7 @@ int main(void)
         .context = &f, .query_memory = query, .read_memory = read_memory,
         .write_memory = write_memory, .get_info = info, .debug_output = debug_output,
         .set_heap_size = set_heap_size, .map_memory = map_memory,
+        .map_transfer_memory = map_transfer_memory,
         .main_thread_handle = 0x1001, .main_thread_priority = 44,
         .main_thread_id = UINT64_C(0xabcde0123456789),
     };
@@ -283,6 +298,19 @@ int main(void)
     assert(dm_a32_boot_handle_svc(&svc, 0x25, regs) == DM_A32_SVC_RESUME);
     assert(regs[0] == INVALID_HANDLE);
 
+    uint32_t transfer_regs[16] = {0x55667788, 0x80001000, 0x26000, 0};
+    assert(dm_a32_boot_handle_svc(&svc, 0x15, transfer_regs) == DM_A32_SVC_RESUME);
+    uint32_t transfer = transfer_regs[1];
+    assert(transfer_regs[0] == 0 && dm_a32_boot_svc_owns_transfer_memory(&svc, transfer));
+    uint32_t map_transfer[16] = {transfer, 0x90001000, 0x26000, 3};
+    assert(dm_a32_boot_handle_svc(&svc, 0x51, map_transfer) == DM_A32_SVC_RESUME);
+    assert(map_transfer[0] == 0 && f.transfer_map_calls == 1);
+    uint32_t unmap_transfer[16] = {transfer};
+    assert(dm_a32_boot_handle_svc(&svc, 0x52, unmap_transfer) == DM_A32_SVC_RESUME);
+    assert(unmap_transfer[0] == 0 && f.transfer_map_calls == 2);
+    assert(dm_a32_boot_handle_svc(&svc, 0x16, (uint32_t[]){transfer}) == DM_A32_SVC_RESUME);
+    assert(!dm_a32_boot_svc_owns_transfer_memory(&svc, transfer));
+
     uint32_t thread_regs[16] = {44, 0x4101, 0x3100, 0x9000, 1};
     assert(dm_a32_boot_handle_svc(&svc, DM_A32_SVC_CREATE_THREAD, thread_regs) == DM_A32_SVC_ERROR);
     assert(svc.last_error == DM_A32_SVC_MISSING_CALLBACK && f.last_thread_svc == 0);
@@ -298,6 +326,9 @@ int main(void)
     assert(thread_regs[0] == INVALID_HANDLE);
     assert(dm_a32_boot_handle_svc(&svc, DM_A32_SVC_GET_THREAD_PRIORITY, thread_regs) == DM_A32_SVC_RESUME);
     assert(thread_regs[0] == 0 && thread_regs[1] == 37);
+    thread_regs[0] = WORKER_HANDLE; thread_regs[1] = 42;
+    assert(dm_a32_boot_handle_svc(&svc, DM_A32_SVC_SET_THREAD_PRIORITY, thread_regs) == DM_A32_SVC_RESUME);
+    assert(thread_regs[0] == 0 && f.last_thread_svc == DM_A32_SVC_SET_THREAD_PRIORITY);
     assert(dm_a32_boot_handle_svc(&svc, DM_A32_SVC_GET_THREAD_ID, thread_regs) == DM_A32_SVC_ERROR);
     assert(svc.last_error == DM_A32_SVC_THREAD_ERROR && f.last_thread_svc == DM_A32_SVC_GET_THREAD_ID);
     assert(dm_a32_boot_handle_svc(&svc, DM_A32_SVC_EXIT_THREAD, thread_regs) == DM_A32_SVC_THREAD_EXIT);

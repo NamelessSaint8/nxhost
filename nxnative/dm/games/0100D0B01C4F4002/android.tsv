@@ -1,0 +1,15 @@
+# Metal Gear Solid 4 v1.4.1, program 2. The collection launcher preopens the local user.
+status	wip
+tested	1.4.1 Lenovo Legion Y700 TB323FU (Act 1 Red Zone NW Sector)
+package	org.nx2a.t0100d0b01c4f4002
+orientation	landscape
+setting	docked=1
+setting	rate60=0
+env	DM_ANDROID_DEFER_REPORTS=1
+env	DM_LAUNCH_PREOPEN_USER=1
+env	DM_FPS_TARGET=30
+env	DM_FPS_PIN=60
+env	DM_PRESENT_INTERVAL=game
+env	DM_NVN_ASYNC=1
+env	DM_PIN_REPLAY=prime
+benchmark	red-zone-nw-sector v262144 35 Load MIDDLE EAST: RED ZONE NW SECTOR, dismiss the item prompt, and turn the camera during the sample.

@@ -164,6 +164,7 @@ static inline void guest_overlay_window(ANativeWindow *w) { (void)w; }
 static inline void guest_vk_window(ANativeWindow *w) { (void)w; }
 #endif
 __attribute__((weak)) void vk_window_lost(void) {}   // the backend lets go of the window's swapchain before the window goes
+static void redraw_held_window(void);
 static void on_window_created(ANativeActivity *a, ANativeWindow *w) {
     (void)a;
     guest_vk_window(w);
@@ -172,6 +173,7 @@ static void on_window_created(ANativeActivity *a, ANativeWindow *w) {
     pthread_cond_broadcast(&g_win_ready);
     pthread_mutex_unlock(&g_win_mu);
     guest_overlay_window(w);
+    redraw_held_window();
 }
 static void on_window_destroyed(ANativeActivity *a, ANativeWindow *w) {
     (void)a; (void)w;
@@ -224,6 +226,11 @@ static _Atomic int g_running, g_bg, g_menu;
 static pthread_mutex_t g_hold_mu = PTHREAD_MUTEX_INITIALIZER; static int g_held;
 static _Atomic int g_tx_on;   // text entry open (front_text_input): the game is held as by the menu
 static void pad_reset(void);
+static void redraw_held_window(void) {
+    // A paused guest will not submit the first frame to a recreated window.
+    if (!atomic_load(&g_bg) && (atomic_load(&g_menu) || atomic_load(&g_tx_on)) && dm_front_window())
+        dm_overlay_redraw();
+}
 static void hold_sync(void) {
     pthread_mutex_lock(&g_hold_mu);
     int want = atomic_load(&g_bg) || atomic_load(&g_menu) || atomic_load(&g_tx_on);
@@ -231,7 +238,13 @@ static void hold_sync(void) {
     pthread_mutex_unlock(&g_hold_mu);
 }
 static void go_background(void) { if (!atomic_load(&g_running) || atomic_exchange(&g_bg, 1)) return; pad_reset(); dm_focus_set(3); hold_sync(); dm_gfx_suspend(1); }
-static void go_foreground(void) { if (!atomic_load(&g_running) || !atomic_exchange(&g_bg, 0)) return; dm_gfx_suspend(0); hold_sync(); dm_focus_set(2); }
+static void go_foreground(void) {
+    if (!atomic_load(&g_running) || !atomic_exchange(&g_bg, 0)) return;
+    dm_gfx_suspend(0);
+    hold_sync();
+    dm_focus_set(1);   // The game waits for InFocus before drawing again.
+    redraw_held_window();
+}
 static void on_pause(ANativeActivity *a) { (void)a; go_background(); }
 static void on_resume(ANativeActivity *a) { (void)a; go_foreground(); }
 static void on_destroy(ANativeActivity *a) { (void)a; dm_cheats_exit(); _exit(0); }   // one game per process

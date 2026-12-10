@@ -881,6 +881,8 @@ static void *present_thread(void *arg) {
 }
 static void present_thread_start(void) { pthread_t t; pthread_create(&t, NULL, present_thread, NULL); pthread_detach(t); }
 static uint64_t present_enqueue(vkimg_t *im, const int crop[4], uint64_t n, double period) {   // im NULL: nothing to show, the ticket still completes in order
+    extern _Atomic uint64_t dm_present_ns;   // guest present heartbeat for DM_HITCH_DUMP, as on Apple
+    atomic_store(&dm_present_ns, now_ns());
     static pthread_once_t once = PTHREAD_ONCE_INIT;
 #ifdef DM_AARCH32_BOOT
     // A32 teardown can release the backing immediately after the native queue

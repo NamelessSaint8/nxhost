@@ -68,6 +68,13 @@ static class P {
             updPkg = a[2] == "-" ? null : OpenNsp(ks, a[2], ContentMetaType.Patch, app | 0x800, program.HasValue);
         } catch (InvalidDataException e) { Console.Error.WriteLine(e.Message); return 2; }
         Nca baseProg = Pick(basePkg, NcaContentType.Program, program);
+        if (baseProg == null && program.HasValue && updPkg != null) {
+            // An update can introduce a new program with a complete BKTR image. LibHac's
+            // plain OpenStorage path skips patch processing, including decompression and
+            // integrity checks. Use the patch path with the same NCA when no base exists.
+            baseProg = Pick(updPkg, NcaContentType.Program, program);
+            if (baseProg != null) Console.WriteLine($"program {program:x16} is supplied by the update alone");
+        }
         if (baseProg == null) { Console.Error.WriteLine(program.HasValue ? $"application {app:x16} has no program {program:x16} in the base NSP" : "no Program NCA in the base NSP"); return 2; }
         Nca updProg = updPkg == null ? null : Pick(updPkg, NcaContentType.Program, baseProg.Header.TitleId);
         if (updPkg != null && updProg == null) { Console.Error.WriteLine($"no Program NCA for program {baseProg.Header.TitleId:x16} in the update NSP"); return 2; }

@@ -107,6 +107,29 @@ static struct audio_output *find_output(struct dm_a32_audio *audio, uint32_t add
     return NULL;
 }
 
+static struct audio_output *adopt_output(struct dm_a32_audio *audio, struct dm_a32_cpu *cpu,
+                                         uint32_t address)
+{
+    uint32_t header[4];
+    if (!address || (address & 3) || dm_a32_cpu_read(cpu, address, header, sizeof header))
+        return NULL;
+    unsigned channels = header[1] & UINT16_MAX;
+    if (!channels) channels = 2;
+    if (channels > 8) return NULL;
+    struct audio_output *output = NULL;
+    for (unsigned i = 0; i < AUDIO_OUT_LIMIT; ++i) {
+        if (!audio->outputs[i].host) {
+            output = &audio->outputs[i];
+            break;
+        }
+    }
+    if (!output || !(output->host = dm_a32_audio_host_open(channels))) return NULL;
+    output->guest_address = address;
+    output->channels = channels;
+    dm_a32_audio_host_start(output->host);
+    return output;
+}
+
 static int open_output(struct dm_a32_audio *audio, struct dm_a32_cpu *cpu, uint32_t regs[16])
 {
     uint32_t address = regs[0], parameters[2];
@@ -210,6 +233,7 @@ int dm_a32_audio_dispatch(struct dm_a32_audio *audio, struct dm_a32_cpu *cpu,
     if (call == AUDIO_OPEN) return open_output(audio, cpu, regs);
 
     struct audio_output *output = find_output(audio, regs[0]);
+    if (!output && call == AUDIO_APPEND) output = adopt_output(audio, cpu, regs[0]);
     if (!output) return -1;
     switch (call) {
     case AUDIO_START:

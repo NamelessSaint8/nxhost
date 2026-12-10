@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import aarch32_sdk_hooks as hooks
@@ -78,17 +79,44 @@ class SdkHooks(unittest.TestCase):
     def test_empty_hook_set(self):
         self.assertEqual(hooks.build_hooks(self.exefs), [])
 
+    def test_movie_decoder_hooks_are_installed_together(self):
+        (self.exefs / 'subsdk0').write_bytes(module())
+        addresses = {kind: 0x204020 + i * 4 for i, kind in enumerate(hooks.MOVIE_SYMBOLS.values())}
+        addresses['CONSTRUCT_BASE'] = addresses['CONSTRUCT']
+        addresses['DESTROY_BASE'] = addresses['DESTROY']
+        rows = {kind: (addresses[kind], 0, name.decode()) for name, kind in hooks.MOVIE_SYMBOLS.items()}
+
+        def movie_hooks(plan, image):
+            if plan.path.name == 'subsdk0':
+                yield from rows.values()
+
+        with patch.object(hooks, 'module_hooks', movie_hooks):
+            labels = {label for _, _, label in hooks.build_hooks(self.exefs)}
+            self.assertEqual(labels, {row[2] for kind, row in rows.items() if kind not in hooks.MOVIE_ALIASES})
+            del rows['FIND_BUFFER']
+            self.assertEqual(hooks.build_hooks(self.exefs), [])
+
     def test_environment_and_time_result_hooks(self):
         (self.exefs / 'sdk').write_bytes(module((
             (b'_ZN2nn2oe16GetOperationModeEv', 0x20, 0x12, 1),
+            (b'_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb', 0x38, 0x12, 1),
+            (b'_ZN2nn2oe18GetPerformanceModeEv', 0x3c, 0x12, 1),
+            (b'_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_', 0x44, 0x12, 1),
             (b'_ZN2nn4time10InitializeEv', 0x30, 0x12, 1),
+            (b'_ZN2nn5audio32CreateAudioRendererManagerByHipcEv', 0x50, 0x12, 1),
+            (b'_ZN2nn5audio31CreateAudioRendererManagerByDfcEv', 0x58, 0x12, 1),
             (b'_ZN2nn3apm27SetPerformanceConfigurationENS0_15PerformanceModeENS0_24PerformanceConfigurationE',
              0x40, 0x12, 1),
         )))
         self.assertEqual(hooks.build_hooks(self.exefs), [
             (0x204020, 0xe12fff1e, '_ZN2nn2oe16GetOperationModeEv'),
             (0x204030, 0xe1a00000, '_ZN2nn4time10InitializeEv'),
+            (0x204038, 0, '_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb'),
+            (0x20403c, 0, '_ZN2nn2oe18GetPerformanceModeEv'),
             (0x204040, 0, '_ZN2nn3apm27SetPerformanceConfigurationENS0_15PerformanceModeENS0_24PerformanceConfigurationE'),
+            (0x204044, 0, '_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_'),
+            (0x204050, 0, '_ZN2nn5audio32CreateAudioRendererManagerByHipcEv'),
+            (0x204058, 0, '_ZN2nn5audio31CreateAudioRendererManagerByDfcEv'),
         ])
 
     def test_notification_and_rom_cache_hooks(self):
@@ -120,6 +148,8 @@ class SdkHooks(unittest.TestCase):
             b'_ZN2nn2fs8ReadFileEPjNS0_10FileHandleExPvj',
             b'_ZN2nn2fs8ReadFileENS0_10FileHandleExPvj',
             b'_ZN2nn2fs9CloseFileENS0_10FileHandleE',
+            b'_ZN2nn2fs6detail18IsEnabledAccessLogEj',
+            b'_ZN2nn2fs6detail18IsEnabledAccessLogEv',
         )
         symbols = supported + (
             b'_ZN2nn2fs8ReadFileEPmNS0_10FileHandleElPvm',
@@ -127,6 +157,21 @@ class SdkHooks(unittest.TestCase):
         )
         (self.exefs / 'sdk').write_bytes(module(tuple(
             (name, 0x40 + index * 4, 0x12, 1) for index, name in enumerate(symbols)
+        )))
+        self.assertEqual(hooks.build_hooks(self.exefs), [
+            (0x204040 + index * 4, 0, name.decode('ascii'))
+            for index, name in enumerate(supported)
+        ])
+
+    def test_directory_uses_a32_long_and_handle_types(self):
+        supported = (
+            b'_ZN2nn2fs13OpenDirectoryEPNS0_15DirectoryHandleEPKci',
+            b'_ZN2nn2fs13ReadDirectoryEPlPNS0_14DirectoryEntryENS0_15DirectoryHandleEl',
+            b'_ZN2nn2fs14CloseDirectoryENS0_15DirectoryHandleE',
+            b'_ZN2nn2fs22GetDirectoryEntryCountEPlNS0_15DirectoryHandleE',
+        )
+        (self.exefs / 'sdk').write_bytes(module(tuple(
+            (name, 0x40 + index * 4, 0x12, 1) for index, name in enumerate(supported)
         )))
         self.assertEqual(hooks.build_hooks(self.exefs), [
             (0x204040 + index * 4, 0, name.decode('ascii'))
@@ -155,6 +200,15 @@ class SdkHooks(unittest.TestCase):
             for index, name in enumerate(supported)
         ])
 
+    def test_internal_nv_init_check_signature_becomes_a_named_hook(self):
+        image = bytearray(module())
+        struct.pack_into(f'<{len(hooks.NV_INIT_CHECK_PREFIX)}s', image, 0x100 + 0x40,
+                         hooks.NV_INIT_CHECK_PREFIX)
+        (self.exefs / 'sdk').write_bytes(image)
+        self.assertEqual(hooks.build_hooks(self.exefs), [
+            (0x204040, 0xe92d4800, hooks.NV_INIT_CHECK),
+        ])
+
     def test_invalid_elf32_string_offset_fails_explicitly(self):
         (self.exefs / 'main').write_bytes(module(((b'nnMain', 0x20, 0x12, 1),), broken_name=True))
         with self.assertRaisesRegex(ValueError, 'invalid ELF32 string offset'):
@@ -165,6 +219,8 @@ class SdkHooks(unittest.TestCase):
             b'_ZN2nn3hid22SetSupportedNpadIdTypeEPKjj',
             b'_ZN2nn3hid27BindNpadStyleSetUpdateEventERKjPNS_2os15SystemEventTypeENS3_14EventClearModeE',
             b'_ZN2nn3hid20GetTouchScreenStatesILj16EEEiPNS0_16TouchScreenStateIXT_EEEi',
+            b'_ZN2nn3hid6detail15PermitVibrationEb',
+            b'_ZN2nn3hid6detail22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE',
         )
         symbols = supported + (
             b'_ZN2nn3hid22SetSupportedNpadIdTypeEPKjm',

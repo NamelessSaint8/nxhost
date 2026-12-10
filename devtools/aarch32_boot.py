@@ -91,10 +91,11 @@ def build(args, staging):
                     mem_stack='0x800000', app_pool='0x80000000')
         (profile / 'game.tsv').write_text(''.join(f'{key}\t{value}\n' for key, value in rows.items()), encoding='utf-8')
     env = dict(os.environ, DM_GAMES_DIR=str(profiles), DM_GAMES_FIRST='1')
-    host = out / 'android-host'
+    release_flags = ['--release'] if args.release else []
+    host = out / ('android-host-release' if args.release else 'android-host')
     subprocess.run([sys.executable, DM / 'android/build.py', '--game', title,
                     '--ndk', args.ndk, '--out', host, '--lib', '--jobs', str(args.jobs),
-                    '--aarch32-dynarmic', args.dynarmic], env=env, check=True)
+                    '--aarch32-dynarmic', args.dynarmic, *release_flags], env=env, check=True)
     apk = staging / 'AArch32Boot.apk'
     label = name if android else f'{name} AArch32 Boot Test'
     version = android.game.get('package') if android else 'v0'
@@ -102,7 +103,7 @@ def build(args, staging):
     subprocess.run([sys.executable, DM / 'android/apk/mkapk.py', host / 'libdmhost.so', apk,
                     signing_key(), '--package', package, '--label', label, '--version-name', display,
                     '--version-code', str(nsp.vnum(version) + 1), '--lib', 'dmhost',
-                    *(['--landscape'] if not android or android.landscape else [])], check=True)
+                    *(['--landscape'] if not android or android.landscape else []), *release_flags], check=True)
     notices = args.dynarmic / 'share/licenses/dynarmic'
     if notices.is_dir():
         shutil.copytree(notices, staging / 'dynarmic-notices')
@@ -124,7 +125,10 @@ def main():
     parser.add_argument('--ndk', type=Path, required=True)
     parser.add_argument('--dynarmic', type=Path, required=True, help='install prefix from build_dynarmic.py')
     parser.add_argument('--package', help='optional package name ending in .a32boot')
-    parser.add_argument('--trace-svc', action='store_true')
+    build_mode = parser.add_mutually_exclusive_group()
+    build_mode.add_argument('--trace-svc', action='store_true')
+    build_mode.add_argument('--release', action='store_true',
+                            help='strip the host and package a non-debuggable APK')
     parser.add_argument('--romfs-image', type=Path, help='include the title’s extracted DMROMFS1 image')
     parser.add_argument('--shaders', type=Path, help='include a Vulkan shader bundle built by shader_vk.py')
     parser.add_argument('--sdk-init-hooks', action='store_true',

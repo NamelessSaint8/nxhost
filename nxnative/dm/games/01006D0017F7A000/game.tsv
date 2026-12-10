@@ -1,0 +1,26 @@
+# Mario & Luigi: Brothership 1.0.0, Unreal Engine 4.27.2 and Nintendo SDK 12.3.2.
+title_id	01006D0017F7A000
+program_id	01006D0017F7A000
+name	Mario & Luigi: Brothership
+ipa	MarioLuigiBrothership.ipa
+app_category	public.app-category.games
+
+build	v0	1.0.0	main=59874c9b530095ace0298b938d8e5ea7	subsdk0=dade22cfe6f24efe62d76409522c850b	sdk=5bcf525f24eb28658a8d67ac27800d9b
+package	v0
+shader_versions	v0
+modules	main subsdk0 sdk
+romfs_marker	Vermillion/Content/Paks/Vermillion-Switch.ucas
+zip_store	.bk2:.pak:.ucas:.utoc:.metallib
+
+depth_mode	zero
+fps_target	60
+pad_layout	full
+
+mem_reserve	0xF0000000
+mem_alias	0xC8000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x5000000
+
+shader_groups	GlobalShaderCache=global #Engine/=engine #Vermillion/=game
+shader_note	Mario & Luigi: Brothership shaders

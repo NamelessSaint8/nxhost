@@ -14,6 +14,7 @@ void hle_signal_system_event(void *g) { (void)g; atomic_fetch_add_explicit(&g_si
 void hle_bind_system_event(void *g, int autoclear) { (void)g; (void)autoclear; }   // the real implementation needs a guest thread + SDK kernel event; the unit test only counts triggers
 module_t *module_of(const void *p) { (void)p; return NULL; }   // call sites in the log: no guest modules in the unit test
 int dm_guest_as_contains(uintptr_t a) { (void)a; return 0; }   // hle_svc.c: no guest address space in the unit test, so the big-stack take-overs (Start / Stop / CloseAudioOut, hle_bigstack.c) run on the calling host stack
+void dm_guest_write_prepare(void *addr, size_t len) { (void)addr; (void)len; }   // fixture buffers are writable host memory
 void dm_host_helper_qos(qos_class_t q) { (void)q; }   // hle_thread.c: the helper threads keep the default class in the unit test
 
 // Exercise the actual device callback, not just a mixing helper. A stereo
@@ -31,9 +32,11 @@ static int test_surround_output(void) {
             in[f * 6 + ch] = test < 6 ? (test == ch ? 10000 : 0) : test == 6 ? 32767 : -32768;
         memset(out, 0xa5, sizeof out);
         gbuf b[2] = {{in, SPLIT * 12, SPLIT * 12}, {in + SPLIT * 6, (FRAMES - SPLIT) * 12, (FRAMES - SPLIT) * 12}};
-        aout a = {.ch = 6};
+        aout a = {.ch = 6, .backend = BK_AU};
         atomic_init(&a.state, STATE_STARTED); atomic_init(&a.vol, 0x3f800000u);
-        a.q[0] = b; a.q[1] = b + 1; atomic_init(&a.q_tail, 2);
+        a.q[0] = (typeof(a.q[0])){.b = b, .ptr = b[0].ptr, .size = b[0].size};
+        a.q[1] = (typeof(a.q[1])){.b = b + 1, .ptr = b[1].ptr, .size = b[1].size};
+        atomic_init(&a.q_tail, 2);
         AudioBufferList bl = {.mNumberBuffers = 1, .mBuffers = {{2, sizeof out, out}}};
         au_render(&a, NULL, NULL, 0, FRAMES, &bl);
         for (int f = 0; f < FRAMES; f++) for (int ch = 0; ch < 2; ch++) {
@@ -79,6 +82,7 @@ static int test_output_lifetime(void) {
     return 0;
 }
 int main(void) {
+    setenv("DM_AUDIO_RING_MS", "0", 1);   // release timing is measured at playback, with the smoothing ring disabled
     if (test_surround_output() || test_output_lifetime()) return 1;
     char out[64], ev[64]; uint8_t prm[16]; gbuf b[3]; static int16_t pcm[3][4800 * 2];
     h_au_InitParam(prm);

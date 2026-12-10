@@ -28,7 +28,10 @@ void dm_a32_fs_close_file(uint64_t handle);
 void dm_a32_oe_set_focus_mode(int mode);
 void dm_a32_oe_set_inactivity_extended(unsigned enabled);
 void dm_a32_oe_set_mode_notifications(unsigned enabled);
+void dm_a32_oe_set_performance_mode_notifications(unsigned enabled);
 uint32_t dm_a32_oe_get_operation_mode(void);
+uint32_t dm_a32_oe_get_performance_mode(void);
+void dm_a32_oe_get_default_display_resolution(int *width, int *height);
 uint64_t dm_a32_oe_get_desired_language(void);
 int dm_a32_oe_try_pop_notification(uint32_t *host_out);
 void dm_a32_oe_set_performance_configuration(int32_t mode, int32_t config);
@@ -76,11 +79,17 @@ void dm_a32_hid_set_gyro_drift_mode(uint32_t handle, int32_t mode);
 void dm_a32_hid_enable_six_axis_fusion(uint32_t handle, unsigned enabled);
 int dm_a32_hid_get_vibration_handles(uint32_t *host_out, int count, uint32_t id, uint32_t style);
 void dm_a32_hid_initialize_vibration_device(uint32_t handle);
+void dm_a32_hid_permit_vibration(unsigned enabled);
+void dm_a32_hid_get_vibration_device_info(void *host_out, uint32_t handle);
 enum { DM_A32_HID_VIBRATION_BATCH_CAPACITY = 12 };
 uint32_t dm_a32_hid_send_vibration_values(const uint32_t *handles, const dm_vibration *values, int count);
 
 void dm_a32_nv_initialize_graphics(void *host_pool, size_t size);
+void dm_a32_nv_init_check(void);
 void dm_a32_nv_finalize_graphics(void);
+int dm_a32_nvdrv_open(const char *path);
+void dm_a32_nvdrv_close(int fd);
+int dm_a32_nvdrv_error(void);
 void dm_a32_vi_initialize(void);
 
 /* The caller keeps these host objects separate from guest display handles. */

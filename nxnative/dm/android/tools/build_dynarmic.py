@@ -2,11 +2,13 @@
 """Build the optional Dynarmic A32 JIT for Android arm64 with the Android NDK."""
 
 import argparse
+import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 DYNARMIC_URL = 'https://github.com/azahar-emu/dynarmic.git'
@@ -15,6 +17,9 @@ BOOST_URL = 'https://github.com/Vita3K/ext-boost.git'
 BOOST_REVISION = 'ff5f55bd97a93b23d6e5cb6d192290fb49b3f002'
 # Dynarmic's pinned gitlinks select these four dependencies for the arm64 backend.
 EXTERNALS = ('fmt', 'mcl', 'oaknut', 'robin-map')
+PATCH_DIR = Path(__file__).with_name('patches')
+RSB_PATCH = PATCH_DIR / 'dynarmic-a32-cache-wrap.patch'
+VLD1_PATCH = PATCH_DIR / 'dynarmic-vld1-ram.patch'
 
 
 def git_output(directory, *args):
@@ -51,6 +56,21 @@ def tool(name, override, ndk):
     raise ValueError(f'{name} was not found in PATH or the Android SDK; supply --{name}')
 
 
+def prepare_patched_source(source, out, *patches):
+    patch_content = b'\0'.join(patch.read_bytes() for patch in patches)
+    digest = hashlib.sha256(DYNARMIC_REVISION.encode() + patch_content).hexdigest()[:12]
+    prepared = out / f'source-{digest}'
+    if not prepared.exists():
+        with tempfile.TemporaryDirectory(prefix='.dynarmic-', dir=out) as temp:
+            staged = Path(temp) / 'source'
+            shutil.copytree(source, staged, ignore=shutil.ignore_patterns('.git'))
+            # Treat the snapshot as a standalone tree even if --out is inside a repo.
+            env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(staged.parent))
+            subprocess.run(['git', 'apply', '--whitespace=error', *patches], cwd=staged, env=env, check=True)
+            staged.rename(prepared)
+    return prepared, digest
+
+
 def build(args):
     ndk = args.ndk.resolve()
     toolchain = ndk / 'build/cmake/android.toolchain.cmake'
@@ -61,13 +81,16 @@ def build(args):
 
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    source, boost, work, prefix = (out / name for name in ('source', 'boost', 'build', 'prefix'))
+    source, boost, prefix = (out / name for name in ('source', 'boost', 'prefix'))
     checkout(source, DYNARMIC_URL, DYNARMIC_REVISION)
     subprocess.run(
         ['git', '-C', source, 'submodule', 'update', '--init', '--depth=1', '--jobs', str(args.jobs), '--',
          *(f'externals/{name}' for name in EXTERNALS)], check=True,
     )
     checkout(boost, BOOST_URL, BOOST_REVISION)
+    patches = (RSB_PATCH, VLD1_PATCH) if args.coalesce_vld1 else (RSB_PATCH,)
+    source, digest = prepare_patched_source(source, out, *patches)
+    work = out / f'build-{digest}'
 
     subprocess.run([
         cmake, '-S', source, '-B', work, '-G', 'Ninja',
@@ -106,6 +129,8 @@ def main():
     parser.add_argument('--ninja', help='Ninja executable, found in PATH or the Android SDK by default')
     parser.add_argument('--api', type=int, default=31, help='Android API level (default: 31)')
     parser.add_argument('--jobs', type=int, default=os.cpu_count() or 1, help='parallel build and download jobs')
+    parser.add_argument('--coalesce-vld1', action='store_true',
+                        help='combine little-endian AArch32 VLD1.32 reads in normal guest RAM')
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error('--jobs must be positive')

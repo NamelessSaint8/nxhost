@@ -1,11 +1,17 @@
 #include "aarch32_boot_svc.h"
 
+#include <stdlib.h>
+
 enum {
     SVC_SET_HEAP_SIZE = 0x01,
     SVC_MAP_MEMORY = 0x04,
     SVC_UNMAP_MEMORY = 0x05,
     SVC_QUERY_MEMORY = 0x06,
     SVC_EXIT_PROCESS = 0x07,
+    SVC_CREATE_TRANSFER_MEMORY = 0x15,
+    SVC_CLOSE_HANDLE = 0x16,
+    SVC_MAP_TRANSFER_MEMORY = 0x51,
+    SVC_UNMAP_TRANSFER_MEMORY = 0x52,
     SVC_BREAK = 0x26,
     SVC_OUTPUT_DEBUG_STRING = 0x27,
     SVC_GET_INFO = 0x29,
@@ -16,6 +22,7 @@ enum {
     RESULT_INVALID_CURRENT_MEMORY = (106 << 9) | 1,
     RESULT_INVALID_MEMORY_REGION = (110 << 9) | 1,
     RESULT_INVALID_HANDLE = (114 << 9) | 1,
+    RESULT_INVALID_STATE = (125 << 9) | 1,
     RESULT_INVALID_POINTER = (115 << 9) | 1,
 };
 
@@ -135,6 +142,88 @@ static int query_memory(struct dm_a32_boot_svc *svc, uint32_t regs[16])
     return resume(regs, 0);
 }
 
+static uint32_t transfer_memory_handle(unsigned slot)
+{
+    return UINT32_C(0xd1000000) + slot;
+}
+
+int dm_a32_boot_svc_owns_transfer_memory(const struct dm_a32_boot_svc *svc, uint32_t handle)
+{
+    uint32_t slot = handle - UINT32_C(0xd1000000);
+    return slot < 64 && svc->transfer_memory_handles & (UINT64_C(1) << slot);
+}
+
+static int create_transfer_memory(struct dm_a32_boot_svc *svc, uint32_t regs[16])
+{
+    uint64_t size = regs[2];
+    if (!regs[1] || (regs[1] & 0xfff) || !size || (size & 0xfff) ||
+        size > UINT64_C(1) << 32)
+        return resume(regs, RESULT_INVALID_ADDRESS);
+    unsigned slot = 64;
+    uint64_t live = svc->transfer_memory_handles;
+    for (unsigned i = 0; i < 64; ++i) {
+        unsigned current = (svc->next_transfer_memory + i) & 63;
+        if (!(live & (UINT64_C(1) << current))) {
+            slot = current;
+            break;
+        }
+    }
+    if (slot == 64) return resume(regs, (103 << 9) | 1);
+    svc->transfer_memory_handles |= UINT64_C(1) << slot;
+    svc->next_transfer_memory = (slot + 1) & 63;
+    svc->transfer_memory[slot] = (struct dm_a32_transfer_memory){
+        .source = regs[1], .size = (uint32_t)size, .permission = regs[3],
+    };
+    regs[0] = 0;
+    regs[1] = transfer_memory_handle(slot);
+    return DM_A32_SVC_RESUME;
+}
+
+static int close_transfer_memory(struct dm_a32_boot_svc *svc, uint32_t regs[16])
+{
+    uint32_t slot = regs[0] - UINT32_C(0xd1000000);
+    if (slot >= 64 || !(svc->transfer_memory_handles & (UINT64_C(1) << slot)))
+        return resume(regs, RESULT_INVALID_HANDLE);
+    struct dm_a32_transfer_memory *transfer = &svc->transfer_memory[slot];
+    if (transfer->mapped && svc->map_transfer_memory &&
+        svc->map_transfer_memory(svc->context, transfer->destination, transfer->source,
+                                 transfer->size, 1) < 0)
+        return fail(svc, DM_A32_SVC_MAP_ERROR);
+    svc->transfer_memory_handles &= ~(UINT64_C(1) << slot);
+    *transfer = (struct dm_a32_transfer_memory){0};
+    return resume(regs, 0);
+}
+
+static int map_transfer_memory(struct dm_a32_boot_svc *svc, uint32_t regs[16], int unmap)
+{
+    uint32_t slot = regs[0] - UINT32_C(0xd1000000);
+    if (slot >= 64 || !(svc->transfer_memory_handles & (UINT64_C(1) << slot)))
+        return resume(regs, RESULT_INVALID_HANDLE);
+    struct dm_a32_transfer_memory *transfer = &svc->transfer_memory[slot];
+    if (!svc->map_transfer_memory)
+        return fail(svc, DM_A32_SVC_MISSING_CALLBACK);
+    if (unmap) {
+        if (!transfer->mapped) return resume(regs, RESULT_INVALID_STATE);
+        int result = svc->map_transfer_memory(svc->context, transfer->destination,
+                                              transfer->source, transfer->size, 1);
+        if (result < 0) return fail(svc, DM_A32_SVC_MAP_ERROR);
+        transfer->mapped = 0;
+        return resume(regs, (uint32_t)result);
+    }
+    if (transfer->mapped || (regs[1] & 0xfff) || regs[2] != transfer->size ||
+        (regs[3] >= 4))
+        return resume(regs, RESULT_INVALID_STATE);
+    int result = svc->map_transfer_memory(svc->context, regs[1], transfer->source,
+                                          transfer->size, 0);
+    if (result < 0) return fail(svc, DM_A32_SVC_MAP_ERROR);
+    if (!result) {
+        transfer->destination = regs[1];
+        transfer->permission = regs[3];
+        transfer->mapped = 1;
+    }
+    return resume(regs, (uint32_t)result);
+}
+
 static int debug_string(struct dm_a32_boot_svc *svc, uint32_t regs[16])
 {
     uint32_t address = regs[0];
@@ -187,10 +276,19 @@ int dm_a32_boot_handle_svc(struct dm_a32_boot_svc *svc, uint32_t immediate, uint
         return query_memory(svc, regs);
     case SVC_EXIT_PROCESS:
         return DM_A32_SVC_EXIT;
+    case SVC_CREATE_TRANSFER_MEMORY:
+        return create_transfer_memory(svc, regs);
+    case SVC_CLOSE_HANDLE:
+        return close_transfer_memory(svc, regs);
+    case SVC_MAP_TRANSFER_MEMORY:
+        return map_transfer_memory(svc, regs, 0);
+    case SVC_UNMAP_TRANSFER_MEMORY:
+        return map_transfer_memory(svc, regs, 1);
     case DM_A32_SVC_CREATE_THREAD:
     case DM_A32_SVC_START_THREAD:
     case DM_A32_SVC_EXIT_THREAD:
     case DM_A32_SVC_SLEEP_THREAD:
+    case DM_A32_SVC_SET_THREAD_PRIORITY:
     case DM_A32_SVC_GET_THREAD_CORE_MASK:
     case DM_A32_SVC_SET_THREAD_CORE_MASK:
     case DM_A32_SVC_GET_CURRENT_PROCESSOR_NUMBER:
@@ -219,11 +317,17 @@ int dm_a32_boot_handle_svc(struct dm_a32_boot_svc *svc, uint32_t immediate, uint
     case SVC_BREAK:
         if (regs[0] & UINT32_C(0x80000000))
             return DM_A32_SVC_RESUME;
+        if (getenv("DM_A32_BREAK_NOOP"))
+            return DM_A32_SVC_RESUME;
         return fail(svc, DM_A32_SVC_GUEST_BREAK);
     case SVC_OUTPUT_DEBUG_STRING:
         return debug_string(svc, regs);
     case SVC_GET_INFO:
         return get_info(svc, regs);
+    case DM_A32_SVC_FLUSH_PROCESS_DATA_CACHE:
+        // Guest pages are one coherent host mapping. The operation's visible
+        // contract is satisfied without a hardware cache maintenance pass.
+        return resume(regs, 0);
     default:
         return fail(svc, DM_A32_SVC_UNSUPPORTED);
     }

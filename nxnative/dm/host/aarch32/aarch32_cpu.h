@@ -49,6 +49,7 @@ int dm_a32_cpu_move_memory(struct dm_a32_cpu *cpu, uint32_t dst, uint32_t src, u
 int dm_a32_cpu_query(void *cpu, uint32_t address, struct dm_a32_memory_info *out);
 int dm_a32_cpu_read(void *cpu, uint32_t address, void *out, size_t size);
 int dm_a32_cpu_write(void *cpu, uint32_t address, const void *in, size_t size);
+int dm_a32_cpu_fill(struct dm_a32_cpu *cpu, uint32_t address, uint8_t value, size_t size);
 // Borrow contiguous writable guest backing for the duration of a host call.
 void *dm_a32_cpu_writable_span(struct dm_a32_cpu *cpu, uint32_t address, size_t size);
 // Retain guest-page-aligned writable backing until the native owner releases it.

@@ -25,8 +25,8 @@ ap.add_argument('--aarch32-dynarmic', type=Path, help='Dynarmic prefix for an ex
 ap.add_argument('--release', action='store_true', help='a build to keep installed: no debug information, stripped, no DM_CTL')
 a = ap.parse_args()
 if not (a.exe or a.lib): a.exe = a.lib = True
-if a.aarch32_dynarmic and (a.release or a.guest_vulkan):
-    ap.error('--aarch32-dynarmic builds a debug bootstrap without guest Vulkan')
+if a.aarch32_dynarmic and a.guest_vulkan:
+    ap.error('--aarch32-dynarmic is incompatible with --guest-vulkan')
 
 host = 'windows-x86_64' if os.name == 'nt' else 'linux-x86_64' if sys.platform.startswith('linux') else 'darwin-x86_64'
 if sys.platform.startswith('linux') and platform.machine().lower() in ('aarch64', 'arm64'):   # an arm64 NDK's own host folder (community builds: linux-arm64; never prebuilt/*, it also has a linux-x86_64 link)
@@ -35,7 +35,7 @@ bin_ = Path(a.ndk) / 'toolchains/llvm/prebuilt' / host / 'bin'
 CC = str(bin_ / ('clang.exe' if os.name == 'nt' else 'clang'))
 CXX = str(bin_ / ('clang++.exe' if os.name == 'nt' else 'clang++'))
 TARGET = f'--target=aarch64-linux-android{a.api}'
-suffix = '-a32boot' if a.aarch32_dynarmic else '-release' if a.release else ''
+suffix = ('-a32boot' if a.aarch32_dynarmic else '') + ('-release' if a.release else '')
 out = Path(a.out) if a.out else DM / 'android/out' / (a.game + suffix)
 DBG = [] if a.release else ['-g']
 obj = out / 'obj'; gen = out / 'gen'; obj.mkdir(parents=True, exist_ok=True); (gen / a.game).mkdir(parents=True, exist_ok=True)

@@ -132,7 +132,9 @@ static uint8_t g_seen[256];
 // g_map_lock is held over a whole lookup + check + change (and over QueryMemory's reads): map_find's index is only valid under it, since map_del moves the last entry into the freed slot.
 // The lock used to cover only the add and the delete, so two threads unmapping at once (stacks of exiting threads) could delete through a stale index and drop another live mapping
 #define MAX_MAP 4096
+enum { MEM_STATE_SHARED = 6 };
 static struct { uint64_t base, size, src, src_ptr; uint32_t state; } g_map[MAX_MAP];
+static unsigned g_shared_maps;   // under g_map_lock
 static int g_nmap;
 static pthread_mutex_t g_map_lock = PTHREAD_MUTEX_INITIALIZER;
 // A hole-free read / write of guest heap bytes for the cheat VM (hle_cheats.c): under g_map_lock no concurrent SetHeapSize
@@ -341,7 +343,7 @@ static uint64_t stack_source_addr(uint64_t ptr) {
 }
 static int map_source_busy(uint64_t addr, uint64_t size) { // g_map_lock held; nonwrapping ranges
     for (int i = 0; i < g_nmap; ++i)
-        if (addr < g_map[i].src + g_map[i].size && g_map[i].src < addr + size) return 1;
+        if (g_map[i].state != MEM_STATE_SHARED && addr < g_map[i].src + g_map[i].size && g_map[i].src < addr + size) return 1;
     return 0;
 }
 // Loader text/patch seals use 16 KiB boundaries, independently of host page size.
@@ -402,7 +404,7 @@ int svc_nro_deactivate(module_t *m) {
     pthread_mutex_lock(&g_map_lock);
     uint64_t base = (uintptr_t)m->base;
     for (int i = 0; i < g_nmap; i++)
-        if (g_map[i].src < base + m->size && base < g_map[i].src + g_map[i].size) {
+        if (g_map[i].state != MEM_STATE_SHARED && g_map[i].src < base + m->size && base < g_map[i].src + g_map[i].size) {
             pthread_mutex_unlock(&g_map_lock); return 0;
         }
     m->loaded = 0;
@@ -411,6 +413,7 @@ int svc_nro_deactivate(module_t *m) {
 static void map_source_query(uint64_t addr, uint64_t *base, uint64_t *size, uint32_t *attr, uint64_t *perm) {
     uint64_t lo = *base, remaining = *size; // the final free page can end at 2^64
     for (int i = 0; i < g_nmap; ++i) {
+        if (g_map[i].state == MEM_STATE_SHARED) continue;
         uint64_t src = g_map[i].src, end = src + g_map[i].size;
         uint64_t lower = lo, upper = remaining;
         if (addr >= src && addr < end) {
@@ -841,7 +844,7 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         int mapped = 0, in_alias = addr >= ab && addr < ae;
         if (in_alias) alias_query(addr, &rb, &rn, &mapped);
         if (a >= g_heap && a < g_heap + g_heap_cur) { base=(uint64_t)g_heap; size=g_heap_cur; state=5/*Heap*/; perm=3; }
-        else if ((k = map_find(addr, 1))) { base=g_map[k-1].base; size=g_map[k-1].size; state=g_map[k-1].state; perm=3; }
+        else if ((k = map_find(addr, 1))) { base=g_map[k-1].base; size=g_map[k-1].size; state=g_map[k-1].state; perm=state == MEM_STATE_SHARED ? 1 : 3; }
         else if (in_alias && mapped) { base=rb; size=rn; state=5; perm=3; }
         else if (a >= g_as && a < g_as + g_reserve) {   // free: up to the adjacent mapping/heap boundary
             uint64_t lo = (uint64_t)g_as, hi = (uint64_t)g_as + g_reserve;
@@ -906,12 +909,59 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
         }
         regs[0] = 0; regs[1] = 0; return 0;
     }
+    case 0x13: case 0x14: {   // MapSharedMemory / UnmapSharedMemory
+        uint32_t handle = (uint32_t)regs[0], result = 0;
+        uint64_t addr = regs[1], size = regs[2];
+        const uintptr_t page_mask = (uintptr_t)getpagesize() - 1;
+        if (!dm_sf_is_irs_memory(handle)) result = 0xe401u;
+        else if (num == 0x13 && regs[3] != 1) result = 0xd801u;   // read-only
+        else if (addr & page_mask) result = 0xcc01u;
+        else if (size != DM_IRS_STATUS_SIZE) result = 0xca01u;
+        else if (!memory_contains((uintptr_t)g_alias, g_alias_cap, addr, size)) result = 0xdc01u;
+        if (result) {
+            if (g_flag.svc) LOG("SVC %#x shared memory %#x at %#llx+%#llx refused (%#x)", num, handle, addr, size, result);
+            regs[0] = result;
+            return 0;
+        }
+        pthread_mutex_lock(&g_map_lock);
+        int k = map_find(addr, size);
+        if (num == 0x13) {
+            if (k || alias_unmapped(addr - (uintptr_t)g_alias, size) != (int64_t)(size / 4096)) result = 0xd401u;
+            else if (g_nmap == MAX_MAP || mprotect((void *)(uintptr_t)addr, size, PROT_READ | PROT_WRITE)) result = 0xce01u;
+            else {
+                uint8_t *status = (void *)(uintptr_t)addr;
+                memset(status, 0, size);
+                for (unsigned i = 0; i < DM_IRS_CAMERA_COUNT; ++i)
+                    *(uint32_t *)(status + i * DM_IRS_CAMERA_STRIDE) = 2;   // unconnected, processor stopped
+                if (mprotect(status, size, PROT_READ)) die("IRS status mapping protection (errno %d)", errno);
+                map_add(addr, size, 0, handle, MEM_STATE_SHARED);
+                ++g_shared_maps;
+            }
+        } else if (!k || g_map[k-1].base != addr || g_map[k-1].size != size ||
+                   g_map[k-1].state != MEM_STATE_SHARED || g_map[k-1].src_ptr != handle) result = 0xd401u;
+        else {
+            size_t page_size = page_mask + 1;
+            int released = guest_release(addr, addr + size);
+            uint64_t first = (addr - (uintptr_t)g_alias) / page_size;
+            for (uint64_t p = first; p < first + size / page_size; p++) {
+                uint64_t bit = UINT64_C(1) << (p & 63);
+                if (released) g_alias_exposed[p >> 6] &= ~bit;
+                else g_alias_exposed[p >> 6] |= bit;
+            }
+            map_del(k - 1);
+            --g_shared_maps;
+        }
+        pthread_mutex_unlock(&g_map_lock);
+        regs[0] = result;
+        return 0;
+    }
     case 0x2C: case 0x2D: {  // MapPhysicalMemory / UnmapPhysicalMemory(addr, size): only allowed inside the alias region (used by the SDK's VammManager)
         uintptr_t a = regs[0]; size_t size = regs[1];
         if (!size || ((a | size) & 0xfff) || !memory_contains((uintptr_t)g_alias, g_alias_cap, a, size)) {
             LOG("SVC %#x outside the alias region %p+%#zx", num, (void *)a, size); regs[0] = 0xD401; return 0;
         }
         pthread_mutex_lock(&g_map_lock);
+        if (g_shared_maps && map_find(a, size)) { pthread_mutex_unlock(&g_map_lock); regs[0] = 0xd401u; return 0; }
         // The SDK extends committed windows across borrowed stack sources
         // (Raging Loop, StandardAllocator). Recommit preserves every live byte;
         // only decommit can invalidate backing required for eventual copyback.
@@ -976,6 +1026,12 @@ uint64_t svc_dispatch(int num, uint64_t *regs, uint64_t orig_addr) {
           pthread_mutex_unlock(&g_map_lock);
           if (before >> 28 != after >> 28) LOG("[mem] alias region mapped %.2f GB (application pool %.2f GB)", after / 1073741824.0, APP_POOL / 1073741824.0); }
         regs[0] = 0; return 0;
+    }
+    case 0x15: {   // CreateTransferMemory: the audren:u work buffer stays in its owner's address space.
+        static _Atomic uint32_t next;
+        regs[0] = 0;
+        regs[1] = 0xd1000000u | (atomic_fetch_add(&next, 1) & 0x00ffffffu);
+        return 0;
     }
     case 0x26: {  // Break(reason, ptr, size): SDK fatal abort
         uint32_t res = (regs[1] && regs[2] >= 4) ? *(uint32_t *)regs[1] : 0;

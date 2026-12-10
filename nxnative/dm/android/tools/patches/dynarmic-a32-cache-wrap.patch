@@ -1,0 +1,48 @@
+--- a/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/backend/arm64/address_space.h
+@@ -70,6 +70,7 @@
+     FakeCall FastmemCallback(u64 host_pc);
+ 
+     const size_t code_cache_size;
++    u64 cache_generation = 0;
+     oaknut::CodeBlock mem;
+     oaknut::CodeGenerator code;
+ 
+--- a/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/backend/arm64/address_space.cpp
+@@ -90,6 +90,7 @@
+ }
+ 
+ void AddressSpace::ClearCache() {
++    ++cache_generation;
+     block_entries.clear();
+     reverse_block_entries.clear();
+     block_infos.clear();
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -318,12 +318,23 @@
+ 
+         code.LDR(X0, l_this);
+         code.MOV(X1, Xstate);
++        code.MOV(X2, SP);
+         code.LDR(Xscratch0, l_addr);
+         code.BLR(Xscratch0);
+         code.BR(X0);
+ 
+-        const auto fn = [](A32AddressSpace& self, A32JitState& context) -> CodePtr {
+-            return self.GetOrEmit(context.GetLocationDescriptor());
++        const auto fn = [](A32AddressSpace& self, A32JitState& context, StackLayout& stack) -> CodePtr {
++            const u64 generation = self.cache_generation;
++            const CodePtr target = self.GetOrEmit(context.GetLocationDescriptor());
++            // A cache wrap during dispatch invalidates the host addresses saved
++            // by guest calls in this run. Resolve those returns in the dispatcher.
++            if (self.cache_generation != generation && self.conf.HasOptimization(OptimizationFlag::ReturnStackBuffer)) {
++                const u64 dispatcher = mcl::bit_cast<u64>(self.prelude_info.return_to_dispatcher);
++                for (auto& entry : stack.rsb) {
++                    entry.code_ptr = dispatcher;
++                }
++            }
++            return target;
+         };
+ 
+         code.align(8);

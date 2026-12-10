@@ -4,6 +4,7 @@
 static uintptr_t guest_lo,guest_hi;
 int dm_guest_as_contains(uintptr_t a){return a>=guest_lo && a<guest_hi;}
 module_t *module_of(const void *p){(void)p;return NULL;}
+Result sf_audren(sf_req *req) { (void)req; return RES_FAIL; }
 static unsigned checks,failed;
 #define CHECK(x) do{checks++;if(!(x)){failed++;fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);}}while(0)
 static void request(uint32_t m[256],uint32_t cmd,void *out,unsigned bytes,int domain){
@@ -65,6 +66,20 @@ int main(void){
     message[5] = friend_service;
     CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[8] == 0x4f434653 &&
           message[10] == RES_OK && message[12] == 0 && out[0] == 0 && out[15] == 0 && out[16] == 0xa5);
+    h_sf_Close(h);
+    CHECK(h_sf_Connect(&h, "irs") == RES_OK);
+    request(message, 304, NULL, 0, 0);
+    CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[1] == (0x80000000u | 4u) && message[2] == 2);
+    uint32_t memory = message[3];
+    CHECK(dm_sf_is_irs_memory(memory) && dm_sf_close_object(memory) && !dm_sf_is_irs_memory(memory));
+    request(message, 311, NULL, 0, 0);
+    message[8] = 0x20;
+    CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[8] == 8);
+    request(message, 307, NULL, 0, 0);
+    message[1] = 22;
+    message[8] = 2;
+    ((uint8_t *)(message + 8))[0x19] = 10;
+    CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[6] == RES_OK);
     h_sf_Close(h);
     printf("HIPC dispatch: %u checks, %u failed\n",checks,failed);return failed!=0;
 }

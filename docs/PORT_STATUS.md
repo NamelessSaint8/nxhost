@@ -20,6 +20,8 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 **Mario Kart 8 Deluxe** has a work-in-progress Android profile for update 4.0.1. At 1920×1080 on the Legion Y700 TB323FU, warm replays averaged 60.00 displayed FPS on Paris Promenade and 59.89 on Mario Kart Stadium. [Profile and reproduction steps](../nxnative/dm/games/0100152000022000/README.md#android-401)
 
+**Mario & Luigi: Brothership** has a work-in-progress Android profile for the base 1.0.0 release. On the Legion Y700 TB323FU, both 1600×900 docked beach captures averaged 59.74 displayed FPS at the 60 FPS target. The tablet completed the first Seedle battle. [Build and benchmark notes](../nxnative/dm/games/01006D0017F7A000/README.md)
+
 **Super Mario Galaxy** ran through the Star Festival opening on Android with update 1.3.1. On the Legion Y700 TB323FU, handheld gameplay averaged 60.00 displayed FPS at 1280×720 over two minutes, with a 16.67 ms 95th-percentile frame interval. [Experimental build and device result](../nxnative/dm/games/010099C022B96000/README.md#android-bring-up)
 
 **Super Mario Galaxy 2** ran the playable Star Festival opening on Android with update 1.3.1. On the Legion Y700 TB323FU, 1280×720 handheld gameplay averaged 59.98 displayed FPS over one minute. [Experimental build and device result](../nxnative/dm/games/0100FD8022DAA000/README.md#android-131)
@@ -36,7 +38,7 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 **[Resident Evil 4](../nxnative/dm/games/010099A00BC1E000/README.md#build-on-android)** has a work-in-progress 60 FPS Android profile for update 1.0.2. At 1920×1080 on the Legion Y700 TB323FU, the first cabin encounter averaged 59.52 displayed FPS with Vulkan replay on the prime cores. The profile prewarms 256 pipelines.
 
-**Tomb Raider: Definitive Edition** has a work-in-progress Android profile for update 1.0.3. Docked mode at 1920×1080 held 30.00 displayed FPS in both opening scenes on the Legion Y700 TB323FU. The profile includes cheats and Vulkan pipeline recipes. [Build and benchmark notes](../nxnative/dm/games/0100092021C80000/README.md)
+**Tomb Raider: Definitive Edition** has a work-in-progress Android profile for update 1.0.3. On the Legion Y700 TB323FU, the 60 FPS handheld build averaged 52.86 displayed FPS in the shipwreck sequence and 60.00 at the Scavenger’s Den swing prompt. The 1920×1080 docked fidelity setting held 30.00 FPS in both scenes. The profile includes cheats and Vulkan pipeline recipes. [Build and benchmark notes](../nxnative/dm/games/0100092021C80000/README.md)
 
 **Resident Evil 5** has a work-in-progress Android profile for the base 1.0.0 release. The Chapter 1-1 Civilian Checkpoint held 30.00 and 60.00 displayed FPS in separate 45-second 1920×1080 captures on the Legion Y700 TB323FU. Some character polygons still render black. [Build and benchmark notes](../nxnative/dm/games/010018100CD46000/README.md#chapter-1-1-benchmark)
 
@@ -54,7 +56,11 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 **Mario Tennis Aces** has a work-in-progress Android profile for update 3.1.1. Offline singles ran on all four Marina Stadium courts, and Adventure reached the Dry Bones match at Bask Ruins. The Bask repeat reached 60.00 displayed FPS with the 125-state preload. The follow-up 197-state release reached 59.91 FPS on the measured clay repeat at 1920×1080 on the Legion Y700 TB323FU. [Profile and benchmark notes](../nxnative/dm/games/0100BDE00862A000/README.md)
 
+**Metal Gear Solid 4: Guns of the Patriots** has a work-in-progress Android profile for the Japanese Master Collection v1.4.1 gameplay program. On the Legion Y700 TB323FU, the Red Zone NW Sector camera sweeps measured 29.99 displayed FPS in Resolution mode and 60.00 after a fresh launch in Performance mode. [Build recipe and benchmark](../nxnative/dm/games/0100D0B01C4F4002/README.md)
+
 **Ni no Kuni II: Revenant Kingdom PRINCE’S EDITION** has a work-in-progress Android profile for update 1.10. The corrected Vulkan shaders restore the sky and water in the opening cutscenes. On the Lenovo Legion Y700 TB323FU, the release candidate cold-loaded the post-fight **Escape from Ding Dong Dell** autosave and held 60.00 displayed FPS in the 1920×1080 walking repeat. The earlier corridor freeze remains open. [Build and tablet results](../nxnative/dm/games/0100BE7013E06000/README.md#tablet-verification)
+
+**L.A. Noire** has a work-in-progress Android profile for update 1.2. In handheld mode, the Lenovo Legion Y700 TB323FU averaged 59.94 displayed FPS in a 45-second drive-and-stop test in **Upon Reflection**. The guest swapchain was 1920×1080. The final build averaged 59.00 FPS on the route repeat after a foreground round trip and had a longest gap of 100.01 ms. [Build and tablet results](../nxnative/dm/games/0100830004FB6000/README.md#tablet-verification)
 
 **Metal Gear Solid Master Collection Vol. 1** has Android profiles for Metal Gear Solid 3.0.0, Metal Gear Solid 2 2.1.0, and Metal Gear Solid 3 3.0.0. The Y700 measured 60.00 displayed FPS in the Dock, 59.98 on the Tanker after reloading, and 59.98 while moving and turning the camera in Dremuchij South. The Codec portraits and jungle surface detail render after rebuilding the Vulkan shader bundles. [Build recipe and profile notes](../nxnative/dm/games/0100C1301A9C2000/README.md)
 

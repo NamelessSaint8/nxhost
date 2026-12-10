@@ -23,6 +23,7 @@ enum dm_a32_thread_svc_number {
     DM_A32_SVC_EXIT_THREAD = 0x0a,
     DM_A32_SVC_SLEEP_THREAD = 0x0b,
     DM_A32_SVC_GET_THREAD_PRIORITY = 0x0c,
+    DM_A32_SVC_SET_THREAD_PRIORITY = 0x0d,
     DM_A32_SVC_GET_THREAD_CORE_MASK = 0x0e,
     DM_A32_SVC_SET_THREAD_CORE_MASK = 0x0f,
     DM_A32_SVC_GET_CURRENT_PROCESSOR_NUMBER = 0x10,
@@ -35,6 +36,7 @@ enum dm_a32_thread_svc_number {
     DM_A32_SVC_WAIT_PROCESS_WIDE_KEY_ATOMIC = 0x1c,
     DM_A32_SVC_SIGNAL_PROCESS_WIDE_KEY = 0x1d,
     DM_A32_SVC_GET_THREAD_ID = 0x25,
+    DM_A32_SVC_FLUSH_PROCESS_DATA_CACHE = 0x5f,
 };
 
 enum dm_a32_svc_error {
@@ -54,6 +56,11 @@ struct dm_a32_memory_info {
     uint32_t state, attributes, permission, ipc_refcount, device_refcount;
 };
 
+struct dm_a32_transfer_memory {
+    uint32_t source, destination, size;
+    uint8_t permission, mapped;
+};
+
 struct dm_a32_boot_svc {
     void *context;
     /* Return 0 on success. QueryMemory must describe holes as well as mappings. */
@@ -64,6 +71,7 @@ struct dm_a32_boot_svc {
     /* Return 0 on success, a positive Horizon Result, or a negative host error. */
     int (*set_heap_size)(void *, uint32_t size, uint32_t *heap_base);
     int (*map_memory)(void *, uint32_t dst, uint32_t src, uint64_t size, int unmap);
+    int (*map_transfer_memory)(void *, uint32_t dst, uint32_t src, uint64_t size, int unmap);
     /* Implements thread SVCs against the current thread context. Return a
        dm_a32_svc_status and write Horizon outputs to the guest register bank. */
     int (*thread_svc)(void *, uint32_t immediate, uint32_t regs[16]);
@@ -71,10 +79,14 @@ struct dm_a32_boot_svc {
     void (*debug_output)(void *, const char *, size_t);
     uint32_t main_thread_handle, main_thread_priority;
     uint64_t main_thread_id;
+    uint64_t transfer_memory_handles;
+    uint32_t next_transfer_memory;
+    struct dm_a32_transfer_memory transfer_memory[64];
     uint32_t last_error;
 };
 
 int dm_a32_boot_handle_svc(struct dm_a32_boot_svc *, uint32_t immediate, uint32_t regs[16]);
+int dm_a32_boot_svc_owns_transfer_memory(const struct dm_a32_boot_svc *, uint32_t handle);
 const char *dm_a32_boot_svc_error_name(uint32_t error);
 
 #ifdef __cplusplus

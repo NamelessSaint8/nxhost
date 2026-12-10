@@ -1,9 +1,18 @@
 #include "../aarch32/aarch32_boot_svc.h"
 #include "../aarch32/aarch32_cpu.h"
 
+#include <array>
 #include <cassert>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <optional>
+#include <vector>
+
+#if defined(__aarch64__)
+#include <dynarmic/interface/A32/a32.h>
+#include <dynarmic/interface/A32/config.h>
+#endif
 
 namespace {
 struct WritePreparation {
@@ -128,9 +137,124 @@ void test_scalar_pages() {
     assert(access(store_pc, UINT32_MAX - 1).reason == DM_A32_MEMORY_FAULT);
     assert(access(load_pc, UINT32_MAX - 3).reason == DM_A32_SVC && regs[0] == 0);
 }
+
+void test_vector_loads(dm_a32_cpu *cpu, uint8_t *code) {
+    constexpr uint32_t pc = 0x200700, first = 0x800000, second = first + 0x1000;
+    const uint32_t instructions[] = {
+        0xf4210a8d,  // vld1.32 {d0, d1}, [r1]!
+        0xf4222a83,  // vld1.32 {d2, d3}, [r2], r3
+        0xf424488f,  // vld2.32 {d4, d5}, [r4]
+        0xef00001f,  // svc #31
+    };
+    std::memcpy(code + 0x700, instructions, sizeof instructions);
+    assert(dm_a32_cpu_map(cpu, first, 0x1000, 3, 5));
+    assert(dm_a32_cpu_map(cpu, second, 0x1000, 3, 5));
+
+    constexpr std::array<uint32_t, 4> contiguous{1, 2, 3, 4};
+    constexpr std::array<uint32_t, 4> indexed{5, 6, 7, 8};
+    constexpr std::array<uint32_t, 4> interleaved{9, 10, 11, 12};
+    assert(!dm_a32_cpu_write(cpu, second - 4, contiguous.data(), sizeof contiguous));
+    assert(!dm_a32_cpu_write(cpu, second + 32, indexed.data(), sizeof indexed));
+    assert(!dm_a32_cpu_write(cpu, second + 64, interleaved.data(), sizeof interleaved));
+
+    for (const bool big_endian : {false, true}) {
+        dm_a32_cpu_start(cpu, pc, 0x302000, 0, 0x301000);
+        dm_a32_cpu_context context{};
+        dm_a32_cpu_save(cpu, &context);
+        if (big_endian) context.cpsr |= 0x200;
+        context.regs[1] = second - 4;
+        context.regs[2] = second + 32;
+        context.regs[3] = 48;
+        context.regs[4] = second + 64;
+        dm_a32_cpu_restore(cpu, &context, 0);
+
+        const auto event = dm_a32_cpu_run(cpu, 64);
+        assert(event.reason == DM_A32_SVC && event.detail == 31);
+        dm_a32_cpu_save(cpu, &context);
+        assert(context.regs[1] == second + 12 && context.regs[2] == second + 80);
+        assert(context.regs[4] == second + 64);
+        constexpr std::array<uint32_t, 12> expected{1, 2, 3, 4, 5, 6, 7, 8, 9, 11, 10, 12};
+        for (size_t i = 0; i < expected.size(); ++i)
+            assert(context.fp_regs[i] == (big_endian ? __builtin_bswap32(expected[i]) : expected[i]));
+    }
+
+    dm_a32_cpu_start(cpu, pc, 0x302000, 0, 0x301000);
+    dm_a32_cpu_regs(cpu)[1] = second + 0xffc;
+    assert(dm_a32_cpu_run(cpu, 64).reason == DM_A32_MEMORY_FAULT);
+}
+
+#if defined(__aarch64__)
+struct CacheWrapGuest : Dynarmic::A32::UserCallbacks {
+    std::vector<uint32_t> code;
+    Dynarmic::A32::Jit *jit = nullptr;
+    uint64_t ticks = 0;
+    uint32_t svc = 0;
+
+    std::optional<uint32_t> MemoryReadCode(uint32_t address) override {
+        const auto word = address / sizeof(uint32_t);
+        if (word >= code.size()) return std::nullopt;
+        return code[word];
+    }
+    uint8_t MemoryRead8(uint32_t) override { std::abort(); }
+    uint16_t MemoryRead16(uint32_t) override { std::abort(); }
+    uint32_t MemoryRead32(uint32_t) override { std::abort(); }
+    uint64_t MemoryRead64(uint32_t) override { std::abort(); }
+    void MemoryWrite8(uint32_t, uint8_t) override { std::abort(); }
+    void MemoryWrite16(uint32_t, uint16_t) override { std::abort(); }
+    void MemoryWrite32(uint32_t, uint32_t) override { std::abort(); }
+    void MemoryWrite64(uint32_t, uint64_t) override { std::abort(); }
+    void InterpreterFallback(uint32_t, size_t) override { std::abort(); }
+    void ExceptionRaised(uint32_t, Dynarmic::A32::Exception) override { std::abort(); }
+    void CallSVC(uint32_t immediate) override {
+        svc = immediate;
+        jit->HaltExecution();
+    }
+    void AddTicks(uint64_t spent) override { ticks = spent < ticks ? ticks - spent : 0; }
+    uint64_t GetTicksRemaining() override { return ticks; }
+};
+
+void test_return_after_cache_wrap() {
+    constexpr uint32_t blocks = 5000;
+    CacheWrapGuest guest;
+    guest.code = {
+        0xeb000006,  // bl worker
+        0xe3a0705a,  // mov r7, #0x5a
+        0xef00001f,  // svc #31
+        0, 0, 0, 0, 0,
+        0xe3500000,  // worker: cmp r0, #0
+        0x012fff1e,  // bxeq lr
+    };
+    for (uint32_t i = 0; i < blocks; ++i) {
+        guest.code.push_back(0xe2866001);  // add r6, r6, #1
+        guest.code.push_back(0xeaffffff);  // end this block with a branch to the next instruction
+    }
+    guest.code.push_back(0xe12fff1e);  // bx lr
+
+    Dynarmic::A32::UserConfig config{};
+    config.callbacks = &guest;
+    config.code_cache_size = 1088 * 1024;
+    Dynarmic::A32::Jit jit(config);
+    guest.jit = &jit;
+
+    // Compile the return destination, then fill the cache while a call to
+    // that same destination is outstanding.
+    guest.ticks = 128;
+    jit.Run();
+    assert(guest.svc == 31 && jit.Regs()[7] == 0x5a);
+    guest.svc = 0;
+    guest.ticks = 32768;
+    jit.Regs().fill(0);
+    jit.Regs()[0] = 1;
+    jit.Run();
+    assert(guest.svc == 31 && jit.Regs()[6] == blocks && jit.Regs()[7] == 0x5a);
+}
+#endif
 }  // namespace
 
 int main() {
+#if defined(__aarch64__)
+    test_return_after_cache_wrap();
+#endif
     const std::unique_ptr<dm_a32_cpu, decltype(&dm_a32_cpu_destroy)> cpu(dm_a32_cpu_create(), dm_a32_cpu_destroy);
     assert(cpu);
     auto *code = static_cast<uint8_t *>(dm_a32_cpu_map(cpu.get(), 0x200000, 0x1000, 5, 3));
@@ -301,4 +425,5 @@ int main() {
 
     test_write_prepare(cpu.get(), code);
     test_scalar_pages();
+    test_vector_loads(cpu.get(), code);
 }

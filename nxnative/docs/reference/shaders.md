@@ -473,6 +473,13 @@ ARC version 7 archives use `0x50`-byte entries in Resident Evil 5 and `0x90`-byt
 - **Reader:** `uepak.py` `inline_shaders` tells such a pak from one with archives by its directory index (cooked packages and no `.ushaderbytecode`; an encrypted index is taken for one with archives), and `shader_split.py` `ue_legacy_jobs` reads it file by file, Zlib and LZ4 blocks decoded in Python (`Pak.read`), so no host runs. `ue_inline_shaders` finds each LZ4 block by its first literals, the record's `LSLG`, with the token and literal length bytes in front of it, and takes it when it decodes to exactly the raw size after the block.
 - **Found on:** [OCTOPATH TRAVELER II](../../dm/games/0100A3501946E000/README.md): 13,980 unique shaders (1,910 vertex, 11,346 pixel, 694 compute, 30 geometry) from the 3.3 GB pak in 13 s.
 
+### Unreal Engine 4.27 shaders inline in IoStore export bundles
+
+- **Symptom:** The Unreal pak yields a global shader cache, while materials in the IoStore containers are absent from the split.
+- **Cause:** The cooker stores material shaders inside package export chunks in `.ucas` instead of a shared shader code library. Brothership's version 3 `.utoc` indexes those chunks, whose outer blocks use Oodle compression.
+- **Fix:** The shader splitter reads the global cache from the pak and scans the adjacent export bundles in mount order. It decodes Oodle blocks with the game's decoder through `DM_OODLE_SERVE` and uses the existing inline `LSLG` reader on the result. The Android porter builds the Apple-silicon decoder host for this step.
+- **Found on:** [Mario & Luigi: Brothership](../../dm/games/01006D0017F7A000/README.md), base 1.0.0.
+
 ### Unreal version 8 paks with inline shaders
 
 Bravely Default II 1.0.0 stores its shaders in cooked packages and the global shader cache inside a version 8 pak. The shader split found 33,335 unique shaders across the pak's 158,818 entries.
@@ -1310,9 +1317,17 @@ On Luigi's Mansion 3, the shader `01c43369af02ad16` kept its ordinary integer bi
 - **Fix:** they are captured once on the Mac (`DM_GLSLC_CAPTURE`): `DM_GLSLC_CAPTURE=<dir>` saves every compile's output (`hle_glslc.c`; the compile object's first word points at {status, output}), and `shader_split.py` reads `<version dir>/glslc_capture` (the NSP script makes it for any game whose `main` imports `glslcCompile` and holds GLSL sources or, with none there, whose RomFS holds `.vert` / `.frag` files). The outputs are identical on every run. `shader_split.py` asks for captured GLSLC outputs only when a module of the profile's defines `glslcCompile`, as `profile_guess.py` does.
 - **Found on:**
   - [Fire Emblem: Three Houses](../../dm/games/010055D009F78000/README.md) (SDK 6.5.0): the 2D primitive, text and loading-feather shaders.
+  - [L.A. Noire](../../dm/games/0100830004FB6000/README.md) (SDK 1.3.1) adds 29 shaders with this capture. The Android builder uses the same Mac capture before translating the NVN shaders to SPIR-V.
   - [Catherine: Full Body](../../dm/games/0100BF00112C0000/README.md) (SDK 8.2.1): its two built-in programs are captured on the Mac the same way; they compile only once the host reports the GLSLC's GPU code version ([next entry](#glslc-gpu-code-version-against-the-drivers-range)).
   - [The Legend of Zelda: Link's Awakening](../../dm/games/01006BB00C6F0000/README.md): `subsdk0` is NVN's runtime GLSL compiler and `main` imports `glslcCompile*`, but up to the house, the beach and the menus every shader the game loaded was in the offline tables.
   - [Captain Toad: Treasure Tracker](../../dm/games/01009BF0072D4000/README.md) (the rule that a module must define `glslcCompile`): `main` imports `glslcCompile` and holds agl's GLSL sources, but no module defines it, so nothing is compiled at run time.
+
+### Split GLSLC arrays in RAGE WAD archives
+
+- **Symptom:** Shader extraction finds the loading shaders and misses the programs needed to draw the city.
+- **Cause:** VFP entries inside `out.wad.nx` store GLSLC headers, NVN control sections and code in three separate arrays.
+- **Fix:** `noire_wad_shaders` reads the WAD directory and trailing member names. `noire_vfp_shaders` validates each entry's array bounds and reconstructs its shader stages. The regular shader map and translator consume the results.
+- **Found on:** [L.A. Noire](../../dm/games/0100830004FB6000/README.md).
 
 ### GLSLC GPU code version against the driver's range
 

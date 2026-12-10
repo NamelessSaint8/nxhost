@@ -248,6 +248,65 @@ class AndroidProfiles(unittest.TestCase):
         self.assertIn('{OV_BUTTON, 0.5f, 0.5f, 0.07f, DM_BTN_A, "A"}', h)
 
 
+class InlineUnrealShaders(unittest.TestCase):
+    def setUp(self):
+        from unittest.mock import Mock, patch
+
+        self.port = pipeline.Port(pipeline.Options(folder=Path('game')))
+        self.port.game = Path('build/extract/v0')
+        self.port.work = Path('build')
+        self.port.patched = Path('build/android/patched_v0')
+        self.port.logs = Path('build/logs')
+        self.port.pkg_ver = 'v0'
+        self.port.versions = ['v0']
+        self.port.dirs = {'v0': self.port.game}
+        self.port.aoc = None
+        self.port.derived = self.port.provisional = False
+        self.port.g = Mock()
+        self.port.app_name = 'Inline Unreal example'
+        self.sources = {key: (False, '') for key in ('glslc_capture', 'ue_decode', 'oodle_packs')}
+        self.sources.update(graphics=('nvn', 'NVN imports'), ue_legacy=(True, 'inline decoder'))
+        self.enterContext(patch.object(pipeline.profile_guess, 'build_sources', return_value=self.sources))
+        self.enterContext(patch.object(pipeline, 'PROG'))
+
+    def test_android_shader_split_uses_the_apple_rewrite_and_mac_decoder(self):
+        from unittest.mock import patch
+
+        host = self.port.work / 'tools/dmhost'
+        modules = self.port.work / 'mac/patched_v0'
+        with (patch.object(pipeline.sys, 'platform', 'darwin'), patch.object(nsp, 'apple_silicon', return_value=True),
+              patch.object(nsp, 'rewrite') as rewrite, patch.object(nsp, 'build_mac_host', return_value=host) as build,
+              patch.object(nsp, 'split_shaders') as split):
+            self.port.check_graphics()
+            self.port.split()
+        self.assertEqual(rewrite.call_args.args[3:5], (modules, dict(self.port.env, DM_TARGET='apple')))
+        build.assert_called_once_with(pipeline.NXNATIVE, host, self.port.env, self.port.logs, self.port.g)
+        self.assertEqual(split.call_args.kwargs['oodle'](), {'DM_OODLE_HOST': str(host), 'DM_OODLE_MODULES': str(modules)})
+
+    def test_archive_preparation_does_not_require_an_apple_host_up_front(self):
+        from unittest.mock import patch
+
+        with patch.object(pipeline.sys, 'platform', 'linux'), patch.object(nsp, 'apple_silicon') as silicon:
+            with self.assertRaisesRegex(pipeline.BuildError, 'extract inline Unreal shaders.*Apple silicon and Xcode'):
+                self.port.check_graphics()
+            silicon.assert_not_called()
+            self.sources['ue_legacy'] = (False, '')
+            self.port.check_graphics()
+            self.assertFalse(self.port.ue_inline_decoder)
+            self.sources['ue_decode'] = (True, 'archived shaders')
+            with (patch.object(nsp, 'decode_ue_shaders') as archive,
+                  patch.object(nsp, 'split_shaders') as split,
+                  patch.object(nsp.rfs, 'source', return_value=self.port.game / 'RomFS'),
+                  patch('ttdat.archives_need_oodle', return_value=False)):
+                self.port.check_graphics()
+                self.port.split()
+            archive.assert_called_once_with(pipeline.NXNATIVE, self.port.dirs, self.port.pkg_ver,
+                                            self.port.mac_shader_modules, self.port.work, self.port.env,
+                                            self.port.logs, self.port.g)
+            self.assertIsNone(split.call_args.kwargs['oodle'])
+            silicon.assert_not_called()
+
+
 class DataPack(unittest.TestCase):
     def test_profile_fpslock_requires_the_full_main_build_id(self):
         from unittest.mock import patch

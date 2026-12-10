@@ -32,7 +32,7 @@ int nvn_ft_written(const tex_t *t);   // hle_nvn.c: unflushed CPU writes since r
 
 // ---------------- formats ----------------
 enum { K_NONE, K_FLOAT, K_INT, K_SINT };
-typedef struct { uint16_t vk; uint8_t noalpha, rb, kind; } fent;   // vk: VkFormat (16 bits suffice for the core formats; ASTC / packed extras computed)
+typedef struct { VkFormat vk; uint8_t noalpha, rb, kind; } fent;
 #define F(v) {v, 0, 0, K_FLOAT}
 #define FX(v) {v, 1, 0, K_FLOAT}
 #define U(v) {v, 0, 0, K_INT}
@@ -83,10 +83,10 @@ const vkfmt_t *vk_fmt(int f) {
     if (!g_fmt_done[f]) {
         vkfmt_t *o = &g_fmt[f]; memset(o, 0, sizeof *o);
         fent e = FT[f];
-        if (f >= 0x79 && f <= 0x94) { int k = (f - 0x79) % 14; e = (fent){(uint16_t)(VK_FORMAT_ASTC_4x4_UNORM_BLOCK + 2 * k + (f >= 0x87)), 0, 0, K_FLOAT}; }
+        if (f >= 0x79 && f <= 0x94) { int k = (f - 0x79) % 14; e = (fent){VK_FORMAT_ASTC_4x4_UNORM_BLOCK + 2 * k + (f >= 0x87), 0, 0, K_FLOAT}; }
         if (e.vk) {
             int bw, bh; o->bpb = (uint8_t)nvn_fmt_bpb(f, &bw, &bh); o->bw = (uint8_t)bw; o->bh = (uint8_t)bh;
-            o->vk = (VkFormat)(e.vk == (uint16_t)VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR ? VK_FORMAT_A1B5G5R5_UNORM_PACK16_KHR : e.vk);
+            o->vk = e.vk;
             if (f == 0x33) {   // DEPTH24: X8_D24 where the device renders to it, else D32
                 VkFormatProperties fp; vkGetPhysicalDeviceFormatProperties(V.pd, VK_FORMAT_X8_D24_UNORM_PACK32, &fp);
                 if (!(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)) o->vk = VK_FORMAT_D32_SFLOAT;

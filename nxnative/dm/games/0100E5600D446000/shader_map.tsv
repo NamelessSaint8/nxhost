@@ -1,0 +1,7 @@
+# kind: evidence  Ni no Kuni: Wrath of the White Witch v1.0.2 (GLSLC in RomFS + main) -> control section + code area keys (dm/gfx/tools/shader_split.py)
+# column 5 records where each key first appears; no PC shader pairing supplied
+package	index	stage	dm_ctl_sha16	source
+ps_other.bin	0	pixel	a99e20a40f6520d1	/shaders/fs_missing.ps#GLSLC@0x0
+ps_other.bin	1	pixel	d78d18a3fc601512	/shaders/fs_texanime.ps#GLSLC@0x0
+vs_other.bin	0	vertex	c64f2a5931fadd93	/shaders/vs_missing.vs#GLSLC@0x0
+vs_other.bin	1	vertex	0acde6cb3febaa7b	/shaders/vs_texanime.vs#GLSLC@0x0

@@ -367,6 +367,7 @@ def lz4_shaders(b, a):
     return out
 
 TOC_MAGIC, IO_SHADER_LIBRARY, IO_SHADER_CODE = b'-==--==--==--==-', 8, 9   # EIoChunkType in Unreal Engine 5 (TOC version 4 and later; 4.27 numbers its chunk types otherwise)
+IO_EXPORT_BUNDLE, IO_EXPORT_BUNDLE_427 = 1, 2
 
 class Toc:
     """An IoStore container: the .utoc's chunk table and compression blocks, the data in the .ucas beside it (<name>_s<n>.ucas for partitions after the first). A chunk is a range of the
@@ -376,15 +377,19 @@ class Toc:
     u64 partition size, u32 count of chunks without a perfect hash, then reserved words. After it: chunk IDs (12 bytes: u64 hash, u16 index, u8, u8 type), offsets and lengths
     (5 + 5 bytes, big-endian), the perfect hash seeds and overflow list (u32 each), the blocks (5-byte offset, 3-byte stored size, 3-byte raw size, u8 method; little-endian), the method names"""
     def __init__(self, path, key=None):
-        b = open(path, 'rb').read()
-        if b[:16] != TOC_MAGIC: raise ValueError(f'{path}: not an IoStore TOC')
-        self.path, self.key, self.version = path, key, b[16]
-        hsz, n, nblk, bsz, nmeth, mlen, self.block_size, _, nparts = struct.unpack_from('<9I', b, 20)
+        with open(path, 'rb') as f:
+            b = f.read()
+        if len(b) < 144 or b[:16] != TOC_MAGIC: raise ValueError(f'{path}: not an IoStore TOC')
+        self.path, self.key, self.version = os.fspath(path), key, b[16]
+        hsz, n, nblk, bsz, nmeth, mlen, self.block_size, dsz, self.parts = struct.unpack_from('<9I', b, 20)
         if bsz != 12: raise ValueError(f'{path}: compression block entries of {bsz} bytes')
         self.encrypted = b[80] >> 1 & 1
         nseeds = struct.unpack_from('<I', b, 84)[0] if self.version >= 4 else 0
-        self.part_size = struct.unpack_from('<Q', b, 88)[0] if self.version >= 3 and nparts > 1 else 1 << 64
+        self.part_size = struct.unpack_from('<Q', b, 88)[0] if self.version >= 3 and self.parts > 1 else 1 << 64
         nover = struct.unpack_from('<I', b, 96)[0] if self.version >= 5 else 0
+        table_end = hsz + 22 * n + 4 * (nseeds + nover) + bsz * nblk + mlen * nmeth
+        if hsz < 144 or table_end > len(b) or not self.part_size or not self.block_size:
+            raise ValueError(f'{path}: invalid IoStore table size')
         o = hsz; self.ids = [b[o + 12 * i:o + 12 * i + 12] for i in range(n)]; o += 12 * n
         self.ranges = [(int.from_bytes(b[o + 10 * i:o + 10 * i + 5], 'big'), int.from_bytes(b[o + 10 * i + 5:o + 10 * i + 10], 'big')) for i in range(n)]; o += 10 * n + 4 * nseeds + 4 * nover
         self.blocks = []
@@ -393,22 +398,77 @@ class Toc:
             self.blocks.append((int.from_bytes(e[:5], 'little'), int.from_bytes(e[5:8], 'little'), int.from_bytes(e[8:11], 'little'), e[11]))
         o += 12 * nblk
         self.methods = [b[o + mlen * i:o + mlen * (i + 1)].rstrip(b'\0').decode('latin1') for i in range(nmeth)]
+        # The directory index immediately follows the method table in unsigned, unencrypted TOCs.
+        self.dir_index = b[table_end:table_end + dsz] if b[80] & 8 and not b[80] & 6 else b''
         self.index = {c: i for i, c in enumerate(self.ids)}; self.files = {}
     def of_type(self, t):
         """Indices of the chunks of one EIoChunkType (Unreal Engine 5 numbering: TOC version 4 and later)"""
         return [i for i, c in enumerate(self.ids) if c[11] == t] if self.version >= 4 else []
+
+    def export_bundles(self):
+        """The cooked package export chunks, using the chunk type of this TOC version."""
+        kind = IO_EXPORT_BUNDLE if self.version >= 4 else IO_EXPORT_BUNDLE_427
+        return [i for i, chunk in enumerate(self.ids) if chunk[11] == kind]
+
+    def ucas_path(self, part):
+        return self.path[:-5] + (f'_s{part}.ucas' if part else '.ucas')
+
+    def ucas_paths(self):
+        parts = {at // self.part_size for at, _, _, _ in self.blocks}
+        return [self.ucas_path(part) for part in sorted(parts or {0})]
+
+    def names(self):
+        """Map chunk indices to paths relative to the directory index's mount point."""
+        if not self.dir_index: return {}
+        r = R(self.dir_index, what=f'{self.path}: directory index')
+        r.fstr()   # mount point
+        dirs = [r.take('<4I') for _ in range(r.take('<I'))]
+        files = [r.take('<3I') for _ in range(r.take('<I'))]
+        strings = [r.fstr() for _ in range(r.take('<I'))]
+        result, end = {}, 0xffffffff
+        seen_dirs, seen_files = set(), set()
+        pending = [(0, '')] if dirs else []
+        while pending:
+            index, prefix = pending.pop()
+            if index >= len(dirs) or index in seen_dirs:
+                raise ValueError(f'{r.what}: invalid directory link')
+            seen_dirs.add(index)
+            name, child, sibling, file = dirs[index]
+            if name != end and name >= len(strings):
+                raise ValueError(f'{r.what}: invalid directory name')
+            here = prefix if name == end else prefix + strings[name] + '/'
+            if sibling != end: pending.append((sibling, prefix))
+            if child != end: pending.append((child, here))
+            while file != end:
+                if file >= len(files) or file in seen_files:
+                    raise ValueError(f'{r.what}: invalid file link')
+                seen_files.add(file)
+                name, file, chunk = files[file]
+                if name >= len(strings) or chunk >= len(self.ids):
+                    raise ValueError(f'{r.what}: invalid file name or chunk')
+                result[chunk] = here + strings[name]
+        return result
+
+    def chunk_blocks(self, i):
+        off, length = self.ranges[i]
+        first = off // self.block_size
+        end = (off + length - 1) // self.block_size + 1 if length else first
+        if end > len(self.blocks): raise ValueError(f'{self.path}: chunk {i} extends past the compression table')
+        return range(first, end)
+
     def ucas(self, part):
-        if part not in self.files: self.files[part] = open(self.path[:-5] + ('.ucas' if not part else f'_s{part}.ucas'), 'rb')
+        if part not in self.files: self.files[part] = open(self.ucas_path(part), 'rb')
         return self.files[part]
     def read(self, i, decode=None):
         """Chunk i's bytes; Oodle blocks need decode(block bytes, raw length) → bytes (the game's own decoder, OodleHost)"""
         # TOC metadata is unencrypted. Check the selected chunk here: a patch can replace an encrypted library or refer to an encrypted group-only container.
         if self.encrypted and not self.key: raise ValueError(f'{self.path}: the container is encrypted and no key was given')
-        off, ln = self.ranges[i]; first = off // self.block_size; out = []
-        for k in range(first, (off + ln - 1) // self.block_size + 1 if ln else first):
+        off, ln = self.ranges[i]; out = []
+        for k in self.chunk_blocks(i):
             at, size, raw, m = self.blocks[k]; f = self.ucas(at // self.part_size); f.seek(at % self.part_size)
             d = f.read((size + 15) & ~15 if self.encrypted else size)
             if self.encrypted: d = aes_decrypt(self.key, d)[:size]
+            if m > len(self.methods): raise ValueError(f'{self.path}: compression method index {m} is out of range')
             meth = self.methods[m - 1] if m else ''
             if not meth: out.append(d[:raw])
             elif meth == 'Oodle':
@@ -417,7 +477,7 @@ class Toc:
             elif meth == 'Zlib': import zlib; out.append(zlib.decompress(d))
             elif meth == 'LZ4': import lz4.block; out.append(lz4.block.decompress(d, uncompressed_size=raw))
             else: raise ValueError(f'{self.path}: compression method {meth} is not read')
-        s = off - first * self.block_size
+        s = off % self.block_size
         return b''.join(out)[s:s + ln]
 
 def io_library_name(toc, i, names):
@@ -498,10 +558,29 @@ def paks(romfs):
     """Every pak under the RomFS"""
     return sorted(os.path.join(dp, f) for dp, _, fs in os.walk(romfs) for f in fs if f.endswith('.pak'))
 
+def sibling_tocs(path):
+    folder = os.path.dirname(os.path.abspath(path))
+    for name in sorted(os.listdir(folder)):
+        if not name.endswith('.utoc'): continue
+        try: yield Toc(os.path.join(folder, name))
+        except (OSError, ValueError, struct.error): continue
+
+def _inline_export_bundles(path):
+    """Yield adjacent TOCs and export bundles in a directory that uses inline shaders."""
+    tocs = list(sibling_tocs(path))
+    if any(toc.of_type(IO_SHADER_LIBRARY) for toc in tocs): return
+    for toc in tocs:
+        bundles = toc.export_bundles()
+        if bundles: yield toc, bundles
+
+def inline_in_containers(path):
+    """Adjacent TOCs hold export bundles and have no shared shader library."""
+    return any(_inline_export_bundles(path))
+
 def inline_shaders(path):
     """Whether a pak keeps its shaders inline in its cooked packages rather than in shader code archives: every legacy pak (DRAGON QUEST XI S), and a version 11 pak whose directory index
-    names cooked packages (.uexp) and no .ushaderbytecode (OCTOPATH TRAVELER II: bShareMaterialShaderCode off). FINAL FANTASY RESONANCE's pak holds configs only (its shaders are in its IoStore
-    container) and Octopath Traveler 0's index is encrypted (reading it takes main's key; it holds the archives): neither counts"""
+    names cooked packages (.uexp) and no .ushaderbytecode (OCTOPATH TRAVELER II: bShareMaterialShaderCode off). With IoStore, the pak may name the global shader cache beside the export bundles
+    (Mario & Luigi: Brothership). An IoStore shader library takes precedence over the global cache heuristic (FINAL FANTASY RESONANCE)."""
     with open(path, 'rb') as f:
         enc, ioff, isz, _, ver = footer(f)
         if ver == 4: return True
@@ -512,12 +591,18 @@ def inline_shaders(path):
         if r.take('<i'): r.take('<QQ'); r.raw(20)
         if not r.take('<i'): return False
         doff, dsz = r.take('<QQ'); d = read_range(f, doff, dsz, path)
-    return b'.ushaderbytecode\0' not in d and b'.uexp\0' in d
+    return b'.ushaderbytecode\0' not in d and (b'.uexp\0' in d or (b'GlobalShaderCache-' in d and inline_in_containers(path)))
 
 def inline_needs_game_decoder(path):
-    """Whether an inline pak advertises compression outside the built-in readers."""
+    """Whether the inline scanner will use the game's decoder for the pak or its IoStore export bundles."""
     with open(path, 'rb') as f: _, _, _, methods, _ = footer(f)
-    return bool(set(filter(None, methods)) - BUILTIN_METHODS)
+    if set(filter(None, methods)) - BUILTIN_METHODS: return True
+    for toc, bundles in _inline_export_bundles(path):
+        if toc.encrypted: continue
+        oodle = {i for i, name in enumerate(toc.methods, 1) if name == 'Oodle'}
+        if oodle and any(toc.blocks[block][3] in oodle for i in bundles for block in toc.chunk_blocks(i)):
+            return True
+    return False
 
 def unreal_paks(romfs, inline=None):
     """The paks under the RomFS that Unreal wrote (its magic in the footer; inline None = any, True = those whose shaders are inline in the cooked packages, False = the others, inline_shaders):

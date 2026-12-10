@@ -10,6 +10,7 @@ typedef struct { const char *name; void *fn; } hle_ent;
     static ret cname(__VA_ARGS__)
 
 typedef uint32_t Result;   // nn::Result: w0, 0 = success
+typedef struct { void *ptr; uint64_t cap, size; } aout_buf;
 #define RES_OK 0u
 #define RES_FAIL 0x2A2u      // Generic failure (cut features such as networking uniformly return this)
 
@@ -71,4 +72,20 @@ void dm_audio_reset(void);   // iOS media services reset: recreate the AudioUnit
 uint32_t dm_picture_pool_new(uint32_t w, uint32_t h);
 uint32_t dm_sf_new(const char *name);   // hle_sf.c: a host service session
 int dm_sf_close_object(uint32_t h);     // hle_sf.c: release a service's move handle from svc CloseHandle
+int dm_sf_is_irs_memory(uint32_t h);
+enum { DM_IRS_STATUS_SIZE = 0x8000, DM_IRS_CAMERA_COUNT = 9, DM_IRS_CAMERA_STRIDE = 0xe30 };
+typedef struct {
+    unsigned cmd;
+    const uint8_t *in;
+    size_t in_len;
+    struct { uint8_t *p; size_t size; } a[4], b[4];
+    unsigned na, nb;
+    uint8_t out[0xc0];
+    size_t out_len;
+    uint32_t out_copy, out_move;
+    void *ctx;
+} sf_req;
+typedef Result (*sf_answer)(sf_req *);
+uint32_t sf_session(const char *name, sf_answer answer, void *ctx, void (*close)(void *));
+Result sf_audren(sf_req *req);
 Result dm_sf_send(uint32_t h, void *m, uint64_t size);   // hle_sf.c: answer a request on one (svc 0x21 shares it)   // hle_codec_video.c: a one-picture pool whose handle dm_native_image resolves (nn::chat's camera video)

@@ -3,6 +3,16 @@
 #include <stddef.h>
 #include <stdint.h>
 
+// Android arm64 heap pointers may carry a top-byte tag. Virtual memory mappings
+// and kernel-reported fault addresses use the canonical address.
+static inline uintptr_t nvn_vm_address(const void *mem) {
+    uintptr_t address = (uintptr_t)mem;
+#if (defined(__ANDROID__) && defined(__aarch64__)) || defined(DM_TEST_TAGGED_POOL)
+    address &= UINT64_C(0x00ffffffffffffff);
+#endif
+    return address;
+}
+
 void nvn_dirty_add_range(const void *mem, size_t size);           // Register a memory pool as a tracked range (the first call registers the page-fault hook and the host pre-write hook)
 void nvn_dirty_stat(int *live, int *peak, int *cap);                // number of registered memory pools, peak, tracking table capacity (for the memory readout line)
 void nvn_dirty_remove_range(const void *mem);                     // Pool destruction: restore protected pages to writable and mark invalid
@@ -11,7 +21,10 @@ void nvn_dirty_protect(const void *addr, size_t len);              // Set the co
 void nvn_dirty_release(const void *addr, size_t len);              // Make the covered pages writable again and stamp them as written (a span no longer watched)
 uint64_t nvn_dirty_released(void);                                 // Cumulative: pages unprotected by nvn_dirty_release
 int nvn_dirty_runs(void);                                          // Runs of protected pages now (each a mapping of the process)
-int nvn_dirty_defrag(int (*remap)(void *mem, size_t len));         // Map the most fragmented ranges again in one piece (remap: read-only, 0 = done); number of ranges done
+enum { NVN_DIRTY_REMAP_UNCHANGED = -1, NVN_DIRTY_REMAP_COMPLETE = 0, NVN_DIRTY_REMAP_PARTIAL = 1 };
+// Coalesce fragmented mappings. The callback reports whether it made all,
+// some or no mappings read-only. Returns the number of completed ranges.
+int nvn_dirty_defrag(int (*remap)(void *mem, size_t len));
 void nvn_dirty_gpu_written(const void *addr, size_t len);
 uint64_t nvn_dirty_now(void);                                      // Current generation: take the content's stamp before nvn_dirty_protect and before reading it
 // Replace a tracked pool's backing, keeping each run's current permissions.
