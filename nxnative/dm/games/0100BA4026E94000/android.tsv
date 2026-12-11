@@ -1,0 +1,12 @@
+status	wip
+tested	1.1.0 Lenovo Legion Y700 TB323FU (Adreno 840)
+package	org.nx2a.t0100ba4026e94000
+orientation	landscape
+requires	bcn
+
+# Unity sets the present interval to one before the title screen.
+env	DM_FRAME_RATE_MENU=game
+# Keep periodic reports to portable storage off the render thread.
+env	DM_ANDROID_DEFER_REPORTS=1
+
+benchmark	riverbank v65536 45 At the Bank of the River Seine, move along the walkway after the opening dialogue.
