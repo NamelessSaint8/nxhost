@@ -12,12 +12,23 @@ Switch 1 games only: a Switch 2 title is refused by name (its program id starts 
 
 ## For players: port a game without programming
 
-1. Download `nx2android-<version>-windows-x64.zip` from [Releases](https://github.com/shirai91/nx2android/releases/latest), unzip it and start **nx2android.exe**.
-2. **Setup** tab: click **Download missing tools** (the Android NDK, the .NET SDK and platform-tools, about 1 GB, from Google and Microsoft), then set your **prod.keys**. Every line turns green.
-3. **Port** tab: choose the folder with the game's NSP or XCI files (base game, update, DLC) and click **Port**.
-4. Tick **Install on the device when done** with the device plugged in and USB debugging on, or copy the APK and the data folder yourself.
+The **nx2android** desktop app has a first-run wizard. Choose the bundle for your computer. [nxhost Releases](https://github.com/NamelessSaint8/nxhost/releases)
+
+| Your computer | Download | Start the app |
+|---|---|---|
+| Windows x64 | `windows-x64.zip` | Unzip and open **nx2android.exe**. |
+| Apple Silicon Mac | `macos-arm64.dmg` | Open the DMG and drag **nx2android** to **Applications**. |
+| Linux x64 or arm64 | `linux-x64.tar.gz` or `linux-arm64.tar.gz` | Unpack and open **nx2android**. The wizard can add it to the app menu. |
+
+To run the source version, follow [repository setup](#setup-from-the-repository) with Python 3.12 or later, then run `python -m gui`.
+
+1. In **Setup**, click **Download missing tools** and choose your **prod.keys**. The wizard walks you through setup on first launch.
+2. In **Port**, choose your game folder and where you want to play. Select a **Game version** to use a specific update. The app remembers where you build.
+3. For Android, connect your device with USB debugging on, tick **Install on the device when done**, and click **Build and install**. Tap the game's icon after installation. For a Mac build, click **Open game** when it finishes.
 
 The step-by-step guide is [packaging/INSTALL.md](packaging/INSTALL.md). You need your own game files and `prod.keys`, dumped from your own Switch; the tool never ships or downloads either. NSZ files must be decompressed to NSP first.
+
+For games with a benchmark profile, choose **Run benchmark** on the Port tab to see the scene and capture a report. The [Android reproduction recipe](docs/ANDROID_PORT_RECIPE.md) documents the Tomb Raider reference build and settings.
 
 ## Setup from the repository
 

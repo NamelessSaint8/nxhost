@@ -81,6 +81,11 @@ def inspect(folder, title_id=''):
     if not g:
         info['reason'] = f'no game profile for {app:016X}: this game is not supported yet (an experimental port surveys it and guesses a profile; it may not start)'
         return info
+    benchmark_profile = ap or profiles.versioned_android(g)
+    if benchmark_profile:
+        info['benchmarks'] = [dict(name=name, version=bench.version, seconds=bench.seconds, cue=bench.cue,
+                                   settings=benchmark_profile.settings)
+                              for name, bench in benchmark_profile.benchmarks.items()]
     builds = g.builds()
     have = nsp.nsp_versions(fam, builds)
     pack = max(have, key=nsp.vnum)
@@ -204,6 +209,10 @@ class Port:
                             PATH=os.pathsep.join([str(Path(self.tools['adb']).parent), self.env.get('PATH', '')]))
 
         self.inputs()
+        if o.install:
+            files = {self.fam['base'], self.have.get(self.pkg_ver), *(f for _, _, f in self.fam['dlc'])}
+            input_bytes = sum(path.stat().st_size for path in files if path)
+            o.device = install.preflight(self.tools['adb'], o.device or self.cfg.get('device'), self.ap, input_bytes)
         PROG.plan(1 + len(self.versions) + bool(self.fam['dlc']) + bool(o.fps60) + 6 + bool(o.install))   # nx_extract, the versions, the DLC, 60 fps, rewrite / split / Vulkan shaders / host / APK / data, install
         self.extract()
         self.check_space(extracted=True)   # the real sizes: a drive too small stops the port here, not mid data pack

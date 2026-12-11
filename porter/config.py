@@ -11,6 +11,7 @@ KEYS = {
     'adb': 'adb executable (platform-tools)',
     'out': 'folder for the APK and data pack (empty = the game folder)',
     'device': 'adb serial of the device to install on (empty = the only one connected)',
+    'gui_target': 'where the desktop app last built a port',
     'language': 'game language code (empty = English)',
     'legal': 'version of the legal notice the player accepted (setup asks again when it changes)',
 }
