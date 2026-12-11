@@ -2,6 +2,49 @@
 
 Update 1.1.0 (v65536) over the base game, SDK 19.3.16. Unity 2022.3.62f2 IL2CPP with FMOD (one AudioOut) on NVN. Modules `main`, `subsdk0` (the SDK's movie library, for the opening movie) and `sdk`. Plays on the Mac: the first-run screens, the title, a new game, the opening movie, the dock dialogue, then Paris Streets and the sewer behind it: walking, jumping, attacks, an enemy killed, damage, healing, a death and respawn, and a save loaded after a restart. No game-specific rewriter cut and no host change of its own. iPhone and iPad validation remains open.
 
+## Android 1.1.0
+
+Put the base NSP and the v1.1.0 update in the same folder. Build the APK and data pack with the Android profile. Unity controls the frame rate and requests 60 FPS before the title screen.
+
+```sh
+game_dir="/path/to/Castlevania Belmonts Curse"
+python -m porter port "$game_dir" -p v65536 -o "$game_dir/Android/Release"
+```
+
+The profile packages 160 Vulkan pipeline states learned from the title screen through the Bank of the River Seine. The porter selects the seed when both the executable build ID and the shader bundle hash match. The tablet creates its Vulkan pipelines from the seed at startup.
+
+| Build input or output | ID or SHA-256 |
+|---|---|
+| Main executable build ID | `0f1169aa7d0fa4529c861f96adec306e` |
+| `shaders.dmsv` SHA-256 | `ceb1bd07f39a1cf23230dddfd8b660728ad7ee1483f1ce07e1168939d840b003` |
+| `vk_pipeline_seed.ppe` SHA-256 | `ce353f18e48cbb6cd362aedf4b0182567cd32998b141dd3eef6f3a4e774f8e9a` |
+
+To regenerate the seed, replay the opening through the riverbank on the matching build and copy the tablet's `vk_pipelines.bin` in first-use order. The measured cache has an 8-byte PPE3 header and 160 unique 1,016-byte records. [Profile seed format and lookup](../../../../docs/ARCHITECTURE.md#game-profiles-on-android)
+
+For this update, the porter picks up `cheats/0f1169aa7d0fa452.txt` from the game folder. The local build uses pspmaster's health and mana codes. Both start off. Open **Cheats** from **Pause** to toggle them. [Build-matched codes](https://github.com/sthetix/nx-cheats-db/blob/87fed51597b053eb0d5fcea84d470d79350916e3/cheats/0100BA4026E94000.json)
+
+On an Xbox-style controller, use the left stick to move, the bottom face button to jump, the left face button to attack, and the right face button to dash or confirm. The Mode button opens the host pause menu. Use the D-pad and right face button to select a cheat.
+
+### Tablet verification
+
+The Legion Y700 TB323FU installed the APK and kept private saves on adopted microSD. It loaded the RomFS, shaders, and cheats from portable microSD and wrote its runtime log and captures there.
+
+With both Vulkan caches moved aside on portable microSD, the release prepared all 160 profile pipelines in 828.51 ms. The startup log recorded zero learned states.
+
+The port reached the Bank of the River Seine. A virtual Xbox-style gamepad advanced dialogue and controlled movement, jumping, and whip attacks. The same controller toggled both cheats through the pause menu. The runtime log recorded successful writes from each code. The test ended with both cheats off.
+
+A cold launch retained the first-run setup. Resume from the opening save returned to the prologue, where holding B at the skip prompt advanced to the dock sequence.
+
+The first 45-second release run averaged 57.80 displayed FPS at 1920×1080, with a 16.67 ms 99th-percentile interval and an 825.06 ms maximum. One stall coincided with the NVN report at frame 9,900. The profile sends periodic reports to a background writer for the portable log. [Deferred Android frame reports](../../../docs/reference/rendering.md#android-periodic-reports-can-wait-on-microsd)
+
+The unseeded release repeat with deferred reports displayed 2,700 frames at an average of 60.00 FPS. Its 99th-percentile and longest intervals both rounded to 16.67 ms. The 45-second route included walking, jumps, and whip attacks.
+
+To repeat the 45-second benchmark, reach the Bank of the River Seine after the opening dialogue and move along the walkway during capture.
+
+```sh
+python devtools/frame_pacing.py --profile 0100BA4026E94000 --benchmark riverbank
+```
+
 ## What it needs
 
 | Setting | Where | Why |
