@@ -1,5 +1,5 @@
-"""shader_split: Bethesda BSA archives (version 0x69: 24-byte folder records, inline folder names, LZ4-frame entries) and the Creation Engine .fxp shader packages
-inside them (one control section + code area per record). Synthetic archives only; no game files needed."""
+"""Bethesda BSA and BA2 shader archives, Creation Engine FXP records, and embedded NVN2 GLSLC outputs."""
+import io
 import os
 import struct
 import sys
@@ -90,6 +90,16 @@ def main_records(records, prefix=bytes(7)):
     return bytes(out)
 
 
+def nvn2_pixel():
+    ctl = bytearray(0xe0)
+    code = struct.pack('<I', 5 << 10) + bytes(0x100 - 4)
+    struct.pack_into('<II', ctl, 0, CTL, 0xc9)
+    struct.pack_into('<I', ctl, 0x30, len(ctl))
+    struct.pack_into('<I', ctl, 0x44, len(code))
+    ctl[0x56] = 1
+    return bytes(ctl), code
+
+
 class Bsa(unittest.TestCase):
     def test_directory_and_names(self):
         d = bsa([(r'meshes\a', 'x.nif', b'one', None), (r'meshes\a', 'y.nif', b'two', None), (r'strings', 's.txt', b'three', None)])
@@ -171,6 +181,31 @@ class Fxp(unittest.TestCase):
         d = bsa([('shadersfx', 'shaders011.fxp', fxp([(control(len(ps)), ps)]), None), ('textures', 'big.dds', b'DDS ' + bytes(100), None)])
         got = ss.bsa_shaders(d, '/Data/Skyrim - Shaders.bsa')
         self.assertEqual([(w, s) for w, s, _, _ in got], [('/Data/Skyrim - Shaders.bsa/shadersfx/shaders011.fxp#FXP@0x40', 'ps')])
+
+    def test_ba2_finds_stored_ampere_fxp(self):
+        ctl, code = nvn2_pixel()
+        payload = fxp([(ctl, code)])
+        record = struct.pack('<I4sIIQIII', 0, b'fxp\0', 0, 0, 60, 0, len(payload), 0)
+        header = struct.pack('<4sI4sIQ', b'BTDX', 8, b'GNRL', 1, 60 + len(payload))
+        self.assertEqual(ss.ba2_shaders(io.BytesIO(header + record + payload), '/A.ba2'),
+                         [('/A.ba2/entry-0#FXP@0x40', 'ps', ctl, code)])
+
+    def test_nvn2_glslc_checks_section_lengths(self):
+        ctl, code = nvn2_pixel()
+        control_off = 0x438
+        section_size = len(ctl) + len(code)
+        header = bytearray(control_off)
+        struct.pack_into('<I', header, 0, 0x19866891)
+        struct.pack_into('<I', header, 8, 0x20001f)
+        struct.pack_into('<I', header, 0x30, 0xc9)
+        struct.pack_into('<2I', header, 0x5c, control_off + section_size, control_off)
+        struct.pack_into('<2I', header, 0xa8, section_size, control_off)
+        struct.pack_into('<2I', header, 0xdc, len(ctl), len(code))
+        struct.pack_into('<I', header, 0x144, control_off + section_size)
+        self.assertEqual(ss.glslc_shaders(header + ctl + code, 'main'),
+                         [('main#GLSLC@0x0', 'ps', ctl, code)])
+        struct.pack_into('<I', header, 0xe0, len(code) - 1)
+        self.assertEqual(ss.glslc_shaders(header + ctl + code, 'main', need=False), [])
 
 
 if __name__ == '__main__':

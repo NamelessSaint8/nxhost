@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-from capstone import Cs, CS_ARCH_ARM64, CS_MODE_ARM
+from capstone import Cs, CS_ARCH_ARM64, CS_GRP_CALL, CS_GRP_INT, CS_GRP_JUMP, CS_GRP_RET, CS_MODE_ARM
 from capstone.arm64 import ARM64_OP_IMM
 
 TOOLS = Path(__file__).resolve().parents[1]
@@ -20,7 +20,8 @@ from nso_asm import ADRP, ADDI, ADDR, B, BEQ, BLR, BR, NOP
 # Compile its actual recognition functions without executing that driver.
 tree = ast.parse((TOOLS / 'patch_nso.py').read_text())
 IMG = bytearray(0x5000); tabjumps = {}; jumps = {}   # the globals the recognizers read: the module image and the jump tables resolved so far in the function
-scope = {'re': re, 'struct': struct, 'ARM64_OP_IMM': ARM64_OP_IMM, 'IMG': IMG, 'tabjumps': tabjumps, 'jumps': jumps}
+scope = {'re': re, 'struct': struct, 'ARM64_OP_IMM': ARM64_OP_IMM, 'IMG': IMG, 'tabjumps': tabjumps, 'jumps': jumps,
+         'CS_GRP_CALL': CS_GRP_CALL, 'CS_GRP_INT': CS_GRP_INT, 'CS_GRP_JUMP': CS_GRP_JUMP, 'CS_GRP_RET': CS_GRP_RET}
 exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name in ('num', 'written_w', 'writes_reg', 'writes_reg_any', 'half_count', 'copied_base', 'table_base', 'table_cands', 'forward_table_base', 'check_before_copy', 'jump_offsets', 'jump_adr_offsets', 'jump_zero_extended', 'jump_masked_pred', 'jump_masked_not')], type_ignores=[]), str(TOOLS / 'patch_nso.py'), 'exec'), scope)
 
 
@@ -84,6 +85,31 @@ LDRSW_X18 = 0xb8a07800 | 6 << 16 | 27 << 5 | 18           # ldrsw x18, [x27, x6,
 
 def cbz_w18(frm, to): return 0x34000000 | (((to - frm) >> 2) & 0x7ffff) << 5 | 18
 def bhi(frm, to): return 0x54000008 | (((to - frm) >> 2) & 0x7ffff) << 5
+
+
+class ScheduledOffsetGuard(unittest.TestCase):
+    TABLE = 0x4040
+    TARGETS = [88, 92, 96, 100]
+
+    def run_site(self, between=NOP, after=NOP, incoming=RET, **options):
+        # The compare is near ldrsw, but argument setup pushes it out of the br window.
+        words = [CMP_W18_3, between] + [NOP] * 5 + [bhi(28, 88), ADRP(0, 32, self.TABLE), ADDI(0, 0, 0x40),
+                 0xb8b27812, ADDR(18, 18, 0), after] + [NOP] * 8 + [BR(18), RET, RET, RET, RET, incoming]
+        for i, target in enumerate(self.TARGETS): struct.pack_into('<i', IMG, self.TABLE + 4 * i, target - self.TABLE)
+        md = Cs(CS_ARCH_ARM64, CS_MODE_ARM); md.detail = True
+        ins = list(md.disasm(struct.pack('<' + 'I' * len(words), *words), 0))
+        self.assertEqual(len(ins), len(words))
+        return scope['jump_offsets'](ins, 21, **options)
+
+    def test_guard_near_the_load_bounds_the_table(self):
+        self.assertIsNone(self.run_site())
+        self.assertEqual(self.run_site(scheduled_guard=True), self.TARGETS)
+
+    def test_flags_index_and_entries_into_the_dispatch_are_checked(self):
+        self.assertIsNone(self.run_site(between=0x7100041f, scheduled_guard=True))  # cmp w0, #1
+        self.assertIsNone(self.run_site(between=mov(18, 2, False), scheduled_guard=True))
+        self.assertIsNone(self.run_site(after=mov(18, 2), scheduled_guard=True))
+        self.assertIsNone(self.run_site(incoming=B(104, 32), scheduled_guard=True))
 
 
 class AdrOffsetBounds(unittest.TestCase):

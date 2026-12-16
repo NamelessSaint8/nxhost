@@ -175,23 +175,103 @@ static akey storage_key(const tex_t *t, const vkfmt_t *f) {
     if (k.d.format == NVN_FORMAT_RGBA8_SRGB) k.d.format = NVN_FORMAT_RGBA8;
     return k;
 }
-typedef struct sparse_cpu_state { akey key; uint32_t pool_generation; uint64_t address,bytes,gen,stamp,seen_gen,seen_stamp,revision; struct sparse_cpu_state *next; } sparse_cpu_state;
-static sparse_cpu_state *g_sparse_cpu;
+
+// Keep one reference snapshot for a selected sampled 2D compressed texture.
+// CPU page writes can republish this storage several times per submission.
+// Compare the complete stored mip ranges, including padding, to distinguish
+// an identical upload from a revision whose first few KB merely look alike.
+typedef struct { VkBuffer buffer; VkDeviceSize offset; } sparse_mip_stage;
+enum { SPARSE_STAGE_MIPS = 32 };
+static struct {
+    akey storage;
+    uint64_t pool_generation, revision, fence;
+    uint8_t *bytes;
+    size_t size;
+    sparse_mip_stage mips[SPARSE_STAGE_MIPS];
+} sparse_upload_reference;
+
+static int sparse_upload_compare(const tex_t *t, const akey *key, uint8_t *snapshot, sparse_mip_stage *staging) {
+    const char *offset = getenv("DM_VK_SPARSE_UPLOAD_COMPARE");
+    char *end;
+    int selected = offset && *offset && strtoull(offset, &end, 0) == (uint64_t)t->off && !*end;
+    if (!selected || t->d.target != NVN_TEXTURE_TARGET_2D || t->L.layers != 1 ||
+        (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) ||
+        !t->d.levels || t->d.levels > SPARSE_STAGE_MIPS || t->L.size > 16 * 1024 * 1024) return 0;
+
+    akey storage = *key;
+    storage.revision = 0;
+    const uint64_t generation = t->pool->generation;
+    const uint64_t fence = mtl_last_fence() + 1;
+    const char *reuse = getenv("DM_VK_SPARSE_REUSE_STAGED_MIPS");
+    if (!reuse || !atoi(reuse)) staging = NULL;
+    if (staging) memset(staging, 0, sizeof *staging * SPARSE_STAGE_MIPS);
+    pthread_mutex_lock(&g_img_mu);
+    if (sparse_upload_reference.bytes && sparse_upload_reference.size == t->L.size &&
+        sparse_upload_reference.pool_generation == generation &&
+        !memcmp(&sparse_upload_reference.storage, &storage, sizeof storage)) {
+        const uint8_t *reference = sparse_upload_reference.bytes;
+        uint32_t changed = 0;
+        unsigned reused = 0;
+        uint64_t changed_bytes = 0;
+        uint64_t start = 0;
+        for (unsigned level = 0; level < t->d.levels; level++) {
+            uint64_t stop = level + 1 == t->d.levels ? t->L.size : nvn_tex_level_offset(&t->d, level + 1);
+            if (stop < start || stop > t->L.size) {
+                pthread_mutex_unlock(&g_img_mu);
+                return 0;
+            }
+            if (memcmp(reference + start, snapshot + start, stop - start)) {
+                changed |= UINT32_C(1) << level;
+                changed_bytes += stop - start;
+            } else if (staging && sparse_upload_reference.fence == fence && sparse_upload_reference.mips[level].buffer) {
+                // Slot scratch stays immutable until this submission retires.
+                staging[level] = sparse_upload_reference.mips[level];
+                reused++;
+            }
+            start = stop;
+        }
+        DM_REPORT_LOG("[sparse upload compare] fence=%llu serial=%llu offset=%#llx previous=%llu revision=%llu levels=%u changed=%#x changed_span_bytes=%llu total_bytes=%llu reused_mips=%u",
+            (unsigned long long)fence, (unsigned long long)t->serial, (unsigned long long)t->off,
+            (unsigned long long)sparse_upload_reference.revision, (unsigned long long)key->revision, t->d.levels, changed,
+            (unsigned long long)changed_bytes, (unsigned long long)t->L.size, reused);
+    }
+    if (sparse_upload_reference.bytes) munmap(sparse_upload_reference.bytes, sparse_upload_reference.size);
+    sparse_upload_reference.storage = storage;
+    sparse_upload_reference.pool_generation = generation;
+    sparse_upload_reference.revision = key->revision;
+    sparse_upload_reference.fence = fence;
+    sparse_upload_reference.bytes = snapshot;
+    sparse_upload_reference.size = t->L.size;
+    memset(sparse_upload_reference.mips, 0, sizeof sparse_upload_reference.mips);
+    pthread_mutex_unlock(&g_img_mu);
+    return staging ? 2 : 1;
+}
+
+typedef struct { akey storage; uint64_t generation; } sparse_cpu_key;
+typedef struct {
+    sparse_cpu_key key;
+    uint64_t address, bytes, gen, stamp, seen_gen, seen_stamp, revision;
+    vkimg_t *images;   // versions of this exact storage, under g_img_mu
+} sparse_cpu_state;
+// Streamed textures can leave thousands of storage records to track.
+// Index by storage and pool lifetime so an ordinary binding need not scan them.
+static nvn_hmap g_sparse_cpu = {.klen = sizeof(sparse_cpu_key)};
 static pthread_mutex_t g_sparse_cpu_mu=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_sparse_cpu_revision;
 extern uint64_t g_tex_gen;
+uint64_t vk_sparse_cpu_epoch(void) { return nvn_sparse_gen() + nvn_dirty_now(); }
 static int sparse_cpu_update(sparse_cpu_state *s,uint64_t gen,uint64_t stamp) {
-    int changed=0;const void *pool=(const void *)(uintptr_t)s->key.pool;
+    int changed=0;const void *pool=(const void *)(uintptr_t)s->key.storage.pool;
     if(!s->revision || gen!=s->seen_gen || stamp!=s->seen_stamp) {
         if(!s->revision || nvn_sparse_since(pool,s->address,s->bytes,s->gen,s->stamp)) {
             const char *trace = getenv("DM_NVN_SPARSE_MAP_TRACE");
             char *after = NULL;
             uint64_t lo = trace ? strtoull(trace, &after, 0) : UINT64_MAX;
             uint64_t hi = after && *after == '-' ? strtoull(after + 1, NULL, 0) : lo;
-            if ((uint64_t)s->key.off >= lo && (uint64_t)s->key.off <= hi) {
+            if ((uint64_t)s->key.storage.off >= lo && (uint64_t)s->key.storage.off <= hi) {
                 int nvn_sparse_mapping_since(const void *, uint64_t, uint64_t, uint64_t);
                 VKLOG("sparse image %#llx +%#llx revision %llu update %s, gen %llu to %llu, dirty stamp %llu to %llu",
-                    (unsigned long long)s->key.off, (unsigned long long)s->bytes, (unsigned long long)s->revision,
+                    (unsigned long long)s->key.storage.off, (unsigned long long)s->bytes, (unsigned long long)s->revision,
                     !s->revision ? "initial" : nvn_sparse_mapping_since(pool,s->address,s->bytes,s->gen) ? "mapping" : "CPU pages",
                     (unsigned long long)s->gen, (unsigned long long)gen, (unsigned long long)s->stamp, (unsigned long long)stamp);
             }
@@ -208,18 +288,37 @@ void vk_sparse_cpu_poll(void) {
     static _Thread_local uint64_t seen_gen, seen_stamp;
     if (gen == seen_gen && stamp == seen_stamp) return;
     pthread_mutex_lock(&g_sparse_cpu_mu);
-    for(sparse_cpu_state *s=g_sparse_cpu;s;s=s->next)changed|=sparse_cpu_update(s,gen,stamp);
+    for (uint32_t i = 0; i < g_sparse_cpu.cap; ++i) {
+        sparse_cpu_state *state = g_sparse_cpu.vals[i];
+        if (state) changed |= sparse_cpu_update(state, gen, stamp);
+    }
     pthread_mutex_unlock(&g_sparse_cpu_mu);
     seen_gen=gen;seen_stamp=stamp;
     if(changed)__atomic_add_fetch(&g_tex_gen,1,__ATOMIC_RELEASE);
 }
-static uint64_t sparse_cpu_revision(const tex_t *t,const akey *key) {
-    pthread_mutex_lock(&g_sparse_cpu_mu);sparse_cpu_state *s=g_sparse_cpu;
-    while(s && (s->pool_generation!=t->pool->generation || memcmp(&s->key,key,sizeof *key)))s=s->next;
-    if(!s){s=calloc(1,sizeof*s);if(!s)die("[RED] sparse depth state allocation failed");s->key=*key;s->pool_generation=t->pool->generation;s->address=(uint64_t)(uintptr_t)t->mem;s->bytes=t->L.size;s->next=g_sparse_cpu;g_sparse_cpu=s;}
-    uint64_t gen=nvn_sparse_gen(),stamp=nvn_dirty_now();
-    if(sparse_cpu_update(s,gen,stamp))__atomic_add_fetch(&g_tex_gen,1,__ATOMIC_RELEASE);
-    uint64_t revision=s->revision;pthread_mutex_unlock(&g_sparse_cpu_mu);return revision;
+static sparse_cpu_key sparse_key(const tex_t *t, const akey *key) {
+    sparse_cpu_key lookup = {.generation = t->pool->generation};
+    memcpy(&lookup.storage, key, sizeof *key);
+    lookup.storage.revision = 0;
+    return lookup;
+}
+static void sparse_cpu_current(const tex_t *t, akey *key) {
+    sparse_cpu_key lookup = sparse_key(t, key);
+    pthread_mutex_lock(&g_sparse_cpu_mu);
+    sparse_cpu_state *state = nvn_hm_get(&g_sparse_cpu, &lookup);
+    if (!state) {
+        state = calloc(1, sizeof *state);
+        if (!state) die("[RED] sparse texture state allocation failed");
+        memcpy(&state->key, &lookup, sizeof lookup);
+        state->address = (uintptr_t)t->mem;
+        state->bytes = t->L.size;
+        nvn_hm_put(&g_sparse_cpu, &lookup, state);
+    }
+    uint64_t gen = nvn_sparse_gen(), stamp = nvn_dirty_now();
+    if (sparse_cpu_update(state, gen, stamp))
+        __atomic_add_fetch(&g_tex_gen, 1, __ATOMIC_RELEASE);
+    key->revision = state->revision;
+    pthread_mutex_unlock(&g_sparse_cpu_mu);
 }
 // The sRGB / UNORM twin of a format (the one reinterpretation games make of uncompressed colour targets), VK_FORMAT_UNDEFINED when it has none
 static VkFormat srgb_twin(VkFormat f) {
@@ -331,13 +430,14 @@ static void texlog(const char *path, vkimg_t *im, const tex_t *t, const vkfmt_t 
 }
 // Upload a packaged texture from guest memory: each level and layer deswizzled into scratch memory, copied in by the upload command buffer
 uint64_t g_pkg_n, g_pkg_bytes, g_pkg_ns;   // packaged texture uploads: count, bytes, CPU time (the replay's per-frame line)
-static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f);
-static void pkg_upload(vkimg_t *im, const tex_t *t, const vkfmt_t *f) {
+typedef enum { PKG_GUEST_MEMORY, PKG_PRIVATE_SNAPSHOT } pkg_source;
+static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, pkg_source source, sparse_mip_stage *staging);
+static void pkg_upload(vkimg_t *im, const tex_t *t, const vkfmt_t *f, pkg_source source, sparse_mip_stage *staging) {
     struct timespec a, b; clock_gettime(CLOCK_MONOTONIC, &a);
-    pkg_upload_(im, t, f);
+    pkg_upload_(im, t, f, source, staging);
     clock_gettime(CLOCK_MONOTONIC, &b); g_pkg_ns += (uint64_t)((b.tv_sec - a.tv_sec) * 1000000000ll + (b.tv_nsec - a.tv_nsec)); g_pkg_n++; g_pkg_bytes += t->L.size;
 }
-static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f) {
+static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f, pkg_source source, sparse_mip_stage *staging) {
     { static int n; const char *e = getenv("DM_VK_LOG_UPLOADS"); if (e && atoi(e) && n < 60) { n++;   // which packaged textures are (re-)uploaded
         VKLOG("upload: serial %llu %ux%ux%u nvn format %#x (vk %d) target %d levels %u layers %u flags %#x stride %u size %llu mem %p, tileH*100+pkg_block_h %d%s",
               (unsigned long long)t->serial, t->d.width, t->d.height, t->d.depth, t->d.format, f->vk, t->d.target, im->levels, im->layers, t->d.flags, t->d.stride, (unsigned long long)t->L.size,
@@ -345,9 +445,11 @@ static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f) {
     if (im->packaged < 100) im->packaged++;
     VkCommandBuffer cb = vk_upload_cmd();
     if (im->layout != VK_IMAGE_LAYOUT_GENERAL) vk_tex_prepare(cb, im);
-    nvn_dirty_protect(t->mem, t->L.size);
-    im->pkg_stamp = nvn_dirty_now(); im->pkg_span = nvn_dirty_span(t->mem, t->L.size); im->pkg_seen = im->pkg_stamp;
-    im->pkg_mem = t->mem; im->pkg_len = t->L.size; im->pkg_released = 0;
+    if (source == PKG_GUEST_MEMORY) {
+        nvn_dirty_protect(t->mem, t->L.size);
+        im->pkg_stamp = nvn_dirty_now(); im->pkg_span = nvn_dirty_span(t->mem, t->L.size); im->pkg_seen = im->pkg_stamp;
+        im->pkg_mem = t->mem; im->pkg_len = t->L.size; im->pkg_released = 0;
+    }
     int linear = (t->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)) != 0;
     unsigned bw = f->bc ? f->sbw : f->bw ? f->bw : 1, bh = f->bc ? f->sbh : f->bh ? f->bh : 1, bpb = f->bc ? f->sbpb : f->bpb;   // the guest's blocks, which the decode changes
     if (!bpb) { VKRED_ONCE(12, "packaged texture format %#x has no block size", t->d.format); return; }
@@ -360,25 +462,34 @@ static void pkg_upload_(vkimg_t *im, const tex_t *t, const vkfmt_t *f) {
         size_t dpitch = f->bc ? nvn_bc_row_bytes(f->bc, w) : pitch;
         size_t dslice = f->bc ? dpitch * by * bh : pitch * by;
         for (unsigned ly = 0; ly < im->layers; ly++) {
-            VkBuffer sb; VkDeviceSize so; uint8_t *dst = vk_scratch(f->bc ? dslice * z : slab, 16, &sb, &so);
-            uint8_t *blocks = dst;
-            if (f->bc) { VkBuffer bb; VkDeviceSize bo; blocks = vk_scratch(slab, 16, &bb, &bo); }
-            if (linear) {   // linear storage: rows of the texture's stride, one level, one layer
-                size_t stride = t->d.stride ? t->d.stride : pitch;
-                for (uint32_t y = 0; y < by * z; y++) memcpy(blocks + y * pitch, t->mem + (size_t)y * stride, pitch);
-            } else if (nvn_deswizzle(&t->d, lv, ly, t->mem, blocks, pitch)) { VKRED_ONCE(13, "deswizzle refused texture format %#x target %d", t->d.format, t->d.target); return; }
-            if (f->bc) {
-                for (uint32_t k = 0; k < z; k++) {
-                    if (nvn_bc_decode(f->bc, blocks + (size_t)k * pitch * by, pitch, w, h, dst + (size_t)k * dslice, dpitch)) {
-                        VKRED_ONCE(14, "no BC decoder for texture format %#x (nvn %#x)", f->bc, t->d.format); return;
+            VkBuffer sb;
+            VkDeviceSize so;
+            uint8_t *dst = NULL, *blocks = NULL;
+            if (staging && staging[lv].buffer) {
+                sb = staging[lv].buffer;
+                so = staging[lv].offset;
+            } else {
+                dst = vk_scratch(f->bc ? dslice * z : slab, 16, &sb, &so);
+                blocks = dst;
+                if (f->bc) { VkBuffer bb; VkDeviceSize bo; blocks = vk_scratch(slab, 16, &bb, &bo); }
+                if (linear) {   // linear storage: rows of the texture's stride, one level, one layer
+                    size_t stride = t->d.stride ? t->d.stride : pitch;
+                    for (uint32_t y = 0; y < by * z; y++) memcpy(blocks + y * pitch, t->mem + (size_t)y * stride, pitch);
+                } else if (nvn_deswizzle(&t->d, lv, ly, t->mem, blocks, pitch)) { VKRED_ONCE(13, "deswizzle refused texture format %#x target %d", t->d.format, t->d.target); return; }
+                if (f->bc) {
+                    for (uint32_t k = 0; k < z; k++) {
+                        if (nvn_bc_decode(f->bc, blocks + (size_t)k * pitch * by, pitch, w, h, dst + (size_t)k * dslice, dpitch)) {
+                            VKRED_ONCE(14, "no BC decoder for texture format %#x (nvn %#x)", f->bc, t->d.format); return;
+                        }
                     }
+                    static uint64_t n; if (!n++ || n == 256) VKLOG("textures: this GPU has no BC formats: %llu BC texture uploads decompressed to uncompressed ones so far", (unsigned long long)n);
                 }
-                static uint64_t n; if (!n++ || n == 256) VKLOG("textures: this GPU has no BC formats: %llu BC texture uploads decompressed to uncompressed ones so far", (unsigned long long)n);
+                if (staging) staging[lv] = (sparse_mip_stage){sb, so};
             }
             VkBufferImageCopy r = {so, 0, 0, {im->aspect & VK_IMAGE_ASPECT_COLOR_BIT ? VK_IMAGE_ASPECT_COLOR_BIT : VK_IMAGE_ASPECT_DEPTH_BIT, lv, ly, 1}, {0, 0, 0}, {w, h, z}};
             if (f->bc) { r.bufferRowLength = (uint32_t)(dpitch / f->bpb); r.bufferImageHeight = by * bh; }
             vkCmdCopyBufferToImage(cb, sb, im->img, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
-            if (lv == 0 && ly == 0) texlog(linear ? "pkg-linear" : "pkg-block", im, t, f, t->mem, slab, blocks, slab, f->bc ? dst : NULL, f->bc ? dslice : 0);
+            if (lv == 0 && ly == 0 && blocks) texlog(linear ? "pkg-linear" : "pkg-block", im, t, f, t->mem, slab, blocks, slab, f->bc ? dst : NULL, f->bc ? dslice : 0);
         }
     }
 }
@@ -446,7 +557,20 @@ void vk_tex_memory_census(void){
     pthread_mutex_unlock(&g_img_mu);
 }
 static void image_file_release(vkimg_t *im);
-static void img_drop_mode(vkimg_t *im,int completed) { atomic_fetch_add_explicit(&g_image_ownership_gen,1,memory_order_release);image_file_release(im);vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; alias_unlink(im); vk_tex_view_drop_all_mode(im,completed); if (im->full) {if(completed)vkDestroyImageView(V.dev,im->full,NULL);else vk_defer_free_view(im->full);} if(im->img){if(completed)vk_free_completed_image(im->img,im->mem,im->sub);else if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem);} free(im->sparse_runs); free(im); }
+static void sparse_image_link(sparse_cpu_state *state, vkimg_t *im, uint64_t revision) {
+    im->sparse_versions = &state->images;
+    im->sparse_next = state->images;
+    im->sparse_revision = revision;
+    if (state->images) state->images->sparse_prev = im;
+    state->images = im;
+}
+static void sparse_image_unlink(vkimg_t *im) {
+    if (!im->sparse_versions) return;
+    if (im->sparse_prev) im->sparse_prev->sparse_next = im->sparse_next;
+    else *im->sparse_versions = im->sparse_next;
+    if (im->sparse_next) im->sparse_next->sparse_prev = im->sparse_prev;
+}
+static void img_drop_mode(vkimg_t *im,int completed) { atomic_fetch_add_explicit(&g_image_ownership_gen,1,memory_order_release);image_file_release(im);vk_lrz_forget(im); if (im->lin_mem) nvn_dirty_release(im->lin_mem, im->lin_len); if (im->packaged && !im->pkg_released && im->pkg_mem) nvn_dirty_release(im->pkg_mem, im->pkg_len); g_img_n--; g_img_bytes -= im->size > 0 ? (uint64_t)im->size : 0; alias_unlink(im); sparse_image_unlink(im); vk_tex_view_drop_all_mode(im,completed); if (im->full) {if(completed)vkDestroyImageView(V.dev,im->full,NULL);else vk_defer_free_view(im->full);} if(im->img){if(completed)vk_free_completed_image(im->img,im->mem,im->sub);else if (im->sub) vk_defer_free_image_sub(im->img, im->sub); else vk_defer_free_image(im->img, im->mem);} free(im->sparse_runs); free(im); }
 static void img_drop(vkimg_t *im){img_drop_mode(im,0);}
 static void img_drop_completed(vkimg_t *im){img_drop_mode(im,1);}
 #include "gfx_vk_image_file.inc"
@@ -491,13 +615,11 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
     int layered_2d=t->d.target==NVN_TEXTURE_TARGET_2D || t->d.target==NVN_TEXTURE_TARGET_2D_ARRAY ||
                    t->d.target==NVN_TEXTURE_TARGET_CUBEMAP || t->d.target==NVN_TEXTURE_TARGET_CUBEMAP_ARRAY;
     int color_3d=t->d.target==NVN_TEXTURE_TARGET_3D && !f->depth && !f->stencil;
-    // A conventional packaged BC texture can span physical pools in a virtual
-    // pool without using the sparse tiled layout. Gather its native bytes
-    // through the page table before using the ordinary upload path.
-    int packaged_bc=f->compressed && t->has_layout && (layered_2d || color_3d) &&
-                    !(t->d.flags&NVN_TEXTURE_FLAGS_SPARSE);
+    // An ordinary BC texture in a sparse pool uses the normal block-linear layout,
+    // including when the game streamed the bytes directly without packaged metadata.
+    // Gather its physical pages before deswizzling, as for packaged textures.
     int sparse_cpu=vk_atlas_enabled() && t->pool && nvn_sparse_pool(t->pool) && t->d.samples<=1 &&
-                   ((!f->compressed && (layered_2d || color_3d)) || packaged_bc);
+                   (layered_2d || color_3d) && (!f->compressed || !(t->d.flags&NVN_TEXTURE_FLAGS_SPARSE));
     if (vk_atlas_candidate(t)) {Dl_info di;void *pc=__builtin_return_address(0);uint64_t caller=dladdr(pc,&di)?(uintptr_t)pc-(uintptr_t)di.dli_fbase:0;
         die("[RED] [vk] compressed sparse texture needs atlas storage: serial=%llu format=%#x target=%u size=%ux%ux%u levels=%u caller=%#llx; dense allocation refused",(unsigned long long)t->serial,t->d.format,t->d.target,t->d.width,t->d.height,t->d.depth,t->d.levels,(unsigned long long)caller);}
     if (!sparse_cpu && vk_atlas_enabled() && t->pool && nvn_sparse_pool(t->pool)) {
@@ -506,7 +628,7 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
     }
     if (t->d.target == NVN_TEXTURE_TARGET_BUFFER) return NULL;   // buffer textures: texel buffer views of the pool (vk_tex_view)
     akey k = storage_key(t,f);
-    if(sparse_cpu)k.revision=sparse_cpu_revision(t,&k);
+    if (sparse_cpu) sparse_cpu_current(t, &k);
     // flags that do not change the storage's layout are not part of the key: on the Switch two textures over the same memory that differ only in them see the
     // same texels. Xenoblade Chronicles 3 renders its shadow maps and depth-stencil buffer through textures with COMPRESSIBLE and samples them through others with
     // IMAGE added; as separate images those were never written, the shadows were total and the stencil's material tags 0, and its lit scene black. IMAGE stays
@@ -516,6 +638,13 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
     vkimg_t *im = keyed ? nvn_hm_get(&g_by_key, &k) : nvn_hm_get(&g_by_serial, &t->serial);
     int fresh = 0;
     if (!im) {
+        sparse_cpu_state *sparse_state = NULL;
+        if (sparse_cpu) {
+            sparse_cpu_key lookup = sparse_key(t, &k);
+            pthread_mutex_lock(&g_sparse_cpu_mu);
+            sparse_state = nvn_hm_get(&g_sparse_cpu, &lookup);
+            pthread_mutex_unlock(&g_sparse_cpu_mu);
+        }
         nvn_sparse_run *runs = NULL;
         uint64_t address = (uintptr_t)t->mem;
         size_t run_count = sparse_cpu ? nvn_sparse_runs(t->pool,address,t->L.size,&runs) : 0;
@@ -523,30 +652,35 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
         // Retire old CPU snapshots immediately instead of keeping 60 frames of
         // full depth arrays in the ordinary overlap-eviction cache.
         uint64_t unmatched_gpu_revision = 0;
-        if(sparse_cpu)for(uint32_t i=0;i<g_by_key.cap;i++)if(g_by_key.vals[i]){akey old;memcpy(&old,g_by_key.keys+(size_t)i*g_by_key.klen,sizeof old);
-            if(old.revision && old.pool==k.pool && old.off==k.off && !memcmp(&old.d,&k.d,sizeof k.d)){vkimg_t *previous=g_by_key.vals[i];
-                if(previous->gpu_w){
-                    if (run_count && run_count == previous->sparse_run_count &&
-                        !memcmp(runs, previous->sparse_runs, run_count * sizeof *runs) &&
-                        !nvn_sparse_since(t->pool, address, t->L.size, UINT64_MAX, previous->sparse_stamp)) {
-                        nvn_hm_del(&g_by_key, &old);
-                        nvn_hm_put(&g_by_key, &k, previous);
-                        im = previous;
-                        static unsigned rebounds;
-                        if (rebounds++ < 8) VKLOG("retained rendered sparse image at %#llx after rebind to the same physical pages",
-                            (unsigned long long)t->off);
-                        break;
-                    }
-                    if (sparse_backings_overlap(runs, run_count, previous)) {
-                        unmatched_gpu_revision = old.revision;
-                    } else {
-                        static unsigned replacements;
-                        if (replacements++ < 12) VKLOG("sparse image at %#llx replaced all GPU-written physical pages (revision %llu to %llu)",
-                            (unsigned long long)t->off, (unsigned long long)old.revision, (unsigned long long)k.revision);
-                    }
-                    continue;   // Keep the old image for work submitted against that mapping.
+        for (vkimg_t *previous = sparse_state ? sparse_state->images : NULL, *next; previous; previous = next) {
+            next = previous->sparse_next;
+            akey old = k;
+            old.revision = previous->sparse_revision;
+            if(previous->gpu_w){
+                if (run_count && run_count == previous->sparse_run_count &&
+                    !memcmp(runs, previous->sparse_runs, run_count * sizeof *runs) &&
+                    !nvn_sparse_since(t->pool, address, t->L.size, UINT64_MAX, previous->sparse_stamp)) {
+                    nvn_hm_del(&g_by_key, &old);
+                    nvn_hm_put(&g_by_key, &k, previous);
+                    im = previous;
+                    im->sparse_revision = k.revision;
+                    static unsigned rebounds;
+                    if (rebounds++ < 8) VKLOG("retained rendered sparse image at %#llx after rebind to the same physical pages",
+                        (unsigned long long)t->off);
+                    break;
                 }
-                nvn_hm_del(&g_by_key,&old);img_drop(previous);i=(uint32_t)-1;}}
+                if (sparse_backings_overlap(runs, run_count, previous)) {
+                    unmatched_gpu_revision = old.revision;
+                } else {
+                    static unsigned replacements;
+                    if (replacements++ < 12) VKLOG("sparse image at %#llx replaced all GPU-written physical pages (revision %llu to %llu)",
+                        (unsigned long long)t->off, (unsigned long long)old.revision, (unsigned long long)k.revision);
+                }
+                continue;   // Keep the old image for work submitted against that mapping.
+            }
+            nvn_hm_del(&g_by_key, &old);
+            img_drop(previous);
+        }
         if (!im && unmatched_gpu_revision && !overwrite)
             die("[RED] remap/CPU update of GPU-written sparse storage needs physical tile coherence: serial=%llu offset=%#llx format=%#x target=%u %ux%ux%u levels=%u revision=%llu to %llu",
                 (unsigned long long)t->serial,(unsigned long long)t->off,t->d.format,t->d.target,t->d.width,t->d.height,t->d.depth,t->d.levels,(unsigned long long)unmatched_gpu_revision,(unsigned long long)k.revision);
@@ -557,6 +691,8 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
             im = img_new(t, f, vtype_of(t->d.target)); if (!im) { free(runs); pthread_mutex_unlock(&g_img_mu); return NULL; }
             im->pool = k.pool; im->off = t->off; im->size = (int64_t)t->L.size; im->flags = t->d.flags; g_img_n++; g_img_bytes += t->L.size;
             im->sparse_runs = runs; im->sparse_run_count = run_count; im->sparse_stamp = nvn_dirty_now();
+            im->sparse_snapshot = sparse_cpu;
+            if (sparse_state) sparse_image_link(sparse_state, im, k.revision);
             if (keyed) { alias_link(im); nvn_hm_put(&g_by_key, &k, im); } else nvn_hm_put(&g_by_serial, &t->serial, im);
             atomic_fetch_add_explicit(&g_image_ownership_gen,1,memory_order_release);
             fresh = 1;
@@ -573,8 +709,15 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
                 (unsigned long long)t->off,(unsigned long long)k.revision);
         }
         if(!im->packaged){
-            uint8_t *snapshot=mmap(NULL,t->L.size,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANONYMOUS,-1,0);if(snapshot==MAP_FAILED)die("[RED] sparse snapshot allocation failed");
-            nvn_sparse_copy_zeroed(t->pool,snapshot,(uint64_t)(uintptr_t)t->mem,t->L.size);
+            // A copy to any backing page must complete before the CPU gathers these bytes.
+            for(size_t i=0;i<im->sparse_run_count;i++) {
+                nvn_sparse_run run = im->sparse_runs[i];
+                if(run.physical) vk_copy_texture_source((const void *)(uintptr_t)run.physical,run.bytes);
+            }
+            uint8_t *snapshot = mmap(NULL, t->L.size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+            if (snapshot == MAP_FAILED) die("[RED] sparse snapshot allocation failed");
+            nvn_sparse_copy_zeroed(t->pool, snapshot, (uintptr_t)t->mem, t->L.size);
+            int reference = 0;
             if(f->stencil){
                 // Vulkan transfers depth and stencil separately. An all-zero
                 // snapshot can initialize both aspects with a single clear.
@@ -590,11 +733,32 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
                 vkCmdClearDepthStencilImage(cb,im->img,VK_IMAGE_LAYOUT_GENERAL,&clear,1,&range);
                 im->packaged=1;
             }else{
-                tex_t local=*t;local.mem=snapshot;pkg_upload(im,&local,f);
-                nvn_dirty_release(snapshot,t->L.size);im->pkg_mem=NULL;im->pkg_len=0;im->pkg_span=NULL;im->pkg_released=1;
+                // The sparse revision tracks guest backing pages. This private
+                // anonymous copy lives only for the upload and has no guest range.
+                tex_t local = *t;
+                local.mem = snapshot;
+                sparse_mip_stage staging[SPARSE_STAGE_MIPS];
+                if (f->compressed && !f->bc) reference = sparse_upload_compare(t, &k, snapshot, staging);
+                pkg_upload(im, &local, f, PKG_PRIVATE_SNAPSHOT, reference == 2 ? staging : NULL);
+                if (reference == 2) {
+                    pthread_mutex_lock(&g_img_mu);
+                    if (sparse_upload_reference.bytes == snapshot)
+                        memcpy(sparse_upload_reference.mips, staging, sizeof staging);
+                    pthread_mutex_unlock(&g_img_mu);
+                }
             }
-            munmap(snapshot,t->L.size);Dl_info di;void *pc=__builtin_return_address(0);uint64_t caller=dladdr(pc,&di)?(uintptr_t)pc-(uintptr_t)di.dli_fbase:0;
-            VKLOG("sparse %s snapshot ser=%llu revision=%llu size=%.2f MiB format=%#x flags=%#x %ux%ux%u levels=%u caller=%#llx",f->depth?"depth":"color",(unsigned long long)t->serial,(unsigned long long)k.revision,t->L.size/1048576.0,t->d.format,t->d.flags,t->d.width,t->d.height,t->d.depth,t->d.levels,(unsigned long long)caller);
+            if (!reference) munmap(snapshot, t->L.size);
+            // A streaming route can upload dozens of sparse snapshots per second.
+            // Detailed logs issue synchronous writes on the replay thread.
+            const char *log_snapshots = getenv("DM_VK_SPARSE_SNAPSHOT_LOG");
+            if (log_snapshots && atoi(log_snapshots)) {
+                Dl_info di;
+                void *pc = __builtin_return_address(0);
+                uint64_t caller = dladdr(pc, &di) ? (uintptr_t)pc - (uintptr_t)di.dli_fbase : 0;
+                VKLOG("sparse %s snapshot ser=%llu revision=%llu size=%.2f MiB format=%#x flags=%#x %ux%ux%u levels=%u caller=%#llx",
+                    f->depth ? "depth" : "color", (unsigned long long)t->serial, (unsigned long long)k.revision, t->L.size / 1048576.0,
+                    t->d.format, t->d.flags, t->d.width, t->d.height, t->d.depth, t->d.levels, (unsigned long long)caller);
+            }
         }
         return im;
     }
@@ -610,15 +774,15 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
     else if (im->gpu_w) {}   // a render/copy/storage write superseded CPU-backed storage
     else if (t->mem && packaged_tex(t)) {
         im->pkg_used = g_tex_frame;
-        if (!im->packaged) { im->packaged = 1; pkg_upload(im, t, f); }
+        if (!im->packaged) { im->packaged = 1; pkg_upload(im, t, f, PKG_GUEST_MEMORY, NULL); }
         else {
             uint64_t now = nvn_dirty_now();
-            if (now != im->pkg_seen && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, im->pkg_stamp)) pkg_upload(im, t, f);   // pages written since the upload
+            if (now != im->pkg_seen && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, im->pkg_stamp)) pkg_upload(im, t, f, PKG_GUEST_MEMORY, NULL);   // pages written since the upload
             im->pkg_seen = now;
         }
     } else if (t->mem && im->packaged) {   // DM_VK_UPLOAD_NOLAYOUT filled it: again when the game writes its pages
         uint64_t now = nvn_dirty_now();
-        if (now != im->pkg_seen && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, im->pkg_stamp)) pkg_upload(im, t, f);
+        if (now != im->pkg_seen && nvn_dirty_since_span(im->pkg_span, t->mem, t->L.size, im->pkg_stamp)) pkg_upload(im, t, f, PKG_GUEST_MEMORY, NULL);
         im->pkg_seen = now;
     } else if (fresh) {   // nothing fills it: lin_copy declined a linear storage, or no layout and never CPU-written, or no guest memory
         vk_tex_prepare(vk_upload_cmd(), im);
@@ -626,7 +790,7 @@ static vkimg_t *resolve_texture(const tex_t *t, int sampled, int overwrite) {
         // its own block-linear texels into the pool (no packaged layout, no packaged data, no flush: Persona 4 Golden's 386 BC7/BC3 props) has its texels
         // there; without this the image is never filled and samples whatever memory it was given
         static int nolayout; { const char *e = getenv("DM_VK_UPLOAD_NOLAYOUT"); if (e) nolayout = atoi(e); }   // read again, so a ctl.txt env line arms it mid-run
-        if (nolayout && t->mem && t->d.samples <= 1 && !t->has_layout && (f->bw > 1 || f->bh > 1 || f->bc)) { pkg_upload(im, t, f); im->pkg_used = g_tex_frame; }
+        if (nolayout && t->mem && t->d.samples <= 1 && !t->has_layout && (f->bw > 1 || f->bh > 1 || f->bc)) { pkg_upload(im, t, f, PKG_GUEST_MEMORY, NULL); im->pkg_used = g_tex_frame; }
         texlog(!t->mem ? "no-memory" : linear_storage(t) ? "lin-declined" : im->packaged ? "nolayout" : "no-layout", im, t, f, t->mem, t->L.size, NULL, 0, NULL, 0);
     }
     return im;
@@ -661,7 +825,7 @@ void vk_tex_sweep(void) {
             v[nv++] = (pkg_age){im->pkg_used, im};
         }
     }
-    { int vk_pool_remap_ro(void *mem, size_t len); int nvn_dirty_defrag(int (*)(void *, size_t)); struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); int d = nvn_dirty_defrag(vk_pool_remap_ro); clock_gettime(CLOCK_MONOTONIC, &t1); static uint64_t nd;
+    { struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0); int d = vk_compact_dirty_pools(1); clock_gettime(CLOCK_MONOTONIC, &t1); static uint64_t nd;
         if (d && (nd += d) <= 8) VKLOG("dirty-page tracking: %d pool(s) mapped again in one piece in %.1f ms (%llu so far)", d, (t1.tv_sec - t0.tv_sec) * 1e3 + (t1.tv_nsec - t0.tv_nsec) / 1e6, (unsigned long long)nd); }
     int runs = nvn_dirty_runs();
     if (runs > PKG_RUNS && nv) {   // the least recently drawn first, in batches, until the runs are well under the budget
@@ -687,10 +851,23 @@ void vk_tex_drop_pool(const void *pool) {   // the pool is finalized: its textur
         vkimg_t *im = g_by_key.vals[i]; nvn_hm_del(&g_by_key, &k); i = (uint32_t)-1;   // the table was rehashed by the delete: rescan
         img_drop(im);
     }
-    pthread_mutex_unlock(&g_img_mu);
-    pthread_mutex_lock(&g_sparse_cpu_mu);sparse_cpu_state **state=&g_sparse_cpu;
-    while(*state){sparse_cpu_state *s=*state;if(s->key.pool==(uint64_t)(uintptr_t)pool){*state=s->next;free(s);}else state=&s->next;}
+    pthread_mutex_lock(&g_sparse_cpu_mu);
+    for (uint32_t i = 0; i < g_sparse_cpu.cap;) {
+        sparse_cpu_state *state = g_sparse_cpu.vals[i];
+        if (state && state->key.storage.pool == (uintptr_t)pool) {
+            nvn_hm_del(&g_sparse_cpu, &state->key);
+            free(state);
+        } else {
+            ++i;
+        }
+    }
+    if (!g_sparse_cpu.n) {
+        free(g_sparse_cpu.keys);
+        free(g_sparse_cpu.vals);
+        nvn_hm_init(&g_sparse_cpu, sizeof(sparse_cpu_key));
+    }
     pthread_mutex_unlock(&g_sparse_cpu_mu);
+    pthread_mutex_unlock(&g_img_mu);
     cpu_tex_drop_pool(pool);
 }
 // Retain classification/identity for command snapshots after TextureFinalize;
@@ -756,12 +933,16 @@ static int initial_cpu_content(const tex_t *t, const vkfmt_t *f, vkimg_t *im, in
     if (t->d.flags & (NVN_TEXTURE_FLAGS_COMPRESSIBLE | NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET | NVN_TEXTURE_FLAGS_SPARSE)) return 0;
     if ((t->d.flags & NVN_TEXTURE_FLAGS_IMAGE) && !sampled_pool_data) return 0;
     if (f->depth || f->stencil || im->initial_cpu_serial == t->serial) return 0;
-    // The CPU can fill LUT volumes and mipmapped RGBA8 textures in uncached
-    // block-linear storage before sampling, without a flush or packaged layout.
+    // The CPU can fill LUT volumes, mipmapped RGBA8/BGRA8 textures and
+    // reflection cubes in uncached block-linear storage without a flush.
+    int mipmapped_rgba_cube = t->d.target == NVN_TEXTURE_TARGET_CUBEMAP && t->d.levels > 1 &&
+        (t->d.format == NVN_FORMAT_RGBA8 || t->d.format == NVN_FORMAT_RGBA8_SRGB);
+    int mipmapped_colour_2d = t->d.target == NVN_TEXTURE_TARGET_2D && t->d.levels > 1 &&
+        (t->d.format == NVN_FORMAT_RGBA8 || t->d.format == NVN_FORMAT_RGBA8_SRGB ||
+         t->d.format == NVN_FORMAT_BGRA8 || t->d.format == NVN_FORMAT_BGRA8_SRGB);
     int sampled_uncached = sampled && !t->d.flags &&
         (t->pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED) &&
-        (t->d.target == NVN_TEXTURE_TARGET_3D ||
-         (t->d.target == NVN_TEXTURE_TARGET_2D && t->d.format == NVN_FORMAT_RGBA8 && t->d.levels > 1));
+        (t->d.target == NVN_TEXTURE_TARGET_3D || mipmapped_rgba_cube || mipmapped_colour_2d);
     int streamed = f->bc || f->compressed || sampled_pool_data || sampled_uncached || DM_GAME_TEX_DIRTY_UPLOAD;
     if (!sampled && (!streamed || (im->usage & VK_IMAGE_USAGE_STORAGE_BIT))) return 0;
     im->initial_cpu_serial = t->serial;
@@ -808,10 +989,10 @@ static int linear_copy_region(const vkimg_t *im, const tex_t *t, const vkfmt_t *
     return 1;
 }
 
-// NVN's CPU-visible linear render target occupies the same pool bytes as its
-// pixels. Vulkan renders into a separate image. Publish its bytes before the
-// submission's fence so CPU users of linear targets can read the result.
-void vk_tex_writeback_linear(vkimg_t *im, const tex_t *t) {
+// NVN's CPU-visible linear texture occupies the same pool bytes as its pixels.
+// Vulkan writes a separate image. Publish its bytes before the submission's fence
+// so that CPU readers see the result of a draw, clear, or texture transfer.
+void vk_tex_writeback_linear(vkimg_t *im, const tex_t *t, int from_transfer) {
     if (!t->pool || (t->pool->flags & (NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_VIRTUAL))) return;
     const char *enabled = getenv("DM_VK_LINEAR_WRITEBACK");
     if (enabled && !atoi(enabled)) return;
@@ -823,10 +1004,10 @@ void vk_tex_writeback_linear(vkimg_t *im, const tex_t *t) {
         !linear_copy_region(im, t, fmt, 0, &buffer, &region, &length)) return;
 
     VkCommandBuffer cb = vk_cmd();
-    VkMemoryBarrier render = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL,
-        VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT};
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                         0, 1, &render, 0, NULL, 0, NULL);
+    VkAccessFlags wrote = from_transfer ? VK_ACCESS_TRANSFER_WRITE_BIT : VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT;
+    VkPipelineStageFlags stage = from_transfer ? VK_PIPELINE_STAGE_TRANSFER_BIT : VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkMemoryBarrier written = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, wrote, VK_ACCESS_TRANSFER_READ_BIT};
+    vkCmdPipelineBarrier(cb, stage, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &written, 0, NULL, 0, NULL);
     vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, buffer, 1, &region);
     VkBufferMemoryBarrier storage = {VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER, NULL,
         VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_HOST_READ_BIT,
@@ -899,6 +1080,32 @@ static VkComponentSwizzle apply(VkComponentSwizzle outer, const VkComponentMappi
 }
 __thread VkFormat vk_view_fmt; __thread uint32_t vk_view_layers;
 static VkImageView vk_paint_view(int arrayed, int colour);
+// The translator wraps an untyped 1D fetch into rows. Expose the same texels
+// through the linear texture upload path when NVN binds a buffer to that slot.
+VkImageView vk_tbuf_rows_view(const tex_t *t, const view_t *v, vkimg_t **img_out) {
+    const vkfmt_t *fmt = vk_fmt(t->d.format);
+    uint32_t width, height, stride;
+    if (!t->pool || !t->mem || t->off < 0 || !fmt || fmt->compressed || fmt->depth || fmt->stencil ||
+        !nvn_tbuf_rows(t->d.width, fmt->bpb, 1, &width, &height, &stride) ||
+        width > V.props.limits.maxImageDimension2D || height > V.props.limits.maxImageDimension2D)
+        return VK_NULL_HANDLE;
+
+    uint64_t bytes = (uint64_t)stride * height;
+    if ((uint64_t)t->off > t->pool->size || bytes > t->pool->size - (uint64_t)t->off)
+        return VK_NULL_HANDLE;
+
+    tex_t rows = *t;
+    rows.d.target = NVN_TEXTURE_TARGET_2D;
+    rows.d.width = width;
+    rows.d.height = height;
+    rows.d.depth = rows.d.levels = rows.d.samples = 1;
+    rows.d.flags = NVN_TEXTURE_FLAGS_LINEAR;
+    rows.d.stride = stride;
+    rows.has_layout = 0;
+    rows.L.size = rows.L.layer_size = bytes;
+    return vk_tex_view(&rows, v, 1, 0, 0, img_out);
+}
+
 VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, int purpose, vkimg_t **img_out) {
     int as_attachment=purpose==1 || purpose==3,storage=purpose==2;
     if(t && t->pool && nvn_sparse_pool(t->pool) && getenv("DM_NVN_SPARSE_TRACE"))
@@ -973,6 +1180,11 @@ VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, 
                                           im->w, im->h, vw && vw->set_levels ? vw->base_level : 0);
     }
     if (im->fixed_fmt && fmt != im->fmt && fmt != im->fmt2) { fmt = im->fmt; static int n; if (n++ < 8) VKLOG("view format %d of a format-listed image (%d): the image's own used", f->vk, im->fmt); }
+    // NVN can bind sRGB texture storage to a compute image. Vulkan storage
+    // uses the compatible UNORM view of those bytes, with the sRGB view kept for sampling.
+    if (storage && (fmt == VK_FORMAT_R8G8B8A8_SRGB || fmt == VK_FORMAT_B8G8R8A8_SRGB || fmt == VK_FORMAT_A8B8G8R8_SRGB_PACK32)) {
+        fmt = srgb_twin(fmt);
+    }
     pthread_mutex_lock(&g_view_mu);
     vview *head = nvn_hm_get(&g_views, &im);
     for (vview *v = head; v; v = v->next)
@@ -1153,9 +1365,19 @@ VkSampler vk_dummy_compare_sampler(void) {
 }
 int vk_samp_parameters(VkSampler sampler, samp_par *out) {
     if (sampler == vk_dummy_sampler()) { memset(out,0,sizeof *out);out->magf=out->minf=1;out->lod_max=1000;out->aniso=1;return 1; }
+    // VkSamplers in the parameter cache live for the device's lifetime.
+    enum { PARAMETER_SLOTS = 64 };
+    static _Thread_local struct { VkSampler sampler; samp_par parameters; } cached[PARAMETER_SLOTS];
+    unsigned index = ((uintptr_t)sampler >> 4) % PARAMETER_SLOTS;
+    if (sampler && cached[index].sampler == sampler) {
+        *out = cached[index].parameters;
+        return 1;
+    }
     int found=0;pthread_mutex_lock(&g_rmu);
     for(uint32_t i=0;i<g_samp_cache.cap;i++)if(g_samp_cache.vals[i]==(void*)sampler){memcpy(out,g_samp_cache.keys+(size_t)i*g_samp_cache.klen,sizeof *out);found=1;break;}
-    pthread_mutex_unlock(&g_rmu);return found;
+    pthread_mutex_unlock(&g_rmu);
+    if (found) cached[index] = (typeof(cached[0])){sampler, *out};
+    return found;
 }
 VkSampler vk_samp_nearest(VkSampler sampler) {
     samp_par p;
@@ -1175,11 +1397,14 @@ VkSampler vk_samp_nearest(VkSampler sampler) {
 }
 // ---------------- dummies: what an unbound slot reads (zeros) ----------------
 VkImageView vk_dummy_view(int dim, int arrayed, int ms, int storage, int numeric) {
-    static VkImageView cache[4][2][2][2][3]; static vkimg_t *imgs[4][2][2][3]; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+    static _Atomic(VkImageView) cache[4][2][2][2][3]; static vkimg_t *imgs[4][2][2][3]; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     int d = dim == 0 ? 0 : dim == 2 ? 2 : dim == 3 ? 3 : 1; arrayed = !!arrayed; ms = !!ms && d == 1; storage = !!storage;
+    _Atomic(VkImageView) *entry = &cache[d][arrayed][ms][storage][numeric];
+    VkImageView v = atomic_load_explicit(entry, memory_order_acquire);
+    if (v) return v;
     VkImageAspectFlags aspect = numeric == VK_DUMMY_DEPTH ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT;
     pthread_mutex_lock(&mu);
-    VkImageView v = cache[d][arrayed][ms][storage][numeric];
+    v = atomic_load_explicit(entry, memory_order_relaxed);
     if (!v) {
         VkImageViewType type = d == 0 ? (arrayed ? VK_IMAGE_VIEW_TYPE_1D_ARRAY : VK_IMAGE_VIEW_TYPE_1D) : d == 2 ? VK_IMAGE_VIEW_TYPE_3D : d == 3 ? (arrayed ? VK_IMAGE_VIEW_TYPE_CUBE_ARRAY : VK_IMAGE_VIEW_TYPE_CUBE) : (arrayed ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D);
         vkimg_t **pi = &imgs[d][ms][storage][numeric];
@@ -1203,7 +1428,7 @@ VkImageView vk_dummy_view(int dim, int arrayed, int ms, int storage, int numeric
         vkimg_t *im = *pi;
         uint32_t nly = type == VK_IMAGE_VIEW_TYPE_CUBE ? 6 : type == VK_IMAGE_VIEW_TYPE_CUBE_ARRAY ? 12 : arrayed ? im->layers : 1;
         VkImageViewCreateInfo ci = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, im->img, type, im->fmt, {0}, {aspect, 0, 1, 0, nly}};
-        VKCHK(vkCreateImageView(V.dev, &ci, NULL, &v)); cache[d][arrayed][ms][storage][numeric] = v;
+        VKCHK(vkCreateImageView(V.dev, &ci, NULL, &v)); atomic_store_explicit(entry, v, memory_order_release);
     }
     pthread_mutex_unlock(&mu);
     return v;
@@ -1245,7 +1470,7 @@ VkBufferView vk_dummy_tbuf(int storage) {
     return v[storage];
 }
 // a buffer texture's texel buffer view over its pool (cached by texture contents: the registered copy)
-VkBufferView vk_tbuf_view(const tex_t *t, int float_view) {
+VkBufferView vk_tbuf_view(const tex_t *t, int float_view, vk_texel_copy *unaligned) {
     static nvn_hmap cache = {.klen = 24}; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     // keyed by the pool too: a pool finalized and another made at the same address has a new VkBuffer, and the old one's memory is freed once the GPU is past it. Keyed by address
     // alone, the view over the old buffer was handed out again and shaders read and wrote freed memory, which the kernel gives to newer buffers (Xenoblade Chronicles 3: the
@@ -1258,15 +1483,38 @@ VkBufferView vk_tbuf_view(const tex_t *t, int float_view) {
         static int reported;
         if (!reported++) VKLOG("R32 float storage texel view aliases an integer buffer");
     }
+    uint64_t address = (uint64_t)(uintptr_t)t->mem;
+    if (!pl || !f || !t->d.width || t->d.width > V.props.limits.maxTexelBufferElements) {
+        VKRED_ONCE(0, "invalid buffer texture range (format %#x, %u elements)", t->d.format, t->d.width);
+        return VK_NULL_HANDLE;
+    }
+    VkDeviceSize bytes = (VkDeviceSize)t->d.width * f->bpb, offset = address - pl->lo;
+    VkDeviceSize align = V.props.limits.minTexelBufferOffsetAlignment;
+    if (bytes > pl->hi - address) return VK_NULL_HANDLE;
+    if (offset % align) {
+        if (!unaligned) {
+            VKRED_ONCE(1, "buffer texture is misaligned (format %#x, %u elements)", t->d.format, t->d.width);
+            return VK_NULL_HANDLE;
+        }
+        // Keep the original format and bounds when NVN uses a smaller alignment.
+        VkBuffer scratch; VkDeviceSize scratch_offset;
+        vk_scratch_texels(bytes, align, &scratch, &scratch_offset);
+        VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, scratch, format, scratch_offset, bytes};
+        VkBufferView view;
+        if (vkCreateBufferView(V.dev, &ci, NULL, &view)) return VK_NULL_HANDLE;
+        vk_defer_free_buffer_view(view);
+        *unaligned = (vk_texel_copy){vk_pool_buffer(pl), scratch, {scratch_offset, offset, bytes}, address};
+        static int reported;
+        if (!reported++) VKLOG("staging misaligned storage texels (offset %#llx, device alignment %llu)",
+            (unsigned long long)offset, (unsigned long long)align);
+        return view;
+    }
     struct { uint64_t mem, pool; uint32_t fmt, n; } k = {(uint64_t)(uintptr_t)t->mem, pl ? pl->serial : 0, (uint32_t)format, t->d.width};
     pthread_mutex_lock(&mu);
     VkBufferView v = nvn_hm_get(&cache, &k);
     if (!v) {
-        VkBuffer b; VkDeviceSize off;
-        if (f && t->mem && vk_buf_at((uint64_t)(uintptr_t)t->mem, (uint64_t)t->d.width * f->bpb, &b, &off) && off % V.props.limits.minTexelBufferOffsetAlignment == 0) {
-            VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, b, format, off, (VkDeviceSize)t->d.width * f->bpb};
-            if (vkCreateBufferView(V.dev, &ci, NULL, &v)) v = VK_NULL_HANDLE; else nvn_hm_put(&cache, &k, v);
-        } else VKRED_ONCE(16, "buffer texture not in a pool or misaligned (format %#x, %u elements)", t->d.format, t->d.width);
+        VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, vk_pool_buffer(pl), format, offset, bytes};
+        if (vkCreateBufferView(V.dev, &ci, NULL, &v)) v = VK_NULL_HANDLE; else nvn_hm_put(&cache, &k, v);
     }
     pthread_mutex_unlock(&mu);
     return v;

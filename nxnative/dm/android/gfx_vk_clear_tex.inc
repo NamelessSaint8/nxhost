@@ -94,8 +94,9 @@ static void clear_color_texture(const p_clear_tex *c, vkimg_t *im, VkCommandBuff
 
     vk_tex_prepare(cb, im);
     vk_img_barrier_all(cb);
-    if (mask == 0xf && !x0 && !y0 && x1 == w && y1 == h && (!is_volume || (!first && count == layers)) &&
-        (!view.set_format || view.format == c->tex->d.format)) {
+    int transfer_clear = mask == 0xf && !x0 && !y0 && x1 == w && y1 == h &&
+        (!is_volume || (!first && count == layers)) && (!view.set_format || view.format == c->tex->d.format);
+    if (transfer_clear) {
         VkClearColorValue value = texture_clear_color(c, im->fmt);
         VkImageSubresourceRange range = {VK_IMAGE_ASPECT_COLOR_BIT, level, 1, is_volume ? 0 : first, is_volume ? 1 : count};
         vkCmdClearColorImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, &value, 1, &range);
@@ -156,5 +157,6 @@ static void clear_color_texture(const p_clear_tex *c, vkimg_t *im, VkCommandBuff
     vk_tex_mark_gpu_write(im);
     vk_tex_wrote(im, c->tex, 5, NULL);
     vk_img_barrier_all(cb);
-    if (c->tex->d.flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET) vk_tex_writeback_linear(im, c->tex);
+    if (c->tex->d.flags & NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET)
+        vk_tex_writeback_linear(im, c->tex, transfer_clear);
 }

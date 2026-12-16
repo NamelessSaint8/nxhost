@@ -614,7 +614,8 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
 // it cannot go out early. A frame that would not be ready in time moves the cadence to the first vsync it can make (a "resync": one longer frame, and from then on a vsync of
 // slack). The pause menu's redraws carry no time. DM_VK_PACE=0 (live) presents without times
 static uint64_t g_refresh_ns, g_pace_target, g_pace_anchor, g_pace_n, g_pace_resync, g_pace_slip; static uint32_t g_pace_id; static int g_pace_on = 1;
-static int g_pace_half_guard, g_pace_recovery = 1;
+static int g_pace_half_guard, g_pace_short_resync, g_pace_recovery = 1;
+static uint64_t g_pace_grace_ns;
 static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; }
 static void pace_reset(void) { g_pace_target = g_pace_anchor = g_refresh_ns = 0; }
 static uint64_t pace_snap(uint64_t t) {   // the first vsync at or after t on the grid through the anchor
@@ -633,8 +634,12 @@ static uint64_t pace_desired(double period, pace_trace *trace) {   // the frame'
     if (g_pace_n % 30 == 0) {
         const char *e = getenv("DM_VK_PACE"); g_pace_on = !(e && !atoi(e));
         const char *guard = getenv("DM_VK_PACE_HALF_GUARD"); g_pace_half_guard = guard && atoi(guard);
+        const char *short_resync = getenv("DM_VK_PACE_SHORT_RESYNC"); g_pace_short_resync = short_resync && atoi(short_resync);
         const char *recovery = getenv("DM_VK_PACE_RECOVERY");
         g_pace_recovery = !recovery || atoi(recovery);
+        const char *grace = getenv("DM_VK_PACE_GRACE_MS");
+        int grace_ms = grace ? atoi(grace) : 0;
+        g_pace_grace_ns = grace_ms > 0 && grace_ms <= 25 ? (uint64_t)grace_ms * 1000000 : 0;
     }
     if (!g_refresh_ns || g_pace_n % 120 == 0) {
         VkRefreshCycleDurationGOOGLE rc;
@@ -688,10 +693,14 @@ static uint64_t pace_desired(double period, pace_trace *trace) {   // the frame'
     }
     // Use the same GPU estimate and restart target when testing a shorter acceptance guard.
     uint64_t latch_guard = g_pace_half_guard ? g_refresh_ns / 2 : g_refresh_ns;
-    if (t < now + gpu + latch_guard) {
+    if (!t || t + g_pace_grace_ns < now + gpu + latch_guard) {
         if (trace) trace->reason = g_pace_target ? "deadline" : refresh_changed ? "refresh" : "startup";
         if (g_pace_target) g_pace_resync++;
-        t = pace_snap(now + gpu + g_refresh_ns * 3 / 2);
+        // In a 36 s Fallout 4 tablet trace, the driver reported an available
+        // vsync one refresh earlier on all 22 long gaps. Startup still gets
+        // the regular guard while the swapchain establishes its timing.
+        uint64_t resync_guard = g_pace_short_resync && g_pace_target ? g_refresh_ns / 2 : g_refresh_ns * 3 / 2;
+        t = pace_snap(now + gpu + resync_guard);
     }
     // A timestamp span can contain a stall between GPU submissions. A late frame
     // gave the next present a target hundreds of milliseconds in the future
@@ -937,6 +946,7 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
         DM_REPORT_LOG("[vk] pipeline cache creation feedback: confirmed application hits %llu, unconfirmed %llu (cumulative successful creations)",
               (unsigned long long)cache_hits, (unsigned long long)cache_unconfirmed);
         void vk_pass_report(void); vk_pass_report();
+        void vk_desc_perf_report(void); vk_desc_perf_report();
         vk_gmem_report(n);
         void vk_sparse_storage_report(void); vk_sparse_storage_report();
         void vk_mesh_indirect_report(void);vk_mesh_indirect_report();
@@ -952,6 +962,7 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     const char *report=getenv("DM_VK_PASS_REPORT");int at=report?atoi(report):0;
     if(at>0 && (at==1 || n>=(uint64_t)at)){void vk_pass_report(void);vk_pass_report();vk_gmem_report(n);setenv("DM_VK_PASS_REPORT","0",1);}
     if (shot_wanted(n)) shot(im, n);
+    vk_geometry_census_frame();
     { void vk_pass_dump_poll(uint64_t done); uint64_t vk_fence_done(void); vk_pass_dump_poll(vk_fence_done()); void vk_pass_frame(void); vk_pass_frame(); void vk_tex_sweep(void); vk_tex_sweep(); }
     if (n % 1800 == 0) {   // every ~30 s: the pipeline cache to disk on a thread of its own (an Android app can be killed without any exit path)
         vk_pipeline_cache_schedule();

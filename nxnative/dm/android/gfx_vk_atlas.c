@@ -73,10 +73,14 @@ static int check_cache_enabled(void) {
     static int enabled=-1;int value=__atomic_load_n(&enabled,__ATOMIC_ACQUIRE);
     if(value<0){const char *p=getenv("DM_VK_ATLAS_CHECK_CACHE");value=!p || atoi(p);__atomic_store_n(&enabled,value,__ATOMIC_RELEASE);}return value;
 }
+static const vkfmt_t *atlas_texture_format(const tex_t *t) {
+    if (!t || !(t->d.flags & NVN_TEXTURE_FLAGS_SPARSE) || !t->pool || !t->mem ||
+        !nvn_sparse_pool(t->pool) || !vk_atlas_enabled()) return NULL;
+    return vk_fmt(t->d.format);
+}
 int vk_atlas_candidate(const tex_t *t) {
-    if(!vk_atlas_enabled() || !t)return 0;
-    const vkfmt_t *f=vk_fmt(t->d.format);
-    return t && t->pool && t->mem && (t->d.flags&NVN_TEXTURE_FLAGS_SPARSE) && nvn_sparse_pool(t->pool) && f && f->compressed;
+    const vkfmt_t *format = atlas_texture_format(t);
+    return format && format->compressed;
 }
 static void transfer_init(void) {
     if(g_pool)return;
@@ -221,12 +225,13 @@ static int atlas_native_filter(int usable,VkDescriptorImageInfo *image){
     image->sampler=sampler;return 1;
 }
 int vk_atlas_descriptor(const tex_t *t,const view_t *view,VkSampler sampler,VkDescriptorImageInfo *image,VkDescriptorBufferInfo *meta,int directional) {
-    if(!t || !vk_atlas_enabled())return 0;
-    const vkfmt_t *f=vk_fmt(t->d.format);int compressed=vk_atlas_candidate(t);
+    const vkfmt_t *f = atlas_texture_format(t);
+    if (!f) return 0;
+    int compressed = f->compressed;
     // The same sampler represents CPU-streamed uncompressed arrays. Render and
     // storage destinations must retain their writable compatibility images.
-    if(!compressed && !(t->pool && t->mem && nvn_sparse_pool(t->pool) && (t->d.flags&NVN_TEXTURE_FLAGS_SPARSE) && !(t->d.flags&NVN_TEXTURE_FLAGS_IMAGE)
-        && (t->d.target==NVN_TEXTURE_TARGET_2D_ARRAY || t->d.target==NVN_TEXTURE_TARGET_2D) && t->d.samples<=1 && f && !f->compressed && !f->depth && !f->stencil && !f->is_int && f->bw==1 && f->bh==1
+    if(!compressed && !(!(t->d.flags&NVN_TEXTURE_FLAGS_IMAGE)
+        && (t->d.target==NVN_TEXTURE_TARGET_2D_ARRAY || t->d.target==NVN_TEXTURE_TARGET_2D) && t->d.samples<=1 && !f->depth && !f->stencil && !f->is_int && f->bw==1 && f->bh==1
         && !vk_tex_gpu_content(t)))return 0;
     pthread_mutex_lock(&g_atlas_mu);collect();
     samp_par sp;if(!vk_samp_parameters(sampler,&sp))die("[RED] [vk] atlas sampler parameters unavailable");

@@ -86,6 +86,10 @@ static int reached(dispatch_semaphore_t semaphore, const char *name) {
 }
 
 int main(void) {
+    const op_hdr end = {OP_END, sizeof(op_hdr)};
+    const NVNcommandHandle empty = (NVNcommandHandle)(uintptr_t)&end;
+    h_nvnQueueSubmitCommands(&queues[0], 1, &empty);
+    CHECK("an empty command list does not prepare or commit native work", !atomic_load(&prepares) && !atomic_load(&commits));
     preparing = dispatch_semaphore_create(0); second_waiting = dispatch_semaphore_create(0);
     finish_prepare = dispatch_semaphore_create(0); prepared = dispatch_semaphore_create(0);
     suspended = dispatch_semaphore_create(0); returned = dispatch_semaphore_create(0);

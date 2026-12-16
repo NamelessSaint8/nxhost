@@ -10,6 +10,144 @@ DM = Path(__file__).resolve().parents[1] / 'nxnative/dm'
 
 class UniformBufferPools(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
+    def test_driver_table_memo_checks_slot_changes_and_submission(self):
+        source = (DM / 'android/gfx_vk_exec.c').read_text()
+
+        def function(signature):
+            start = source.index(signature)
+            return source[start:source.index('\n}', start) + 2]
+
+        start = source.index('typedef struct { uint64_t epoch; VkBuffer buffer; VkDeviceSize offset; } drv_c2_memo_t;')
+        declarations = source[start:source.index('\nuint64_t g_set_hits', start)]
+        code = r'''
+#include <assert.h>
+#include <stdint.h>
+typedef int VkBuffer;
+typedef uint64_t VkDeviceSize;
+enum { OP_BIND_TEX, OP_BIND_TEX1, OP_BIND_SAMP, OP_BIND_IMG };
+static uint64_t g_set_epoch = 1;
+static int g_drv_c2_reuse = 1, g_x_nodrvc, g_x_setverify, builds, bad_bytes;
+static void drv_shared_content(int st, int bank, VkBuffer *buffer, VkDeviceSize *offset) {
+    *buffer = ++builds;
+    *offset = (st + bank) * 4096;
+}
+''' + declarations + r'''
+static int drv_c2_memo_verify(int st, const drv_c2_memo_t *keep) {
+    assert(st == 1 && keep->buffer > 0);
+    return !bad_bytes;
+}
+''' + function('static void drv_shared(') + '\n' + function('static void drv_c2_invalidate(') + r'''
+int main(void) {
+    VkBuffer buffer;
+    VkDeviceSize offset;
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 1 && offset == 12288 && g_drv_c2_builds == 1);
+    drv_c2_invalidate(0, OP_BIND_TEX, 0);
+    drv_c2_invalidate(1, OP_BIND_TEX, 32);
+    drv_c2_invalidate(1, OP_BIND_TEX, 127);
+    drv_c2_invalidate(1, OP_BIND_IMG, 8);
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 1 && g_drv_c2_hits == 1);
+    drv_c2_invalidate(1, OP_BIND_TEX1, 128);
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 2);
+    drv_c2_invalidate(1, OP_BIND_TEX, 31);
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 3);
+    drv_c2_invalidate(1, OP_BIND_IMG, 7);
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 4);
+    drv_c2_invalidate(1, OP_BIND_SAMP, 127);
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 5);
+    g_set_epoch++;
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 6);
+    g_x_setverify = 2;
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 6 && g_drv_c2_checks == 1);
+    bad_bytes = 1;
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 7 && g_drv_c2_checks == 2);
+    g_x_nodrvc = 1;
+    drv_shared(1, 2, &buffer, &offset);
+    assert(buffer == 8 && g_drv_c2_builds == 7);
+    drv_shared(1, 0, &buffer, &offset);
+    assert(buffer == 9 && offset == 4096 && g_drv_c2_builds == 7);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='vk-driver-table-memo-') as tmp:
+            cfile, exe = Path(tmp) / 'memo.c', Path(tmp) / 'memo'
+            cfile.write_text(code)
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(cfile), '-o', str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+    @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
+    def test_memo_keeps_only_unused_slot_changes(self):
+        header = (DM / 'android/gfx_vk.h').read_text()
+        bindings = header[header.index('enum { RK_SUPPORT'):header.index('_Static_assert(sizeof(dmsv_bind)')]
+        source = (DM / 'android/gfx_vk_exec.c').read_text()
+
+        def function(signature):
+            start = source.index(signature)
+            return source[start:source.index('\n}', start) + 2]
+
+        code = '#include <assert.h>\n#include <stdint.h>\n' + bindings + r'''
+typedef struct {
+    int setmemo_tracks_slots;
+    uint64_t setmemo_tex_slots[4], setmemo_samp_slots[2];
+} vkshader_t;
+typedef struct {
+    uint64_t epoch, pass;
+    vkshader_t *s;
+} set_memo_t;
+enum { OP_BIND_TEX, OP_BIND_TEX1, OP_BIND_SAMP, OP_BIND_IMG };
+static set_memo_t g_smemo[8];
+static uint64_t g_set_epoch = 2, g_cmd_gen = 3, g_bind_gen[8], g_setmemo_unused_changes;
+''' + function('static void set_memo_note_slot_reads(') + '\n' + function('static void set_memo_handle_changed(') + r'''
+int main(void) {
+    vkshader_t shader = {.setmemo_tracks_slots = 1};
+    g_smemo[1] = (set_memo_t){g_set_epoch, g_cmd_gen, &shader};
+    const dmsv_bind direct = {.kind = RK_TEX, .reg = 129, .samp = RS_SLOT, .samp_arg = 67};
+    set_memo_note_slot_reads(&shader, &direct);
+    set_memo_handle_changed(1, OP_BIND_TEX, 128);
+    set_memo_handle_changed(1, OP_BIND_SAMP, 66);
+    assert(g_bind_gen[1] == 0 && g_setmemo_unused_changes == 2);
+    set_memo_handle_changed(1, OP_BIND_TEX1, 129);
+    set_memo_handle_changed(1, OP_BIND_SAMP, 67);
+    set_memo_handle_changed(1, OP_BIND_IMG, 0);
+    assert(g_bind_gen[1] == 3);
+
+    const dmsv_bind table = {.kind = RK_DRV, .reg = 2};
+    set_memo_note_slot_reads(&shader, &table);
+    assert(!shader.setmemo_tracks_slots);
+    set_memo_handle_changed(1, OP_BIND_TEX, 255);
+    assert(g_bind_gen[1] == 4);
+
+    shader = (vkshader_t){.setmemo_tracks_slots = 1};
+    const dmsv_bind indirect = {.kind = RK_TEX_C2A};
+    set_memo_note_slot_reads(&shader, &indirect);
+    assert(!shader.setmemo_tracks_slots);
+    shader = (vkshader_t){.setmemo_tracks_slots = 1};
+    const dmsv_bind atlas = {.kind = RK_TEX, .flags = 16};
+    set_memo_note_slot_reads(&shader, &atlas);
+    assert(!shader.setmemo_tracks_slots);
+
+    shader = (vkshader_t){.setmemo_tracks_slots = 1};
+    g_cmd_gen++;
+    set_memo_handle_changed(1, OP_BIND_TEX, 128);
+    assert(g_bind_gen[1] == 5 && g_setmemo_unused_changes == 2);
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='vk-descriptor-memo-') as tmp:
+            cfile, exe = Path(tmp) / 'memo.c', Path(tmp) / 'memo'
+            cfile.write_text(code)
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(cfile), '-o', str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
+
+    @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_bound_pool_lookup(self):
         header = (DM / 'android/gfx_vk.h').read_text()
         bindings = header[header.index('enum { RK_SUPPORT'):header.index('_Static_assert(sizeof(dmsv_bind)')]

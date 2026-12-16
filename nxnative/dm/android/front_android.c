@@ -554,6 +554,59 @@ static void console_open(void) {
     pthread_t th; if (pthread_create(&th, NULL, console_main, NULL)) { atomic_store(&g_con_on, 0); LOG("[RED] [console] could not start its thread"); return; }
     pthread_detach(th); LOG("[console] open: one command per line, DM_CTL's grammar");
 }
+#include "fallout_console.inc"
+
+// The Console Scaleform menu and the same parser as its executeCommand callback.
+static _Atomic int g_fallout_console_request, g_fallout_console_busy;
+enum { FO4_CONSOLE_OPEN = 1, FO4_CONSOLE_COMMAND, FO4_CONSOLE_CLOSE };
+static char fallout_command[512];
+static int native_text_input(const char *title, const char *hint, const char *initial,
+                             int max_chars, char *out, int cap);
+static int fallout_console_available(void) {
+    return !strcmp(dm_main_build(), "310e4d1bee72165b607bb49b8a43630f");
+}
+void dm_android_game_console_poll(void) {
+    int request = atomic_load(&g_fallout_console_request);
+    if (!request || !atomic_compare_exchange_strong(&g_fallout_console_request, &request, 0)) return;
+    for (int i = 0; i < g_nmod; i++) {
+        module_t *m = &g_mod[i];
+        if (strcmp(m->name, "main") || !fallout_console_available() ||
+            m->text_end <= FO4_GET_PLAYER || m->size < FO4_CONSOLE_LOG + sizeof(void *)) continue;
+        void *queue = *(void **)(m->base + FO4_UI_QUEUE);
+        if (!queue) break;
+        if (request == FO4_CONSOLE_COMMAND) {
+            void (*execute)(const char *) = (void *)(m->base + FO4_CONSOLE_EXECUTE);
+            execute(fallout_command);
+            fallout_console_add_item(m->base, fallout_command);
+        } else {
+            const void *(*console_name)(void) = (void *)(m->base + FO4_CONSOLE_NAME);
+            void (*send)(void *, const void *, int) = (void *)(m->base + FO4_SEND_UI_MESSAGE);
+            send(queue, console_name(), request == FO4_CONSOLE_OPEN ? 1 : 3);
+        }
+        break;
+    }
+    if (request != FO4_CONSOLE_OPEN) atomic_store(&g_fallout_console_busy, 0);
+}
+static void *fallout_console_prompt(void *unused) {
+    (void)unused;
+    int result = native_text_input("Fallout 4 Console", "Enter or paste a console command", "", 0,
+                                   fallout_command, sizeof fallout_command);
+    if (result < 0)
+        result = front_text_input("Fallout 4 Console", "", "", "", sizeof fallout_command - 1,
+                                  fallout_command, sizeof fallout_command);
+    atomic_store(&g_fallout_console_request, result == 1 && fallout_command[0] ? FO4_CONSOLE_COMMAND : FO4_CONSOLE_CLOSE);
+    return NULL;
+}
+static void fallout_console_open(void) {
+    if (atomic_exchange(&g_fallout_console_busy, 1)) return;
+    atomic_store(&g_fallout_console_request, FO4_CONSOLE_OPEN);
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, fallout_console_prompt, NULL)) {
+        atomic_store(&g_fallout_console_request, FO4_CONSOLE_CLOSE);
+        return;
+    }
+    pthread_detach(thread);
+}
 static void menu_do(int item) {
     int page = atomic_load(&g_cheat_page);
     if (page >= 0) { menu_cheat_do(item, page); return; }
@@ -562,7 +615,12 @@ static void menu_do(int item) {
     else if (item == OVM_FPS) { atomic_store(&g_set_fps, !atomic_load(&g_set_fps)); settings_save(); }
     else if (item == OVM_MODE) { dm_set_opmode(dm_opmode() ? 0 : 1); settings_save(); }   // the game takes it when it goes on
     else if (item == OVM_CHEATS) { atomic_store(&g_cheat_page, 0); atomic_store(&g_menu_hi, -1); }
-    else if (item == OVM_CONSOLE) { menu_close(); console_open(); return; }   // the prompt runs with the game going, so a command can act on frames
+    else if (item == OVM_CONSOLE) {
+        menu_close();
+        if (fallout_console_available()) fallout_console_open();
+        else console_open();
+        return;
+    }
     else if (item == OVM_RATE) {   // 60 fps: one frame per display tick, the game's present interval 2 ignored; 30: the game's own interval (hle_nvn.c nvn_present_set_display)
         if (g_game_rate) { dm_overlay_redraw(); return; }
         int on = !(atomic_load(&g_set_rate60) == 1); atomic_store(&g_set_rate60, on);
@@ -627,10 +685,9 @@ static void menu_key(uint64_t bit) {   // a controller key pressed while the men
 // The game thread that asks waits here while the player types; the game is held as by the menu and the last frame is shown with the entry's panel and keys
 // (overlay_layout.h ov_kb_*, drawn by gfx_vk_present.c ov_text_panel from dm_text_entry). Touch: tap the keys. Controller: the d-pad moves the highlight,
 // A presses it, B erases, + accepts, − cancels. A physical keyboard types (letters, digits, space, punctuation as ASCII, the overlay's font), Del erases,
-// Enter accepts. Back cancels (the game keeps its initial text). Android's own keyboard is not used: a code-less NativeActivity's content view is no text
-// editor, so the system does not show one for it, and asking for one routed the key events to it
+// Enter accepts. Back cancels and preserves the game's initial text. This fallback works in APKs without the Java dialog.
 static pthread_mutex_t g_tx_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_tx_cv = PTHREAD_COND_INITIALIZER;
-static struct { char title[128], text[256]; int n, max, done, ok, sel, shift, ptr; } g_tx;
+static struct { char title[128], text[256]; int n, max, done, ok, sel, shift, ptr, hat_x, hat_y; } g_tx;
 int dm_text_entry(char *title, int tcap, char *text, int xcap, int *sel, int *shift) {   // the panel's content (the present thread); 0 when no entry is open
     if (!atomic_load(&g_tx_on)) return 0;
     pthread_mutex_lock(&g_tx_mu);
@@ -688,6 +745,16 @@ static int tx_key(AInputEvent *e) {   // every key goes to the entry while it is
     tx_changed();
     return 1;
 }
+static void tx_hat(float x, float y) {
+    int hat_x = (x > 0.5f) - (x < -0.5f), hat_y = (y > 0.5f) - (y < -0.5f);
+    pthread_mutex_lock(&g_tx_mu);
+    int dx = hat_x != g_tx.hat_x ? hat_x : 0, dy = hat_y != g_tx.hat_y ? hat_y : 0;
+    g_tx.hat_x = hat_x;
+    g_tx.hat_y = hat_y;
+    if (dx || dy) g_tx.sel = ov_kb_move(g_tx.sel, dx, dy);
+    pthread_mutex_unlock(&g_tx_mu);
+    if (dx || dy) tx_changed();
+}
 static void tx_touch(AInputEvent *e, float W, float H) {   // a key is pressed when the finger that went down on it lifts there
     int act = AMotionEvent_getAction(e) & AMOTION_EVENT_ACTION_MASK, ai = AMotionEvent_getAction(e) >> AMOTION_EVENT_ACTION_POINTER_INDEX_SHIFT;
     int i = act == AMOTION_EVENT_ACTION_DOWN || act == AMOTION_EVENT_ACTION_UP ? 0 : ai;
@@ -701,6 +768,7 @@ static void tx_touch(AInputEvent *e, float W, float H) {   // a key is pressed w
         if (key >= 0 && key == down) tx_press(key);
     }
 }
+#include "native_text_input.inc"
 int front_text_input(const char *title, const char *sub, const char *guide, const char *initial, int max_chars, char *out, int out_cap) {
     if (!out || out_cap <= 0) return -1;
     if (!g_act || !dm_front_window()) return -1;   // the adb shell executable, or no window yet: nothing is shown
@@ -712,7 +780,8 @@ int front_text_input(const char *title, const char *sub, const char *guide, cons
     g_tx.text[g_tx.n] = 0;
     g_tx.max = max_chars > 0 && max_chars < (int)sizeof g_tx.text - 1 ? max_chars : (int)sizeof g_tx.text - 1;
     if (g_tx.max > out_cap - 1) g_tx.max = out_cap - 1;
-    g_tx.done = g_tx.ok = 0; g_tx.sel = 11; g_tx.shift = g_tx.n == 0; g_tx.ptr = -1;   // the highlight on q; a capital first, as on a phone
+    g_tx.done = g_tx.ok = g_tx.hat_x = g_tx.hat_y = 0;
+    g_tx.sel = 11; g_tx.shift = g_tx.n == 0; g_tx.ptr = -1;   // a capital first, as on a phone
     pthread_mutex_unlock(&g_tx_mu);
     dm_input_set(0, 0, 0, 0, 0); dm_touch_set(NULL, 0); g_touch_btn = 0;   // nothing stays pressed in the game
     atomic_store(&g_tx_on, 1); pad_reset(); hold_sync(); tx_changed();
@@ -819,9 +888,9 @@ static int handle_event(AInputEvent *e) {
         return 1;
     }
     if (pad_source && type == AINPUT_EVENT_TYPE_MOTION) {
-        if (atomic_load(&g_tx_on)) return 1;
         float hat_x = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_X, 0);
         float hat_y = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_Y, 0);
+        if (atomic_load(&g_tx_on)) { tx_hat(hat_x, hat_y); return 1; }
         if (atomic_load(&g_menu)) {   // the hat moves the selection
             pthread_mutex_lock(&g_pad_mu);
             float prev_x = g_menu_hat_x, prev_y = g_menu_hat_y;

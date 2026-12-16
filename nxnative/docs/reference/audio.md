@@ -321,6 +321,13 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 
 ## Renderers
 
+### Explicit CPU and manual renderers use the caller's clock
+
+- **Symptom:** the Fallout 4 title music crackles repeatedly even with zero device underruns. Captured PCM already contains runs of 5 ms zero blocks.
+- **Cause:** the game explicitly opens CPU renderers in manual mode, renders frames, reads `CircularBufferSink` and writes PCM into a virtual output stream. Registering those renderers with the host playback thread advances their circular buffers on a second clock.
+- **Fix:** `ar_open` leaves explicit CPU and manual opens with the SDK and keeps them out of the host playback thread. Manual rendering still goes through the existing synchronized command processing.
+- **Check:** the original title capture had 20 gaps up to 40 ms in its active span. After the change, 2,553 consecutive 5 ms music blocks contained no all-zero block, and the primary stream reported zero device underruns. `t_audren_work` checks that the explicit manual open preserves the caller's event and starts no host render thread.
+
 ### Every audren renderer is mixed into the output
 
 - **Symptom:** a game opens a second `AudioRenderer` and part of its sound is missing; the first renderer's mix has whole 5 ms blocks of digital zero where the second renderer's content belongs, heard as holes and pops. Skyrim's second renderer is a 32-voice one opened at boot; its dump has a continuous 2 s run exactly across the first renderer's boot holes.

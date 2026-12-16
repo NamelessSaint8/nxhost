@@ -1577,6 +1577,13 @@ static void cmd_copy_commands(NVNcommandBuffer *c, uint64_t handle) {
     free(snapshot);
 }
 NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h) {
+    // A command list that ends immediately has no work, state changes or sync records.
+    // Keep the guest submission count and leave the last native fence in place.
+    if (n == 1) {
+        op_hdr first;
+        memcpy(&first, (const void *)(uintptr_t)h[0], sizeof first);
+        if (first.op == OP_END) { ((queue_t *)q)->submits++; return; }
+    }
     if (nvn_async()) { uint64_t *c = malloc(sizeof *c * (size_t)(n > 0 ? n : 1)); for (int i = 0; i < n; i++) c[i] = rec_copy(h[i]); ((queue_t *)q)->submits++;
         static uint64_t ns, last; if (++ns % 600 == 0) { LOG("[nvn] submissions copied for the replay thread: %.2f MB each (last 600)", (g_flat_bytes - last) / 600.0 / 1048576); last = g_flat_bytes; }
         job_push((nvn_job){JOB_SUBMIT, n, c, q}); return; }
@@ -1707,6 +1714,7 @@ __attribute__((weak)) void dm_main_yield_stats(uint64_t *n, uint64_t *ns) { *n =
 __attribute__((weak)) uint32_t dm_guest_work_qos(unsigned *count) { if (count) *count = 0; return QOS_CLASS_UNSPECIFIED; }
 __attribute__((weak)) void dm_perf_frame_start(uint64_t pace_ns) { (void)pace_ns; }   // Android (perf_android.c): a frame's work starts, for the CPU performance hint
 __attribute__((weak)) uint64_t dm_present_period_adapt(uint64_t period) { return period; }   // Android (perf_android.c): a longer period the frames can hold steadily
+__attribute__((weak)) uint64_t dm_present_acquire_time(uint64_t at, uint64_t period) { (void)period; return at; }
 __attribute__((weak)) void dm_yield_top(char *out, size_t n) { if (n) snprintf(out, n, "-"); }   // hle_thread.c: the threads that yielded most since the last call; none in graphics unit tests
 __attribute__((weak)) void dm_thread_cpu(char *out, size_t n, double secs) { (void)secs; if (n) snprintf(out, n, "-"); }   // hle_thread.c: guest-thread CPU by Switch priority band since the last call
 void mtl_res_stats(char *out, size_t n);
@@ -1721,9 +1729,13 @@ NVN(nvnWindowAcquireTexture, NVNwindowAcquireTextureResult, NVNwindow *w, NVNsyn
     win_t *o = (win_t *)w;
     *idx = o->ntex ? o->next++ % o->ntex : 0;
     // Vsync blocks here (real-device NVN: when all textures in the swapchain are waiting for display, wait for the next one to be released), not in present -- the game often calls present while holding a lock
-    uint64_t at = *idx < 4 ? o->avail[*idx] : 0, now = dm_detclock_enabled() ? guest_ns() : now_ns(), wait = at > now ? at - now : 0, pace_ns = 0;
-    if (!dm_detclock_enabled()) {   // Register the acquire thread as a time-constraint thread (no longer registered only when it "arrived early": it must also declare itself when it is constantly behind in the hot state)
-        static uint64_t rt_period; uint64_t period = present_period(o), rtp = rt_period_ns(o, period);
+    uint64_t at = *idx < 4 ? o->avail[*idx] : 0;
+    int deterministic = dm_detclock_enabled();
+    uint64_t period = deterministic ? 0 : present_period(o);
+    if (!deterministic && at) at = dm_present_acquire_time(at, period);
+    uint64_t now = deterministic ? guest_ns() : now_ns(), wait = at > now ? at - now : 0, pace_ns = 0;
+    if (!deterministic) {   // Register the acquire thread as a time-constraint thread (no longer registered only when it "arrived early": it must also declare itself when it is constantly behind in the hot state)
+        static uint64_t rt_period; uint64_t rtp = rt_period_ns(o, period);
         if (rtp && rt_period != rtp) { rt_period = rtp; set_time_constraint(rtp); }
         rt_comp_tick(rtp);
         uint64_t p0 = now_ns(); int snap = mtl_snap_on();
@@ -2475,13 +2487,14 @@ _Static_assert(sizeof(map_req) == 0x28, "NVNmappingRequest");
 // tail from a 4 MB physical pool and later the higher mips from other pages of it, after writing their texels there on the CPU: aliased, the texture had no storage (created before any
 // mapping) and the later mappings were refused (`[RED] MapVirtual: non-contiguous mapping`). A pool larger than the application pool is sparse from the start
 enum { NVRUN = 1024, VPT_LEAF = 512 };   // a page-table leaf covers 2 MB
-typedef struct { const uint8_t *phys; uint64_t gen; uint32_t physical_generation; } vpte;
+typedef struct { const uint8_t *phys; uint64_t gen; uint32_t physical_generation; uint16_t run_pages; } vpte;
 struct vpool { const pool_t *pool; uint8_t *base; uint64_t len, size, top; int nrun; struct { uint64_t lo, hi; } run[NVRUN]; vpte **pt;
     struct { const pool_t *pool; uint32_t generation; } *physical; unsigned nphysical, cphysical;
 };   // len: reserved; size: the pool's; top: highest mapped end so far (logged per 128 MB)
 static struct vpool **g_vp; static int g_nvp, g_cvp;   // the pools with a range of their own, under g_vp_mu
 static pthread_mutex_t g_vp_mu = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic uint64_t g_vp_gen;   // bumped when a mapping changes
+static _Atomic uint64_t g_vp_ranges;   // changes only when a virtual range is added or removed
 static void sparse_forget_physical(const pool_t *pool) {
     pthread_mutex_lock(&g_vp_mu);
     int changed = 0;
@@ -2507,6 +2520,7 @@ static uint8_t *vpool_reserve(pool_t *o) {   // → the reserved range, or NULL
     pthread_mutex_lock(&g_vp_mu);
     if (g_nvp == g_cvp && !(g_vp = realloc(g_vp, (g_cvp = g_cvp ? 2 * g_cvp : 64) * sizeof *g_vp))) die("sparse pool table allocation failed");
     g_vp[g_nvp++] = v; o->vp = v;
+    atomic_fetch_add_explicit(&g_vp_ranges, 1, memory_order_release);
     o->vmode = o->size > DM_GAME_APP_POOL ? 2 : 0;
     pthread_mutex_unlock(&g_vp_mu);
     if (o->vmode == 2) LOG("[nvn] virtual pool %p (%#llx bytes, flags %#x): sparse, own address range %p+%#llx, physical pages are remapped into it", (const void *)o, (unsigned long long)o->size, o->flags, a, (unsigned long long)len);
@@ -2519,6 +2533,7 @@ static void vpool_drop(pool_t *o) {   // caller holds g_vp_mu
     for (uint64_t l = 0; l < (v->size + (2u << 20) - 1) >> 21; l++) free(v->pt[l]);
     for (int i = 0; i < g_nvp; i++) if (g_vp[i] == v) { g_vp[i] = g_vp[--g_nvp]; break; }
     atomic_fetch_add(&g_vp_gen, 1);
+    atomic_fetch_add_explicit(&g_vp_ranges, 1, memory_order_release);
     free(v->physical); free(v->pt); free(v); o->vp = NULL;
 }
 static void vpool_release(pool_t *o) { replay_lock(); pthread_mutex_lock(&g_vp_mu); vpool_drop(o); pthread_mutex_unlock(&g_vp_mu); replay_unlock(); }   // the replay lock first: the replay thread takes g_vp_mu under it
@@ -2540,17 +2555,45 @@ static void vrun_set(struct vpool *v, uint64_t lo, uint64_t hi, int mapped) {
 }
 // Page table of a sparse pool (see above). Caller holds g_vp_mu
 static const vpte *vpt_get(const struct vpool *v, uint64_t o) { const vpte *l = v->pt[o >> 21]; return l ? &l[(o >> 12) & (VPT_LEAF - 1)] : NULL; }
+// Each entry can skip the rest of a consecutive run with the same mapping
+// version. Refresh the changed entries and any preceding run they affect.
+static void vpt_update_runs(vpte *leaf, unsigned first, unsigned end) {
+    for (unsigned i = end; i-- > 0;) {
+        vpte *page = &leaf[i];
+        unsigned pages = 1;
+        if (i + 1 < VPT_LEAF) {
+            const vpte *next = page + 1;
+            if (page->gen == next->gen && page->physical_generation == next->physical_generation &&
+                (page->phys ? next->phys == page->phys + 4096 : !next->phys))
+                pages += next->run_pages ? next->run_pages : 1;
+        }
+        if (i < first && page->run_pages == pages) break;
+        page->run_pages = pages;
+    }
+}
 static void vpt_set(struct vpool *v, uint64_t voff, uint64_t size, const uint8_t *phys, uint32_t physical_generation) {
     uint64_t gen = 0;
-    for (uint64_t o = 0; o < size; o += 0x1000) {
-        vpte **l = &v->pt[(voff + o) >> 21];
-        if (!*l && !phys) continue;   // never mapped: stays unmapped
-        if (!*l && !(*l = calloc(VPT_LEAF, sizeof **l))) die("sparse pool page table allocation failed");
-        vpte *page = &(*l)[((voff + o) >> 12) & (VPT_LEAF - 1)];
-        const uint8_t *new_phys = phys ? phys + o : NULL;
-        if (page->phys == new_phys && page->physical_generation == physical_generation) continue;
-        if (!gen) gen = atomic_fetch_add(&g_vp_gen, 1) + 1;
-        *page = (vpte){new_phys, gen, physical_generation};
+    for (uint64_t o = 0; o < size;) {
+        uint64_t at = voff + o;
+        vpte **leaf = &v->pt[at >> 21];
+        unsigned index = (at >> 12) & (VPT_LEAF - 1);
+        unsigned pages = VPT_LEAF - index;
+        if (pages > (size - o) >> 12) pages = (unsigned)((size - o) >> 12);
+        if (!*leaf && phys && !(*leaf = calloc(VPT_LEAF, sizeof **leaf))) die("sparse pool page table allocation failed");
+        if (*leaf) {
+            unsigned first = index + pages, end = index;
+            for (unsigned i = index; i < index + pages; i++) {
+                vpte *page = &(*leaf)[i];
+                const uint8_t *new_phys = phys ? phys + o + (uint64_t)(i - index) * 4096 : NULL;
+                if (page->phys == new_phys && page->physical_generation == physical_generation) continue;
+                if (!gen) gen = atomic_fetch_add(&g_vp_gen, 1) + 1;
+                if (i < first) first = i;
+                end = i + 1;
+                *page = (vpte){new_phys, gen, physical_generation, 1};
+            }
+            if (end > first) vpt_update_runs(*leaf, first, end);
+        }
+        o += (uint64_t)pages * 4096;
     }
 }
 static int vpool_map(struct vpool *v, const map_req *r) {   // caller holds g_vp_mu; → 0 on failure
@@ -2956,6 +2999,11 @@ NVN_NOPROTO(nvnDlssNetworkInitialize, NVNboolean, dlss_net_t *n, const dlss_buil
     return 1;
 }
 NVN_NOPROTO(nvnDlssNetworkFinalize, void, dlss_net_t *n) { (void)n; }
+// Star Fox calls this once at start with 768x432, the size of its 3D targets. The replay takes the input size from each evaluation's parameters (SetInputSubrectangleSize) and the output from its texture, so the network keeps nothing of it
+NVN_NOPROTO(nvnDlssNetworkResize, NVNboolean, dlss_net_t *n, int w, int h) {
+    (void)n; static int once; if (!once++) LOG("[nvn] DLSS network resized to %dx%d (each evaluation's own sizes are used)", w, h);
+    return 1;
+}
 NVN_NOPROTO(nvnDlssParametersSetDefaults, void, dlss_params_t *p) { memset(p, 0, sizeof *p); p->pre_exposure = 1; p->mv[0] = p->mv[1] = 1; }
 static void dlss_set_tex(dlss_params_t *p, int k, const NVNtexture *t, const NVNtextureView *v) {
     p->tex[k] = t;
@@ -3092,9 +3140,11 @@ size_t nvn_sparse_runs(const void *pool, uint64_t address, uint64_t bytes, nvn_s
     if (v && bytes <= v->size - (address - (uint64_t)(uintptr_t)v->base)) {
         uint64_t start = address - (uint64_t)(uintptr_t)v->base;
         for (uint64_t done = 0; done < bytes;) {
-            uint64_t at = start + done, part = 4096 - (at & 4095);
+            uint64_t at = start + done;
+            const vpte *p = vpt_get(v, at);
+            uint64_t pages = p && p->run_pages ? p->run_pages : 1;
+            uint64_t part = pages * 4096 - (at & 4095);
             if (part > bytes - done) part = bytes - done;
-            const vpte *p = at < v->size ? vpt_get(v, at) : NULL;
             uint64_t physical = p && p->phys ? (uintptr_t)p->phys + (at & 4095) : 0;
             uint64_t generation = physical ? p->physical_generation : 0;
             nvn_sparse_run *last = count ? &(*runs)[count - 1] : NULL;
@@ -3155,10 +3205,13 @@ static int sparse_contiguous_locked(struct vpool *v,uint64_t address,uint64_t by
         uint64_t end=p->size-pool_offset;
         if(end>bytes)end=bytes;
         uint64_t n=0;
-        for(;n<end;){uint64_t at=start+n,step=4096-(at&4095);if(step>end-n)step=end-n;const vpte *e=vpt_get(v,at);
+        for(;n<end;){uint64_t at=start+n;const vpte *e=vpt_get(v,at);
             if(!e || !e->phys || e->physical_generation!=first->physical_generation || e->phys+(at&4095)!=data+n){
                 if(getenv("DM_NVN_SPARSE_TRACE"))LOG("[nvn] physical interval splits at +%#llx of %#llx: first %p gen %u, page %p gen %u, physical pool size %#llx",(unsigned long long)n,(unsigned long long)bytes,(void *)data,first->physical_generation,e?(void *)e->phys:NULL,e?e->physical_generation:0,(unsigned long long)p->size);
-                break;}n+=step;}
+                break;}
+            uint64_t step = (uint64_t)(e->run_pages ? e->run_pages : 1) * 4096 - (at & 4095);
+            n += step > end - n ? end - n : step;
+        }
         ok=coverage?n!=0:n==bytes;
         if (ok) {
             *physical = p;
@@ -3179,12 +3232,34 @@ int nvn_sparse_contiguous(const void *pool,uint64_t address,uint64_t bytes,const
 // Translate a GPU address for callers whose NVN command supplies an address
 // and length instead of a pool handle. Prefix callers also see unmapped runs.
 static int sparse_resolve_address(uint64_t address,uint64_t bytes,uint64_t *physical_address,uint64_t *coverage) {
+    // Ordinary buffers often repeat between draws. Cache only address ranges
+    // outside every virtual pool; a remap inside an existing pool cannot affect these.
+    static _Thread_local struct {
+        uint64_t generation;
+        struct { uint64_t lo, hi; } gaps[4];
+        unsigned next;
+    } ordinary;
+    uint64_t generation = atomic_load_explicit(&g_vp_ranges, memory_order_acquire);
+    if (ordinary.generation == generation) {
+        for (unsigned i = 0; i < 4; i++)
+            if (address >= ordinary.gaps[i].lo && address < ordinary.gaps[i].hi) return 0;
+    }
+
     int result=0;
+    uint64_t lo = 0, hi = UINT64_MAX;
     pthread_mutex_lock(&g_vp_mu);
     for(int i=0;i<g_nvp;i++){
         struct vpool *v=g_vp[i];
         uint64_t base=(uintptr_t)v->base;
-        if(address<base || address-base>=v->size)continue;
+        if (address < base) {
+            if (base < hi) hi = base;
+            continue;
+        }
+        if (address - base >= v->size) {
+            uint64_t end = base + v->size;
+            if (end > lo) lo = end;
+            continue;
+        }
         const pool_t *physical;
         uint64_t offset;
         result=-1;
@@ -3206,6 +3281,16 @@ static int sparse_resolve_address(uint64_t address,uint64_t bytes,uint64_t *phys
             if(n){*coverage=n;*physical_address=0;result=2;}
         }
         break;
+    }
+    if (!result) {
+        generation = atomic_load_explicit(&g_vp_ranges, memory_order_relaxed);
+        if (ordinary.generation != generation) {
+            memset(&ordinary, 0, sizeof ordinary);
+            ordinary.generation = generation;
+        }
+        unsigned slot = ordinary.next++ % 4;
+        ordinary.gaps[slot].lo = lo;
+        ordinary.gaps[slot].hi = hi;
     }
     pthread_mutex_unlock(&g_vp_mu);
     return result;
@@ -3254,6 +3339,7 @@ int nvn_sparse_cpu_readable(const void *pool,uint64_t address,uint64_t bytes) {
         // An absent leaf contains no physical references. Skip its whole
         // remaining 2 MiB, as the content-version walker already does.
         if(!e){step=(2u<<20)-(at&((2u<<20)-1));if(step>bytes-n)step=bytes-n;n+=step;continue;}
+        if (e->run_pages > 1) { step = (uint64_t)e->run_pages * 4096 - (at & 4095); if (step > bytes - n) step = bytes - n; }
         if(e && e->phys){
             if(e->physical_generation!=generation){generation=e->physical_generation;readable=0;
                 for(unsigned i=0;i<v->nphysical;i++)if(v->physical[i].pool && v->physical[i].generation==generation){const pool_t *p=v->physical[i].pool;readable=p->magic==MAGIC('P','O','O','L') && p->generation==generation && !(p->flags&NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS);break;}}
@@ -3272,8 +3358,12 @@ uint64_t nvn_sparse_copy(const void *pool, void *dst, uint64_t a, uint64_t n) {
     pthread_mutex_lock(&g_vp_mu); struct vpool *v = vpool_at(pool, a); uint64_t miss = 0;
     if (!v) { pthread_mutex_unlock(&g_vp_mu); memset(dst, 0, n); return n; }
     for (uint64_t p = 0, o = a - (uint64_t)(uintptr_t)v->base; p < n;) {
-        uint64_t at = o + p, k = 0x1000 - (at & 0xFFF); if (k > n - p) k = n - p;
+        uint64_t at = o + p;
         const vpte *e = at < v->size ? vpt_get(v, at) : NULL;
+        uint64_t pages = e && e->run_pages ? e->run_pages : 1;
+        uint64_t k = e ? pages * 4096 - (at & 4095) : (2u << 20) - (at & ((2u << 20) - 1));
+        if (k > n - p) k = n - p;
+        if (e && k > v->size - at) k = v->size - at;
         if (e && e->phys) memcpy((uint8_t *)dst + p, e->phys + (at & 0xFFF), k); else { memset((uint8_t *)dst + p, 0, k); miss += k; }
         p += k;
     }
@@ -3286,8 +3376,12 @@ uint64_t nvn_sparse_copy_zeroed(const void *pool, void *dst, uint64_t a, uint64_
     pthread_mutex_lock(&g_vp_mu); struct vpool *v = vpool_at(pool, a); uint64_t miss = 0;
     if (!v) { pthread_mutex_unlock(&g_vp_mu); return n; }
     for (uint64_t p = 0, o = a - (uint64_t)(uintptr_t)v->base; p < n;) {
-        uint64_t at = o + p, k = 0x1000 - (at & 0xFFF); if (k > n - p) k = n - p;
+        uint64_t at = o + p;
         const vpte *e = at < v->size ? vpt_get(v, at) : NULL;
+        uint64_t pages = e && e->run_pages ? e->run_pages : 1;
+        uint64_t k = e ? pages * 4096 - (at & 4095) : (2u << 20) - (at & ((2u << 20) - 1));
+        if (k > n - p) k = n - p;
+        if (e && k > v->size - at) k = v->size - at;
         if (e && e->phys) memcpy((uint8_t *)dst + p, e->phys + (at & 0xFFF), k); else miss += k;
         p += k;
     }
@@ -3298,17 +3392,22 @@ static int vpt_walk(const void *pool, uint64_t a, uint64_t n, uint64_t gen, int 
     pthread_mutex_lock(&g_vp_mu); struct vpool *v = vpool_at(pool, a); int r = 0;
     if (!v) { pthread_mutex_unlock(&g_vp_mu); return 1; }
     const uint8_t *rs = NULL, *re = NULL; uint64_t o = a - (uint64_t)(uintptr_t)v->base;
+    uint64_t end = n < v->size - o ? o + n : v->size;
     uint32_t generation = 0;
-    for (uint64_t at = o & ~0xFFFull; at < o + n && at < v->size && !r; at += 0x1000) {
+    for (uint64_t at = o & ~0xFFFull; at < end && !r;) {
         const vpte *e = vpt_get(v, at);
-        if (!e) { at |= (2u << 20) - 1; at -= 0xFFF; continue; }   // a leaf never mapped: skip its 2 MB
+        if (!e) { at = (at | ((2u << 20) - 1)) + 1; continue; }   // a leaf never mapped: skip its 2 MB
         if (gen != ~0ull && e->gen > gen) { r = 1; break; }
+        uint64_t pages = e->run_pages ? e->run_pages : 1;
+        uint64_t remaining = (end - at - 1) / 4096 + 1;
+        uint64_t bytes = (pages < remaining ? pages : remaining) * 4096;
+        at += bytes;
         if (!e->phys) continue;
         // Dirty tracking registers each physical pool as a separate range.
         // Neighbouring allocations can have consecutive addresses.
-        if (rs && e->phys == re && e->physical_generation == generation) { re += 0x1000; continue; }
+        if (rs && e->phys == re && e->physical_generation == generation) { re += bytes; continue; }
         if (rs) r = fn(rs, (uint64_t)(re - rs), arg);
-        rs = e->phys; re = rs + 0x1000; generation = e->physical_generation;
+        rs = e->phys; re = rs + bytes; generation = e->physical_generation;
     }
     if (!r && rs) r = fn(rs, (uint64_t)(re - rs), arg);
     pthread_mutex_unlock(&g_vp_mu); return r;

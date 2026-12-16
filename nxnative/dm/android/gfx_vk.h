@@ -32,7 +32,7 @@
     X(vkCreateSemaphore) X(vkWaitSemaphores) X(vkGetSemaphoreCounterValue) X(vkCreateFence) X(vkWaitForFences) X(vkResetFences) X(vkDestroyFence) \
     X(vkCmdPipelineBarrier) X(vkCmdCopyBuffer) X(vkCmdCopyBufferToImage) X(vkCmdCopyImageToBuffer) X(vkCmdCopyImage) X(vkCmdBlitImage) X(vkCmdFillBuffer) X(vkCmdUpdateBuffer) \
     X(vkCmdClearColorImage) X(vkCmdClearDepthStencilImage) X(vkCmdClearAttachments) X(vkCmdResolveImage) \
-    X(vkCreateRenderPass) X(vkCreateRenderPass2) X(vkDestroyRenderPass) X(vkCreateFramebuffer) X(vkDestroyFramebuffer) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBeginRendering) X(vkCmdEndRendering) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdBindVertexBuffers) X(vkCmdBindIndexBuffer) \
+    X(vkCreateRenderPass) X(vkCreateRenderPass2) X(vkDestroyRenderPass) X(vkGetRenderAreaGranularity) X(vkCreateFramebuffer) X(vkDestroyFramebuffer) X(vkCmdBeginRenderPass) X(vkCmdEndRenderPass) X(vkCmdBeginRendering) X(vkCmdEndRendering) X(vkCmdBindPipeline) X(vkCmdBindDescriptorSets) X(vkCmdBindVertexBuffers) X(vkCmdBindIndexBuffer) \
     X(vkCmdSetViewport) X(vkCmdSetScissor) X(vkCmdSetBlendConstants) X(vkCmdSetStencilReference) X(vkCmdSetStencilCompareMask) X(vkCmdSetStencilWriteMask) \
     X(vkCmdSetDepthBias) X(vkCmdSetLineWidth) X(vkCmdDraw) X(vkCmdPushConstants) X(vkCmdDrawIndexed) X(vkCmdDrawIndirect) X(vkCmdDrawIndexedIndirect) X(vkCmdDrawIndirectCount) X(vkCmdDrawIndexedIndirectCount) X(vkCmdDispatch) X(vkCmdDispatchIndirect) \
     X(vkCmdBindVertexBuffers2) \
@@ -61,6 +61,7 @@ typedef struct {
 extern vkdev_t V;
 uint32_t vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
 void vk_init(void);   // once, from mtl_init or the first use
+int vk_compact_dirty_pools(int at_present);
 
 // ---- memory pools (gfx_vk_core.c): the guest's pool memory is GPU memory (AHardwareBuffer mapped over it) ----
 typedef struct { uint64_t lo, hi; VkBuffer buf; VkDeviceMemory mem; void *ahb; int zero_copy; uint8_t *shadow; uint64_t serial, base, end; int flags, synced, cpu_file, lazy; uint32_t gpu_used, linear_gpu_aliases; uint64_t stamp, stamp0; const void *span; } vkpool_t;   // serial: unique per pool made (caches of views over a pool's buffer key on it); [base, end): the game's pool, of which [lo, hi) is one chunk (ZC_CHUNK); flags: the NVN pool's (vk_pool_set_flags); synced, stamp, stamp0, span: a copied pool's incremental sync
@@ -111,6 +112,7 @@ int vk_sub_open(void);                 // a submission is being recorded
 VkCommandBuffer vk_upload_cmd(void);   // the current submission's upload command buffer (runs before the main one)
 void *vk_scratch(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off);   // host-visible memory that lives until this submission completes
 void vk_scratch_gpu(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off);
+void vk_scratch_texels(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off);
 void vk_scratch_gpu_rewind(void);
 const void *vk_scratch_read(VkBuffer buf, VkDeviceSize off, VkDeviceSize n);   // diagnostic: NULL unless the whole range is in this submission's scratch
 void vk_scratch_stats(uint64_t *live,uint64_t *peak,uint64_t *released);
@@ -139,6 +141,7 @@ void vk_memory_census(void);
 void vk_memory_census_request(void);
 void vk_fragment_library_stats(uint64_t *created,uint64_t *reused);
 void vk_sparse_cpu_poll(void);   // invalidate sampled descriptors when a tracked depth snapshot changes
+uint64_t vk_sparse_cpu_epoch(void);
 VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout l);    // from this submission's descriptor pools
 uint64_t vk_fence_done(void);   // the highest submission fence the GPU has completed
 
@@ -159,6 +162,9 @@ struct vkimg {
     uint64_t initial_cpu_serial;    // initial storage examined once per API object, including command snapshots
     uint64_t pkg_stamp; const void *pkg_span; uint64_t pkg_seen;
     nvn_sparse_run *sparse_runs; size_t sparse_run_count; uint64_t sparse_stamp;
+    vkimg_t **sparse_versions, *sparse_prev, *sparse_next;
+    uint64_t sparse_revision;
+    int sparse_snapshot;
     const uint8_t *pkg_mem; size_t pkg_len; uint64_t pkg_used; int pkg_released;   // its storage, the present it was last drawn at, protection given up (vk_tex_sweep)
     uint64_t used;                  // the present it was last looked up at (vk_tex: evict_overlaps)
     uint64_t fdz_frame;             // depth images: 1 + the present at which a fragment shader that replaces depth last wrote it (gfx_vk_exec.c fdz)
@@ -184,10 +190,12 @@ void vk_tex_mark_gpu_write(vkimg_t *im);
 void vk_tex_note_use(vkimg_t *im);
 void vk_lrz_forget(vkimg_t *im);                                 // an image is being dropped: the pass code forgets it (gfx_vk_exec.c)
 VkImageView vk_tex_view(const tex_t *t, const view_t *v, int dim, int arrayed, int purpose, vkimg_t **img_out);   // 0 sampled, 1 attachment, 2 storage, 3 fully cleared attachment
+VkImageView vk_tbuf_rows_view(const tex_t *t, const view_t *v, vkimg_t **img_out);
 int vk_tex_view_description(vkimg_t *im, VkImageView view, VkImageViewCreateInfo *out); // diagnostic: exact cached view parameters
 void vk_watch(const vkimg_t *im, const char *what);   // DM_VK_WATCH (gfx_vk_exec.c)
+void vk_geometry_census_frame(void);   // one-shot direct indexed draw census (gfx_vk_geometry_census.inc)
 void vk_tex_wrote(vkimg_t *im, const tex_t *t, int how, const char *detail);   // DM_VK_TEXLOG's write side: 1 attachment, 2 storage image, 3 buffer copy, 4 image copy, 5 clear, 6 writeback
-void vk_tex_writeback_linear(vkimg_t *im, const tex_t *t);
+void vk_tex_writeback_linear(vkimg_t *im, const tex_t *t, int from_transfer);
 vkimg_t *vk_tex_by_id(int tid, const view_t **view_out, const tex_t **tex_out);   // registered texture ID → image (NULL if none)
 VkSampler vk_samp_by_id(int sid);
 int vk_samp_parameters(VkSampler sampler, samp_par *out);
@@ -206,6 +214,13 @@ VkSampler vk_dummy_sampler(void);
 VkSampler vk_dummy_compare_sampler(void);
 VkSampler vk_samp_nearest(VkSampler sampler);
 VkBufferView vk_dummy_tbuf(int storage);
+void vk_defer_free_buffer_view(VkBufferView view);
+typedef struct {
+    VkBuffer backing, scratch;
+    VkBufferCopy copy;
+    uint64_t address;
+} vk_texel_copy;
+VkBufferView vk_tbuf_view(const tex_t *t, int float_view, vk_texel_copy *unaligned);
 void vk_end_pass_land(void);   // vk_end_pass, then the deferred uniform updates land (before copies, dispatches, the submission's end)
 void vk_img_barrier_all(VkCommandBuffer cb);   // version 1: one global memory barrier (all images stay in GENERAL)
 void vk_tex_prepare(VkCommandBuffer cb, vkimg_t *im);   // first use: transition from UNDEFINED to GENERAL (and upload a packaged texture)
@@ -248,6 +263,8 @@ typedef struct vkshader {
     int depth_repl;                     // a fragment shader that writes gl_FragDepth (DepthReplacing / DepthGreater / DepthLess)
     uint32_t in_locs, out_locs;         // the vec4 (or per-vertex vec4) inputs and outputs it declares, by location
     int setmemo;                        // gfx_vk_exec.c stage_set: 1 its set may be memoized per stage, 3 too and also keyed on vk_atlas_version (it has atlas bindings), 2 not (it reads handles or addresses from uniform buffer memory), 0 not known yet
+    int setmemo_tracks_slots;           // reflection describes all of this memo's texture and sampler slot reads
+    uint64_t setmemo_tex_slots[4], setmemo_samp_slots[2];
     struct vkshader *coherent; int coherent_checked,raw_writer,cooperative;
     unsigned gmem_entries;
     int direct_sparse_store;

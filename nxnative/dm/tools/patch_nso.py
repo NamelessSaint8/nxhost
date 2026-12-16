@@ -701,7 +701,7 @@ def check_before_copy(insl, ctx, ld, idx):
         if writes(p) & (idx | {src}): return None
     else: return None
     return ctx[k - 2]
-def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False):
+def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False, scheduled_guard=False):
     """The br x18 is preceded by the offset-table form (Engage main+0x12eec94): cmp w18,#N; b.hi; ldrsw x18,[xB,x18,lsl #2]; add x18,x18,xB.
     The index may be another register, and the bounds check may be on a register copied into it: Link's Awakening's GLSLC (subsdk0+0x1be6e8) has
     sub w0,w18,#0xd1; cmp w0,#0x31; b.hi; ldrsw x18,[x17,x0,lsl #2], its movie module (subsdk1+0xae9a4) cmp w21,#7; b.hi; ...; mov w18,w21; ldrsw x18,[x4,x18,lsl #2].
@@ -717,6 +717,11 @@ def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False):
     _, t, rb = add.op_str.split(', ')   # t = the loaded entry, rb = the table base
     ld = next((p for p in reversed(ctx) if p.mnemonic == 'ldrsw' and re.fullmatch(rf'{t}, \[{rb}, x(\d+), lsl #2\]', p.op_str)), None)
     if not ld: return None
+    k = insl.index(ld)
+    if scheduled_guard:
+        # MT Framework can schedule stores before b.hi and prepare case arguments after the table load.
+        # Keep the dispatch search local to br and look for the guard in its own window before ldrsw.
+        ctx = insl[max(0, k - 16):k + 1]
     # GLSLC subsdk0+0x2f403c checks a masked copy instead: and w16,w18,#0x3f; cmp w16,#0xe; b.hi; ...; and x18,x18,#0x3f; ldrsw x18,[x15,x18,lsl #2]
     idx = {'w' + re.fullmatch(rf'{t}, \[{rb}, x(\d+), lsl #2\]', ld.op_str).group(1)}   # pyright: ignore[reportOptionalMemberAccess]  # ld was chosen by this match
     masked = None   # (source, mask, position) when the index is "source & mask"
@@ -749,7 +754,29 @@ def jump_offsets(insl, j, copy_first=False, far_base=False, forward_base=False):
     if not cmp and copy_first: cmp = check_before_copy(insl, ctx, ld, idx | copies)
     if not cmp: return None
     n = int(cmp.op_str.split('#')[1], 0) + 1
-    k = insl.index(ld); lo = page = None
+    lo = page = None
+    if scheduled_guard:
+        kc, ka = insl.index(cmp), insl.index(add)
+        run = insl[kc:j + 1]
+        head, end = cmp.address, insl[j].address
+        if not k < ka < j or any(a.address + 4 != b.address for a, b in zip(run, run[1:])): return None
+        branches = [p for p in run[:-1] if p.group(CS_GRP_JUMP) or p.group(CS_GRP_CALL) or p.group(CS_GRP_RET) or p.group(CS_GRP_INT)]
+        if len(branches) != 1: return None
+        branch = branches[0]
+        if branch.mnemonic != 'b.hi' or branch.address >= ld.address or head <= branch.operands[0].imm <= end: return None
+        kb = insl.index(branch)
+        if any(p.update_flags for p in insl[kc + 1:kb]): return None
+        if any(writes_reg(p, t) or writes_reg(p, rb) for p in insl[k + 1:ka]): return None
+        if any(writes_reg(p, 'x18') for p in insl[ka + 1:j]): return None
+        if any(head < p.operands[-1].imm <= end for p in insl
+               if p.mnemonic in ('b', 'bl', 'cbz', 'cbnz', 'tbz', 'tbnz') or p.mnemonic.startswith('b.')): return None
+        if any(head < dst <= end for targets in tabjumps.values() for dst in targets): return None
+        if any(base <= end and base + 4 * width > head + 4 for base, width in jumps.values()): return None
+        tb = table_base(insl[kc:k + 1], k - kc, rb)
+        if tb is None or not 0 <= tb <= len(IMG) - 4 * n: return None
+        targets = [tb + entry for entry in struct.unpack_from(f'<{n}i', IMG, tb)]
+        addresses = {p.address for p in insl}
+        return targets if all(dst in addresses and not head < dst <= end for dst in targets) else None
     for p in reversed(insl[max(0, k - 256):k]):   # the writer chain of the table base
         if not writes_reg(p, rb): continue
         if lo is None and p.mnemonic == 'add' and re.fullmatch(rf'{rb}, {rb}, #(0x[0-9a-f]+|\d+)', p.op_str): lo = int(p.op_str.split('#')[1], 0); continue
@@ -1235,6 +1262,7 @@ for fa, fb in funcs:
                 if not tgt: tgt = jump_masked_not(insl, j)   # a complemented low-bit index with its zero case branched away: exactly mask entries
                 if not tgt: tgt = jump_offsets(insl, j, copy_first=True, far_base=True, forward_base=True)   # a unique base initialized in a later block that branches backward
                 if not tgt: tgt = jump_zero_extended(insl, j)   # a 32-bit checked value zero-extended into the index, with its full path to the br verified
+                if not tgt: tgt = jump_offsets(insl, j, scheduled_guard=True)   # the bounds check is close to the load but further from br
                 assert tgt, f'jump table {ins.address:x}'
                 tabjumps[ins.address] = tgt; continue
             jumps[ins.address] = (base, width)

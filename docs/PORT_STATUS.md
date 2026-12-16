@@ -16,6 +16,8 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 ## Profile build and benchmark notes
 
+**Fallout 4 Anniversary Edition** has an Android recipe for 1.11.290.0. The 40 FPS target is suitable for lighter scenes on the Legion Y700 TB323FU. The dense Diamond City overlook measured about 30 displayed FPS with the 12-slot setting. [Build and controller instructions](../recipes/fallout4/README.md) · [Renderer and benchmark notes](../nxnative/dm/games/0400B7A02454A000/README.md)
+
 **Castlevania: Belmont's Curse** has a work-in-progress Android profile for update 1.1.0. On the Legion Y700 TB323FU, the 45-second riverbank route averaged 60.00 displayed FPS at 1920×1080 with deferred reporting to portable microSD. A virtual Xbox-style controller verified movement, jumps, whip attacks, and cheat menu navigation. [Build and benchmark notes](../nxnative/dm/games/0100BA4026E94000/README.md#tablet-verification)
 
 **Princess Peach: Showtime!** has a work-in-progress Android profile for the base 1.0.0 release. A 45-second walk through Sparkle Theater 1F averaged 60.00 displayed FPS on the Legion Y700 TB323FU in handheld mode. The port plays the opening movie and reloads the lobby autosave. [Build and benchmark notes](../nxnative/dm/games/01007A3009184000/README.md)
