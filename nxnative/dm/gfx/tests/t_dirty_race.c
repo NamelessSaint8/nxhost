@@ -134,6 +134,10 @@ static int remap_protected_pool(void *mem, size_t len) {
     g_remap_identity = mem;
     return mprotect((void *)nvn_vm_address(mem), len, PROT_READ);
 }
+static int already_compact(void *mem, size_t len) {
+    (void)mem; (void)len;
+    return NVN_DIRTY_REMAP_ALREADY_COMPACT;
+}
 static int g_remap_fd, g_remap_partial;
 static int remap_first_chunk(void *mem, size_t len) {
     void *address = (void *)nvn_vm_address(mem);
@@ -170,15 +174,27 @@ static void same_bytes_replacement(size_t pg, int tagged) {
         if (tagged) {
             range_t *range = find_span((uintptr_t)p, len);
             g_remap_identity = NULL;
+            stamp = nvn_dirty_now();
+            EXPECT("the writable page has never been protected", 0, atomic_load(&range->gen[1]));
             atomic_store(&range->nmp, DEFRAG_MP);
             EXPECT("a tagged region can be defragmented", 1, nvn_dirty_defrag(remap_protected_pool));
             EXPECT("defrag preserves the original pool identity", 1, g_remap_identity == guest);
+            EXPECT("remapping the same backing preserves the dirty clock", stamp, nvn_dirty_now());
+            EXPECT("a delayed defrag write fault can retry the writable page", 1, on_fault(p+pg, 1, NULL));
+            EXPECT("a transient remap fault leaves existing contents clean", 0, nvn_dirty_since(p+pg, 1, stamp));
+
+            stamp = nvn_dirty_now();
+            atomic_store(&range->nmp, DEFRAG_MP);
+            EXPECT("an already compact range is not counted as remapped", 0, nvn_dirty_defrag(already_compact));
+            EXPECT("an already compact range keeps its dirty generation", stamp, nvn_dirty_now());
+            EXPECT("an already compact range clears its maintenance count", 0, atomic_load(&range->nmp));
 
             nvn_dirty_protect((uint8_t *)guest + pg, pg);
             g_remap_fd = fd;
             atomic_store(&range->nmp, DEFRAG_MP);
             EXPECT("a partial remap does not count as defragmented", 0, nvn_dirty_defrag(remap_first_chunk));
             EXPECT("the first chunk really became read-only", 1, g_remap_partial);
+            EXPECT("restoring a partial remap keeps the dirty generation", stamp, nvn_dirty_now());
             int zero = open("/dev/zero", O_RDONLY);
             EXPECT("the remapped writable page accepts a kernel write", 1, read(zero, p, 1));
             EXPECT("the previously protected page remains read-only", -1, read(zero, p + pg, 1));
@@ -201,6 +217,85 @@ static void same_bytes_replacement(size_t pg, int tagged) {
     if (p != MAP_FAILED) munmap(p, len);
     if (copy != MAP_FAILED) munmap(copy, len);
     close(fd);
+}
+
+static size_t g_slice_offset, g_slice_len;
+static int remap_test_slice(void *memory, size_t size, size_t offset, size_t len) {
+    if (offset > size || len > size - offset) return NVN_DIRTY_REMAP_UNCHANGED;
+    g_slice_offset = offset;
+    g_slice_len = len;
+    uint8_t *target = (uint8_t *)memory + offset;
+    return mmap(target, len, PROT_READ, MAP_SHARED | MAP_FIXED, g_remap_fd, (off_t)offset) == target
+        ? NVN_DIRTY_REMAP_COMPLETE : NVN_DIRTY_REMAP_UNCHANGED;
+}
+static void sliced_remap(size_t pg) {
+    const size_t slice = 1u << DEFRAG_SLICE_SHIFT, bytes = 2 * slice;
+    char path[] = "/tmp/nvn-dirty-slice.XXXXXX";
+    int fd = mkstemp(path);
+    if (fd < 0) { perror("mkstemp"); g_fail++; return; }
+    unlink(path);
+    if (ftruncate(fd, (off_t)bytes)) { perror("ftruncate"); g_fail++; close(fd); return; }
+    uint8_t *memory = mmap(NULL, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (memory == MAP_FAILED) { perror("mmap"); g_fail++; close(fd); return; }
+    g_slice_compaction = 1;
+    nvn_dirty_add_range(memory, bytes);
+    range_t *range = find_span((uintptr_t)memory, bytes);
+    memory[0] = 11;
+    memory[slice] = 29;
+    memory[slice + pg] = 41;
+    nvn_dirty_protect(memory, pg);
+    nvn_dirty_protect(memory + slice, pg);
+    atomic_store(&range->nmp, 600);
+    atomic_store(&range->slices[0], 100);
+    atomic_store(&range->slices[1], 500);
+    uint64_t stamp = nvn_dirty_now();
+    g_remap_fd = fd;
+    EXPECT("slice compaction remaps a single section", 1, nvn_dirty_defrag_slice(remap_test_slice));
+    EXPECT("slice compaction chooses the section with more changes", slice, g_slice_offset);
+    EXPECT("slice compaction leaves a neighboring section untouched", slice, g_slice_len);
+    EXPECT("slice compaction preserves backing bytes and offset", 81, memory[0] + memory[slice] + memory[slice + pg]);
+    EXPECT("slice compaction does not publish a texture write", stamp, nvn_dirty_now());
+    EXPECT("slice compaction keeps neighboring section's change count", 100, atomic_load(&range->slices[0]));
+    EXPECT("slice compaction clears the remapped section's change count", 0, atomic_load(&range->slices[1]));
+    memory[slice + pg] = 61;
+    EXPECT("slice compaction restores previous writable pages", 61, memory[slice + pg]);
+    memory[slice] = 63;
+    EXPECT("slice compaction preserves write fault detection", 1, nvn_dirty_since(memory + slice, 1, stamp));
+    EXPECT("slice compaction preserves adjacent clean pages", 0, nvn_dirty_since(memory, 1, stamp));
+    size_t boundary = DIRTY_GROUP_PAGES * pg;
+    stamp = nvn_dirty_now();
+    nvn_dirty_protect(memory + boundary, pg);
+    memory[boundary] = 71;
+    EXPECT("dirty query crosses into the next group", 1, nvn_dirty_since(memory + boundary - 1, 2, stamp));
+    EXPECT("dirty query excludes a write just outside its range", 0, nvn_dirty_since(memory, boundary, stamp));
+    EXPECT("dirty query excludes other pages within the dirty group", 0, nvn_dirty_since(memory + boundary + pg, 1, stamp));
+    nvn_dirty_remove_range(memory);
+    munmap(memory, bytes);
+    close(fd);
+}
+
+static void batched_faults(size_t pg) {
+    uint8_t *memory = mmap(NULL, 4 * pg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (memory == MAP_FAILED) { perror("mmap"); g_fail++; return; }
+    g_batch_faults = 1;
+    nvn_dirty_add_range(memory, 4 * pg);
+    uint64_t stamp = nvn_dirty_now();
+    nvn_dirty_protect(memory, 3 * pg);
+    uint64_t calls = atomic_load(&g_mp_calls);
+    memory[pg] = 53;
+    EXPECT("one write fault restores the whole protected run at once", 1, atomic_load(&g_mp_calls) - calls);
+    EXPECT("the protected run's first page is invalidated", 1, nvn_dirty_since(memory, 1, stamp));
+    EXPECT("the protected run's last page is invalidated", 1, nvn_dirty_since(memory + 2 * pg, 1, stamp));
+    EXPECT("a page outside the run remains clean", 0, nvn_dirty_since(memory + 3 * pg, 1, stamp));
+    nvn_dirty_add_range(memory + pg, pg);
+    nvn_dirty_protect(memory, 3 * pg);
+    memory[0] = 71;
+    int fd = open("/dev/zero", O_RDONLY);
+    EXPECT("a pool with overlapping registrations keeps its neighbor protected", -1, read(fd, memory + pg, 1));
+    close(fd);
+    nvn_dirty_remove_range(memory + pg);
+    nvn_dirty_remove_range(memory);
+    munmap(memory, 4 * pg);
 }
 
 int main(void) {
@@ -230,5 +325,7 @@ int main(void) {
     generation_publish(pg, 1);
     same_bytes_replacement(pg, 0);
     same_bytes_replacement(pg, 1);
+    sliced_remap(pg);
+    batched_faults(pg);
     printf("t_dirty_race: %s\n", g_fail ? "FAILED" : "all passed"); return g_fail != 0;
 }

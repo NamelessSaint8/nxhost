@@ -77,7 +77,11 @@ void vk_shaders_open(const char *path) {
     g_nent = count;
     VKLOG("shader bundle %s: %u shaders, %.1f MB", path, g_nent, st.st_size / 1048576.0);
 }
+static uint64_t g_shader_hitch_ns;
 static void bundle_open_once(void) {
+    const char *threshold = getenv("DM_VK_SHADER_HITCH_MS");
+    int ms = threshold ? atoi(threshold) : 0;
+    if (ms > 0) g_shader_hitch_ns = (uint64_t)ms * 1000000;
     const char *p = getenv("DM_VK_SHADERS"); char buf[1024];
     if (!p) { const char *r = getenv("DM_ROOT"); snprintf(buf, sizeof buf, "%s/shaders.dmsv", r ? r : "."); p = buf; }
     vk_shaders_open(p);
@@ -132,10 +136,19 @@ static uint64_t shader_load_ns(void) {
     clock_gettime(CLOCK_MONOTONIC, &now);
     return (uint64_t)now.tv_sec * 1000000000ull + (uint64_t)now.tv_nsec;
 }
+static void shader_hitch(uint64_t key, int stage, const char *phase, uint64_t begin, uint64_t end) {
+    if (begin && end - begin >= g_shader_hitch_ns)
+        DM_REPORT_LOG("[shader hitch] phase=%s key=%016llx stage=%d tid=%d begin_ns=%llu end_ns=%llu ms=%.3f",
+            phase, (unsigned long long)key, stage, (int)gettid(), (unsigned long long)begin,
+            (unsigned long long)end, (end - begin) / 1e6);
+}
 int vk_shader_stage(uint64_t key) {   // the NVN stage the bundle has this shader as
     bundle_auto();
+    uint64_t start = g_shader_hitch_ns ? shader_load_ns() : 0;
     bent entry;
-    return bundle_find(key, &entry) ? (int)entry.stage : -1;
+    int stage = bundle_find(key, &entry) ? (int)entry.stage : -1;
+    if (start) shader_hitch(key, stage, "index", start, shader_load_ns());
+    return stage;
 }
 
 static uint64_t g_lead_keys[64];
@@ -427,7 +440,9 @@ static int vertex_needs_builtins(const uint32_t *words, uint32_t count) {
 vkshader_t *vk_shader(uint64_t key, int stage) {
     bundle_auto();
     struct { uint64_t key; uint64_t stage; } hk = {key, (uint64_t)stage};
+    uint64_t lock_start = g_shader_hitch_ns ? shader_load_ns() : 0;
     pthread_mutex_lock(&g_sh_mu);
+    if (lock_start) shader_hitch(key, stage, "cache-lock", lock_start, shader_load_ns());
     vkshader_t *s = nvn_hm_get(&g_shaders, &hk);
     if (s) { pthread_mutex_unlock(&g_sh_mu); return s == (void *)1 ? NULL : s; }
     bent entry;
@@ -455,6 +470,7 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
     int bounded = g_bundle_payload_fd >= 0 && (!read_mode || atoi(read_mode));
     const char *timing = getenv("DM_VK_SHADER_IO_TIMING");
     uint64_t started = timing && atoi(timing) ? shader_load_ns() : 0;
+    uint64_t payload_start = g_shader_hitch_ns ? shader_load_ns() : 0;
     s = calloc(1, sizeof *s + (bounded ? (size_t)e->refl_len : 0));
     uint32_t *w = malloc(e->spv_len);
     if (!s || !w) {
@@ -477,6 +493,8 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
         memcpy(w, g_bundle + e->spv_off, e->spv_len);
     }
     uint32_t hdr[5]; memcpy(hdr, r, 20);
+    uint64_t payload_end = payload_start ? shader_load_ns() : 0;
+    if (payload_start) shader_hitch(key, stage, bounded ? "pread" : "mmap", payload_start, payload_end);
     if (started) VKLOG("shader payload %016llx mode=%s bytes=%llu ms=%.2f", (unsigned long long)key,
                        bounded ? "pread" : "mmap", (unsigned long long)e->spv_len + e->refl_len, (shader_load_ns() - started) / 1e6);
     uint64_t c1_offset = 20ull + sizeof(dmsv_bind) * (uint64_t)hdr[0];
@@ -653,7 +671,11 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
     extern _Thread_local uint64_t g_vk_validation_shader;
     g_vk_validation_shader = key;
+    uint64_t module_start = payload_end ? shader_load_ns() : 0;
+    if (module_start) shader_hitch(key, stage, "prepare", payload_end, module_start);
     VkResult vr = vkCreateShaderModule(V.dev, &ci, NULL, &s->mod);
+    uint64_t module_end = module_start ? shader_load_ns() : 0;
+    if (module_start) shader_hitch(key, stage, "module", module_start, module_end);
     g_vk_validation_shader = 0;
     s->spv = w; s->nspv = nw;
     if (vr) { VKLOG("[RED] shader %016llx: vkCreateShaderModule %d", (unsigned long long)key, vr); free(w); free(s); nvn_hm_put(&g_shaders, &hk, (void *)1); pthread_mutex_unlock(&g_sh_mu); return NULL; }
@@ -688,6 +710,7 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
     }
     nvn_hm_put(&g_shaders, &hk, s);
     pthread_mutex_unlock(&g_sh_mu);
+    if (module_end) shader_hitch(key, stage, "layout", module_end, shader_load_ns());
     return s;
 }
 // Integer texels. Maxwell's texture instructions return the texel's 32-bit words as they are, and the shader decides what they mean; the translator declares

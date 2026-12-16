@@ -628,12 +628,18 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 return;
             }
 
-            if (x.Bit(91) || x.Bits(78, 80) != 0)
+            int mode = x.Bits(78, 80);
+            if (x.Bit(91) || mode is not 0 and not 2)
             {
                 throw AFail(context, "LDC with a bindless bank or an address mode");
             }
 
-            if (x.Ra == RegisterConsts.RegisterZeroIndex)
+            if (mode == 2)
+            {
+                // Indexed segmented LDC takes the bank delta from the index's upper half.
+                ALoadConstant(context, x, x.Bits(54, 59), AGpr(x.Ra), (int)x.SignedField(38, 54), uniform: false, segmented: true);
+            }
+            else if (x.Ra == RegisterConsts.RegisterZeroIndex)
             {
                 (int bank, int offset) = AMapC0(context, x.Bits(54, 59), (int)x.SignedField(38, 54));
                 ALoadConstant(context, x, bank, Const(0), offset, uniform: false);
@@ -700,7 +706,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 context.ConditionalSelect(valid, addrHi, Const(0)));
         }
 
-        private static void ALoadConstant(EmitterContext context, AmpereOp x, int bank, Operand index, int offset, bool uniform)
+        private static void ALoadConstant(EmitterContext context, AmpereOp x, int bank, Operand index, int offset, bool uniform, bool segmented = false)
         {
             int size = x.Bits(73, 76);
 
@@ -709,6 +715,12 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 throw AFail(context, $"constant load size {size}");
             }
 
+            Operand slot = Const(bank);
+            if (segmented)
+            {
+                slot = context.IAdd(slot, context.ShiftRightU32(index, Const(16)));
+                index = context.BitwiseAnd(index, Const(0xffff));
+            }
             Operand addr = context.IAdd(index, Const(offset));
             Operand wordOffset = context.ShiftRightU32(addr, Const(2));
             int rd = ARd(x, uniform);
@@ -718,9 +730,9 @@ namespace Ryujinx.Graphics.Shader.Instructions
             {
                 // Retain the constant-buffer origin of an aligned immediate
                 // address so the global-memory pass can bind its destination.
-                Operand value = bank >= 24 && size >= 4 && index.Type == OperandType.Constant && index.Value == 0 && (offset & 3) == 0
+                Operand value = !segmented && bank >= 24 && size >= 4 && index.Type == OperandType.Constant && index.Value == 0 && (offset & 3) == 0
                     ? Cbuf(bank, (offset >> 2) + k)
-                    : EmitLoadConstant(context, Const(bank), context.IAdd(wordOffset, Const(k)));
+                    : EmitLoadConstant(context, slot, context.IAdd(wordOffset, Const(k)));
 
                 if (size < 4)
                 {
@@ -1335,12 +1347,15 @@ namespace Ryujinx.Graphics.Shader.Instructions
         public static void AGuardCull(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
-            if (x.Lo == 0xc43211110000780d && x.Field(64, 96) == 0x03fe0000)
+            ulong mode = x.Field(64, 96);
+            if ((x.Lo == 0xc43211110000780d && mode is 0x03fe0000 or 0x03fe4000) ||
+                (x.Lo == 0x800000070000780d && mode == 0x03fe0000))
             {
+                // These guards write only to PT. Vulkan clips the exported positions.
                 return;
             }
 
-            if (x.Lo == 0x800000000000780d && (x.Field(64, 96) & ~0x000e0000u) == 0x03f06000 &&
+            if (x.Lo == 0x800000000000780d && (mode & ~0x000e0000ul) == 0x03f06000 &&
                 context.TranslatorContext.Definitions.Stage == ShaderStage.Vertex)
             {
                 ASetPred(context, x.Bits(81, 84), Const(0));

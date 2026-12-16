@@ -7,6 +7,7 @@ namespace Ryujinx.Graphics.Shader.Translation
         public const int ViewportIndex = 0x068;
         public const int PositionX = 0x070;
         public const int PositionY = 0x074;
+        public const int PositionReciprocalW = 0x07c;
         public const int FrontColorDiffuseR = 0x280;
         public const int BackColorDiffuseR = 0x2a0;
         public const int ClipDistance0 = 0x2c0;

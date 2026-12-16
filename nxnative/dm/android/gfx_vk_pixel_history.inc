@@ -1,7 +1,7 @@
 // One-frame pixel history with original shaders. Each sample ends the pass and
 // waits for a colour/depth copy, so this diagnoses ownership, not performance.
 static struct {
-    int read, enabled, active, done;
+    int enabled, active;
     unsigned width, height, x, y, rows, grid;
     unsigned points, xs[64], ys[64];
     uint64_t after, frame;
@@ -13,40 +13,56 @@ void vk_pixel_history_finish(void) {
     if (g_pixel_history.file) fclose(g_pixel_history.file);
     g_pixel_history.file = NULL;
     g_pixel_history.active = 0;
-    g_pixel_history.done = 1;
+    g_pixel_history.enabled = 0;
     VKLOG("pixel history: present %llu, %u events; pass boundaries and waits perturbed",
           (unsigned long long)g_pixel_history.frame, g_pixel_history.rows);
 }
 
-static void pixel_history(int mesh, const char *operation, uint32_t count) {
-    if (!g_pixel_history.read) {
-        g_pixel_history.read = 1;
-        const char *option = getenv("DM_VK_PIXEL_HISTORY");
-        unsigned long long after = 0;
-        if (option && sscanf(option, "%ux%u:%u,%u#%llu", &g_pixel_history.width,
-                            &g_pixel_history.height, &g_pixel_history.x, &g_pixel_history.y, &after) == 5 &&
-            g_pixel_history.x < g_pixel_history.width && g_pixel_history.y < g_pixel_history.height) {
-            g_pixel_history.enabled = 1;
-            g_pixel_history.after = after;
-            const char *grid = getenv("DM_VK_PIXEL_HISTORY_GRID");
-            unsigned side = grid ? (unsigned)strtoul(grid, NULL, 10) : 1;
-            g_pixel_history.grid = side >= 1 && side <= 8 ? side : 1;
-            const char *list = getenv("DM_VK_PIXEL_HISTORY_POINTS");
-            for (const char *p = list; p && *p;) {
-                unsigned x, y; int used = 0;
-                if (g_pixel_history.points == 64 || sscanf(p, "%u,%u%n", &x, &y, &used) != 2 ||
-                    !used || x >= g_pixel_history.width || y >= g_pixel_history.height ||
-                    (p[used] && (p[used] != ';' || !p[used + 1]))) {
-                    VKLOG("[RED] invalid DM_VK_PIXEL_HISTORY_POINTS; history disabled");
-                    g_pixel_history.enabled = 0; break;
-                }
-                unsigned i = g_pixel_history.points++;
-                g_pixel_history.xs[i] = x; g_pixel_history.ys[i] = y;
-                p += used; if (*p) p++;
-            }
-        }
+// Arm through ctl.txt at the affected view, or provide an absolute present
+// threshold at startup. Consume each request so the same view can be sampled again.
+static void pixel_history_read(void) {
+    const char *option = getenv("DM_VK_PIXEL_HISTORY");
+    if (!option || !*option) return;
+    vk_pixel_history_finish();
+    memset(&g_pixel_history, 0, sizeof g_pixel_history);
+    unsigned long long after = 0;
+    int length = 0;
+    int fields = sscanf(option, "%ux%u:%u,%u%n", &g_pixel_history.width,
+                        &g_pixel_history.height, &g_pixel_history.x, &g_pixel_history.y, &length);
+    int valid = fields == 4 && !option[length];
+    if (fields == 4 && option[length] == '#') {
+        int threshold_length = 0;
+        const char *threshold = option + length + 1;
+        valid = *threshold >= '0' && *threshold <= '9' &&
+                sscanf(threshold, "%llu%n", &after, &threshold_length) == 1 && !threshold[threshold_length];
     }
-    if (!g_pixel_history.enabled || g_pixel_history.done) return;
+    setenv("DM_VK_PIXEL_HISTORY", "", 1);
+    if (!valid || g_pixel_history.x >= g_pixel_history.width || g_pixel_history.y >= g_pixel_history.height) {
+        VKLOG("[RED] invalid DM_VK_PIXEL_HISTORY; history disabled");
+        return;
+    }
+    g_pixel_history.after = after;
+    const char *grid = getenv("DM_VK_PIXEL_HISTORY_GRID");
+    unsigned side = grid ? (unsigned)strtoul(grid, NULL, 10) : 1;
+    g_pixel_history.grid = side >= 1 && side <= 8 ? side : 1;
+    const char *list = getenv("DM_VK_PIXEL_HISTORY_POINTS");
+    for (const char *p = list; p && *p;) {
+        unsigned x, y; int used = 0;
+        if (g_pixel_history.points == 64 || sscanf(p, "%u,%u%n", &x, &y, &used) != 2 ||
+            !used || x >= g_pixel_history.width || y >= g_pixel_history.height ||
+            (p[used] && (p[used] != ';' || !p[used + 1]))) {
+            VKLOG("[RED] invalid DM_VK_PIXEL_HISTORY_POINTS; history disabled");
+            return;
+        }
+        unsigned i = g_pixel_history.points++;
+        g_pixel_history.xs[i] = x; g_pixel_history.ys[i] = y;
+        p += used; if (*p) p++;
+    }
+    g_pixel_history.enabled = 1;
+}
+
+static void pixel_history(int mesh, const char *operation, uint32_t count) {
+    if (!g_pixel_history.enabled) return;
     if (g_pixel_history.active && g_tex_frame != g_pixel_history.frame) { vk_pixel_history_finish(); return; }
     if (g_tex_frame < g_pixel_history.after || !S.rt_has_col[0]) return;
     unsigned level = S.rt_has_cview[0] && S.rt_cview[0].set_levels ? S.rt_cview[0].base_level : 0;
@@ -57,9 +73,9 @@ static void pixel_history(int mesh, const char *operation, uint32_t count) {
         char path[1100]; snprintf(path, sizeof path, "%s/pixel-history.tsv", root);
         g_pixel_history.file = fopen(path, "w"); if (!g_pixel_history.file) return;
         g_pixel_history.active = 1; g_pixel_history.frame = g_tex_frame;
-        fprintf(g_pixel_history.file, "# present %llu size %ux%u pixel %u,%u grid %u; valid bit0 colour, bit1 D32 depth; raw little-endian words\n",
+        fprintf(g_pixel_history.file, "# present %llu size %ux%u pixel %u,%u grid %u; valid bit0 colour, bit1 depth; raw little-endian words\n",
                 (unsigned long long)g_tex_frame, width, height, g_pixel_history.x, g_pixel_history.y, g_pixel_history.grid);
-        fprintf(g_pixel_history.file, "event\top\tcount\tmesh\tfirst\tpixel\tthird\tfailed\tcolour_serial\tdepth_serial\tcolour_format\tvalid\tcolour\tdepth\tdt\tdw\tdf\twrite_mask\tx\ty\n");
+        fprintf(g_pixel_history.file, "event\top\tcount\tmesh\tfirst\tpixel\tthird\tfailed\tcolour_serial\tdepth_serial\tcolour_format\tvalid\tcolour\tdepth\tdt\tdw\tdf\twrite_mask\tx\ty\tdepth_format\n");
     }
     unsigned side = g_pixel_history.grid, points = g_pixel_history.points ? g_pixel_history.points : side * side, valid = 0;
     uint32_t values[128] = {0}; unsigned xs[64], ys[64];
@@ -73,7 +89,10 @@ static void pixel_history(int mesh, const char *operation, uint32_t count) {
     const vkfmt_t *f = vk_fmt(S.rt_col[0].d.format);
     if (colour && colour->samples == 1 && (colour->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) &&
         f && !f->compressed && !f->depth && !f->stencil && f->bpb == 4) valid |= 1;
-    if (depth && depth->samples == 1 && depth->fmt == VK_FORMAT_D32_SFLOAT &&
+    unsigned depth_format = depth ? depth->fmt : 0;
+    if (depth && depth->samples == 1 &&
+        (depth_format == VK_FORMAT_D32_SFLOAT || depth_format == VK_FORMAT_D24_UNORM_S8_UINT ||
+         depth_format == VK_FORMAT_D32_SFLOAT_S8_UINT) &&
         (depth->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) valid |= 2;
     if (valid) {
         vk_end_pass_land(); VkBuffer buffer; VkDeviceSize offset;
@@ -99,11 +118,11 @@ static void pixel_history(int mesh, const char *operation, uint32_t count) {
         for (unsigned i = 0; i < points; i++) { memcpy(values + i * 2, mapped + i * 4, 4); memcpy(values + i * 2 + 1, mapped + depth_start + i * 4, 4); }
     }
     unsigned stages[3] = {mesh ? 7u : 0u, 1, mesh ? 6u : 2u};
-    for (unsigned i = 0; i < points; i++) fprintf(g_pixel_history.file, "%u\t%s\t%u\t%d\t%016llx\t%016llx\t%016llx\t%x\t%llu\t%llu\t%u\t%u\t%08x\t%08x\t%u\t%u\t%u\t%x\t%u\t%u\n",
+    for (unsigned i = 0; i < points; i++) fprintf(g_pixel_history.file, "%u\t%s\t%u\t%d\t%016llx\t%016llx\t%016llx\t%x\t%llu\t%llu\t%u\t%u\t%08x\t%08x\t%u\t%u\t%u\t%x\t%u\t%u\t%u\n",
         g_pixel_history.rows, operation, count, mesh, (unsigned long long)S.declared_sh[stages[0]],
         (unsigned long long)S.declared_sh[1], (unsigned long long)S.declared_sh[stages[2]], S.failed_sh,
         (unsigned long long)S.rt_col[0].serial, (unsigned long long)(S.rt_has_dep ? S.rt_dep.serial : 0),
-        format, valid, values[i * 2], values[i * 2 + 1], S.ds.dt, S.ds.dw, S.ds.df, S.chmask.mask, xs[i], ys[i]);
+        format, valid, values[i * 2], values[i * 2 + 1], S.ds.dt, S.ds.dw, S.ds.df, S.chmask.mask, xs[i], ys[i], depth_format);
     g_pixel_history.rows++;
     fflush(g_pixel_history.file);
     if (g_pixel_history.rows == 1024) vk_pixel_history_finish();

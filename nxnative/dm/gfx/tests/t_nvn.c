@@ -984,7 +984,9 @@ int main(void) {
         size_t bytes=4*65536;uint8_t *mem=mmap(NULL,bytes,PROT_READ|PROT_WRITE,MAP_PRIVATE|MAP_ANON,-1,0);
         pool_t physical,virtual;pool_builder_t pb={.mem=mem,.size=bytes,.flags=0x18c};
         EXPECT("physical interval pool initializes",1,h_nvnMemoryPoolInitialize((NVNmemoryPool*)&physical,(NVNmemoryPoolBuilder*)&pb));
-        pb=(pool_builder_t){.size=1048576,.flags=0x200};EXPECT("physical interval virtual pool initializes",1,h_nvnMemoryPoolInitialize((NVNmemoryPool*)&virtual,(NVNmemoryPoolBuilder*)&pb));
+        uint64_t physical_address = 0;
+        EXPECT("ordinary lookup before reserving a virtual range",0,nvn_sparse_resolve_address((uintptr_t)mem,20,&physical_address));
+        pb=(pool_builder_t){.size=4*1048576,.flags=0x200};EXPECT("physical interval virtual pool initializes",1,h_nvnMemoryPoolInitialize((NVNmemoryPool*)&virtual,(NVNmemoryPoolBuilder*)&pb));
         map_req mapping[2]={{.phys=(NVNmemoryPool*)&physical,.poff=0,.voff=65536,.size=4096},{.phys=(NVNmemoryPool*)&physical,.poff=4096,.voff=65536+4096,.size=4096}};
         EXPECT("physical interval maps separate requests",1,h_nvnMemoryPoolMapVirtual((NVNmemoryPool*)&virtual,2,(NVNmappingRequest*)mapping));
         uint64_t identity_generation=nvn_sparse_gen();
@@ -1009,10 +1011,12 @@ int main(void) {
         EXPECT("unmap and rebind restore exactly the same identity",1,original_count==restored_count &&
             !memcmp(original_runs,current_runs,original_count*sizeof *original_runs));
         free(original_runs);free(current_runs);
-        uint64_t physical_address=0;
         EXPECT("indirect interval resolves by address",1,nvn_sparse_resolve_address(address+127,20,&physical_address));
         EXPECT("indirect interval retains its byte offset",1,physical_address==(uintptr_t)mem+127);
         EXPECT("ordinary addresses do not redirect",0,nvn_sparse_resolve_address((uintptr_t)mem,20,&physical_address));
+        EXPECT("cached ordinary address leaves physical output alone",1,
+            nvn_sparse_resolve_address((uintptr_t)mem+4096,20,&physical_address)==0 &&
+            physical_address==(uintptr_t)mem+127);
         EXPECT("physical interval is CPU-readable",1,nvn_sparse_cpu_readable(&virtual,address,8192));
         mapping[1].poff=8192;h_nvnMemoryPoolMapVirtual((NVNmemoryPool*)&virtual,1,(NVNmappingRequest*)&mapping[1]);
         EXPECT("physical interval rejects nonconsecutive pages",0,nvn_sparse_contiguous(&virtual,address,8192,&resolved,&offset));
@@ -1032,6 +1036,20 @@ int main(void) {
         EXPECT("unmapped prefix respects the requested length",1,nvn_sparse_address_prefix(address+4096,&prefix,&physical_address)==2 && prefix==8);
         EXPECT("physical interval rejects empty range",0,nvn_sparse_contiguous(&virtual,address,0,&resolved,&offset));
         EXPECT("physical interval rejects overflowing range",0,nvn_sparse_contiguous(&virtual,address,UINT64_MAX,&resolved,&offset));
+        map_req across = {.phys = (NVNmemoryPool *)&physical, .voff = (2 << 20) - 32768, .size = 65536};
+        h_nvnMemoryPoolMapVirtual((NVNmemoryPool *)&virtual, 1, (NVNmappingRequest *)&across);
+        uint64_t base = (uintptr_t)virtual.mem + across.voff;
+        uint64_t before = nvn_sparse_gen();
+        map_req cut = {.voff = across.voff + 36864, .size = 4096};
+        h_nvnMemoryPoolMapVirtual((NVNmemoryPool *)&virtual, 1, (NVNmappingRequest *)&cut);
+        EXPECT("mapping walk sees a hole after a leaf boundary", 1, nvn_sparse_mapping_since(&virtual, base, across.size, before));
+        EXPECT("mapping walk stops at the requested byte range", 0, nvn_sparse_mapping_since(&virtual, base, 36864, before));
+        before = nvn_sparse_gen();
+        cut.phys = across.phys;
+        cut.poff = 36864;
+        h_nvnMemoryPoolMapVirtual((NVNmemoryPool *)&virtual, 1, (NVNmappingRequest *)&cut);
+        EXPECT("mapping walk sees a remap within adjacent physical bytes", 1, nvn_sparse_mapping_since(&virtual, base, across.size, before));
+        EXPECT("mapping walk only reports newer mappings", 0, nvn_sparse_mapping_since(&virtual, base, across.size, nvn_sparse_gen()));
         EXPECT("virtual range resolves before finalizing the backing",1,nvn_sparse_contiguous(&virtual,address,4096,&resolved,&offset));
         h_nvnMemoryPoolFinalize((NVNmemoryPool*)&physical);
         EXPECT("physical interval rejects finalized backing",0,nvn_sparse_contiguous(&virtual,address,4096,&resolved,&offset));

@@ -15,6 +15,7 @@
 #include <android/hardware_buffer.h>
 #include <dlfcn.h>
 #include <errno.h>
+#include <sched.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -28,6 +29,7 @@ vkdev_t V;
 static uint64_t g_cache_revision, g_cache_saved_revision, g_cache_hits;
 static size_t g_cache_last_size;
 static int g_cache_save_trace, g_pace_skip_compile, g_pace_track_compile;
+static uint64_t g_submit_hitch_ns;
 pthread_mutex_t g_vk_queue_mu = PTHREAD_MUTEX_INITIALIZER;   // VkQueue access is externally synchronized: submissions and presents
 
 static uint64_t vk_monotonic_ns(void) {
@@ -95,6 +97,9 @@ void vk_init(void) {
     g_cache_save_trace = cache_trace && atoi(cache_trace);
     g_pace_skip_compile = skip_compile && atoi(skip_compile);
     g_pace_track_compile = g_pace_skip_compile || (pace_trace && *pace_trace);
+    const char *submit_hitch = getenv("DM_VK_SUBMIT_HITCH_MS");
+    int hitch_ms = submit_hitch ? atoi(submit_hitch) : 0;
+    g_submit_hitch_ns = hitch_ms > 0 ? (uint64_t)hitch_ms * 1000000 : 0;
     void *lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
     if (!lib) die("[vk] libvulkan.so: %s", dlerror());
     p_vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)dlsym(lib, "vkGetInstanceProcAddr");
@@ -492,25 +497,33 @@ finish:
     if (result) AHardwareBuffer_release(ahb);
     return result;
 }
-// Map a zero-copy pool's dma-buf again over [mem, mem+len), read-only and in one piece per chunk.
-int vk_pool_remap_ro(void *mem, size_t len) {
+// Remap the selected part of a tracked pool onto its existing DMA buffer, in
+// one piece per backing chunk. Compaction restores the original permissions.
+static int vk_pool_remap_part_ro(void *mem, size_t pool_size, size_t offset, size_t len) {
     int rc = 0, changed = 0; uint64_t done = 0;
+    uint64_t begin = (uintptr_t)mem + offset, end = begin + len;
     pthread_rwlock_rdlock(&g_pool_mu);
     for (int i = 0; i < g_npool && !rc; i++) {
-        vkpool_t *p = g_pool[i]; if (p->base != (uint64_t)(uintptr_t)mem || p->end - p->base != len) continue;
-        if (!p->zero_copy) { if (!p->shadow && !p->lazy && (p->flags&0x38)!=NVN_MEMORY_POOL_FLAGS_GPU_NO_ACCESS) { rc = -1; break; } done += p->hi - p->lo; continue; }   // copied/CPU-only pools already retain their original mappings
+        vkpool_t *p = g_pool[i];
+        if (p->base != (uint64_t)(uintptr_t)mem || p->end - p->base != pool_size || p->hi <= begin || p->lo >= end) continue;
+        uint64_t lo = p->lo > begin ? p->lo : begin;
+        uint64_t hi = p->hi < end ? p->hi : end;
+        if (!p->zero_copy) { if (!p->shadow && !p->lazy && (p->flags&0x38)!=NVN_MEMORY_POOL_FLAGS_GPU_NO_ACCESS) { rc = -1; break; } done += hi - lo; continue; }   // copied/CPU-only pools already retain their original mappings
         int sv[2], fds[16], nfd = -1; if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv)) { rc = -1; break; }
         if (!AHardwareBuffer_sendHandleToUnixSocket(p->ahb, sv[0])) nfd = recv_fds(sv[1], fds, 16);
         close(sv[0]); close(sv[1]);
-        void *at = (void *)nvn_vm_address((void *)(uintptr_t)p->lo);
-        rc = nfd >= 1 && mmap(at, p->hi - p->lo, PROT_READ, MAP_SHARED | MAP_FIXED, fds[0], 0) == at ? 0 : -1;
+        void *at = (void *)nvn_vm_address((void *)(uintptr_t)lo);
+        rc = nfd >= 1 && mmap(at, hi - lo, PROT_READ, MAP_SHARED | MAP_FIXED, fds[0], (off_t)(lo - p->lo)) == at ? 0 : -1;
         for (int k = 0; k < nfd; k++) close(fds[k]);
-        if (!rc) { done += p->hi - p->lo; changed = 1; }
+        if (!rc) { done += hi - lo; changed = 1; }
     }
     pthread_rwlock_unlock(&g_pool_mu);
-    if (!rc && done == len) return NVN_DIRTY_REMAP_COMPLETE;
+    // CPU-only and copied pools already keep their original mappings. Treating
+    // a range of only those pools as remapped would dirty its writable pages.
+    if (!rc && done == len) return changed ? NVN_DIRTY_REMAP_COMPLETE : NVN_DIRTY_REMAP_ALREADY_COMPACT;
     return changed ? NVN_DIRTY_REMAP_PARTIAL : NVN_DIRTY_REMAP_UNCHANGED;
 }
+int vk_pool_remap_ro(void *mem, size_t len) { return vk_pool_remap_part_ro(mem, len, 0, len); }
 static void pool_copy_back(vkpool_t *p) {   // the pages go back to anonymous memory with the buffer's contents (the game may reuse the memory)
     uint64_t size = p->hi - p->lo; uint8_t *mem = (uint8_t *)(uintptr_t)p->lo;
     // Restore one page-aligned chunk at a time. A whole-pool save duplicated up
@@ -774,12 +787,23 @@ void vk_pools_sync(VkCommandBuffer cb) {
 struct vksub; static void pools_copy_back(const struct vksub *s);
 
 // ---------------- submission slots ----------------
-#define NSLOT 6
-static int submission_slots(void){
-    static int count;if(!count){const char *option=getenv("DM_VK_INFLIGHT");count=NSLOT;
-        if(option){char *end;long value=strtol(option,&end,10);if(end==option || *end || value<1 || value>NSLOT)die("[RED] DM_VK_INFLIGHT must be between 1 and %d",NSLOT);count=(int)value;}
-        VKLOG("submission slots: %d",count);
-    }return count;
+// Games with many short submissions can fill six slots while the GPU and completion thread are still retiring earlier work.
+enum { DEFAULT_SUBMISSION_SLOTS = 6, MAX_SUBMISSION_SLOTS = 24 };
+static int submission_slots(void) {
+    static int count;
+    if (!count) {
+        const char *option = getenv("DM_VK_INFLIGHT");
+        count = DEFAULT_SUBMISSION_SLOTS;
+        if (option) {
+            char *end;
+            long value = strtol(option, &end, 10);
+            if (end == option || *end || value < 1 || value > MAX_SUBMISSION_SLOTS)
+                die("[RED] DM_VK_INFLIGHT must be between 1 and %d", MAX_SUBMISSION_SLOTS);
+            count = (int)value;
+        }
+        VKLOG("submission slots: %d", count);
+    }
+    return count;
 }
 #define MAIN_CBS 32   // (allocated as used: DM_VK_PASS_SPLIT cuts inside passes as well)
 // GPU time: a timestamp at the start and end of each submission's main command buffer (one queue: their sum is the time the GPU was busy)
@@ -792,7 +816,8 @@ static VkQueryPool g_tsq; uint64_t g_gpu_ns;
 enum { CQ = 64 };
 static VkQueryPool g_cq;
 #define SCRATCH_BLOCK (8u << 20)
-typedef struct { VkBuffer b; VkDeviceMemory m; uint8_t *p; VkDeviceSize size, used;unsigned idle; int gpu_only, touched; } scratch_blk;
+enum scratch_kind { SCRATCH_HOST, SCRATCH_DEVICE, SCRATCH_TEXELS };
+typedef struct { VkBuffer b; VkDeviceMemory m; uint8_t *p; VkDeviceSize size, used;unsigned idle; enum scratch_kind kind;int touched; } scratch_blk;
 static uint64_t g_scratch_live,g_scratch_peak,g_scratch_released;
 void vk_scratch_stats(uint64_t *live,uint64_t *peak,uint64_t *released){*live=__atomic_load_n(&g_scratch_live,__ATOMIC_RELAXED);*peak=__atomic_load_n(&g_scratch_peak,__ATOMIC_RELAXED);*released=__atomic_load_n(&g_scratch_released,__ATOMIC_RELAXED);}
 static VkDeviceSize scratch_block_size(void){static VkDeviceSize size;if(!size){const char *e=getenv("DM_VK_SCRATCH_MB");size=e && atoi(e)>0?(VkDeviceSize)atoi(e)<<20:SCRATCH_BLOCK;}return size;}
@@ -810,6 +835,7 @@ struct vksub {
     int timestamp_started_early;
     uint64_t compile_wait_ns;
     uint64_t trace_begin_ns, trace_first_submit_ns;
+    uint64_t hitch_begin, hitch_lock, hitch_compact, hitch_recycle, hitch_replay, hitch_mp_calls, hitch_mp_ns, hitch_cpu;
     uint64_t fence;   // the fence this slot last committed with (0 = never)
     int ncq;          // timestamp counter queries used in this submission (g_cq)
     VkQueryPool oq; uint32_t noq,occ_highwater;int occ_ready;
@@ -827,7 +853,7 @@ struct vksub {
 };
 enum { GW_SUB = 64 };
 static uint64_t g_cb_bytes, g_cb_ns; static int g_cb_full;   // pools_copy_back's totals (its line every 300 submissions)
-static vksub_t g_slot[NSLOT]; static int g_cur = -1; uint64_t g_cmd_gen;   // g_cmd_gen: main command buffers begun (gfx_vk_exec.c bind cache)
+static vksub_t g_slot[MAX_SUBMISSION_SLOTS]; static int g_cur = -1; uint64_t g_cmd_gen;   // g_cmd_gen: main command buffers begun (gfx_vk_exec.c bind cache)
 static void pools_copy_back(const struct vksub *s) {
     struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
     // DM_VK_COPYBACK_RANGES=1: a copied pool takes back only what this submission's GPU work touched - a pool with a recorded write comes back whole,
@@ -862,7 +888,7 @@ static VkCommandBuffer g_slot_main_cb(void) { return g_slot[g_cur].main; }
 // DM_VK_PASS_TIMES=1: a timestamp before and after every render pass (the replay's per-frame line then lists the passes that cost the most GPU time)
 enum { PASSQ = 128 };   // passes timed per submission
 static VkQueryPool g_pq;
-typedef struct { uint32_t w, h, fmt, draws, fidx; uint64_t compute, first[3], sequence; } pass_meta;   // fidx: legacy positional bucket; first/sequence retain actual shader identity
+typedef struct { uint32_t w, h, fmt, draws, fidx, scissor_divisor; uint64_t compute, first[3], sequence; } pass_meta;   // fidx: legacy positional bucket; first/sequence retain actual shader identity
 enum { FPASSQ = 512 }; static int g_fpass;   // passes of the frame so far
 static unsigned g_pass_stride, g_pass_phase = 1;
 static int g_pass_selected, g_pass_steps;
@@ -874,26 +900,26 @@ void vk_pass_frame(void) {
         g_pass_phase ^= g_pass_phase << 5;
     }
 }
-static pass_meta g_pmeta[NSLOT][PASSQ]; static int g_npass[NSLOT];
+static pass_meta g_pmeta[MAX_SUBMISSION_SLOTS][PASSQ]; static int g_npass[MAX_SUBMISSION_SLOTS];
 static double g_pacc[FPASSQ]; static uint32_t g_pcnt[FPASSQ]; static pass_meta g_plast[FPASSQ]; static int g_pmax;   // by the pass's place in its frame (the completion thread adds)
 static uint64_t g_pass_seen, g_pass_read;
 static pthread_mutex_t g_pass_stats_mu=PTHREAD_MUTEX_INITIALIZER;
 #include "gfx_vk_pass_keys.inc"
-static void step_ts(int end, uint32_t w, uint32_t h, uint32_t fmt, uint32_t draws, uint64_t compute) {
+static void step_ts(int end, uint32_t w, uint32_t h, uint32_t fmt, uint32_t draws, uint64_t compute, uint32_t scissor_divisor) {
     if (!g_pass_stride || g_cur < 0) return;
     int *n = &g_npass[g_cur], ordinal = g_fpass;
     if (end) { g_fpass++; g_pass_steps++; }
     else g_pass_selected = *n < PASSQ && (unsigned)ordinal % g_pass_stride == g_pass_phase % g_pass_stride;
     if (!g_pass_selected) return;
     vkCmdWriteTimestamp(g_slot_main_cb(), end ? VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT : VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, g_pq, (uint32_t)(g_cur * PASSQ * 2 + *n * 2 + end));
-    if (end) { pass_meta *m=&g_pmeta[g_cur][*n];*m=(pass_meta){.w=w,.h=h,.fmt=fmt,.draws=draws,.fidx=(uint32_t)(ordinal < FPASSQ - 1 ? ordinal : FPASSQ - 1),.compute=compute};
+    if (end) { pass_meta *m=&g_pmeta[g_cur][*n];*m=(pass_meta){.w=w,.h=h,.fmt=fmt,.draws=draws,.fidx=(uint32_t)(ordinal < FPASSQ - 1 ? ordinal : FPASSQ - 1),.compute=compute,.scissor_divisor=scissor_divisor};
         if(!compute){memcpy(m->first,g_pass_first,sizeof m->first);m->sequence=g_pass_sequence;}(*n)++; g_pass_selected = 0; }
 }
-void vk_pass_ts(int end, uint32_t w, uint32_t h, uint32_t fmt, uint32_t draws) {
-    step_ts(end,w,h,fmt,draws,0);
+void vk_pass_ts(int end, uint32_t w, uint32_t h, uint32_t fmt, uint32_t draws, uint32_t scissor_divisor) {
+    step_ts(end,w,h,fmt,draws,0,scissor_divisor);
     if (!end && g_pass_selected) { memset(g_pass_first, 0, sizeof g_pass_first); memset(g_pass_previous, 0, sizeof g_pass_previous); g_pass_sequence = 0; }
 }
-void vk_compute_ts(int end, uint64_t key, uint32_t x, uint32_t y, uint32_t z) { step_ts(end,x,y,z,0,key); }
+void vk_compute_ts(int end, uint64_t key, uint32_t x, uint32_t y, uint32_t z) { step_ts(end,x,y,z,0,key,0); }
 void vk_pass_report(void) {   // the most expensive passes since the last report, then the counters start again
     if (!g_pq) return;
     pthread_mutex_lock(&g_pass_stats_mu);
@@ -923,12 +949,13 @@ static void slots_init(void) {
     VkSemaphoreTypeCreateInfo ti = {VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO, NULL, VK_SEMAPHORE_TYPE_TIMELINE, 0};
     VkSemaphoreCreateInfo si = {VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &ti};
     VKCHK(vkCreateSemaphore(V.dev, &si, NULL, &g_timeline));
-    VkQueryPoolCreateInfo qi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, 2 * NSLOT};
+    const int slots = submission_slots();
+    VkQueryPoolCreateInfo qi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, 2 * slots};
     if (V.props.limits.timestampComputeAndGraphics && vkCreateQueryPool(V.dev, &qi, NULL, &g_tsq)) g_tsq = VK_NULL_HANDLE;
-    VkQueryPoolCreateInfo cqi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, NSLOT * CQ};
+    VkQueryPoolCreateInfo cqi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, slots * CQ};
     if (!g_tsq || vkCreateQueryPool(V.dev, &cqi, NULL, &g_cq)) g_cq = VK_NULL_HANDLE;
-    { const char *e = getenv("DM_VK_PASS_TIMES"); if (e && atoi(e)) { VkQueryPoolCreateInfo pq = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, NSLOT * PASSQ * 2}; if (vkCreateQueryPool(V.dev, &pq, NULL, &g_pq)) g_pq = VK_NULL_HANDLE; } }
-    for (int i = 0; i < NSLOT; i++) {
+    { const char *e = getenv("DM_VK_PASS_TIMES"); if (e && atoi(e)) { VkQueryPoolCreateInfo pq = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, NULL, 0, VK_QUERY_TYPE_TIMESTAMP, slots * PASSQ * 2}; if (vkCreateQueryPool(V.dev, &pq, NULL, &g_pq)) g_pq = VK_NULL_HANDLE; } }
+    for (int i = 0; i < slots; i++) {
         // not TRANSIENT, and reset by command buffer (see slot_recycle)
         VkCommandPoolCreateInfo ci = {VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, NULL, VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT, V.qf};
         VKCHK(vkCreateCommandPool(V.dev, &ci, NULL, &g_slot[i].pool));
@@ -937,10 +964,20 @@ static void slots_init(void) {
     }
 }
 uint64_t vk_fence_done(void) { return __atomic_load_n(&g_done, __ATOMIC_ACQUIRE); }   // written under g_done_mu (for the waiters) with a release store
+static void report_fence_wait(const char *phase, uint64_t fence, uint64_t begin) {
+    if (!begin) return;
+    uint64_t end = vk_monotonic_ns();
+    if (end - begin >= g_submit_hitch_ns)
+        DM_REPORT_LOG("[fence wait] phase=%s fence=%llu tid=%d begin_ns=%llu end_ns=%llu ms=%.3f",
+            phase, (unsigned long long)fence, (int)gettid(), (unsigned long long)begin,
+            (unsigned long long)end, (end - begin) / 1e6);
+}
 static void wait_fence(uint64_t f) {
     if (!f) return;
     VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, NULL, 0, 1, &g_timeline, &f};
+    uint64_t start = g_submit_hitch_ns ? vk_monotonic_ns() : 0;
     vkWaitSemaphores(V.dev, &wi, UINT64_MAX);
+    report_fence_wait("timeline", f, start);
 }
 // The slot's command buffers are reset on the completion thread once its submission is done (completion_main), not when the replay begins them again: an
 // implicit reset at vkBeginCommandBuffer took 7% of Xenoblade Chronicles 3's replay thread at a submission's start and more at every part (its battles
@@ -1030,11 +1067,21 @@ void vk_cmd_sync_host(void) {   // caller has ended its pass and landed deferred
     if(idle<0){const char *e=getenv("DM_VK_HOST_SYNC");idle=e && !strcmp(e,"idle");
         if(!idle){VkFenceCreateInfo ci={.sType=VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};VKCHK(vkCreateFence(V.dev,&ci,NULL,&fence));}}
     if(fence)VKCHK(vkResetFences(V.dev,1,&fence));
+    uint64_t wait_begin = g_submit_hitch_ns ? vk_monotonic_ns() : 0;
     pthread_mutex_lock(&g_vk_queue_mu);
+    uint64_t queue_locked = wait_begin ? vk_monotonic_ns() : 0;
     if (s->trace_begin_ns && !s->trace_first_submit_ns) s->trace_first_submit_ns = vk_monotonic_ns();
     VkResult result=vkQueueSubmit(V.q,1,&submit,fence);
+    uint64_t submitted = wait_begin ? vk_monotonic_ns() : 0;
     if(idle && result==VK_SUCCESS)result=vkQueueWaitIdle(V.q);pthread_mutex_unlock(&g_vk_queue_mu);
     if(!idle && result==VK_SUCCESS)result=vkWaitForFences(V.dev,1,&fence,VK_TRUE,UINT64_MAX);
+    if (wait_begin) {
+        uint64_t end = vk_monotonic_ns();
+        if (end - wait_begin >= g_submit_hitch_ns)
+            DM_REPORT_LOG("[replay host wait] fence=%llu tid=%d begin_ns=%llu end_ns=%llu queue_ms=%.3f submit_ms=%.3f wait_ms=%.3f",
+                (unsigned long long)(g_fence + 1), (int)gettid(), (unsigned long long)wait_begin, (unsigned long long)end,
+                (queue_locked - wait_begin) / 1e6, (submitted - queue_locked) / 1e6, (end - submitted) / 1e6);
+    }
     if(result!=VK_SUCCESS){vk_report_failed_submit(result);die("[vk] host synchronization failed: %d",result);}
     s->timestamp_started_early = g_tsq != VK_NULL_HANDLE;
     // Reuse the completed current command buffers, so repeated indirect spill
@@ -1051,11 +1098,13 @@ VkCommandBuffer vk_upload_cmd(void) {
     if (!s->up_used) { VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}; VKCHK(vkBeginCommandBuffer(s->up, &bi)); s->up_used = 1; g_up_gen++; }
     return s->up;
 }
-static scratch_blk *scratch_take(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off, int gpu_only) {
-    vksub_t *s = cur(); if (!align) align = 16;VkDeviceSize blk=scratch_block_size();
+static scratch_blk *scratch_take(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off, enum scratch_kind kind) {
+    vksub_t *s = cur(); if (!align) align = 16;
+    VkDeviceSize blk = kind == SCRATCH_TEXELS ? (64u << 10) : scratch_block_size();
+    int gpu_only = kind != SCRATCH_HOST;
     for (int i = 0; i < s->nblk; i++) {
         scratch_blk *b = &s->blk[i]; VkDeviceSize o = (b->used + align - 1) & ~(align - 1);
-        if (b->gpu_only != gpu_only) continue;
+        if (b->kind != kind) continue;
         // A tiny uniform must not keep an otherwise idle loading-sized buffer
         // alive. Ordinary requests use the bounded base-sized blocks instead.
         if(n<=blk && b->size>blk)continue;
@@ -1063,7 +1112,7 @@ static scratch_blk *scratch_take(VkDeviceSize n, VkDeviceSize align, VkBuffer *b
     }
     if (s->nblk == s->capblk) { s->capblk = s->capblk ? 2 * s->capblk : 8; s->blk = realloc(s->blk, s->capblk * sizeof *s->blk); }
     scratch_blk *b = &s->blk[s->nblk++]; memset(b, 0, sizeof *b);
-    b->gpu_only = gpu_only;
+    b->kind = kind;
     b->size = n > blk ? (n + 0xffff) & ~0xffffull : blk;
     VkBufferCreateInfo bi = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, NULL, 0, b->size, POOL_USAGE, VK_SHARING_MODE_EXCLUSIVE};
     VKCHK(vkCreateBuffer(V.dev, &bi, NULL, &b->b));
@@ -1081,15 +1130,18 @@ static scratch_blk *scratch_take(VkDeviceSize n, VkDeviceSize align, VkBuffer *b
     b->used = n; b->touched = 1; *buf = b->b; *off = 0; return b;
 }
 void *vk_scratch(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
-    scratch_blk *b = scratch_take(n, align, buf, off, 0);
+    scratch_blk *b = scratch_take(n, align, buf, off, SCRATCH_HOST);
     return b->p + *off;
 }
 void vk_scratch_gpu(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
-    scratch_take(n, align, buf, off, 1);
+    scratch_take(n, align, buf, off, SCRATCH_DEVICE);
+}
+void vk_scratch_texels(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
+    scratch_take(n, align, buf, off, SCRATCH_TEXELS);
 }
 void vk_scratch_gpu_rewind(void) {
     vksub_t *s = cur();
-    for (int i = 0; i < s->nblk; i++) if (s->blk[i].gpu_only) s->blk[i].used = 0;
+    for (int i = 0; i < s->nblk; i++) if (s->blk[i].kind == SCRATCH_DEVICE) s->blk[i].used = 0;
 }
 const void *vk_scratch_read(VkBuffer buf, VkDeviceSize off, VkDeviceSize n) {
     vksub_t *s = cur();
@@ -1180,6 +1232,7 @@ void img_sub_free_(void *s) { img_sub_free((imgsub *)s); }
 void vk_free_completed_image(VkImage i,VkDeviceMemory m,void *sub){vkDestroyImage(V.dev,i,NULL);if(sub)img_sub_free((imgsub*)sub);else if(m)vk_memory_free(V.dev,m,NULL);}
 void vk_defer_free_image(VkImage i, VkDeviceMemory m) { df_add(1, (void *)i, (void *)m); }
 void vk_defer_free_view(VkImageView v) { df_add(2, (void *)v, NULL); }
+void vk_defer_free_buffer_view(VkBufferView v) { df_add(3, (void *)v, NULL); }
 // Descriptor pools: the allocator counts what each set takes and moves to a new pool before any count runs out. Adreno's driver does not refuse an
 // allocation past a pool's sizes: it succeeds and the submission then fails as a whole at vkEndCommandBuffer (VK_ERROR_OUT_OF_HOST_MEMORY; NEO's
 // handheld frames with 32-slot texture arrays crossed the old 8192 combined-sampler limit at about the 712th draw)
@@ -1227,9 +1280,147 @@ void mtl_init(void) { vk_init(); }
 // The Metal backend warms the device and the shader map here, before the first submission and outside the graphics gate (nvn_mtl.h); the Vulkan
 // backend's equivalent is the device itself, so it comes up before the gate rather than inside it. vk_init is idempotent -- submit_begin calls it too.
 void mtl_prepare(void) { vk_init(); }
+
+static unsigned vk_process_map_count(void) {
+    FILE *maps = fopen("/proc/self/maps", "re");
+    if (!maps) return 0;
+    unsigned count = 0;
+    char buffer[8192];
+    size_t bytes;
+    while ((bytes = fread(buffer, 1, sizeof buffer, maps)) != 0)
+        for (size_t i = 0; i < bytes; ++i) count += buffer[i] == '\n';
+    if (ferror(maps)) count = 0;
+    fclose(maps);
+    return count;
+}
+
+typedef struct { uint64_t at, calls; unsigned count; } vk_map_sample;
+static pthread_once_t g_map_census_once = PTHREAD_ONCE_INIT;
+static pthread_mutex_t g_map_census_mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_map_census_cv = PTHREAD_COND_INITIALIZER;
+static int g_map_census_ready, g_map_census_pending, g_map_census_trace;
+static unsigned long g_map_census_floor;
+static uint64_t g_map_census_calls, g_map_census_valid_after;
+static vk_map_sample g_map_sample;
+
+static void *vk_map_census_main(void *arg) {
+    (void)arg;
+    pthread_setname_np(pthread_self(), "dm map census");
+    // The replay thread may be pinned to a single fast core. Let the census
+    // run on the process's normal CPU set so it can run alongside replay.
+    cpu_set_t allowed;
+    if (!sched_getaffinity(getpid(), sizeof allowed, &allowed))
+        sched_setaffinity(0, sizeof allowed, &allowed);
+    for (;;) {
+        pthread_mutex_lock(&g_map_census_mu);
+        while (!g_map_census_pending) pthread_cond_wait(&g_map_census_cv, &g_map_census_mu);
+        uint64_t calls = g_map_census_calls;
+        int tracing = g_map_census_trace;
+        unsigned long floor = g_map_census_floor;
+        pthread_mutex_unlock(&g_map_census_mu);
+
+        uint64_t start = vk_monotonic_ns();
+        unsigned count = vk_process_map_count();
+        uint64_t end = vk_monotonic_ns();
+        pthread_mutex_lock(&g_map_census_mu);
+        int accepted = start >= g_map_census_valid_after;
+        if (accepted) g_map_sample = (vk_map_sample){start, calls, count};
+        g_map_census_pending = 0;
+        pthread_mutex_unlock(&g_map_census_mu);
+        if (accepted && tracing)
+            DM_REPORT_LOG("[dirty-maps] time_ns=%llu maps=%u floor=%lu census_ms=%.3f defer=%d",
+                (unsigned long long)end, count, floor, (end - start) / 1e6, count && count < floor);
+    }
+    return NULL;
+}
+
+static void vk_map_census_start(void) {
+    pthread_t thread;
+    if (!pthread_create(&thread, NULL, vk_map_census_main, NULL)) {
+        pthread_detach(thread);
+        g_map_census_ready = 1;
+    }
+}
+
+static void vk_map_census_request(uint64_t after_compaction, int tracing, unsigned long floor) {
+    pthread_mutex_lock(&g_map_census_mu);
+    if (after_compaction) {
+        if (after_compaction > g_map_census_valid_after) g_map_census_valid_after = after_compaction;
+        g_map_sample.at = 0;
+    }
+    if (!g_map_census_pending) {
+        uint64_t calls, pages, ns;
+        nvn_dirty_mp_stats(&calls, &pages, &ns);
+        if (!g_map_sample.at || calls - g_map_sample.calls >= 4096 ||
+            vk_monotonic_ns() - g_map_sample.at >= 250000000) {
+            g_map_census_calls = calls;
+            g_map_census_trace = tracing;
+            g_map_census_floor = floor;
+            g_map_census_pending = 1;
+            pthread_cond_signal(&g_map_census_cv);
+        }
+    }
+    pthread_mutex_unlock(&g_map_census_mu);
+}
+
+static int vk_compact_run(void) {
+    return nvn_dirty_sliced() ? nvn_dirty_defrag_slice(vk_pool_remap_part_ro) : nvn_dirty_defrag(vk_pool_remap_ro);
+}
+static void vk_compact_report(int at_present, unsigned maps, int remapped, uint64_t begin, uint64_t end) {
+    if (remapped || end - begin >= 1000000)
+        DM_REPORT_LOG("[dirty-compact] phase=%s begin_ns=%llu end_ns=%llu maps=%u ranges=%d duration_ms=%.3f",
+            at_present ? "present" : "submit", (unsigned long long)begin, (unsigned long long)end,
+            maps, remapped, (end - begin) / 1e6);
+}
+int vk_compact_dirty_pools(int at_present) {
+    const char *trace = getenv("DM_VK_DIRTY_COMPACT_TRACE");
+    const char *floor_setting = getenv("DM_VK_DIRTY_MAP_FLOOR");
+    int tracing = trace ? atoi(trace) : 0;
+    unsigned long floor = floor_setting ? strtoul(floor_setting, NULL, 10) : 0;
+    // Keep this opt-in and leave room for mappings made outside dirty tracking.
+    if (floor > 24576) floor = 0;
+    if (!floor && tracing != 1) {
+        if (!tracing) return vk_compact_run();
+        uint64_t begin = vk_monotonic_ns();
+        int remapped = vk_compact_run();
+        vk_compact_report(at_present, 0, remapped, begin, vk_monotonic_ns());
+        return remapped;
+    }
+
+    pthread_once(&g_map_census_once, vk_map_census_start);
+    if (!g_map_census_ready) return vk_compact_run();
+
+    pthread_mutex_lock(&g_map_census_mu);
+    uint64_t calls, pages, ns;
+    nvn_dirty_mp_stats(&calls, &pages, &ns);
+    vk_map_sample sample = g_map_sample;
+    pthread_mutex_unlock(&g_map_census_mu);
+
+    // A protection change can split a mapping at each end. Reuse a recent
+    // census only while those changes still leave space below the floor. If the
+    // worker falls behind, keep running maintenance on the regular cadence.
+    uint64_t age = vk_monotonic_ns() - sample.at, new_calls = calls - sample.calls;
+    int defer = sample.count && age < 750000000 && sample.count < floor && new_calls < (floor - sample.count) / 2;
+    if (defer) {
+        vk_map_census_request(0, tracing, floor);
+        return 0;
+    }
+
+    uint64_t begin = vk_monotonic_ns();
+    int remapped = vk_compact_run();
+    uint64_t end = vk_monotonic_ns();
+    // A maps read and the remap contend for the process mapping lock. Submit
+    // new requests after compaction and discard any older in-flight samples.
+    vk_map_census_request(remapped ? end : 0, tracing, floor);
+    if (tracing) vk_compact_report(at_present, sample.count, remapped, begin, end);
+    return remapped;
+}
+
 void mtl_sub_begin(void) {
     vk_init();
+    uint64_t hitch = g_submit_hitch_ns ? vk_monotonic_ns() : 0;
     pthread_mutex_lock(&g_sub_lock);
+    uint64_t locked = hitch ? vk_monotonic_ns() : 0;
     // DM_VK_FENCE_TRACE=1: monotonic stage times from recording to CPU-visible completion.
     static int trace = -1;
     if (trace < 0) { const char *e = getenv("DM_VK_FENCE_TRACE"); trace = e && atoi(e); }
@@ -1238,13 +1429,24 @@ void mtl_sub_begin(void) {
     // another present. dma-buf VMAs do not merge after mprotect, so maintenance
     // must follow protection work, rather than wait for 300 presented frames.
     static uint64_t maintained;uint64_t calls,pages,ns;nvn_dirty_mp_stats(&calls,&pages,&ns);
-    if(calls-maintained>=1024){maintained=calls;int merged=nvn_dirty_defrag(vk_pool_remap_ro);
-        if(merged)VKLOG("dirty-page tracking: compacted %d pool mappings during submission",merged);}
+    if (calls - maintained >= (nvn_dirty_sliced() ? 256u : 1024u)) {
+        maintained = calls;
+        int merged = vk_compact_dirty_pools(0);
+        if (merged && !nvn_dirty_sliced()) VKLOG("dirty-page tracking: compacted %d pool mappings during submission", merged);
+    }
     // the next slot of the ring (g_cur is -1 between submissions, so it cannot say where the ring is: every submission took slot 0 and waited in slot_recycle
     // for the one before to finish on the GPU, which kept the replay of a frame from overlapping the GPU work of the last)
     static int next; g_cur=next;next=(next+1)%submission_slots();vksub_t *s=&g_slot[g_cur];
     s->trace_begin_ns = begin; s->trace_first_submit_ns = 0;
+    if (hitch) {
+        s->hitch_begin = hitch;
+        s->hitch_lock = locked;
+        s->hitch_compact = vk_monotonic_ns();
+        s->hitch_mp_calls = calls;
+        s->hitch_mp_ns = ns;
+    }
     slot_recycle(s);
+    if (hitch) s->hitch_recycle = vk_monotonic_ns();
     s->iso_retired=s->fence; s->niso_used=0; s->nregular_used=1; s->in_iso=0;
     vk_memory_census();   // replay-thread snapshot: no concurrent image uploads
     s->npost = 0; s->up_used = 0; s->ngw = 0; s->gmem_valid=0; s->ngmem_logs=0;
@@ -1269,6 +1471,12 @@ void mtl_sub_begin(void) {
         if (g_pass_stride) vkCmdResetQueryPool(s->main, g_pq, (uint32_t)(g_cur * PASSQ * 2), PASSQ * 2);
     }
     vk_exec_reset();
+    if (hitch) {
+        struct timespec cpu;
+        clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
+        s->hitch_cpu = (uint64_t)cpu.tv_sec * 1000000000ull + cpu.tv_nsec;
+        s->hitch_replay = vk_monotonic_ns();
+    }
 }
 void mtl_sub_event(volatile uint32_t *val, uint32_t mode, uint32_t v) { post((post_op){.kind=1,.val=val,.mode=mode,.v=v,.q=-1}); }
 void mtl_sub_counter(uint64_t addr, uint32_t type) {
@@ -1343,14 +1551,32 @@ void vk_copy_texture_source(const void *address, uint64_t size) {
 }
 
 typedef struct {
-    uint64_t base, end;
+    uint64_t base, end, address, length;
+    int mapping;
 } copy_pool_range;
 
 static int copy_pool_range_at(uint64_t addr, uint64_t size, copy_pool_range *range) {
-    vkpool_t *p = pool_of(addr, size, 1, 0);
-    if (!p) p = pool_of(addr, 1, 1, 0);
-    if (!p || size > p->end - addr || !pool_has_gpu_access(p)) return 0;
-    *range = (copy_pool_range){p->base, p->end};
+    vkpool_t *p = pool_of(addr, size, 0, 0);
+    if (!p) p = pool_of(addr, 1, 0, 0);
+    int mapped = 0;
+    if (!p && vk_atlas_enabled()) {
+        int nvn_sparse_address_prefix(uint64_t address, uint64_t *bytes, uint64_t *physical_address);
+        uint64_t physical;
+        mapped = nvn_sparse_address_prefix(addr, &size, &physical);
+        if (mapped < 0 || !size) return 0;
+        if (mapped == 2) {
+            *range = (copy_pool_range){.length = size, .mapping = mapped};
+            return 1;
+        }
+        if (mapped == 1) {
+            addr = physical;
+            p = pool_of(addr, size, 0, 0);
+            if (!p) p = pool_of(addr, 1, 0, 0);
+        }
+    }
+    if (!p || size > p->end - addr ||
+        (mapped ? !(p->flags & NVN_MEMORY_POOL_FLAGS_PHYSICAL) : !pool_has_gpu_access(p))) return 0;
+    *range = (copy_pool_range){p->base, p->end, addr, size, mapped};
     return 1;
 }
 
@@ -1382,23 +1608,49 @@ void mtl_sub_copy(uint64_t src, uint64_t dst, uint64_t n) {
     vk_end_pass_land();
     VkCommandBuffer cb = vk_cmd();
     vk_img_barrier_all(cb);
-    // NVN copies may cross Android's backing-buffer boundaries inside a
-    // single pool. Skywalker Saga's font atlas uploads span those boundaries.
+    // Split on both virtual mappings and the Vulkan backing-buffer boundaries.
+    // Unmapped source bytes are zero and unmapped destinations discard writes.
+    uint64_t source_start = 0, destination_start = 0;
     for (uint64_t done = 0; done < n;) {
-        uint64_t from = src + done, to = dst + done, size = n - done;
-        vkpool_t *sp = copy_pool_chunk(from, size, source);
+        if (done - source_start == source.length) {
+            source_start = done;
+            if (!copy_pool_range_at(src + done, n - done, &source))
+                die("[RED] [vk] buffer copy source has invalid sparse backing at %#llx", (unsigned long long)(src + done));
+        }
+        if (done - destination_start == destination.length) {
+            destination_start = done;
+            if (!copy_pool_range_at(dst + done, n - done, &destination))
+                die("[RED] [vk] buffer copy destination has invalid sparse backing at %#llx", (unsigned long long)(dst + done));
+        }
+        uint64_t from = source.address + done - source_start;
+        uint64_t to = destination.address + done - destination_start;
+        uint64_t size = source.length - (done - source_start);
+        uint64_t writable = destination.length - (done - destination_start);
+        if (size > writable) size = writable;
+        if (destination.mapping == 2) { done += size; continue; }
         vkpool_t *dp = copy_pool_chunk(to, size, destination);
-        if (!sp || !dp) die("[RED] [vk] buffer copy's registered pool changed during replay");
-        if (size > sp->hi - from) size = sp->hi - from;
+        if (!dp) die("[RED] [vk] buffer copy's destination pool changed during replay");
         if (size > dp->hi - to) size = dp->hi - to;
-        VkBufferCopy region = {from - sp->lo, to - dp->lo, size};
-        vkCmdCopyBuffer(cb, vk_pool_buffer(sp), vk_pool_buffer(dp), 1, &region);
+        VkBuffer db = destination.mapping ? vk_pool_sparse_buffer(dp) : vk_pool_buffer(dp);
+        if (source.mapping == 2) {
+            if (((to - dp->lo) | size) & 3) die("[RED] [vk] unaligned buffer fill from an unmapped source");
+            vkCmdFillBuffer(cb, db, to - dp->lo, size, 0);
+        } else {
+            vkpool_t *sp = copy_pool_chunk(from, size, source);
+            if (!sp) die("[RED] [vk] buffer copy's source pool changed during replay");
+            if (size > sp->hi - from) size = sp->hi - from;
+            VkBuffer sb = source.mapping ? vk_pool_sparse_buffer(sp) : vk_pool_buffer(sp);
+            if (sb != db || from != to) {
+                VkBufferCopy region = {from - sp->lo, to - dp->lo, size};
+                vkCmdCopyBuffer(cb, sb, db, 1, &region);
+            }
+        }
+        vk_gpu_wrote(to, size);
+        nvn_dirty_gpu_written((const void *)(uintptr_t)to, size);
+        texture_source_record(to, size);
         done += size;
     }
     vk_img_barrier_all(cb);
-    vk_gpu_wrote(dst, n);
-    nvn_dirty_gpu_written((const void *)(uintptr_t)dst, n);
-    texture_source_record(dst, n);
 }
 void mtl_sub_fill(uint64_t dst, uint64_t n, uint32_t value) {
     VkBuffer db; VkDeviceSize dof;
@@ -1693,6 +1945,7 @@ static void *completion_main(void *a) {
 static void completion_start(void) { pthread_t t; if (pthread_create(&t, NULL, completion_main, NULL)) die("[vk] completion thread"); pthread_detach(t); }
 uint64_t mtl_sub_commit(void) {
     vksub_t *s = cur();
+    uint64_t hitch_commit = g_submit_hitch_ns ? vk_monotonic_ns() : 0;
     vk_end_pass_land();
     if (g_tsq) vkCmdWriteTimestamp(s->main, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g_tsq, 2 * (uint32_t)g_cur + 1);
     VkResult er = vkEndCommandBuffer(s->main); if (s->cb_err && er >= 0) er = VK_ERROR_OUT_OF_HOST_MEMORY;
@@ -1721,9 +1974,28 @@ uint64_t mtl_sub_commit(void) {
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, &ts, 0, NULL, NULL, ncb, cbs, 1, &g_timeline};
     struct timespec t0, t1; clock_gettime(CLOCK_MONOTONIC, &t0);
     pthread_mutex_lock(&g_vk_queue_mu);
-    uint64_t last_submit = s->trace_begin_ns ? vk_monotonic_ns() : 0;
+    uint64_t last_submit = (s->trace_begin_ns || hitch_commit) ? vk_monotonic_ns() : 0;
     VkResult r = vkQueueSubmit(V.q, 1, &si, VK_NULL_HANDLE); pthread_mutex_unlock(&g_vk_queue_mu);
     clock_gettime(CLOCK_MONOTONIC, &t1); g_ns_submit += (uint64_t)((t1.tv_sec - t0.tv_sec) * 1000000000ll + (t1.tv_nsec - t0.tv_nsec));
+    if (hitch_commit) {
+        uint64_t queued = (uint64_t)t1.tv_sec * 1000000000ull + (uint64_t)t1.tv_nsec;
+        if (queued - s->hitch_begin >= g_submit_hitch_ns) {
+            uint64_t queue = (uint64_t)t0.tv_sec * 1000000000ull + (uint64_t)t0.tv_nsec;
+            uint64_t calls, pages, ns;
+            nvn_dirty_mp_stats(&calls, &pages, &ns);
+            DM_REPORT_LOG("[submit hitch] fence=%llu begin_ns=%llu end_ns=%llu lock_ms=%.3f compact_ms=%.3f recycle_ms=%.3f setup_ms=%.3f replay_ms=%.3f finish_ms=%.3f queue_lock_ms=%.3f driver_ms=%.3f mprotect_calls=%llu mprotect_ms=%.3f tid=%d",
+                (unsigned long long)f, (unsigned long long)s->hitch_begin, (unsigned long long)queued,
+                (s->hitch_lock - s->hitch_begin) / 1e6, (s->hitch_compact - s->hitch_lock) / 1e6,
+                (s->hitch_recycle - s->hitch_compact) / 1e6, (s->hitch_replay - s->hitch_recycle) / 1e6,
+                (hitch_commit - s->hitch_replay) / 1e6, (queue - hitch_commit) / 1e6, (last_submit - queue) / 1e6,
+                (queued - last_submit) / 1e6, (unsigned long long)(calls - s->hitch_mp_calls), (ns - s->hitch_mp_ns) / 1e6, (int)gettid());
+            struct timespec cpu;
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu);
+            uint64_t cpu_ns = (uint64_t)cpu.tv_sec * 1000000000ull + cpu.tv_nsec - s->hitch_cpu;
+            void vk_replay_hitch_report(uint64_t fence, uint64_t cpu);
+            vk_replay_hitch_report(f, cpu_ns);
+        }
+    }
     if (r) { vk_report_failed_submit(r); die("[vk] vkQueueSubmit: %d (device lost?)", r); }
     for (int i=0;i<s->niso_used;i++) s->iso_last_fence[i]=f;
     s->fence = f;
@@ -1738,19 +2010,22 @@ uint64_t mtl_sub_commit(void) {
     c->pass_steps = g_pass_steps;
     c->npass = g_npass[g_cur]; memcpy(c->pmeta, g_pmeta[g_cur], sizeof(pass_meta) * (size_t)c->npass);
     if (s->npost) { c->ops = malloc(s->npost * sizeof *c->ops); memcpy(c->ops, s->post, s->npost * sizeof *c->ops); }
-    pthread_mutex_lock(&g_cmu); if (g_ct) g_ct->next = c; else g_ch = c; g_ct = c; pthread_cond_signal(&g_ccv); pthread_mutex_unlock(&g_cmu);
+    pthread_mutex_lock(&g_cmu);
+    if (g_ct) g_ct->next = c; else g_ch = c; g_ct = c; pthread_cond_signal(&g_ccv); pthread_mutex_unlock(&g_cmu);
     s->npost = 0; g_cur = -1;
     pthread_mutex_unlock(&g_sub_lock);
     return f;
 }
 uint64_t mtl_last_fence(void) { return g_fence; }
 int mtl_wait(uint64_t fence, uint64_t timeout_ns) {
+    uint64_t start = g_submit_hitch_ns ? vk_monotonic_ns() : 0;
     struct timespec dl; clock_gettime(CLOCK_REALTIME, &dl);
     uint64_t ns = (uint64_t)dl.tv_nsec + (timeout_ns > 3600ull * 1000000000ull ? 3600ull * 1000000000ull : timeout_ns);
     dl.tv_sec += (time_t)(ns / 1000000000ull); dl.tv_nsec = (long)(ns % 1000000000ull);
     pthread_mutex_lock(&g_done_mu);
     while (g_done < fence) if (pthread_cond_timedwait(&g_done_cv, &g_done_mu, &dl)) break;
     int ok = g_done >= fence; pthread_mutex_unlock(&g_done_mu);
+    report_fence_wait("published", fence, start);
     return ok;
 }
 void mtl_finish(void) { mtl_wait(g_fence, ~0ull); }

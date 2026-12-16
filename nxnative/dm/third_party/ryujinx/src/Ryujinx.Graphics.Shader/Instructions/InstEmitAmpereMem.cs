@@ -49,7 +49,9 @@ namespace Ryujinx.Graphics.Shader.Instructions
             x(0xb63, InstName.Tld4, ATex, InstProps.Tex);
             x(0xf63, InstName.Tld4, ATex, InstProps.Tex);
             x(0xb69, InstName.Tmml, ATex, InstProps.Tex);
+            x(0xf69, InstName.Tmml, ATex, InstProps.Tex);
             x(0xb6c, InstName.Txd, ATex, InstProps.Tex);
+            x(0x36d, InstName.Txd, ATex, InstProps.Tex);
             x(0xf6c, InstName.Txd, ATex, InstProps.Tex);
             x(0xb6f, InstName.Txq, ATxq, InstProps.Tex);
             x(0x370, InstName.Txq, ATxq, InstProps.Tex);
@@ -78,7 +80,12 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             if (x.Bits(76, 78) == 2)
             {
-                if (!bridge || x.Opcode == AmpereOpcodes.IpaIdx)
+                // PASS reads reciprocal W or the affine numerator of a perspective attribute.
+                // EmitIpa applies the reciprocal-W factor before offsetting the value.
+                bool affine = context.TranslatorContext.Definitions.Stage == ShaderStage.Fragment && x.Bits(78, 80) == 0 &&
+                    (addr == AttributeConsts.PositionReciprocalW ||
+                     addr is >= AttributeConsts.UserAttributeBase and < AttributeConsts.UserAttributeEnd);
+                if ((!bridge && !affine) || x.Opcode == AmpereOpcodes.IpaIdx)
                 {
                     throw AFail(context, "IPA at an offset");
                 }
@@ -716,13 +723,14 @@ namespace Ryujinx.Graphics.Shader.Instructions
             AmpereOp x = new(context.CurrOp);
             int opcode = x.Opcode;
 
-            // Register-backed TEX, TLD4 and TXD use the bindless handle path.
-            // Uniform forms put the handle in bits 40..46. TEX.B puts it first
-            // in the second source block, before any LOD operand.
+            // Register-backed TEX, TLD4, TMML and TXD use the bindless handle path.
+            // Uniform forms put the handle in bits 40..46. TEX.B and TXD.B
+            // put it at the start of the second and first source blocks, respectively.
             Operand boundHandle = null;
+            bool handleInA = opcode == 0x36d;
             bool handleInB = opcode == 0x361;
-            bool uniformHandle = opcode is 0xf60 or 0xf63 or 0xf6c;
-            bool bindless = handleInB || uniformHandle;
+            bool uniformHandle = opcode is 0xf60 or 0xf63 or 0xf69 or 0xf6c;
+            bool bindless = handleInA || handleInB || uniformHandle;
 
             if (uniformHandle)
             {
@@ -735,6 +743,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
             if (handleInB)
             {
                 opcode = 0xb60;
+            }
+            else if (handleInA)
+            {
+                opcode = 0xb6c;
             }
 
             TexDim dim = ATexDim(context, x.Bits(61, 64));
@@ -809,32 +821,29 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             if (opcode == 0xb6c)
             {
-                int n0 = coords + (isArray || offset ? 1 : 0);
-                (List<Operand> a, List<Operand> b) = ATexBlocks(context, x, n0, 2 * coords);
+                int firstCoord = handleInA ? 1 : 0;
+                int packedIndex = firstCoord + coords;
+                int n0 = packedIndex + (isArray || offset ? 1 : 0);
+                (List<Operand> a, List<Operand> derivatives) = ATexBlocks(context, x, n0, 2 * coords);
 
                 if (bindless)
                 {
-                    sources.Add(boundHandle);
+                    sources.Add(handleInA ? a[0] : boundHandle);
                 }
-                sources.AddRange(a.GetRange(0, coords));
+                sources.AddRange(a.GetRange(firstCoord, coords));
 
                 if (isArray)
                 {
-                    arrayIndex = context.BitwiseAnd(a[coords], Const(0xffff));
+                    sources.Add(context.BitwiseAnd(a[packedIndex], Const(0xffff)));
                 }
 
-                if (isArray)
-                {
-                    sources.Add(arrayIndex);
-                }
-
-                sources.AddRange(b);
+                sources.AddRange(derivatives);
 
                 if (offset)
                 {
                     for (int i = 0; i < coords; i++)
                     {
-                        sources.Add(context.BitfieldExtractS32(a[coords], Const(16 + i * 4), Const(4)));
+                        sources.Add(context.BitfieldExtractS32(a[packedIndex], Const(16 + i * 4), Const(4)));
                     }
 
                     flags |= TextureFlags.Offset;
@@ -977,7 +986,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
         // TMML: the LOD a sample would use, x and y in 8.8 fixed point (as Maxwell's)
         private static void ATmml(EmitterContext context, SamplerType type, TextureFlags flags, int handle, int cbufSlot, int mask, Operand[] results, Operand[] sources)
         {
-            SetBindingPair setAndBinding = context.ResourceManager.GetTextureOrImageBinding(Instruction.Lod, type, TextureFormat.Unknown, flags, cbufSlot, handle);
+            SetBindingPair setAndBinding = flags.HasFlag(TextureFlags.Bindless) ? default : context.ResourceManager.GetTextureOrImageBinding(
+                Instruction.Lod, type, TextureFormat.Unknown, flags, cbufSlot, handle);
             int r = 0;
 
             for (int comp = 0; comp < 4; comp++)

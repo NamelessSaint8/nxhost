@@ -652,8 +652,9 @@ Vulkan also needs an R16 image for the color attachment. It copies the D16 texel
 
 - **Symptom:** sampled prop textures and normal maps have undefined Vulkan contents even though their NVN pools hold valid texels.
 - **Cause:** the CPU fills block-linear texture storage in an uncached pool. The game supplies neither a packaged layout nor a flush. The first-use check for uncompressed 2D textures required a flush.
-- **Fix:** `initial_cpu_content` also checks sampled, unflagged RGBA8 2D textures with more than one mip level in CPU-uncached pools. It uses the existing nonzero-content and GPU-ownership checks, then uploads the mip chain with the existing deswizzler.
+- **Fix:** `initial_cpu_content` also checks sampled, unflagged RGBA8 and BGRA8 2D textures with more than one mip level in CPU-uncached pools. It covers both UNORM and sRGB formats. The existing checks for nonzero contents and GPU ownership still apply before the deswizzled mip chain is uploaded.
 - **Found on:** [Tomb Raider: Definitive Edition](../../dm/games/0100092021C80000/README.md#texture-and-lighting-checks). Identical guest bytes produced a `no-layout` log before the fix and a `pkg-block` upload after it.
+- **Also found on:** [Fallout 4 Anniversary Edition](../../dm/games/0400B7A02454A000/README.md#android-bring-up). A BGRA8 sRGB gradient used for a ground effect displayed rainbow blocks until its seven mips were uploaded. The same first-use rule covers sampled mipmapped RGBA8 and RGBA8 sRGB cubemaps.
 
 ### Vulkan colour-grading LUTs need every depth plane
 
@@ -685,8 +686,9 @@ Vulkan also needs an R16 image for the color attachment. It copies the D16 texel
 
 - **Symptom:** terrain height samples read by the CPU stay zero after a GPU pass draws the linear height grid. Actors appear sunk into the ground and grass placement thins out.
 - **Cause:** NVN linear render targets share bytes with their memory pool. The Android replay uses a separate Vulkan image for attachment operations, leaving the guest's pool unchanged when the render pass ends.
-- **Fix:** after a draw or clear to a CPU-visible, single-level linear colour target, copy the rendered pixels back into the pool before the submission fence. Upload and writeback use the same guest row pitch. The copy marks the guest buffer range as a GPU write and makes it visible to host reads. `DM_VK_LINEAR_WRITEBACK=0` restores the old path for testing.
+- **Fix:** after a draw, clear, or texture-to-texture copy to CPU-visible, single-level linear colour storage, copy the image pixels back into the pool before the submission fence. Upload and writeback use the same guest row pitch. The copy marks the guest buffer range as a GPU write and makes it visible to host reads. `DM_VK_LINEAR_WRITEBACK=0` restores the old path for testing.
 - **Check:** all eight R16 terrain grids were zero without writeback. With writeback, all contained height data and Link stood on the grass in the same Great Plateau save. [Breath of the Wild 1.6.0 on Android](../../dm/games/01007EF00011E000/README.md#android-160) · [BOTWRecompAndroid terrain investigation](https://github.com/mamcjr/BOTWRecompAndroid/blob/main/docs/BOTW-PORT.md)
+- **Texture copies:** Fallout 4 writes a 640×384 save thumbnail to a linear texture and reads the destination pool on the CPU. With transfer writeback, a new Vault 111 save displayed the correct preview after a cold launch. [Fallout 4 on Android](../../dm/games/0400B7A02454A000/README.md#android-bring-up)
 
 ### Clears of attachments larger than the render pass
 
@@ -1685,6 +1687,14 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **GPU attribution:** `DM_VK_PASS_KEYS=1` augments pass timing with dimensions, format, first shader triplet and a hash of ordered shader transitions. Distinct programs no longer silently share a positional label. Reports show calls, draws and total/mean query duration. The per-submission query budget can omit later steps, and a whole submission span includes gaps; neither report is a complete GPU utilization counter.
 - **Cold preparation:** a GPU indirect command can encounter pipeline states that CPU replay skipped because their counts were zero. Combine `DM_VK_MESH_INDIRECT_CPU=1` and `DM_VK_CAPTURE_MESH_INDIRECT_PIPELINES=1` on a private diagnostic route to export their exact prospective GPU states to `DM_ROOT/indirect-pipelines.ppe` without compiling them. Resolve descriptors and attachment state, then record the GPU variant key; the actual draw retains ordered CPU semantics. This extra preparation perturbs replay and must be disabled for benchmarks. Feed the recipes to the isolated `--prewarm-recorded` fixture before testing the GPU path.
 - **Found on:** [Ocarina of Time](../../dm/games/0400486024DEC000/README.md#follow-up-2026-11-20-gameplay-mesh-corrections), after restoring saved-game furnishings.
+
+### Uniform buffer bindings use 256-byte units
+
+- **Symptom:** Nearby geometry disappears or stretches into large triangles during gameplay. The draw log reports no missing programs.
+- **Cause:** The driver rounds the GPU-readable size of a constant-buffer binding up to a multiple of 256 bytes. Fallout 4 binds 16 bytes for a model transform and its vertex shader reads a 64-byte matrix at that address. The Vulkan descriptor exposed only the first row. [NVN driver instruction analysis](https://git.dukantic.fr/dukantic/nxnative_patch/commit/1d090a6607a292c0f21622f3cacf17d8f6e99386)
+- **Fix:** Round the replayed uniform binding size before building the shader descriptor or resolving handles from the binding. Keep the buffer range inside its backing pool. When the GPU must supply the contents of a binding whose offset Vulkan cannot bind directly, copy the exact range into aligned scratch storage before the draw.
+- **Check:** A depth-pass capture on the Lenovo Legion Y700 recorded only one transform row before the range change and four valid rows afterward. The walls, ceiling and fixtures returned in the same save.
+- **Found on:** [Fallout 4 Anniversary Edition](../../dm/games/0400B7A02454A000/README.md#android-bring-up).
 
 ### Capture unavailable material draws before pipeline compilation
 

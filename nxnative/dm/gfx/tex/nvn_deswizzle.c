@@ -71,7 +71,17 @@ static int move(const nvn_texdesc *d, unsigned level, unsigned layer, uint8_t *b
             // The full 16-byte segments take a constant-size copy (a memcpy of a runtime length is a call per segment);
             // a row whose byte count is not divisible by 16 has a tail (e.g. R8 or RGB formats at an odd width).
             if (to_linear) {
-                for (uint32_t j = 0; j < nfull; j++) memcpy(row + (j << 4), bl + yb + ((uint64_t)(j >> 2) * block) + kox[j & 3], 16);
+                uint32_t complete = row_bytes >> 6;
+                const uint8_t *gob = bl + yb;
+                for (uint32_t x = 0; x < complete; x++, gob += block) {
+                    uint8_t *out = row + (size_t)x * 64;
+                    memcpy(out,      gob,          16);
+                    memcpy(out + 16, gob + kox[1], 16);
+                    memcpy(out + 32, gob + 256,    16);
+                    memcpy(out + 48, gob + kox[3], 16);
+                }
+                for (uint32_t j = complete * 4; j < nfull; j++)
+                    memcpy(row + (j << 4), gob + kox[j & 3], 16);
                 if (tail) memcpy(row + (nfull << 4), bl + yb + ((uint64_t)(nfull >> 2) * block) + kox[nfull & 3], tail);
             } else {
                 for (uint32_t j = 0; j < nfull; j++) memcpy(bl + yb + ((uint64_t)(j >> 2) * block) + kox[j & 3], row + (j << 4), 16);

@@ -97,3 +97,76 @@ int main(void) {
 }
 '''
         self.run_harness(code)
+
+    @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
+    def test_sampled_mip_chains_upload_unflushed_uncached_storage(self):
+        source = (DM / 'android/gfx_vk_tex.c').read_text()
+        start = source.index('static int initial_cpu_content(', source.index('uint64_t vk_tex_tracking_count('))
+        function = source[start:source.index('\n}', start) + 2]
+        code = r'''
+#include <assert.h>
+#include <string.h>
+#include "include/nvn.h"
+#include "nvn_tex.h"
+
+#define DM_GAME_TEX_DIRTY_UPLOAD 0
+#define VK_IMAGE_USAGE_STORAGE_BIT 8
+typedef struct { unsigned flags; } pool_t;
+typedef struct {
+    uint64_t serial;
+    pool_t *pool;
+    const uint8_t *mem;
+    int has_layout;
+    nvn_texdesc d;
+    nvn_texlayout L;
+} tex_t;
+typedef struct { int compressed, bc, depth, stencil; } vkfmt_t;
+typedef struct { uint64_t initial_cpu_serial; unsigned usage; } vkimg_t;
+static int gpu_owned;
+static int vk_tex_gpu_content(const tex_t *texture) { (void)texture; return gpu_owned; }
+static int nvn_flushed(const void *memory, uint64_t length) { (void)memory; (void)length; return 0; }
+''' + function + r'''
+
+int main(void) {
+    pool_t pool = { .flags = NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED };
+    const uint8_t pixels[] = { 16, 32, 64, 0, 0, 0, 0, 0 };
+    tex_t cube = {
+        .serial = 1, .pool = &pool, .mem = pixels,
+        .d = { .target = NVN_TEXTURE_TARGET_CUBEMAP, .format = NVN_FORMAT_RGBA8_SRGB, .levels = 8 },
+        .L = { .size = sizeof pixels },
+    };
+    vkfmt_t format = {0};
+    vkimg_t image = { .usage = VK_IMAGE_USAGE_STORAGE_BIT };
+    assert(!initial_cpu_content(&cube, &format, &image, 0));
+    assert(initial_cpu_content(&cube, &format, &image, 1));
+    assert(!initial_cpu_content(&cube, &format, &image, 1));
+
+    image.initial_cpu_serial = 0;
+    gpu_owned = 1;
+    assert(!initial_cpu_content(&cube, &format, &image, 1));
+
+    image.initial_cpu_serial = 0;
+    gpu_owned = 0;
+    pool.flags = NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
+    assert(!initial_cpu_content(&cube, &format, &image, 1));
+
+    pool.flags = NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
+    tex_t palette = cube;
+    palette.serial = 2;
+    palette.d = (nvn_texdesc){ .target = NVN_TEXTURE_TARGET_2D, .format = NVN_FORMAT_BGRA8_SRGB,
+                               .width = 64, .height = 64, .levels = 7 };
+    assert(!initial_cpu_content(&palette, &format, &image, 0));
+    assert(initial_cpu_content(&palette, &format, &image, 1));
+    assert(!initial_cpu_content(&palette, &format, &image, 1));
+
+    image.initial_cpu_serial = 0;
+    gpu_owned = 1;
+    assert(!initial_cpu_content(&palette, &format, &image, 1));
+
+    image.initial_cpu_serial = 0;
+    gpu_owned = 0;
+    palette.d.levels = 1;
+    assert(!initial_cpu_content(&palette, &format, &image, 1));
+}
+'''
+        self.run_harness(code)

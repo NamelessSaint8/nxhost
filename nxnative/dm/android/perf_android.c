@@ -126,6 +126,16 @@ uint64_t dm_present_period_adapt(uint64_t period) {
     int64_t want = STEPS[g_step];
     return (uint64_t)want > period ? (uint64_t)want : period;   // never faster than the game asks
 }
+uint64_t dm_present_acquire_time(uint64_t at, uint64_t period) {
+    // Keep the presentation cadence and texture ownership checks. Start
+    // building a frame earlier so the FIFO can use the spare time later.
+    if (period != (uint64_t)STEPS[1]) return at;
+    const char *value = getenv("DM_ANDROID_RENDER_AHEAD_MS");
+    int ms = value ? atoi(value) : 0;
+    if (ms <= 0 || ms > 50) return at;
+    uint64_t lead = (uint64_t)ms * 1000000;
+    return at > lead ? at - lead : 0;
+}
 static int fps_pin(void) {   // a DM_CTL "env DM_FPS_PIN=40" line holds that step (60, 40 or 30; anything else lets the rate adapt again): tests
     static unsigned k; static int pin = -1; if (k++ % 30) return pin;
     const char *e = getenv("DM_FPS_PIN"); int v = e ? atoi(e) : 0, st = v == 60 ? 0 : v == 40 ? 1 : v == 30 ? 2 : -1;

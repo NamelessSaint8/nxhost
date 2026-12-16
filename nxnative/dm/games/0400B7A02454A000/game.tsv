@@ -1,0 +1,19 @@
+# Fallout 4 Anniversary Edition, 1.11.290.0. The supplied snapshot uses NUP package version 0.
+title_id	0400B7A02454A000
+program_id	0400B7A02454A000
+name	Fallout 4 Anniversary Edition
+ipa	Fallout4AnniversaryEdition.ipa
+app_category	public.app-category.action-games
+pad_layout	full
+build	v0	1.11.290.0	main=310e4d1bee72165b607bb49b8a43630f	sdk=32a9ac1480a6f0e9e2e8a813ae9cd731
+package	v0
+shader_versions	v0
+modules	main sdk
+romfs_marker	Data/Fallout4.esm
+mem_reserve	0x550000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0x240000000
+sys_resource	0x1000000
+shader_note	Fallout 4 NVN2 shaders
+shader_groups	/Data=shader

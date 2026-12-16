@@ -24,7 +24,7 @@ static void work_free(void *p) {
 #undef free
 
 enum { SDK_WORK = 0x760000, SERVICE_WORK = 0x61d000 };
-static int opens, starts, joins, closes, fail_open, nested;
+static int opens, starts, joins, closes, fail_open, nested, cpu_manual_open;
 static int event_destroys, event_binds, attaches, event_in_handle;
 static void *sdk_event, *game_event;
 static void *sdk_work;
@@ -47,7 +47,7 @@ static Result sdk_open(void **handle, const uint8_t *param, void *work, size_t s
     return RES_OK;
 }
 static Result sdk_open_ev(void **handle, void *ev, const uint8_t *param, void *work, size_t size) {
-    assert(ev && ev != game_event);   // the SDK's CPU / manual open keeps this object and signals it on every render: the renderer's, never the game's
+    assert(ev && (cpu_manual_open ? ev == game_event : ev != game_event));
     sdk_event = ev;
     Result r = nested ? h_ar_Open0(handle, param, work, size) : sdk_open(handle, param, work, size);
     if (!r && event_in_handle) handle[1] = ev;   // SDK 3 to 12 keep the event in the handle (SDK 3 sdk+0x17dffc, SDK 12 sdk+0x4d274); SDK 18 keeps it at *handle[1]
@@ -183,6 +183,16 @@ int main(void) {
         assert(handle[0] == work && allocations == a && !map_key);
         h_ar_Close(handle[0], handle[1]);
     }
+    *(int32_t *)(param + P_MODE) = 1;
+    s = starts;
+    int previous_joins = joins;
+    cpu_manual_open = nested = 1;
+    assert(!h_ar_Open(handle, event, param, work, SDK_WORK));
+    assert(handle[0] == work && sdk_event == event && starts == s && !g_ar[0].handle[0]);
+    h_ar_Close(handle[0], handle[1]);
+    assert(joins == previous_joins && event_destroys == 6 && !backing);
+    cpu_manual_open = nested = 0;
+    *(int32_t *)(param + P_MODE) = 0;
     void *second_work, *second[2];
     assert(!posix_memalign(&second_work, WORK_PAGE, SDK_WORK));
     s = starts;

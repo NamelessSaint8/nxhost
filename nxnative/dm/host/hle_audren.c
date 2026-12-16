@@ -275,6 +275,14 @@ static Result ar_open(void **handle, void *ev, const uint8_t *param, void *work,
     if (!orig) orig = gsym("_ZN2nn5audio17OpenAudioRendererEPNS0_19AudioRendererHandleERKNS0_22AudioRendererParameterEPvm");
     if (t_in_open) return orig(handle, param, work, sz);
     if (!ar_in_process()) return ev ? orig_ev(handle, ev, param, work, sz) : orig(handle, param, work, sz);
+    // Explicit CPU/manual callers advance the renderer and drain its circular sink themselves. A host render thread advances that sink a second time.
+    if (*(const int32_t *)(param + P_DEVICE) == 1 && *(const int32_t *)(param + P_MODE) == 1) {
+        t_in_open = 1;
+        Result r = ev ? orig_ev(handle, ev, param, work, sz) : orig(handle, param, work, sz);
+        t_in_open = 0;
+        LOG("audren: the game's CPU/manual renderer runs on its own clock (result %#x)", r);
+        return r;
+    }
     uint8_t p[P_SIZE]; cpu_manual(p, param);
     LOG("audren: OpenAudioRenderer%s rate %d samples per frame %d mix buffers %d submixes %d voices %d sinks %d effects %d splitters %d (original device %d mode %d → CPU / manual) work buffer %p+%#zx",
         ev ? "" : " (no event)", *(int32_t *)param, *(int32_t *)(param + 4), *(int32_t *)(param + 8), *(int32_t *)(param + 0xc), *(int32_t *)(param + 0x10), *(int32_t *)(param + 0x14),

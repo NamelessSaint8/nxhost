@@ -1,0 +1,22 @@
+# Fallout 4 Anniversary Edition, Creation Engine, Ounce SDK 20.5.17.
+# 2026-12-14: Sanctuary Hills gameplay and save reload on Legion Y700 TB323FU.
+# Some world and character surfaces are missing or flicker. Frame rate varies in gameplay.
+status	playable
+tested	1.11.290.0 Lenovo Legion Y700 TB323FU
+package	org.nx2a.fallout4.test
+orientation	landscape
+requires	bcn
+setting	docked=0
+env	DM_ALIAS_SIZE=0x1000000000
+env	DM_FRAME_RATE_MENU=game
+env	DM_FPS_PIN=40
+env	DM_VK_ATLAS=1
+env	DM_PIN_REPLAY=prime
+env	DM_VK_UBWC=1
+env	DM_VK_PCACHE_DEFER=1
+env	DM_NVN_DIRTY_SLICE=1
+env	DM_ANDROID_DEFER_REPORTS=1
+env	DM_ANDROID_RENDER_AHEAD_MS=42
+env	DM_VK_PACE_GRACE_MS=16
+env	DM_NVN_DIRTY_BATCH_FAULTS=1
+env	DM_VK_SPARSE_LAZY_CHECK=1

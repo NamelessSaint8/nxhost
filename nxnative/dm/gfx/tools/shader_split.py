@@ -398,6 +398,24 @@ def glslc_program(d, h, size, label):
     if len(secs) < 2 or len(set(sts)) < len(sts) or any(not st or check(label, st, ctl, code) for st, (ctl, code) in zip(sts, secs)): return []
     return [(f'{label}#GLSLC@{h:#x}#var', st, ctl, code) for st, (ctl, code) in zip(sts, secs)]
 
+def glslc_nvn2(d, h):
+    """An NVN2 GLSLC 0x20.31 output with one GPU section, followed by the annotated disassembly and reflection sections."""
+    if h + 0x148 > len(d): return None
+    size, control_off = struct.unpack_from('<2I', d, h + 0x5c)
+    section_size, section_off = struct.unpack_from('<2I', d, h + 0xa8)
+    control_size, code_size = struct.unpack_from('<2I', d, h + 0xdc)
+    section_end, = struct.unpack_from('<I', d, h + 0x144)
+    if not (0x148 <= control_off == section_off < section_end <= size <= len(d) - h and
+            control_size >= 0x58 and code_size >= 0x80 and
+            section_size == control_size + code_size == section_end - section_off):
+        return None
+    c, k = h + control_off, h + control_off + control_size
+    ctl, code = d[c:k], d[k:h + section_end]
+    if not nvn2_ctl(ctl) or struct.unpack_from('<I', ctl, 0x30)[0] != control_size: return None
+    stage = nvn2_stage(ctl, code)
+    if stage is None or check('NVN2 GLSLC', stage, ctl, code): return None
+    return size, stage, ctl, code
+
 def glslc_shaders(d, label, need=True, skip=(), ranges=None):
     """GLSLC compiler outputs (838 in 13 Sentinels' main read-only segment, one stage each): from the magic 0x19866891, +0x44 = the whole output's length; an output of one stage holds exactly one control section with the code area right after it (control +0x20 = control length),
     one of several stages is read by its section headers (glslc_program).
@@ -411,7 +429,14 @@ def glslc_shaders(d, label, need=True, skip=(), ranges=None):
     for m in re.finditer(b'\x91\x68\x86\x19', d):
         if any(a <= m.start() < b for a, b in skip): continue
         if m.start() + 0x48 > len(d): continue
-        h = m.start(); size = struct.unpack_from('<I', d, h + 0x44)[0]
+        h = m.start()
+        if d[h + 8:h + 12] == b'\x1f\0\x20\0' and d[h + 0x30:h + 0x34] == b'\xc9\0\0\0':
+            if (shader := glslc_nvn2(d, h)) is not None:
+                size, stage, ctl, code = shader
+                out.append((f'{label}#GLSLC@{h:#x}', stage, ctl, code))
+                if ranges is not None: ranges.append((h, h + size))
+            continue
+        size = struct.unpack_from('<I', d, h + 0x44)[0]
         c = d.find(CTL_MAGIC, h, h + size) if 0x760 < size <= len(d) - h else -1
         if c < 0: continue
         if d.find(CTL_MAGIC, c + 4, h + size) >= 0:
@@ -2128,7 +2153,8 @@ def raw_shaders(d, label, known=()):
     for m in re.finditer(re.escape(CTL_MAGIC), d):
         c = m.start()
         if c + 0x760 > len(d) or any(a <= c < b for a, b in skip): continue
-        cn = struct.unpack_from('<I', d, c + 0x20)[0]
+        size_offset = 0x30 if nvn2_ctl(d[c:c + 0x48]) else 0x20
+        cn = struct.unpack_from('<I', d, c + size_offset)[0]
         if d[c:c + cn] in known: continue
         if c & 3:
             # Packed records in Tomb Raider's main place headed GPU code directly before an unaligned control section.
@@ -3161,27 +3187,27 @@ def bsa_read(d, off, stored, compressed, where):
     return data
 
 def fxp_records(d, label):
-    """Creation Engine shader records: a 0x10-byte tail {u32 0x10, u32 control length, u32 control length + 0x10, u32 code length} right before a control section, then the control section
-    (0x848 bytes for the .fxp records, its own length at +0x20), then right after it its code area (length at control +0x704). Skyrim's .fxp packages and the 53 built-in records in its main
-    both use it. Each record is kept by the triple check: the code magic (or, for the compute shaders whose code areas have no 0x12345679 header, a thread group at +0x748), the code length
-    the control names, and a stage. The records can start unaligned (main's after a 0x10 header); the engine combines the stages per draw, so every program is single-stage (separable_pairs
-    pairs the vertex outputs)"""
+    """Creation Engine puts four u32s before each control section: 0x10, control length, control length + 0x10, and code length. The code follows the control.
+    Skyrim's NVN records carry a 0x848-byte control section. Fallout 4's NVN2 records use a 0xe0-byte control section with the same framing.
+    Check the framed lengths against the control and derive the stage from the shader header, or from the compute fields. The engine combines the stages per draw."""
     out = []
     for m in re.finditer(re.escape(CTL_MAGIC), d):
         c = m.start()
-        if c < 0x10 or c + 0x708 > len(d): continue
-        nctl, = struct.unpack_from('<I', d, c + 0x20); ncode, = struct.unpack_from('<I', d, c + 0x704)
+        if c < 0x10 or c + 0x48 > len(d): continue
+        header, nctl, code_off, ncode = struct.unpack_from('<4I', d, c - 0x10)
         at = c + nctl
-        if struct.unpack_from('<4I', d, c - 0x10) != (0x10, nctl, nctl + 0x10, ncode) or not 0x760 <= nctl <= 0x880 or not ncode or at + ncode > len(d): continue
-        magic = d[at:at + 4]
-        if magic in (GFX_MAGIC, CS_MAGIC): st = sph_stage(d[at:at + ncode])
-        elif c + 0x758 <= len(d):
-            x, y, z = struct.unpack_from('<3I', d, c + 0x748)
-            st = 'cs' if 0 < x <= 1024 and 0 < y <= 1024 and 0 < z <= 64 else None
-        else: st = None
-        if not st: continue
+        if header != 0x10 or code_off != nctl + 0x10 or not ncode or at + ncode > len(d): continue
         ctl, code = d[c:c + nctl], d[at:at + ncode]
-        if check(label, st, ctl, code): continue   # a control magic inside code, or a record this reader does not know
+        if nvn2_ctl(ctl):
+            if nctl < 0x58 or struct.unpack_from('<I', ctl, 0x30)[0] != nctl: continue
+            st = nvn2_stage(ctl, code)
+        else:
+            if not 0x760 <= nctl <= 0x880 or struct.unpack_from('<I', ctl, 0x20)[0] != nctl: continue
+            if code[:4] in (GFX_MAGIC, CS_MAGIC): st = sph_stage(code)
+            else:
+                x, y, z = struct.unpack_from('<3I', ctl, 0x748)
+                st = 'cs' if 0 < x <= 1024 and 0 < y <= 1024 and 0 < z <= 64 else None
+        if not st or check(label, st, ctl, code): continue
         out.append((f'{label}#FXP@{c:#x}', st, ctl, code))
     return out
 
@@ -3199,6 +3225,29 @@ def bsa_shaders(d, label):
         if not name.lower().endswith('.fxp'): continue
         where = f'{label}/{folder.replace(chr(92), "/")}/{name}'
         out += fxp_shaders(bsa_read(d, off, stored, compressed, where), where)
+    return out
+
+def ba2_shaders(f, label):
+    """Read stored FXP entries in BA2 v8 general archives. Texture archives and non-FXP entries need no payload reads."""
+    header = f.read(24)
+    if len(header) != 24: red(f'{label}: truncated BA2 header')
+    magic, version, kind, count, names = struct.unpack('<4sI4sIQ', header)
+    if magic != b'BTDX' or version != 8 or kind != b'GNRL': return []
+    record = struct.Struct('<I4sIIQIII')
+    records_end = 24 + count * record.size
+    size = f.seek(0, os.SEEK_END)
+    if not records_end <= names <= size: red(f'{label}: invalid BA2 name table offset')
+    out = []
+    for i in range(count):
+        f.seek(24 + i * record.size)
+        _, extension, _, _, offset, packed, unpacked, _ = record.unpack(f.read(record.size))
+        if extension.rstrip(b'\0').lower() != b'fxp': continue
+        where = f'{label}/entry-{i}'
+        if packed: red(f'{where}: unsupported compressed BA2 shader entry')
+        if not records_end <= offset <= names or not 0 < unpacked <= names - offset:
+            red(f'{where}: BA2 shader entry lies outside the payload')
+        f.seek(offset)
+        out += fxp_shaders(f.read(unpacked), where)
     return out
 
 UE_TAG ={'SV': 'vs', 'SH': 'hs', 'SD': 'ds', 'SG': 'gs', 'SP': 'ps', 'SC': 'cs'}
@@ -3395,6 +3444,9 @@ def scan_file_in(args):
     if head[:4] == BSA:   # a Bethesda BSA archive (The Elder Scrolls V: Skyrim): the .fxp shader packages of its entries (bsa_shaders, fxp_shaders)
         from romfs import mmap
         with open(path, 'rb') as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as d: found += bsa_shaders(d, '/' + rel)
+        return rel, uniq_keys(found), var_pairs(found), trees
+    if head[:4] == b'BTDX':
+        with open(path, 'rb') as f: found += ba2_shaders(f, '/' + rel)
         return rel, uniq_keys(found), var_pairs(found), trees
     if head[:4] == b'WAD\x01' and os.path.basename(path) == 'out.wad.nx':
         from romfs import mmap
