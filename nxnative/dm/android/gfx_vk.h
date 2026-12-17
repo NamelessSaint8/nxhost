@@ -69,6 +69,7 @@ VkBuffer vk_pool_buffer(vkpool_t *pool);
 VkBuffer vk_pool_sparse_buffer(vkpool_t *pool);
 void vk_pool_add_flags(const void *memory, uint64_t size, int flags);
 vkpool_t *vk_pool_of(uint64_t addr, uint64_t len);   // the pool containing [addr, addr+len), NULL if none
+int vk_gpu_wrote_open(uint64_t a, uint64_t n);   // a GPU write recorded in the open submission overlaps [a, a+n) (gfx_vk_core.c)
 int vk_pool_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n);   // a CPU read of [a, a+n) sees what the GPU would read now (gfx_vk_core.c)
 int vk_pool_sparse_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n);
 int vk_ubd_plain(uint64_t a, uint64_t n);   // vk_ubd_read of [a, a+n) would be memory unchanged (no deferred or in-flight update over it)
@@ -197,6 +198,7 @@ void vk_geometry_census_frame(void);   // one-shot direct indexed draw census (g
 void vk_tex_wrote(vkimg_t *im, const tex_t *t, int how, const char *detail);   // DM_VK_TEXLOG's write side: 1 attachment, 2 storage image, 3 buffer copy, 4 image copy, 5 clear, 6 writeback
 void vk_tex_writeback_linear(vkimg_t *im, const tex_t *t, int from_transfer);
 vkimg_t *vk_tex_by_id(int tid, const view_t **view_out, const tex_t **tex_out);   // registered texture ID → image (NULL if none)
+void vk_registry_dump(const char *directory);   // registered texture and sampler metadata
 VkSampler vk_samp_by_id(int sid);
 int vk_samp_parameters(VkSampler sampler, samp_par *out);
 int vk_atlas_enabled(void);
@@ -220,7 +222,7 @@ typedef struct {
     VkBufferCopy copy;
     uint64_t address;
 } vk_texel_copy;
-VkBufferView vk_tbuf_view(const tex_t *t, int float_view, vk_texel_copy *unaligned);
+VkBufferView vk_tbuf_view(const tex_t *t, int float_view, int storage, vk_texel_copy *unaligned);
 void vk_end_pass_land(void);   // vk_end_pass, then the deferred uniform updates land (before copies, dispatches, the submission's end)
 void vk_img_barrier_all(VkCommandBuffer cb);   // version 1: one global memory barrier (all images stay in GENERAL)
 void vk_tex_prepare(VkCommandBuffer cb, vkimg_t *im);   // first use: transition from UNDEFINED to GENERAL (and upload a packaged texture)

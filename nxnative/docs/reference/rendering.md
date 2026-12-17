@@ -1399,6 +1399,15 @@ The Vulkan layer (`dm/gfx/vk/hle_vk.m`) was written for Hades; Super Mario Galax
 - **Fix:** a descriptor now holds the texture, sampler state and buffer it was written with (retained), as a hardware descriptor holds a copy of the handle.
 - **Found on:** [Super Mario Galaxy 2](../../dm/games/0100FD8022DAA000/README.md) (issue 68). Through the opening and the first storybook stage the game allocates 22,785 descriptor sets and frees none, and destroys only 5 image views (and 1,244 images), so a stale element is rare: a Mac run that kept destroyed objects to catch their binds found none there.
 
+### Sampled buffer textures with a smaller NVN alignment
+
+- **Symptom:** coloured blocks and tinted surfaces in scenes with GPU particles. Particle records are valid, but shifted by whole components.
+- **Cause:** NVN lets a buffer texture start at any element. A sampled view that started below the device's `minTexelBufferOffsetAlignment` (64 bytes on the Legion Y700) was replaced by a dummy view that reads zero. Unreal's Niagara reset shader (`e4bb3e46e57a9954`) reads its list of counters to clear through such a view. In most of the first 29 dispatches traced after a level started, the list began 16, 32 or 48 bytes past an alignment. The counters kept their old values, and the simulation wrote its particles that many slots too far.
+- **Fix:** `texel_aligned` in `gfx_vk_tex.c` copies the view's bytes on the GPU, in the submission's upload buffer, to an aligned offset. Unreal binds the rest of a 1 MB upload buffer from each draw's first element, so views a whole number of alignments apart share a copy within the submission. `tests/test_vk_texel_alignment.py` covers the offsets and the sharing.
+- **Open:** a misaligned view over bytes that the same submission writes reads them as they were before it, and logs a `[RED]` line once. The GPU timer of the replay log starts after the upload buffer, so it does not show the time of the copies (60 to 70 a frame, 20 to 25 MB, in the first fight).
+- **Confirmed:** on the Legion Y700, 2026-12-17. The counter bases are zero in two runs, and the blocks and the whiteout of the first fight are gone with the same shader bundle.
+- **Found on:** Stellar Blade Complete Edition 1.0.0 (Unreal Engine, NVN2).
+
 ### An unwritten secondary blend source
 
 - **Symptom:** Metal refuses a pipeline with "Fragment shader does not write to render target color(0), index(1) that is required for blending"; the Metal 4 specialization path can instead abort after `MTLCompilerService` crashes in `AGCLLVMStatelessFragmentObject::buildBlendFactor`.

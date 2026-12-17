@@ -1748,6 +1748,10 @@ void vk_gpu_wrote(uint64_t a, uint64_t n) {
     g_gw[g_ngw++] = (gpuw_t){a, a + n, f};
     sub_gpu_wrote(a, n);
 }
+int vk_gpu_wrote_open(uint64_t a, uint64_t n) {
+    for (int i = g_ngw - 1; i >= 0 && g_gw[i].fence == g_fence + 1; i--) if (g_gw[i].lo < a + n && a < g_gw[i].hi) return 1;
+    return 0;
+}
 int vk_gpu_pending(uint64_t a, uint64_t n) {
     if (!g_ngw && !g_gw_overflow_fence) return 0;
     uint64_t done = vk_fence_done();

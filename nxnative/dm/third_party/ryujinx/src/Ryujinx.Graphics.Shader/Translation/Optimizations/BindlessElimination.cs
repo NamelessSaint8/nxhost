@@ -308,7 +308,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
 
             Operand bindlessHandle = texOp.GetSource(0);
 
-            if (!IsBindlessHandleAllowed(bindlessHandle))
+            if (!IsBindlessHandleAllowed(bindlessHandle) && !(gpuAccessor.QueryUboHandles() && IsStorageHandle(bindlessHandle)))
             {
                 return false;
             }
@@ -369,6 +369,16 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             }
 
             return true;
+        }
+
+        // nxnative: NVN2 compute loads its handles from a table in the game's uniform buffer, then ORs a separate sampler's word into the texture's, or reuses the handle's
+        // register on the path where the predicated read does not run (a phi with the shifted handle). Refused, those reads were removed and their results 0: 3,690 reads in 253 of
+        // Stellar Blade's compute shaders. Their arithmetic is kept instead, for nvn2_ubo_handles.py to prove which table words reach the read, or refuse the shader.
+        private static bool IsStorageHandle(Operand handle)
+        {
+            return PhiLeaves(handle).Exists(leaf => leaf.AsgOp is Operation op &&
+                ((op.Inst == Instruction.Load && op.StorageKind == StorageKind.StorageBuffer) ||
+                 (op.Inst == Instruction.BitwiseOr && IsStorageHandle(op.GetSource(0)) && IsStorageHandle(op.GetSource(1)))));
         }
 
         private static bool IsBindlessHandleAllowed(Operand bindlessHandle)

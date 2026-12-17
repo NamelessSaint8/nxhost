@@ -197,7 +197,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
             bool byteAddress,
             bool isBindless,
             bool compareAndSwap,
-            bool hasPredicateResult = false)
+            bool hasPredicateResult = false,
+            int cbufSlot = TextureOperation.DefaultCbufSlot)
         {
             // Preserve source width before descriptor-sized formats are resolved.
             // Other backends retain their existing surface-instruction handling.
@@ -289,7 +290,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
             Operand[] sources = sourcesList.ToArray();
 
             TextureFlags flags = (compareAndSwap ? TextureFlags.CAS : GetAtomicOpFlags(atomicOp)) | (TextureFlags)((int)clamp << 20);
-            if (metalAtomics)
+            // nxnative: a register handle that nvn2_ubo_handles.py resolves after translation is for Vulkan; it keeps only Metal's bounds test
+            if (metalAtomics && !(isBindless && context.TranslatorContext.GpuAccessor.QueryUboHandles()))
             {
                 flags |= TextureFlags.AtomicMetal;
             }
@@ -312,7 +314,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 type,
                 format,
                 flags,
-                TextureOperation.DefaultCbufSlot,
+                cbufSlot,
                 imm);
 
             Operand res = context.ImageAtomic(type, format, flags, setAndBinding, sources);
@@ -501,7 +503,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
             int srcB,
             int srcC,
             bool byteAddress,
-            bool isBindless)
+            bool isBindless,
+            int cbufSlot = TextureOperation.DefaultCbufSlot)
         {
             // Preserve source width before descriptor-sized formats are resolved.
             // Other backends retain their existing surface-instruction handling.
@@ -587,7 +590,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             TextureFlags flags = GetAtomicOpFlags((SuatomOp)atomicOp) |
                 (TextureFlags)((int)clamp << 20) | TextureFlags.AtomicDiscardResult;
-            if (metalAtomics)
+            if (metalAtomics && !(isBindless && context.TranslatorContext.GpuAccessor.QueryUboHandles()))
             {
                 flags |= TextureFlags.AtomicMetal;
             }
@@ -602,7 +605,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 type,
                 format,
                 flags,
-                TextureOperation.DefaultCbufSlot,
+                cbufSlot,
                 imm);
 
             context.ImageAtomic(type, format, flags, setAndBinding, sources);
@@ -621,7 +624,8 @@ namespace Ryujinx.Graphics.Shader.Instructions
             bool useComponents,
             bool byteAddress,
             bool isBindless,
-            int cbufSlot = TextureOperation.DefaultCbufSlot)
+            int cbufSlot = TextureOperation.DefaultCbufSlot,
+            RegisterType handleType = RegisterType.Gpr)
         {
             SamplerType type = ConvertSamplerType(dimensions);
 
@@ -655,7 +659,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             if (isBindless)
             {
-                sourcesList.Add(context.Copy(Register(srcC, RegisterType.Gpr)));
+                sourcesList.Add(context.Copy(Register(srcC, handleType)));
             }
 
             int coordsCount = type.Dimensions;

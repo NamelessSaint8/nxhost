@@ -1469,8 +1469,24 @@ VkBufferView vk_dummy_tbuf(int storage) {
     VKCHK(vkCreateBufferView(V.dev, &ci, NULL, &v[storage]));
     return v[storage];
 }
+// A sampled buffer texture that starts below the device's view alignment (minTexelBufferOffsetAlignment, 64 on the Legion Y700; NVN takes any element): its bytes at an aligned
+// offset, copied on the GPU in the upload buffer, so as the CPU and the earlier submissions left them. With a dummy view instead, Stellar Blade's Niagara counter reset read an empty
+// list in most of a level's first frames, the GPU particles were written past their slots and drew as coloured blocks. Unreal gives draws "the rest of" a 1 MB upload buffer from
+// their own first element (73 of the 100 views in four such pools were misaligned), so a view inside a copy of this submission, a whole number of alignments after its start, shares it
+static void texel_aligned(vkpool_t *pl, VkDeviceSize offset, VkDeviceSize bytes, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *at) {
+    enum { NC = 64 }; static struct { uint64_t pool, sub; VkDeviceSize lo, hi, o; VkBuffer b; } c[NC]; static unsigned next;
+    static uint64_t views, copies, copied; uint64_t sub = mtl_last_fence() + 1;   // the submission being recorded: scratch lives as long
+    views++; if (!(views & (views - 1))) VKLOG("misaligned sampled texels: %llu views, %llu copies, %.1f MB so far", (unsigned long long)views, (unsigned long long)copies, copied / 1048576.0);
+    for (int i = 0; i < NC; i++) if (c[i].sub == sub && c[i].pool == pl->serial && c[i].lo <= offset && offset + bytes <= c[i].hi && (offset - c[i].lo) % align == 0) {
+        *buf = c[i].b; *at = c[i].o + (offset - c[i].lo); return; }
+    if (vk_gpu_wrote_open(pl->lo + offset, bytes)) VKRED_ONCE(2, "misaligned sampled texels (%llu bytes) overlap a GPU write of the same submission: they are read as they were before it", (unsigned long long)bytes);
+    vk_scratch(bytes, align, buf, at);
+    VkCommandBuffer cb = vk_upload_cmd(); vk_img_barrier_all(cb);   // after the writes of earlier submissions
+    vkCmdCopyBuffer(cb, vk_pool_buffer(pl), *buf, 1, &(VkBufferCopy){offset, *at, bytes});
+    c[next++ % NC] = (typeof(c[0])){pl->serial, sub, offset, offset + bytes, *at, *buf}; copies++; copied += bytes;
+}
 // a buffer texture's texel buffer view over its pool (cached by texture contents: the registered copy)
-VkBufferView vk_tbuf_view(const tex_t *t, int float_view, vk_texel_copy *unaligned) {
+VkBufferView vk_tbuf_view(const tex_t *t, int float_view, int storage, vk_texel_copy *unaligned) {
     static nvn_hmap cache = {.klen = 24}; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     // keyed by the pool too: a pool finalized and another made at the same address has a new VkBuffer, and the old one's memory is freed once the GPU is past it. Keyed by address
     // alone, the view over the old buffer was handed out again and shaders read and wrote freed memory, which the kernel gives to newer buffers (Xenoblade Chronicles 3: the
@@ -1492,8 +1508,18 @@ VkBufferView vk_tbuf_view(const tex_t *t, int float_view, vk_texel_copy *unalign
     VkDeviceSize align = V.props.limits.minTexelBufferOffsetAlignment;
     if (bytes > pl->hi - address) return VK_NULL_HANDLE;
     if (offset % align) {
+        if (!storage) {   // one view per texture and submission, so draws that bind the same textures still share a descriptor set
+            enum { NV = 256 }; static struct { uint64_t mem, pool, sub; VkFormat f; uint32_t n; VkBufferView v; } c[NV];
+            uint64_t sub = mtl_last_fence() + 1; unsigned i = (unsigned)((address >> 2) * 0x9E3779B1u >> 24) % NV;
+            if (c[i].mem == address && c[i].pool == pl->serial && c[i].sub == sub && c[i].f == format && c[i].n == t->d.width) return c[i].v;
+            VkBuffer b; VkDeviceSize o; texel_aligned(pl, offset, bytes, align, &b, &o);
+            VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, b, format, o, bytes}; VkBufferView v;
+            if (vkCreateBufferView(V.dev, &ci, NULL, &v)) return VK_NULL_HANDLE;
+            vk_defer_free_buffer_view(v); c[i] = (typeof(c[0])){address, pl->serial, sub, format, t->d.width, v};
+            return v;
+        }
         if (!unaligned) {
-            VKRED_ONCE(1, "buffer texture is misaligned (format %#x, %u elements)", t->d.format, t->d.width);
+            VKRED_ONCE(1, "storage buffer texture is misaligned (format %#x, %u elements)", t->d.format, t->d.width);
             return VK_NULL_HANDLE;
         }
         // Keep the original format and bounds when NVN uses a smaller alignment.

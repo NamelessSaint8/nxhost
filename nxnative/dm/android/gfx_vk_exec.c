@@ -8,9 +8,11 @@
 #include "nvn_hmap.h"
 #include "dmsh_abi.h"
 #include <CommonCrypto/CommonDigest.h>
+#include <errno.h>
 #include <math.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 
@@ -157,7 +159,9 @@ static long long g_watch_off = -1; static int g_watch_n; extern uint64_t g_tex_f
 // DM_VK_UBO_LOG=<shader key, hex>[#n] (live): log the next n (40) uniform buffers that shader reads (present, stage, register, address, a hash and the first 16 words)
 static uint64_t g_ubolog_key; static int g_ubolog_n;
 // DM_VK_TRACE_CS=<key hex>[#n] (live): trace descriptors for the next n
-// dispatches of one compute program, using the same path as traced draws.
+// dispatches of one compute program, including programs missing from the bundle.
+// DM_VK_TRACE_CS_INPUTS=1 saves the descriptor registry and up to 4 KiB of
+// each bound uniform buffer before the dispatch. This can synchronize the GPU.
 static uint64_t g_cstrace_key; static int g_cstrace_n;
 static void ubo_log(const vkshader_t *s, int st, int reg, uint64_t a, uint64_t n) {
     if (!g_ubolog_key || s->key != g_ubolog_key || g_ubolog_n <= 0) return;
@@ -1508,6 +1512,17 @@ static uint32_t ubo_word(int st, int reg, int off) {
         vk_pool_of(u->addr, (uint64_t)off + 4)) vk_ubd_read(u->addr + off, 4, (uint8_t *)&v);   // with the deferred updates
     return v;
 }
+// The texture handle of a binding whose handle is in a uniform buffer, with its separate sampler's field. A shader ORs the two words together in either order, so the
+// word the translator names first can be the sampler's: 237,960 of Stellar Blade's 732,750 pairs. Read as a texture it is ID 0, and the fog draw multiplied the whole
+// scene by the placeholder's 0. The word with a texture ID is the texture's (offsets do not tell: FFX keeps the sampler first, Stellar Blade the texture).
+// shortcut: a null texture masked out of a combined handle takes the sampler word's texture, mark masked pairs in the bundle if a game has one
+static uint32_t ubo_tex_handle(int st, const dmsv_bind *b, int k) {
+    uint32_t t = ubo_word(st, b->reg, b->off + 8 * k);
+    if (b->samp != RS_UBO) return t;
+    uint32_t s = ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8);
+    if (!(t & 0xfffff)) { uint32_t w = t | (s & 0xfff00000); t = s; s = w; }
+    return (t & 0xfffff) | (s & 0xfff00000);
+}
 // Unlike command-buffer binds, handles read from game memory still index the
 // descriptor pools bound at this draw. Resolve the fields separately: host
 // registry indices can exceed the width of the guest texture or sampler field.
@@ -1570,12 +1585,11 @@ static VkSampler samp_for(int st, const dmsv_bind *b, uint64_t texh, int compare
         // ID even when the bundle omits a separate sampler source.
         if (b->kind != RK_TEX_UBO && b->kind != RK_TEX_C2A) break;
         /* fall through */
-    case RS_TEX:
+    case RS_TEX: case RS_UBO:
         sid = b->kind == RK_TEX_UBO ? ubo_pool_id((uint32_t)texh >> 20, S.samp_pool, S.samp_base) : (int)(texh >> 20);
         break;
     case RS_SLOT: sid = b->samp_arg >= 0 && b->samp_arg < 128 ? (int)(S.samp[st][b->samp_arg] >> 20) : 0; break;
     case RS_ID: sid = b->samp_arg; break;
-    case RS_UBO: sid = ubo_pool_id(ubo_word(st, b->samp_arg & 0xff, b->samp_arg >> 8) >> 20, S.samp_pool, S.samp_base); break;
     default: break;
     }
     VkSampler s = sid ? samp_cached(sid) : VK_NULL_HANDLE;
@@ -1694,7 +1708,7 @@ static void compute_feedback_prepare(const vkshader_t *shader) {
     g_feedback_storage_count = 0;
     for (int i = 0; i < shader->nbind && g_feedback_storage_count < sizeof g_feedback_storage / sizeof g_feedback_storage[0]; i++) {
         const dmsv_bind *b = &shader->b[i];
-        if (b->kind != RK_IMG && b->kind != RK_IMG_UBO) continue;
+        if (b->desc != RD_STORAGE || (b->kind != RK_IMG && b->kind != RK_IMG_UBO)) continue;
         int tid = texture_id(b, image_handle(5, b));
         const tex_t *texture;
         if (!tid || !vk_tex_by_id(tid, NULL, &texture)) continue;
@@ -2680,7 +2694,7 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, vk_texel
             if (compare) unused = (VkDescriptorImageInfo){vk_dummy_compare_sampler(), vk_dummy_view(1, 1, 0, 0, VK_DUMMY_DEPTH), VK_IMAGE_LAYOUT_GENERAL};
             for (int k = 0; k < cnt; k++) {
                 uint64_t h = b->kind == RK_TEX_EXPR?g_expr_handles[st][i]:b->kind == RK_TEX ? (b->reg >= 0 && b->reg < 256 ? S.tex[st][b->reg] : 0) :
-                             b->kind == RK_TEX_UBO ? ubo_word(st, b->reg, b->off + 8 * k) : (b->off >= 0 ? c2_handle(st, b->off + 8 * k) : 0);
+                             b->kind == RK_TEX_UBO ? ubo_tex_handle(st, b, k) : (b->off >= 0 ? c2_handle(st, b->off + 8 * k) : 0);
                 // The paired RK_ATLAS binding needs the same metadata as this
                 // image. Reusing it also keeps both descriptors on one snapshot.
                 VkDescriptorBufferInfo *pair = k == 0 && (b->flags & 16) && i < 96 ? &atlas_pair[i] : NULL;
@@ -2700,25 +2714,31 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, vk_texel
             if(original_index<96 && atlas_pair_ready[original_index])bi[nw]=atlas_pair[original_index];
             else {
                 uint64_t h=original->kind==RK_TEX_EXPR?g_expr_handles[st][original_index]:original->kind==RK_TEX?(original->reg>=0 && original->reg<256?S.tex[st][original->reg]:0):
-                    original->kind==RK_TEX_UBO?ubo_word(st,original->reg,original->off):(original->off>=0?c2_handle(st,original->off):0);
+                    original->kind==RK_TEX_UBO?ubo_tex_handle(st,original,0):(original->off>=0?c2_handle(st,original->off):0);
                 VkDescriptorImageInfo ignored;tex_desc_for(st,original,h,&ignored,0,0,&bi[nw]);
             }
             break;
         }
-        case RK_IMG: case RK_IMG_UBO: {
-            uint64_t h = image_handle(st, b);
-            int num=tex_desc_for(st, b, h, &ii[nii], 1, 0, NULL);if(num && i<64){if(num==1)g_num_um|=1ull<<i;else g_num_im|=1ull<<i;} wr->pImageInfo = &ii[nii++]; wr->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; nw++;
-            continue; }
+        case RK_IMG: case RK_IMG_UBO:
+            if (b->desc != RD_STORAGE_TBUF) {
+                uint64_t h = image_handle(st, b);
+                int num=tex_desc_for(st, b, h, &ii[nii], 1, 0, NULL);if(num && i<64){if(num==1)g_num_um|=1ull<<i;else g_num_im|=1ull<<i;} wr->pImageInfo = &ii[nii++]; wr->descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; nw++;
+                continue;
+            }
+            // Uniform-buffer handles can also point to storage texel buffers.
+            __attribute__((fallthrough));
         case RK_TBUF: case RK_TBUF_UBO: case RK_IMG_TBUF: {
-            uint64_t h = b->kind == RK_TBUF ? (b->reg >= 0 && b->reg < 256 ? S.tex[st][b->reg] : 0) : b->kind == RK_IMG_TBUF ? (b->reg >= 0 && b->reg < 32 ? S.img[st][b->reg] : 0) : ubo_word(st, b->reg, b->off);
+            int storage = b->desc == RD_STORAGE_TBUF;
+            uint64_t h = storage ? image_handle(st, b) : b->kind == RK_TBUF
+                ? (b->reg >= 0 && b->reg < 256 ? S.tex[st][b->reg] : 0) : ubo_tex_handle(st, b, 0);
             const view_t *v; const tex_t *t = NULL; int tid = texture_id(b, h);
             int float_view = i < 64 && (s->float_storage_texels >> i & 1);
-            vk_texel_copy *copy = texel_copy && b->kind == RK_IMG_TBUF && can_stage_storage_texels(s, i) ? texel_copy : NULL;
+            vk_texel_copy *copy = texel_copy && storage && can_stage_storage_texels(s, i) ? texel_copy : NULL;
             bv[nw] = tid && vk_tex_by_id(tid, &v, &t) && t && t->d.target == NVN_TEXTURE_TARGET_BUFFER
-                ? vk_tbuf_view(t, float_view, copy) : VK_NULL_HANDLE;
-            if (!bv[nw]) bv[nw] = vk_dummy_tbuf(b->kind == RK_IMG_TBUF);
-            else if (b->kind != RK_IMG_TBUF && i < 64) { int num = view_num(t, NULL); if (num == 1) g_num_um |= 1ull << i; else if (num == 2) g_num_im |= 1ull << i; }   // texel buffers read their words alike
-            wr->pTexelBufferView = &bv[nw]; wr->descriptorType = b->kind == RK_IMG_TBUF ? VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER; nw++;
+                ? vk_tbuf_view(t, float_view, storage, copy) : VK_NULL_HANDLE;
+            if (!bv[nw]) bv[nw] = vk_dummy_tbuf(storage);
+            else if (!storage && i < 64) { int num = view_num(t, NULL); if (num == 1) g_num_um |= 1ull << i; else if (num == 2) g_num_im |= 1ull << i; }   // texel buffers read their words alike
+            wr->pTexelBufferView = &bv[nw]; wr->descriptorType = storage ? VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER; nw++;
             continue; }
         default: {   // unknown: the descriptor type it was declared with, filled with what reads zero
             if (b->desc == RD_UBO || b->desc == RD_SSBO) bi[nw] = (VkDescriptorBufferInfo){vk_zero_buffer(), 0, 65536};
@@ -3677,9 +3697,88 @@ int vk_compute_probe_tool(void) {
     }
     return 1;
 }
+static int trace_compute_resources(uint64_t key, const p_dispatch *d) {
+    if (!key || g_cstrace_key != key || g_cstrace_n <= 0) return 0;
+    g_cstrace_n--;
+    VKLOG("compute resources: present %llu shader %016llx groups %dx%dx%d%s",
+          (unsigned long long)g_tex_frame, (unsigned long long)key, d->x, d->y, d->z,
+          d->ind ? " (indirect)" : "");
+    for (int slot = 0; slot < 16; slot++) {
+        const p_bind_buf *u = &S.ubo[5][slot], *s = &S.ssbo[5][slot];
+        if (u->addr || s->addr) VKLOG("  NVN buffer slot %d: uniform %#llx +%#llx, storage %#llx +%#llx", slot,
+            (unsigned long long)u->addr, (unsigned long long)u->size, (unsigned long long)s->addr, (unsigned long long)s->size);
+    }
+    for (int slot = 0; slot < 32; slot++) {
+        uint64_t handle = S.img[5][slot];
+        if (!handle) continue;
+        const tex_t *t = NULL;
+        vk_tex_by_id((int)(handle & 0xfffff), NULL, &t);
+        VKLOG("  NVN image slot %d: handle %#llx, target %d, backing %p +%#llx", slot,
+            (unsigned long long)handle, t ? t->d.target : -1, t ? t->mem : NULL, t ? (unsigned long long)t->L.size : 0);
+    }
+    const char *root = getenv("DM_ROOT");
+    if (!root) return 1;
+    static unsigned sequence;
+    unsigned sample = sequence++;
+    char path[1200];
+    snprintf(path, sizeof path, "%s/cs_%016llx_%u.push.bin", root, (unsigned long long)key, sample);
+    FILE *file = fopen(path, "wb");
+    if (file) { fwrite(S.push[0][1], 1, DMSH_PUSH_SIZE, file); fclose(file); VKLOG("compute push constants: %s", path); }
+    const char *inputs = getenv("DM_VK_TRACE_CS_INPUTS");
+    if (!inputs || !atoi(inputs)) return 1;
+
+    char dir[1024];
+    int length = snprintf(dir, sizeof dir, "%s/cs_%016llx_%u", root, (unsigned long long)key, sample);
+    if (length < 0 || (size_t)length >= sizeof dir ||
+        (mkdir(dir, 0755) && errno != EEXIST)) return 1;
+    snprintf(path, sizeof path, "%s/bindings.tsv", dir);
+    file = fopen(path, "w");
+    if (!file) return 1;
+    fprintf(file, "# texture base %d count %d sampler base %d count %d\n", S.tex_base, S.tex_pool ? S.tex_pool->n : 0,
+            S.samp_base, S.samp_pool ? S.samp_pool->n : 0);
+    vk_registry_dump(dir);
+    vk_end_pass_land();
+    for (unsigned slot = 0; slot < 16; slot++) {
+        const p_bind_buf *u = &S.ubo[5][slot];
+        uint8_t bytes[4096];
+        uint64_t size = (u->size < sizeof bytes ? u->size : sizeof bytes) & ~3ull;
+        vkpool_t *pool = size && u->addr ? vk_pool_of(u->addr, size) : NULL;
+        if (!pool) continue;
+        if (vk_pool_cpu_exact(pool, u->addr, size)) {
+            vk_ubd_read(u->addr, size, bytes);
+        } else {
+            VkBuffer from, to;
+            VkDeviceSize src, dst;
+            if (!vk_buf_at(u->addr, size, &from, &src) || src % 4) continue;
+            const void *snapshot = vk_scratch(size, 4, &to, &dst);
+            VkCommandBuffer cb = vk_cmd();
+            VkBufferCopy copy = {src, dst, size};
+            vk_img_barrier_all(cb);
+            vkCmdCopyBuffer(cb, from, to, 1, &copy);
+            vk_img_barrier_all(cb);
+            vk_cmd_sync_host();
+            memcpy(bytes, snapshot, size);
+        }
+        snprintf(path, sizeof path, "%s/ubo%u.bin", dir, slot);
+        FILE *buffer = fopen(path, "wb");
+        if (!buffer) continue;
+        fwrite(bytes, 1, size, buffer);
+        fclose(buffer);
+        fprintf(file, "%u\t%#llx\t%llu\tubo%u.bin\n", slot, (unsigned long long)u->addr, (unsigned long long)size, slot);
+    }
+    fclose(file);
+    VKLOG("compute uniform inputs captured: %s", dir);
+    return 1;
+}
+
 static void dispatch(const p_dispatch *d) {
     vkshader_t *cs = S.sh[5];
     if (!cs) {
+        trace_compute_resources(S.declared_sh[5], d);
+        if (g_x_tracepass == -2 || g_pd_state == 1)
+            VKLOG("--- missing dispatch %016llx %dx%dx%d%s after pass %d (present %llu)",
+                (unsigned long long)S.declared_sh[5], d->x, d->y, d->z, d->ind ? " (indirect)" : "",
+                g_sub_pass - 1, (unsigned long long)g_tex_frame);
         if (g_mesh_trace_writers) {
             uint8_t key[8];
             uint64_t first = S.prog && prog_key(S.prog, 0, key) ? key64(key) : 0;
@@ -3720,33 +3819,10 @@ static void dispatch(const p_dispatch *d) {
         const uint8_t *source=arguments->shadow?arguments->shadow+(d->ind-arguments->lo):(const uint8_t *)(uintptr_t)d->ind;
         memcpy(g_dispatch,source,12);for(unsigned axis=0;axis<3;axis++)if(g_dispatch[axis]>V.props.limits.maxComputeWorkGroupCount[axis])die("[RED] indirect workgroup spill group count exceeds device limits");
     }
+    int trace = trace_compute_resources(cs->key, d);
     VkCommandBuffer cb = vk_cmd();
     int capture=cscap_begin(cs,d);
-    int was_tracing = g_tracing;if(capture)g_tracing=1;
-    if (g_cstrace_key == cs->key && g_cstrace_n > 0) {
-        g_cstrace_n--; g_tracing = 1;
-        VKLOG("compute resources: present %llu shader %016llx groups %ux%ux%u", (unsigned long long)g_tex_frame,
-              (unsigned long long)cs->key, g_dispatch[0], g_dispatch[1], g_dispatch[2]);
-        for (int slot = 0; slot < 16; slot++) {
-            const p_bind_buf *u = &S.ubo[5][slot], *s = &S.ssbo[5][slot];
-            if (u->addr || s->addr) VKLOG("  NVN buffer slot %d: uniform %#llx +%#llx, storage %#llx +%#llx", slot,
-                (unsigned long long)u->addr, (unsigned long long)u->size, (unsigned long long)s->addr, (unsigned long long)s->size);
-        }
-        for (int slot = 0; slot < 32; slot++) {
-            uint64_t handle = S.img[5][slot];
-            if (!handle) continue;
-            const tex_t *t = NULL;
-            vk_tex_by_id((int)(handle & 0xfffff), NULL, &t);
-            VKLOG("  NVN image slot %d: handle %#llx, target %d, backing %p +%#llx", slot,
-                (unsigned long long)handle, t ? t->d.target : -1, t ? t->mem : NULL, t ? (unsigned long long)t->L.size : 0);
-        }
-        const char *root = getenv("DM_ROOT");
-        if (root) { static unsigned sequence; char path[1024];
-            snprintf(path, sizeof path, "%s/cs_%016llx_%u.push.bin", root, (unsigned long long)cs->key, sequence++);
-            FILE *file = fopen(path, "wb");
-            if (file) { fwrite(S.push[0][1], 1, DMSH_PUSH_SIZE, file); fclose(file); VKLOG("compute push constants: %s", path); }
-        }
-    }
+    int was_tracing = g_tracing;if(capture || trace)g_tracing=1;
     g_mesh_dispatch_watch = 0;
     g_mesh_bind_count = 0;
     if(!texture_expr_prepare(5,cs))return;

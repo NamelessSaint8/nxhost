@@ -5,10 +5,10 @@ current_phase: 12
 current_phase_name: One command that verifies a change
 status: planning
 stopped_at: Completed 11-03-PLAN.md
-last_updated: "2026-11-23T16:36:05.369Z"
+last_updated: "2026-12-17T10:31:51.812Z"
 last_activity: 2026-11-23
 last_activity_desc: Phase 13 closed in the roadmap; Phases 1, 2, 11 and 13 complete of 14
-state_head: 99907d6a5ec4ad08441124a2cda996f9bdb9db8c
+state_head: 0f9789ddb23284b7af27379656560c0c1749dc84
 progress:
   total_phases: 14
   completed_phases: 4
@@ -243,6 +243,10 @@ None yet.
 | 261123-1x3 | OoT Android: CPU shadow snapshot + memo + distinct words and typed shadow pool (repo host 2.5 -> 10.4 fps indoor), cheap diagnostics; CB_DRAWS/NVN_ASYNC no gain; code uncommitted | 2026-11-23 | 99378698 | [261123-1x3-oot-android-replay-cost-async-replay-sha](./quick/261123-1x3-oot-android-replay-cost-async-replay-sha/) |
 | 261123-f8s | OoT: private benchmark host's fixes in the core (isolated mesh draws, report maps, host-sync fence, image pages, async image retire, app pool, mem_map_limit); repo host matches private pictures and fps | 2026-11-23 | 99907d6a | [261123-f8s-inventory-the-private-oot-host-patches-a](./quick/261123-f8s-inventory-the-private-oot-host-patches-a/) |
 | 261123-oum | OoT: counted memory rewritten under queued draws (DM_VK_X_RACEWATCH) and tried copies at replay (DM_VK_UBO_SNAP): the black bands stay at six slots, three slots remain the cure (0 of 192 frames, twice) | 2026-11-23 | bd51c18f | [261123-oum-oot-android-constant-buffer-snapshot-at-](./quick/261123-oum-oot-android-constant-buffer-snapshot-at-/) |
+| fast | Android replay: take a uniform-buffer texture/sampler pair in either operand order (`ubo_tex_handle`; a third of Stellar Blade's pairs were swapped, black scene); confirmed on the Y700 with a rebuilt APK | 2026-12-16 | branch feat/android-stellar-blade-nvn2 | - |
+| fast | NVN2 shaders (Stellar Blade): register and uniform-register handle atomics, fetches, gathers and stores, 3D size queries, graphics texel-buffer fetches, handle proofs across loops and per half of a pair; title land, intro and first fight drawn on the Y700 with a trial bundle | 2026-12-17 | branch feat/android-stellar-blade-nvn2 | - |
+| 261216-n87 | NVN2 compute: keep texture reads whose handles are composed from uniform-buffer words (Stellar Blade's depth of field, 541 -> 0 removed reads); confirmed on the Y700 | 2026-12-16 | branch feat/android-stellar-blade-nvn2 | [261216-n87-keep-nvn2-compute-texture-reads-composed](./quick/261216-n87-keep-nvn2-compute-texture-reads-composed/) |
+| 9 | Give misaligned sampled buffer textures an aligned copy instead of the zero dummy (Stellar Blade colour blocks); branch feat/android-stellar-blade-nvn2, confirmed on the Y700 | 2026-12-17 | 0f9789dd | — |
 
 ## Deferred Items
 

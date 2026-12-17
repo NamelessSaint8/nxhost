@@ -315,7 +315,7 @@ static uint64_t spv_compare_arrays(const vkshader_t *s, const uint32_t *w, uint3
 static uint64_t spv_float_storage_texels(const vkshader_t *s, const uint32_t *w, uint32_t nw) {
     uint64_t candidates = 0;
     for (int b = 0; b < s->nbind && b < 64; b++)
-        if (s->b[b].kind == RK_IMG_TBUF) candidates |= 1ull << b;
+        if (s->b[b].desc == RD_STORAGE_TBUF) candidates |= 1ull << b;
     if (!candidates || nw < 5 || !w[3] || w[3] > 1u << 24) return 0;
     uint8_t *type = calloc(w[3], sizeof *type);
     if (!type) die("[RED] cannot allocate SPIR-V texel type index");

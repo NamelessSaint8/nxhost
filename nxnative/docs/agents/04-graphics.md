@@ -16,7 +16,7 @@ The host key is `sha256(control[0:0x880] + code)[:16]` (`prog_get` in `nvn_mtl.m
 
 ## 3. Find the binding layout by census
 
-The NVN driver puts its binding tables in driver constant banks. Every game so far, NVN 53 and 55 drivers from SDK 6 to 21, has the one layout below, which `dmsh_build.py` decodes and `nvn_mtl.m` fills at run time. Check a new game against it with a census of what its translated shaders reference (the translator alone takes seconds) rather than assuming it.
+The NVN driver puts its binding tables in driver constant banks. The NVN 53 and 55 games from SDK 6 to 21 use the layout below, which `dmsh_build.py` decodes and `nvn_mtl.m` fills at run time. Check a new game with a census of what its translated shaders reference. For Switch 2 compute, derive the bank layout from each shader's control section and trace any handles loaded from application buffers. [NVN2 compute driver constants and pool handles](../reference/shaders.md#nvn2-compute-driver-constants-and-pool-handles)
 
 | Binding | Where | How it was measured |
 |---|---|---|
