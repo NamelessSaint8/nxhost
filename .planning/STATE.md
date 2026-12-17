@@ -247,6 +247,7 @@ None yet.
 | fast | NVN2 shaders (Stellar Blade): register and uniform-register handle atomics, fetches, gathers and stores, 3D size queries, graphics texel-buffer fetches, handle proofs across loops and per half of a pair; title land, intro and first fight drawn on the Y700 with a trial bundle | 2026-12-17 | branch feat/android-stellar-blade-nvn2 | - |
 | 261216-n87 | NVN2 compute: keep texture reads whose handles are composed from uniform-buffer words (Stellar Blade's depth of field, 541 -> 0 removed reads); confirmed on the Y700 | 2026-12-16 | branch feat/android-stellar-blade-nvn2 | [261216-n87-keep-nvn2-compute-texture-reads-composed](./quick/261216-n87-keep-nvn2-compute-texture-reads-composed/) |
 | 9 | Give misaligned sampled buffer textures an aligned copy instead of the zero dummy (Stellar Blade colour blocks); branch feat/android-stellar-blade-nvn2, confirmed on the Y700 | 2026-12-17 | 0f9789dd | — |
+| fast | Android: temporal stand-in for NVN2's DLSS (`dlss_temporal`, `shaders/dlss_temporal.comp`), which takes the game's jitter out (Stellar Blade's shimmer), and `nvnWindowBuilderGetPresentInterval`; first version run on the Y700 (still views clean, combs along moving shadows), the combs fixed offline on recorded frames, that version not yet run on a device | 2026-12-17 | branch feat/android-stellar-blade-nvn2 | - |
 
 ## Deferred Items
 

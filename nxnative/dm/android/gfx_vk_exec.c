@@ -4197,11 +4197,128 @@ static void copy_t2t(const p_copy_t2t *c) {
         vk_tex_writeback_linear(d, c->dst, 1);
     vk_img_barrier_all(cb);
 }
-static void dlss_spatial(const p_dlss *c) {
+#include "dlss_temporal_comp.spv.h"
+
+// What shaders/dlss_temporal.comp keeps for one DLSS network: two histories, read and written in turn, and the picture. All at the output's size
+typedef struct { uint64_t net, used; int w, h, now, valid; float pre_exposure; VkImage img[3]; VkDeviceMemory mem[3]; VkImageView view[3]; } dlss_history;
+static dlss_history g_dlss[4];
+
+static dlss_history *dlss_history_for(VkCommandBuffer cb, uint64_t net, int w, int h) {
+    static uint64_t use;
+    dlss_history *e = NULL;
+    for (int i = 0; i < 4 && !e; i++) if (g_dlss[i].used && g_dlss[i].net == net) e = &g_dlss[i];
+    if (!e) { e = g_dlss; for (int i = 1; i < 4; i++) if (g_dlss[i].used < e->used) e = &g_dlss[i]; e->valid = 0; }
+    e->net = net; e->used = ++use;
+    if (e->w == w && e->h == h) return e;
+    for (int i = 0; i < 3; i++) {
+        if (e->view[i]) vk_defer_free_view(e->view[i]);
+        if (e->img[i]) vk_defer_free_image(e->img[i], e->mem[i]);
+        VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_R16G16B16A16_SFLOAT, {(uint32_t)w, (uint32_t)h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+            VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_STORAGE_BIT | (i < 2 ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_TRANSFER_SRC_BIT), VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
+        VKCHK(vkCreateImage(V.dev, &ii, NULL, &e->img[i]));
+        VkMemoryRequirements req; vkGetImageMemoryRequirements(V.dev, e->img[i], &req);
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req.size, vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
+        VKCHK(vk_memory_allocate(V.dev, &ai, NULL, &e->mem[i])); VKCHK(vkBindImageMemory(V.dev, e->img[i], e->mem[i], 0));
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, e->img[i], VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R16G16B16A16_SFLOAT, {0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        VKCHK(vkCreateImageView(V.dev, &vi, NULL, &e->view[i]));
+        VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+            VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, e->img[i], {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+    }
+    e->w = w; e->h = h; e->valid = 0;
+    return e;
+}
+
+static int dlss_inside(const tex_t *t, int x, int y, int w, int h) { return x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= (int)t->d.width && y + h <= (int)t->d.height; }
+
+// A game that calls DLSS draws every frame at the input's size with another sub-pixel offset. Scaled up frame by frame the picture shakes by it: in Stellar Blade's first fight (640x360
+// to 1280x720) 50 to 56% of the pixels changed by more than 8 levels a frame. The shader takes the offset out, follows the motion vectors and averages over frames. 0: not done, the
+// caller scales the frame by itself. DM_VK_DLSS=0 (live) does that for a comparison.
+// shortcut: the motion vectors are read undilated and the depth is unused, dilate them here when a game passes raw input-size ones (Stellar Blade's are dilated and at the output's size).
+static int dlss_temporal(const p_dlss *c, const p_copy_t2t *r) {
+    enum { MV_LOW_RES = 1 << 1, MV_JITTERED = 1 << 2 };   // the network's flags (NGX's)
+    const tex_t *mot = c->tex[DLSS_MOTION];
+    const char *on = getenv("DM_VK_DLSS");
+    int bx = c->base[DLSS_MOTION][0], by = c->base[DLSS_MOTION][1], mw = r->dr.width, mh = r->dr.height;
+    int low = mot && ((c->flags & MV_LOW_RES) || (int)mot->d.width - bx < mw || (int)mot->d.height - by < mh);
+    if (low) { mw = r->sr.width; mh = r->sr.height; }
+    const char *why = on && !atoi(on) ? "DM_VK_DLSS=0" : !mot ? "no motion vectors" : mot->d.target != NVN_TEXTURE_TARGET_2D || mot->d.samples > 1 ? "motion vectors not in a single-sample 2D texture" :
+        !dlss_inside(mot, bx, by, mw, mh) ? "motion vectors smaller than the input" :
+        !dlss_inside(r->src, r->sr.xoffset, r->sr.yoffset, r->sr.width, r->sr.height) || !dlss_inside(r->dst, r->dr.xoffset, r->dr.yoffset, r->dr.width, r->dr.height) ? "a rectangle outside its texture" :
+        r->dst->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET) ? "a linear output texture" : NULL;
+    vkimg_t *ci = NULL, *mi = NULL, *oi = why ? NULL : vk_tex(r->dst);
+    VkImageView cv = why ? VK_NULL_HANDLE : vk_tex_view(r->src, NULL, 1, 0, 0, &ci), mv = why ? VK_NULL_HANDLE : vk_tex_view(mot, NULL, 1, 0, 0, &mi);
+    VkFormatProperties fp = {0}; if (oi) vkGetPhysicalDeviceFormatProperties(V.pd, oi->fmt, &fp);
+    if (!why && (!oi || !cv || !mv || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT))) why = "a texture the device cannot read or write this way";
+    if (why) {
+        for (int i = 0; i < 4; i++) if (g_dlss[i].net == c->net) g_dlss[i].valid = 0;   // it misses a frame now
+        static const char *said; if (said != why) VKLOG("%sDLSS without history: %s", on && !atoi(on) ? "" : "[RED] ", said = why);
+        return 0;
+    }
+    if (c->flags & MV_JITTERED) VKRED_ONCE(157, "DLSS: motion vectors that contain the jitter are used as they are");
+    if (c->tex[DLSS_BIAS]) VKRED_ONCE(158, "DLSS: the game's bias mask is not used");
+
+    struct { int32_t color_base[2], in_size[2], out_size[2], motion_base[2], motion_size[2]; float jitter[2], motion_jitter[2], motion_scale[2], exposure, history_valid; } k = {
+        {r->sr.xoffset, r->sr.yoffset}, {r->sr.width, r->sr.height}, {r->dr.width, r->dr.height}, {bx, by}, {mw, mh}, {c->jitter[0], c->jitter[1]},
+        {low ? c->jitter[0] : 0, low ? c->jitter[1] : 0}, {c->mv[0], c->mv[1]}, 1, 0};
+    static VkDescriptorSetLayout set_layout; static VkPipelineLayout layout; static VkPipeline pipeline; static VkSampler sampler;
+    if (!pipeline) {
+        VkDescriptorSetLayoutBinding b[5];
+        for (uint32_t i = 0; i < 5; i++) b[i] = (VkDescriptorSetLayoutBinding){i, i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
+        VkDescriptorSetLayoutCreateInfo si = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 5, b};
+        VKCHK(vkCreateDescriptorSetLayout(V.dev, &si, NULL, &set_layout));
+        void vk_dsl_register(VkDescriptorSetLayout l, const VkDescriptorSetLayoutBinding *b, uint32_t n); vk_dsl_register(set_layout, b, 5);
+        VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k};
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &set_layout, 1, &range};
+        VKCHK(vkCreatePipelineLayout(V.dev, &li, NULL, &layout));
+        VkSamplerCreateInfo sc = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR, .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+            .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
+        VKCHK(vkCreateSampler(V.dev, &sc, NULL, &sampler));
+        VkShaderModuleCreateInfo mci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof(dlss_temporal_comp_spv), dlss_temporal_comp_spv};
+        VkShaderModule shader;
+        VKCHK(vkCreateShaderModule(V.dev, &mci, NULL, &shader));
+        VkComputePipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = layout,
+            .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, shader, "main", NULL}};
+        VKCHK(vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &pi, NULL, &pipeline));
+        vkDestroyShaderModule(V.dev, shader, NULL);
+    }
+
+    VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, ci); vk_tex_prepare(cb, mi); vk_tex_prepare(cb, oi);
+    dlss_history *e = dlss_history_for(cb, c->net, r->dr.width, r->dr.height);
+    if (c->reset) e->valid = 0;
+    k.history_valid = (float)e->valid;
+    if (e->valid && e->pre_exposure > 0 && c->pre_exposure > 0) k.exposure = c->pre_exposure / e->pre_exposure;
+    static unsigned logged;
+    if (logged++ < 8) VKLOG("DLSS temporal: net %#llx %dx%d (format %#x) to %dx%d (format %#x), motion %dx%d (format %#x) scale %g,%g, jitter %g,%g, pre-exposure %g, flags %#x, reset %u, history %d",
+        (unsigned long long)c->net, r->sr.width, r->sr.height, r->src->d.format, r->dr.width, r->dr.height, r->dst->d.format, mw, mh, mot->d.format, c->mv[0], c->mv[1], c->jitter[0], c->jitter[1],
+        c->pre_exposure, c->flags, c->reset, e->valid);
+
+    VkDescriptorImageInfo ii[5] = {{sampler, cv, VK_IMAGE_LAYOUT_GENERAL}, {sampler, mv, VK_IMAGE_LAYOUT_GENERAL}, {sampler, e->view[e->now], VK_IMAGE_LAYOUT_GENERAL},
+        {VK_NULL_HANDLE, e->view[!e->now], VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, e->view[2], VK_IMAGE_LAYOUT_GENERAL}};
+    VkDescriptorSet set = vk_alloc_set(set_layout); VkWriteDescriptorSet w[5];
+    for (uint32_t i = 0; i < 5; i++) w[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, i, 0, 1, i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &ii[i], NULL, NULL};
+    vkUpdateDescriptorSets(V.dev, 5, w, 0, NULL);
+    vk_img_barrier_all(cb);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, NULL);
+    vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k);
+    vkCmdDispatch(cb, (uint32_t)(r->dr.width + 7) / 8, (uint32_t)(r->dr.height + 7) / 8, 1);
+    vk_img_barrier_all(cb);
+    // A blit, not a storage write into the game's texture: it converts to whatever format that has
+    VkImageBlit out = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {r->dr.width, r->dr.height, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        {{r->dr.xoffset, r->dr.yoffset, 0}, {r->dr.xoffset + r->dr.width, r->dr.yoffset + r->dr.height, 1}}};
+    vkCmdBlitImage(cb, e->img[2], VK_IMAGE_LAYOUT_GENERAL, oi->img, VK_IMAGE_LAYOUT_GENERAL, 1, &out, VK_FILTER_NEAREST);
+    vk_tex_mark_gpu_write(oi); vk_tex_wrote(oi, r->dst, 4, "DLSS");
+    vk_img_barrier_all(cb);
+    e->now = !e->now; e->valid = 1; e->pre_exposure = c->pre_exposure;
+    return 1;
+}
+
+static void dlss(const p_dlss *c) {
     const tex_t *src = c->tex[DLSS_COLOR], *dst = c->tex[DLSS_OUTPUT];
     if (!src || !dst || src->d.target != NVN_TEXTURE_TARGET_2D || dst->d.target != NVN_TEXTURE_TARGET_2D ||
         src->d.samples > 1 || dst->d.samples > 1) {
-        VKRED_ONCE(156, "DLSS spatial fallback requires two single-sample 2D color textures");
+        VKRED_ONCE(156, "DLSS requires two single-sample 2D color textures");
         return;
     }
     int sx = c->base[DLSS_COLOR][0], sy = c->base[DLSS_COLOR][1];
@@ -4210,15 +4327,16 @@ static void dlss_spatial(const p_dlss *c) {
     int sh = c->ih > 0 ? c->ih : (int)src->d.height - sy;
     int dw = c->ow > 0 ? c->ow : (int)dst->d.width - dx;
     int dh = c->oh > 0 ? c->oh : (int)dst->d.height - dy;
-    static unsigned logged;
-    if (logged++ < 4) VKLOG("DLSS spatial fallback: %dx%d at %d,%d (format %#x) to %dx%d at %d,%d (format %#x)",
-        sw, sh, sx, sy, src->d.format, dw, dh, dx, dy, dst->d.format);
     p_copy_t2t copy = {
         .src = src, .dst = dst,
         .sr = {sx, sy, 0, sw, sh, 1}, .dr = {dx, dy, 0, dw, dh, 1},
         .flags = NVN_COPY_FLAGS_LINEAR_FILTER_BIT,
     };
     vk_end_pass_land();
+    if (dlss_temporal(c, &copy)) return;
+    static unsigned logged;
+    if (logged++ < 4) VKLOG("DLSS spatial fallback: %dx%d at %d,%d (format %#x) to %dx%d at %d,%d (format %#x)",
+        sw, sh, sx, sy, src->d.format, dw, dh, dx, dy, dst->d.format);
     copy_t2t(&copy);
 }
 // nvnCommandBufferDrawTexture: a rectangle of one texture into each bound colour target. Skyrim draws its menu and its movie frames this way (Streets of Rage 4's movie frames on
@@ -4570,7 +4688,7 @@ static void exec_ops(const uint8_t *p) {
         case OP_COPY_B2T: copy_b2t((const p_copy_b2t *)a, 1); break;
         case OP_COPY_T2B: copy_b2t((const p_copy_b2t *)a, 0); break;
         case OP_COPY_T2T: copy_t2t((const p_copy_t2t *)a); break;
-        case OP_DLSS: dlss_spatial((const p_dlss *)a); break;
+        case OP_DLSS: dlss((const p_dlss *)a); break;
         case OP_CLEAR_TEX: clear_tex((const p_clear_tex *)a); break;
         case OP_RENDER_COND: render_cond((const p_render_cond *)a); break;   // recorded only with the profile key render_cond (hle_nvn.c)
         case OP_TF_BIND: { const p_tf_bind *b = (const p_tf_bind *)a; if (b->index >= 0 && b->index < 4) g_tf[b->index] = *b; break; }
