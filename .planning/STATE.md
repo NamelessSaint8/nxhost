@@ -248,6 +248,7 @@ None yet.
 | 261216-n87 | NVN2 compute: keep texture reads whose handles are composed from uniform-buffer words (Stellar Blade's depth of field, 541 -> 0 removed reads); confirmed on the Y700 | 2026-12-16 | branch feat/android-stellar-blade-nvn2 | [261216-n87-keep-nvn2-compute-texture-reads-composed](./quick/261216-n87-keep-nvn2-compute-texture-reads-composed/) |
 | 9 | Give misaligned sampled buffer textures an aligned copy instead of the zero dummy (Stellar Blade colour blocks); branch feat/android-stellar-blade-nvn2, confirmed on the Y700 | 2026-12-17 | 0f9789dd | — |
 | fast | Android: temporal stand-in for NVN2's DLSS (`dlss_temporal`, `shaders/dlss_temporal.comp`), which takes the game's jitter out (Stellar Blade's shimmer), and `nvnWindowBuilderGetPresentInterval`; first version run on the Y700 (still views clean, combs along moving shadows), then fixed; confirmed on the Y700: 55% of still pixels flickering down to 3.7%, no measurable cost | 2026-12-17 | branch feat/android-stellar-blade-nvn2 | - |
+| fast | Android shader build: trim the unused clip and cull distances from every geometry shader's `gl_in` (`trim_geometry_distances`); Stellar Blade's point-light shadow pass 400 ms -> 8 ms on the Y700, confirmed on the Y700 with the bundle's 121 geometry shaders swapped | 2026-12-17 | branch feat/android-stellar-blade-nvn2 | - |
 
 ## Deferred Items
 
