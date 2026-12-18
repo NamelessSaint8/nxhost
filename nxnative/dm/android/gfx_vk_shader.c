@@ -25,6 +25,22 @@ static const uint8_t *g_bundle;
 static uint32_t g_nent;
 static size_t g_bundle_size, g_ent_size;
 static int g_bundle_payload_fd = -1;
+#ifdef __ANDROID__
+// Removable storage goes to sleep when nothing reads it, and a shader's first use reads its payload on the replay thread. On the Legion Y700 the first
+// 4 KB read of a microSD left alone for 5 s or more took 0.73-0.80 s (11-57 ms after 0-3 s): Stellar Blade's picture froze for 0.85 s at a compute
+// shader's first use in 15 of 17 runs. While shaders are being looked up (frames are replayed) one block of the bundle is read every 2 s, and that
+// first use then read in 3.4 ms. DM_VK_STORAGE_AWAKE=0 turns it off.
+// shortcut: a block already in the page cache does not reach the card, so each read takes another block and a small bundle cached whole lets the card
+// sleep again; upgrade to O_DIRECT reads if a game with a small bundle on a card shows the freeze.
+static uint64_t g_shader_lookups;
+static void *storage_awake(void *arg) {
+    int fd = (int)(intptr_t)arg; char c; pthread_setname_np(pthread_self(), "vk storage");
+    for (uint64_t seen = 0, off = 0, now;;) {
+        sleep(2); now = __atomic_load_n(&g_shader_lookups, __ATOMIC_RELAXED); if (now == seen) continue;
+        seen = now; off = (off + 4096ull * 7919) % g_bundle_size; if (pread(fd, &c, 1, (off_t)off) < 0) return NULL;
+    }
+}
+#endif
 void vk_shader_atlas_info(const vkshader_t *s,uint64_t active,VkSpecializationInfo *info,VkSpecializationMapEntry entries[64],uint32_t values[64]) {
     memset(info,0,sizeof *info);memset(values,0,64*sizeof *values);uint32_t n=0;
     for(unsigned i=0;i<64;i++)if(s->atlas_specs>>i&1){entries[n++]=(VkSpecializationMapEntry){VK_ATLAS_SPEC_BASE+i,i*4,4};values[i]=(uint32_t)(active>>i&1);}
@@ -70,11 +86,19 @@ void vk_shaders_open(const char *path) {
         }
     }
 #endif
-    close(fd);
     g_bundle = bundle;
     g_bundle_size = size;
     g_ent_size = entry_size;
     g_nent = count;
+#ifdef __ANDROID__
+    const char *awake = getenv("DM_VK_STORAGE_AWAKE");
+    if (!awake || atoi(awake)) {   // a narrow bundle is read through its mapping: the thread gets a description of its own
+        int awake_fd = g_bundle_payload_fd; pthread_t thread;
+        if (awake_fd < 0 && (awake_fd = dup(fd)) >= 0) posix_fadvise(awake_fd, 0, 0, POSIX_FADV_RANDOM);
+        if (awake_fd >= 0 && !pthread_create(&thread, NULL, storage_awake, (void *)(intptr_t)awake_fd)) pthread_detach(thread);
+    }
+#endif
+    close(fd);
     VKLOG("shader bundle %s: %u shaders, %.1f MB", path, g_nent, st.st_size / 1048576.0);
 }
 static uint64_t g_shader_hitch_ns;
@@ -439,6 +463,9 @@ static int vertex_needs_builtins(const uint32_t *words, uint32_t count) {
 }
 vkshader_t *vk_shader(uint64_t key, int stage) {
     bundle_auto();
+#ifdef __ANDROID__
+    __atomic_add_fetch(&g_shader_lookups, 1, __ATOMIC_RELAXED);   // storage_awake reads only while this moves
+#endif
     struct { uint64_t key; uint64_t stage; } hk = {key, (uint64_t)stage};
     uint64_t lock_start = g_shader_hitch_ns ? shader_load_ns() : 0;
     pthread_mutex_lock(&g_sh_mu);
