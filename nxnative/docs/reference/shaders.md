@@ -1085,6 +1085,14 @@ Stellar Blade Complete Edition 1.0.0 on Android resolved live texture and writab
 - **Found on:** [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md): 902 shaders had the wrong register at first; all 16,888 translate now. [Splatoon Raiders](../../dm/games/0400380020056000/README.md) lists 0x2be, 0x301 and 0x38c among its refused instructions; it has not been rebuilt with this.
 - **Check:** `DMSH_TEST_XLATE=<translator> python3 dm/gfx/tests/test_dmsh_ampere_mem.py`.
 
+### Ampere ATOMS without a data register (0xf8c)
+
+- **Symptom:** `Ampere instruction f8c ... is not implemented`; the shader is left out of the bundle and its dispatch is skipped every frame.
+- **Cause:** 0xf8c is ATOMS (0x38c) in a form with no data register and no result: Rd is RZ, the uniform register at 64..70 is URZ, the operation at 87..91 is 10 and the size is 0 in all 5 uses. In the shader that needs it each thread clears 10 counters of shared memory, runs 0xf8c on counter `texel * 10 + thread % 10` for four texels a pass, then adds each row of 10 into an R32Uint image: a count per texel value, which has nothing to add but one.
+- **Fix:** `AAtomsOne` in `InstEmitAmpereMem.cs` adds 1 atomically. The meaning is read from that shader, not from a disassembler, so every other encoding of 0xf8c stays refused.
+- **Found on:** Stellar Blade Complete Edition 1.0.0, Android: global compute shader `c7907bd589c55a4e`, dispatched once a frame in play. `e013213c79675c14` has one more use and is still refused for its surface instruction (0x998).
+- **Check:** `DMSH_TEST_XLATE=<translator> python3 dm/gfx/tests/test_dmsh_ampere_mem.py`.
+
 ### Ampere HMMA through simdgroup_matrix
 
 - **Symptom:** a Switch 2 game's frame rate swings between 60 and 30 fps (Donkey Kong Bananza's own controller, `main+0x204a18`, drops to 30 after two frames of 20 ms from their start to the GPU's end, and comes back after six), and the GPU profile (`DM_NVN_GPUPROF`) shows one compute dispatch of 2-6.5 ms a frame: agl's upscaler network (`agl_ndsr.pck`, shader `7629d857a0a93833`).

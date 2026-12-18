@@ -88,6 +88,7 @@ class Shared(Translated):
     STS_BYTES = 0x000fe80000000800, 0x0000000302027388      # STS.U32 [R2], R3: a byte address
     IMAD_HI = 0x000fc80007820008, 0x0000000b07087227        # IMAD.HI R8, R7, R11, {R9:R8} (08faccfa2eaa7e01 +0xa80)
     ATOMS_CAS = 0x000e640001800001, 0x00000400ff01738d      # ATOMS.CAS R1, [RZ + 4], R0, R1 (f4aa178bc67c9793 +0x200)
+    ATOMS_ONE = 0x0001e2000d00403f, 0x0000000004ff7f8c      # 0xf8c: ATOMS RZ, [R4 * 4] with no data register (Stellar Blade c7907bd589c55a4e +0x380): counts one
 
     def msl(self, *code):
         msl = self.translate(b''.join(code) + inst(*EXIT), shared=0x400)
@@ -130,6 +131,12 @@ class Shared(Translated):
         self.assertIn('atomic_compare_exchange', msl)
         self.assertRegex(msl, r'= 5u;')
         self.assertRegex(msl, r', 9u,')
+
+    def test_atoms_without_a_data_register_adds_one(self):   # Counter 3 (R4 counts words), by 1: unimplemented, the shader's dispatch was skipped every frame
+        self.assertRegex(self.msl(mov(4, 3), inst(*self.ATOMS_ONE)), r'atomic_fetch_add_explicit\(.*\[3\].*, 1u,')
+
+    def test_atoms_without_a_data_register_in_another_encoding_stays_unimplemented(self):   # Operation 0 instead of 10: not seen, so not guessed
+        with self.assertRaisesRegex(AssertionError, 'f8c at 0x0 .* is not implemented'): self.msl(inst(0x0001e2000800403f, self.ATOMS_ONE[1]))
 
 
 if __name__ == '__main__':
