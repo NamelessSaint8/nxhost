@@ -129,6 +129,12 @@ uint64_t vk_replay_ns(void) { return g_vkst.ns_exec; }   // the replay time so f
 static int g_fdz = 1;  // DM_VK_FDZ (live): fragment-depth variants for draws on depth written by fragment shaders (pipeline key fdz)
 enum { LRZ_LOAD = 1, LRZ_SWITCH = 2, LRZ_CUT = 4, LRZ_ALL = 7 };
 static int g_x_nosetc, g_x_nodrvc, g_x_landcut, g_x_nokeep, g_x_nobc, g_x_cutany, g_lrz_touch_mask, g_xfb_on = 1, g_x_nogs, g_spv_alt; int g_x_noshc, g_x_gmem_nowait;   // g_xfb_on: DM_VK_XFB=0 captures no transform feedback (A/B)
+// DM_VK_X_CSBAR (live, a cost measurement): the full barrier before and after every compute dispatch. 1: the one after names the compute stage as its source, which
+// promises the same (the one before has covered everything earlier); 2: none after, may draw wrong; 3: none before either, draws wrong. Measured on the Adreno 840 with
+// Stellar Blade, whose first fight has 415 dispatches a scene (18 of the GPU's 34 ms), 300 of them of one work group: such a dispatch takes 23 µs with 0, 1 and 2 and
+// 21 with 3 (the still beach, each setting twice in turn, and the fight), and the scene rate stays inside its run-to-run spread. The barriers are 2 µs of a dispatch
+// there and the rest is the driver's own: nothing to gain from them
+static int g_x_csbar;
 static int g_x_zalways;   // DM_VK_X_ZALWAYS=1 (live, draws wrong): depth-tested draws pass the test always; geometry that comes back was submitted and rejected by depth
 static int g_x_clamp;     // DM_VK_X_CLAMP=1 (live, A/B): depth clamp on for every draw; geometry that comes back was submitted and clipped at the near or far plane
 static int g_x_clearpass = -1;   // DM_VK_X_CLEARPASS=P (live, A/B): the submission's pass P starts with its colour targets cleared to 0, so a pass dump shows only this frame's draws (bisect with DM_VK_X_SKIPVS)
@@ -292,6 +298,7 @@ static void x_read(void) { const char *c = getenv("DM_VK_CB_DRAWS"); g_x_cbdraws
     g_x_zalways = (e = getenv("DM_VK_X_ZALWAYS")) && atoi(e); g_x_clamp = (e = getenv("DM_VK_X_CLAMP")) && atoi(e); g_x_clearpass = (e = getenv("DM_VK_X_CLEARPASS")) && *e ? atoi(e) : -1;
     g_x_rdkeep = (e = getenv("DM_VK_X_RDKEEP")) && atoi(e); g_x_nosetmemo = (e = getenv("DM_VK_X_NOSETMEMO")) && atoi(e); g_x_setverify = (e = getenv("DM_VK_X_SETVERIFY")) && atoi(e);
     g_desc_profile = (e = getenv("DM_VK_DESC_PROFILE")) && atoi(e); g_x_gmem_nowait = (e = getenv("DM_VK_GMEM_WAIT")) && !atoi(e);   // (gfx_vk_gmem.inc vk_gmem_finish)
+    g_x_csbar = (e = getenv("DM_VK_X_CSBAR")) ? atoi(e) : 0;
     g_setmemo_used_bindings = (e = getenv("DM_VK_SETMEMO_USED_BINDINGS")) && atoi(e);
     g_drv_c2_reuse = (e = getenv("DM_VK_DRV_C2_REUSE")) && atoi(e);
     g_lazy_sparse = (e = getenv("DM_VK_SPARSE_LAZY_CHECK")) && atoi(e);
@@ -3876,7 +3883,7 @@ static void dispatch(const p_dispatch *d) {
         const vkshader_t *actual=ck[4] && cs->coherent?cs->coherent:cs;
         cscap_write("spv",actual->spv,(size_t)actual->nspv*4);
     }
-    vk_img_barrier_all(cb);
+    if (g_x_csbar < 3) vk_img_barrier_all(cb);
     if (texels.scratch) {
         VkBufferCopy copy = {texels.copy.dstOffset, texels.copy.srcOffset, texels.copy.size};
         vkCmdCopyBuffer(cb, texels.backing, texels.scratch, 1, &copy);
@@ -3894,7 +3901,9 @@ static void dispatch(const p_dispatch *d) {
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, (uint32_t)cs->ndyn, dofs);
     if (d->ind) { VkBuffer b; VkDeviceSize o; if (vk_buf_at(d->ind, 12, &b, &o)) vkCmdDispatchIndirect(cb, b, o); }
     else vkCmdDispatch(cb, (uint32_t)d->x, (uint32_t)d->y, (uint32_t)d->z);
-    vk_img_barrier_all(cb);
+    if (!g_x_csbar) vk_img_barrier_all(cb);
+    else if (g_x_csbar == 1) { VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, NULL, 0, NULL); }
     if (texels.scratch) {
         void vk_gpu_wrote(uint64_t, uint64_t);
         vkCmdCopyBuffer(cb, texels.scratch, texels.backing, 1, &texels.copy);
