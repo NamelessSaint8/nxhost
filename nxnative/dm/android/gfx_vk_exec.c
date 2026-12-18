@@ -169,6 +169,13 @@ static uint64_t g_ubolog_key; static int g_ubolog_n;
 // DM_VK_TRACE_CS_INPUTS=1 saves the descriptor registry and up to 4 KiB of
 // each bound uniform buffer before the dispatch. This can synchronize the GPU.
 static uint64_t g_cstrace_key; static int g_cstrace_n;
+// DM_VK_UBO_DUMP with DM_VK_UBO_LOG: what else the logged shader's draws read, as files beside the uniform buffers' (CPU view at replay): each buffer texture, the
+// index data and each vertex stream's vertices. With them a draw's vertex positions can be worked out off the device (a cloth-simulated mesh that lands beside its mesh)
+static void ubo_dump_bytes(uint64_t key, const char *what, const void *p, uint64_t n) {
+    const char *root = getenv("DM_ROOT"); static unsigned sequence; char path[1024]; if (!root || !p || !n || !getenv("DM_VK_UBO_DUMP")) return;
+    snprintf(path, sizeof path, "%s/ubo_%016llx_%llu_x%u_%s.bin", root, (unsigned long long)key, (unsigned long long)g_tex_frame, sequence++, what);
+    FILE *file = fopen(path, "wb"); if (file) { fwrite(p, 1, (size_t)n, file); fclose(file); VKLOG("ubo bytes: %s", path); }
+}
 static void ubo_log(const vkshader_t *s, int st, int reg, uint64_t a, uint64_t n) {
     if (!g_ubolog_key || s->key != g_ubolog_key || g_ubolog_n <= 0) return;
     g_ubolog_n--; uint8_t buf[4096]; if (n > sizeof buf) n = sizeof buf; void vk_ubd_read(uint64_t a, uint64_t n, uint8_t *dst); vk_ubd_read(a, n, buf);
@@ -1399,7 +1406,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
         uint64_t um = i < 3 ? k->um[i] : k->tess.um[i - 3];
         uint64_t im = i < 3 ? k->im[i] : k->tess.im[i - 3];
         uint64_t atlas = i < 3 ? k->atlas[i] : k->tess.atlas[i - 3];
-        VkShaderModule mod = vk_shader_module(stg[i], um, im, k->alt && !k->mesh && !um && !im && !xo[i] && !(ou | oi | vu | v_int) ? 1u << 31 : xo[i], i == 1 && k->fdz, k->mesh && i == 1 ? stg[0]->mesh.primitive_mask : 0, i == 1 ? ou : i==0?vu:0, i == 1 ? oi : i==0?v_int:0, (k->mesh&2)!=0 && i!=1);
+        VkShaderModule mod = vk_shader_module(stg[i], um, im, k->alt && !k->mesh ? xo[i] | 1u << 31 : xo[i], i == 1 && k->fdz, k->mesh && i == 1 ? stg[0]->mesh.primitive_mask : 0, i == 1 ? ou : i==0?vu:0, i == 1 ? oi : i==0?v_int:0, (k->mesh&2)!=0 && i!=1);
         if (!mod) return VK_NULL_HANDLE;
         vk_shader_atlas_info(stg[i],atlas,&atlas_info[i],atlas_entries[i],atlas_values[i]);
         ss[ns++] = (VkPipelineShaderStageCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, fl[i], mod, "main", stg[i]->atlas_specs?&atlas_info[i]:NULL};
@@ -2743,6 +2750,10 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, vk_texel
             vk_texel_copy *copy = texel_copy && storage && can_stage_storage_texels(s, i) ? texel_copy : NULL;
             bv[nw] = tid && vk_tex_by_id(tid, &v, &t) && t && t->d.target == NVN_TEXTURE_TARGET_BUFFER
                 ? vk_tbuf_view(t, float_view, storage, copy) : VK_NULL_HANDLE;
+            if (t && t->d.target == NVN_TEXTURE_TARGET_BUFFER && (g_tracing || (g_ubolog_n > 0 && s->key == g_ubolog_key))) { const vkfmt_t *f = vk_fmt(t->d.format); char what[64];
+                VKLOG("  texel buffer: stage %d binding %u texture id %d: %u elements, nvn format %#x, at %p", st, b->binding, tid, t->d.width, t->d.format, (const void *)t->mem);
+                snprintf(what, sizeof what, "tbuf%u_id%d_f%x_n%u", b->binding, tid, t->d.format, t->d.width);
+                if (!g_tracing) ubo_dump_bytes(s->key, what, (const void *)t->mem, (uint64_t)t->d.width * (f ? f->bpb : 4)); }
             if (!bv[nw]) bv[nw] = vk_dummy_tbuf(storage);
             else if (!storage && i < 64) { int num = view_num(t, NULL); if (num == 1) g_num_um |= 1ull << i; else if (num == 2) g_num_im |= 1ull << i; }   // texel buffers read their words alike
             wr->pTexelBufferView = &bv[nw]; wr->descriptorType = storage ? VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER; nw++;
@@ -3535,8 +3546,8 @@ static void trace_draw(const char *kind, int prim, uint32_t count, uint32_t inst
     VKLOG("  scissor set %d: %d %d %d %d; depth range %.3f %.3f; viewport count first %.1f %.1f %.1f %.1f; depth test %u write %u func %u, stencil %u, clamp %d, cull %d",
           S.sc_set, S.sc.x, S.sc.y, S.sc.w, S.sc.h, S.dnear, S.dfar, S.vp[0][0], S.vp[0][1], S.vp[0][2], S.vp[0][3], (unsigned)S.ds.dt, (unsigned)S.ds.dw, (unsigned)S.ds.df, (unsigned)S.ds.st, (int)S.depth_clamp, (int)S.poly.cull);
     vkshader_t *vsh = S.sh[0]; uint32_t in_mask = vsh ? vsh->local[0] : 0;
-    for (int l = 0; l < 16; l++) if (in_mask >> l & 1) { uint32_t a = S.vattr[l]; VKLOG("  location %d: attrib state %#x (stream %u) stride %d divisor %d buffer %#llx +%llu", l, a, (a >> 16) & 0x1f,
-        S.vstream[(a >> 16) & 0xf].stride, S.vstream[(a >> 16) & 0xf].divisor, (unsigned long long)S.vbuf[(a >> 16) & 0xf].address, (unsigned long long)S.vbuf[(a >> 16) & 0xf].size); }
+    for (int l = 0; l < 16; l++) if (in_mask >> l & 1) { uint32_t a = S.vattr[l]; VKLOG("  location %d: attrib state %#x (stream %u) stride %d divisor %d buffer %#llx +%llu", l, a, a >> 27,   // va_st: the stream is the top five bits
+        S.vstream[(a >> 27) & 0xf].stride, S.vstream[(a >> 27) & 0xf].divisor, (unsigned long long)S.vbuf[(a >> 27) & 0xf].address, (unsigned long long)S.vbuf[(a >> 27) & 0xf].size); }
 }
 static void draw(const p_draw *d,unsigned max_draws,unsigned stride) {
     int prim = d->prim;
@@ -3625,6 +3636,10 @@ static void draw_idx(const p_draw_idx *d,unsigned max_draws,unsigned stride) {
         for (uint32_t i = 0; i < (uint32_t)d->count; i++) { uint32_t v = isz == 1 ? ix[i] : isz == 2 ? ((const uint16_t *)ix)[i] : ((const uint32_t *)ix)[i]; h = (h ^ v) * 1099511628211ull; if (v < mn) mn = v; if (v > mx) mx = v; }
         VKLOG("ubo: present %llu index buffer %#llx count %d base vertex %d indirect %#llx hash %016llx range %u..%u", (unsigned long long)g_tex_frame, (unsigned long long)d->ibuf, d->count, d->base_vertex,
               (unsigned long long)d->ind, (unsigned long long)h, mn, mx);
+        if (getenv("DM_VK_UBO_DUMP") && mn != ~0u) { char what[64]; snprintf(what, sizeof what, "idx_t%u_c%d", (unsigned)isz, d->count); ubo_dump_bytes(g_ubolog_key, what, ix, (uint64_t)(uint32_t)d->count * isz);
+            for (int s = 0; s < 16; s++) if (S.vbuf[s].address) { uint32_t st = S.vstream[s].stride; uint64_t o = (uint64_t)((int64_t)d->base_vertex + mn) * st, n = st ? (uint64_t)(mx - mn + 1) * st : 16;
+                snprintf(what, sizeof what, "vtx_s%d_st%u_v%u_n%u", s, st, mn, mx - mn + 1);
+                if (o + n <= S.vbuf[s].size) ubo_dump_bytes(g_ubolog_key, what, (const void *)(uintptr_t)(S.vbuf[s].address + o), n); } }
         if (S.vbuf[0].address && mn != ~0u) { uint32_t st = S.vstream[0].stride ? S.vstream[0].stride : 12; uint64_t v0 = (uint64_t)(int64_t)d->base_vertex + mn;   // the first vertex this draw reads, every word
             if ((v0 + 1) * st <= S.vbuf[0].size) { const float *vf = (const float *)(uintptr_t)(S.vbuf[0].address + v0 * st); char t[512]; int k = 0;
                 for (uint32_t i = 0; i < st / 4 && i < 24; i++) k += snprintf(t + k, sizeof t - k, " %g", vf[i]);

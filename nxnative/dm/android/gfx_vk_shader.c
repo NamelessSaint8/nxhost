@@ -849,13 +849,14 @@ static uint32_t *spv_frag_depth(const uint32_t *w, uint32_t nw, uint32_t *onw) {
 }
 // DM_VK_SPV_DIR=<dir> with DM_VK_SPV_ALT=1 (live, debugging): pipelines made while it is on use <dir>/<key>.spv in place of the bundle's code where the file
 // exists (same bindings), so two compilations of a shader can be compared in one run: the translator's module through spirv-opt, its GLSL through glslc...
+// The file is used as it is, whatever variant the pipeline asked for: a skinned mesh's integer vertex inputs are the file's to declare. No file: no module
 static VkShaderModule alt_module(vkshader_t *s) {
-    const char *dir = getenv("DM_VK_SPV_DIR"); char path[512]; if (!dir) return s->mod;
-    snprintf(path, sizeof path, "%s/%016llx.spv", dir, (unsigned long long)s->key); FILE *f = fopen(path, "rb"); if (!f) return s->mod;
-    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); uint32_t *w = n > 20 && !(n & 3) ? malloc((size_t)n) : NULL; VkShaderModule m = s->mod;
+    const char *dir = getenv("DM_VK_SPV_DIR"); char path[512]; if (!dir) return VK_NULL_HANDLE;
+    snprintf(path, sizeof path, "%s/%016llx.spv", dir, (unsigned long long)s->key); FILE *f = fopen(path, "rb"); if (!f) return VK_NULL_HANDLE;
+    fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); uint32_t *w = n > 20 && !(n & 3) ? malloc((size_t)n) : NULL; VkShaderModule m = VK_NULL_HANDLE;
     if (w && fread(w, 1, (size_t)n, f) == (size_t)n) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)n, w};
         for (uint32_t i = 5, nw = (uint32_t)(n / 4); i < nw;) { uint32_t k = w[i] >> 16; if (!k) break; if ((w[i] & 0xffff) == 71 && k >= 4 && w[i + 2] == 34) w[i + 3] = (uint32_t)s->set; i += k; }   // the stage's set, as at load
-        if (vkCreateShaderModule(V.dev, &ci, NULL, &m)) m = s->mod; else VKLOG("shader %016llx: alternative code from %s", (unsigned long long)s->key, path); }
+        if (vkCreateShaderModule(V.dev, &ci, NULL, &m)) m = VK_NULL_HANDLE; else VKLOG("shader %016llx: alternative code from %s", (unsigned long long)s->key, path); }
     free(w); fclose(f); return m;
 }
 // A pixel program can serve both vertex and mesh draws. Qualify only the variant's
@@ -910,10 +911,13 @@ VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_
         if (!v) { pthread_mutex_unlock(&g_sh_mu); VKLOG("[RED] shader variant cache allocation failed"); return VK_NULL_HANDLE; }
         s->var = v; s->capvar = cap;
     }
-    if (xo == 1u << 31 && !(ou | oi) && !mi) {   // DM_VK_SPV_ALT
-        for (int i = 0; i < s->nvar; i++) if (s->var[i].um == 0 && s->var[i].im == 0 && s->var[i].xo == xo) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
-        VkShaderModule m = alt_module(s); s->var[s->nvar++] = (vkshader_variant){.xo = xo, .mod = m}; pthread_mutex_unlock(&g_sh_mu); return m; }
-    xo &= ~(1u << 31);
+    if (xo & 1u << 31) {   // DM_VK_SPV_ALT: the shader's file if it has one, else the bundle's code and the variant asked for
+        for (int i = 0; i < s->nvar; i++) if (s->var[i].xo == 1u << 31) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
+        VkShaderModule m = mi ? VK_NULL_HANDLE : alt_module(s);
+        if (m) { s->var[s->nvar++] = (vkshader_variant){.xo = 1u << 31, .mod = m}; pthread_mutex_unlock(&g_sh_mu); return m; }
+        xo &= ~(1u << 31);
+        if (!(um | im | xo | (uint32_t)fd | pm | ou | oi | (uint32_t)mi)) { pthread_mutex_unlock(&g_sh_mu); return s->mod; }
+    }
     for (int i = 0; i < s->nvar; i++) if (s->var[i].um == um && s->var[i].im == im && s->var[i].xo == xo && s->var[i].fd == fd && s->var[i].pm == pm && s->var[i].ou == ou && s->var[i].oi == oi && s->var[i].mi==(uint32_t)mi) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
     uint16_t bind[64]; uint8_t kind[64]; int nb = 0;
     for (int i = 0; i < s->nbind && i < 64; i++) if ((um | im) >> i & 1) { bind[nb] = s->b[i].binding; kind[nb++] = um >> i & 1 ? 1 : 2; }
