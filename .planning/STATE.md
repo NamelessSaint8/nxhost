@@ -249,6 +249,7 @@ None yet.
 | 9 | Give misaligned sampled buffer textures an aligned copy instead of the zero dummy (Stellar Blade colour blocks); branch feat/android-stellar-blade-nvn2, confirmed on the Y700 | 2026-12-17 | 0f9789dd | — |
 | fast | Android: temporal stand-in for NVN2's DLSS (`dlss_temporal`, `shaders/dlss_temporal.comp`), which takes the game's jitter out (Stellar Blade's shimmer), and `nvnWindowBuilderGetPresentInterval`; first version run on the Y700 (still views clean, combs along moving shadows), then fixed; confirmed on the Y700: 55% of still pixels flickering down to 3.7%, no measurable cost | 2026-12-17 | branch feat/android-stellar-blade-nvn2 | - |
 | fast | Android shader build: trim the unused clip and cull distances from every geometry shader's `gl_in` (`trim_geometry_distances`); Stellar Blade's point-light shadow pass 400 ms -> 8 ms on the Y700, confirmed on the Y700 with the bundle's 121 geometry shaders swapped | 2026-12-17 | branch feat/android-stellar-blade-nvn2 | - |
+| fast | Android: live experiment switch `DM_VK_GMEM_WAIT=0` skips the replay's wait for the GPU after raw global-memory writers when every pool is zero-copy (`vk_gmem_finish`; Stellar Blade spends 43.5 of 71 ms of replay per scene there); default unchanged; on the Y700 the still beach goes from 14 to 30 scenes a second and the first fight from 12 to 25 with the same picture, and 30 hold over 15 minutes | 2026-12-17 | branch feat/android-stellar-blade-nvn2 | - |
 
 ## Deferred Items
 
