@@ -7,6 +7,10 @@ def _parser():
     ap = argparse.ArgumentParser(prog='porter', description='Port your own Switch game files to an Android app (docs/ARCHITECTURE.md).')
     sub = ap.add_subparsers(dest='cmd', required=True)
     d = sub.add_parser('doctor', help='check the tools a port needs'); d.add_argument('--json', action='store_true'); d.add_argument('-k', '--keys')
+    from porter import frame_pacing
+    bench = sub.add_parser('benchmark', help='record displayed frame pacing on Android')
+    frame_pacing.add_arguments(bench)
+    bench.add_argument('--progress', default='off', choices=('json', 'off'))
     p = sub.add_parser('profiles', help='list the games the tool can port'); p.add_argument('--all', action='store_true', help='also the iOS profiles not ported to Android'); p.add_argument('--json', action='store_true')
     i = sub.add_parser('inspect', help='what a game folder holds and whether it can be ported'); i.add_argument('folder'); i.add_argument('--title-id', default='', help='the game to look at when the folder holds several'); i.add_argument('--json', action='store_true')
     tr = sub.add_parser('triage', help='boot a built game on a device N times and read every log (the bring-up loop)')
@@ -67,6 +71,34 @@ def cmd_triage(a):
     from porter import triage
     r = triage.triage(a.folder, a.device, a.runs, a.secs, a.title_id)
     if a.json: _print_json(r)
+
+
+def cmd_benchmark(a):
+    from porter import frame_pacing
+    from porter.adb import AdbError
+    from porter.upstream import BuildError, PROG
+
+    def go():
+        streaming = a.progress == 'json'
+        if streaming:
+            PROG.plan(1)
+            PROG.stage('Benchmark', step='measuring displayed frames')
+        try:
+            adb, report = frame_pacing.measure(frame_pacing.configure(a))
+        except (AdbError, frame_pacing.CaptureError, EOFError, OSError) as error:
+            if a.progress == 'off': print(f'benchmark: {error}', file=sys.stderr)
+            raise BuildError(str(error)) from error
+        try:
+            report['device'] = frame_pacing.device_details(adb, a.package)
+        except AdbError:
+            report['device'] = None
+        if streaming:
+            PROG.end(f'{report["displayed_fps"]:.2f} displayed FPS')
+            PROG._json({'ev': 'result', 'report': report})
+        else:
+            _print_json(report)
+
+    return _with_progress(a.progress, go)
 
 
 def cmd_doctor(a):
@@ -228,4 +260,4 @@ def main(argv):
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')   # game names and progress bars on a Windows console
     a = _parser().parse_args(argv)
     from porter import runlog
-    return runlog.run(a, {'doctor': cmd_doctor, 'profiles': cmd_profiles, 'inspect': cmd_inspect, 'triage': cmd_triage, 'port': cmd_port, 'install': cmd_install, 'devices': cmd_devices, 'tools': cmd_tools, 'config': cmd_config, 'setup': cmd_setup, 'desktop-entry': cmd_desktop}[a.cmd])
+    return runlog.run(a, {'doctor': cmd_doctor, 'profiles': cmd_profiles, 'inspect': cmd_inspect, 'triage': cmd_triage, 'port': cmd_port, 'install': cmd_install, 'devices': cmd_devices, 'tools': cmd_tools, 'config': cmd_config, 'setup': cmd_setup, 'desktop-entry': cmd_desktop, 'benchmark': cmd_benchmark}[a.cmd])

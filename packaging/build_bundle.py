@@ -64,7 +64,9 @@ def main():
     files = bundled(tracked('nxnative'))   # the committed engine and profiles only: no local builds, keys or game files
     for f in files:
         d = res / f; d.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / f, d)
-    for src, dst in (('packaging/INSTALL.md', 'INSTALL.md'), ('README.md', 'README.md'), ('docs/ARCHITECTURE.md', 'docs/ARCHITECTURE.md'), ('docs/PORT_STATUS.md', 'docs/PORT_STATUS.md'), ('nxnative/LICENSE', 'LICENSE')):
+    guides = ('README.md', 'packaging/INSTALL.md', 'docs/ARCHITECTURE.md', 'docs/PORT_STATUS.md',
+              'docs/ANDROID_PORT_RECIPE.md', 'docs/RELEASE_CHECK.md')
+    for src, dst in [(p, p) for p in guides] + [('packaging/INSTALL.md', 'INSTALL.md'), ('nxnative/LICENSE', 'LICENSE')]:
         (res / dst).parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / src, res / dst)
     shutil.copytree(ROOT / 'docs/images', res / 'docs/images', dirs_exist_ok=True)   # PORT_STATUS.md's screenshots
     if os_ == 'macos':

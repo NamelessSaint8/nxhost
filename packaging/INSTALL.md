@@ -58,12 +58,18 @@ The last page lists the games you can port. On Linux it also offers **Add to app
 ## 3. Port tab
 
 1. Choose the game's folder. The card under it says which game it found and whether it can be ported: the **Games** tab lists the supported ones.
-2. Click **Port**. The first port of a game takes a while: extraction, rewriting the game's code, translating its shaders (2 to 6 minutes on a fast 20-thread PC with an SSD, much longer on a slow one or a hard disk). Later ports reuse what has not changed.
-3. The APK and the game's data folder (`<Game>-data`) appear in the game's folder. **Open output folder** shows them.
+2. Under **Play on**, choose **Android APK**, **Mac app** if offered, or both. The selection is remembered. Use **Game version** to choose a specific update.
+3. Click **Port**. The first build takes several minutes or longer, depending on the game and computer. Later builds reuse earlier work. On an Android result, **Reveal** shows the APK and data pack. On a Mac result, **Open game** starts the game.
 
 ## 4. Put it on the device
 
-With **USB debugging** on (Settings → About → tap *Build number* seven times, then Settings → Developer options → USB debugging) and the device plugged in, tick **Install on the device when done** before porting, or click **Install on device** afterwards. Allow the PC when the device asks.
+With **USB debugging** on (Settings → About → tap *Build number* seven times, then Settings → Developer options → USB debugging) and the device plugged in, allow the PC when the device asks. Tick **Install on the device when done** and click **Build and install** to check the selected device before building. For a port you've already built, click **Install on device**.
+
+When the install finishes, tap the game's icon in the Android app launcher. You can disconnect the USB cable and open the game directly on the device next time.
+
+## Measuring performance on Android
+
+Select a game folder with a benchmark profile, connect the device and click **Run benchmark**. Pick a scene, follow its setup and start cue, then start the capture. Afterward, use **Save benchmark report** to export the displayed FPS, frame intervals and device information.
 
 ## Your signing key
 

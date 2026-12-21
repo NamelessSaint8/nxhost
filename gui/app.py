@@ -3,12 +3,12 @@
 #   Setup  the tools a port needs (porter setup; gui/firstrun.py draws its banner and wizard), downloading the missing ones (porter tools --download), and the saved settings (porter.config): prod.keys, the NDK,
 #          dotnet, adb, the output folder, the device
 #   Games  the game profiles (porter profiles --all)
-import html, subprocess, sys, time
+import html, json, subprocess, sys, time
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QFontDatabase
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -70,7 +70,9 @@ class TargetChoice(QWidget):   # the Targets row (D-02, D-03, QUAL-07): two boxe
         self.targets_note.setStyleSheet(f'color: {firstrun.colour(self, "note")}')
         v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(4); v.addLayout(h); v.addWidget(self.targets_note)
         for box in (self.android_box, self.mac_box): box.blockSignals(True)   # rule 4, option-a: the Mac app alone on macOS, the APK everywhere else
-        self.android_box.setChecked(not MAC_HOST); self.mac_box.setChecked(MAC_HOST)
+        saved = config.load().get('gui_target')
+        target = saved if MAC_HOST and saved in ('android', 'mac-app', 'both') else ('mac-app' if MAC_HOST else 'android')
+        self.android_box.setChecked(target in ('android', 'both')); self.mac_box.setChecked(target in ('mac-app', 'both'))
         for box in (self.android_box, self.mac_box): box.blockSignals(False)
         self.android_box.toggled.connect(self.changed); self.mac_box.toggled.connect(self.changed)
         self.refresh()
@@ -104,6 +106,9 @@ class TargetRow(QWidget):   # one target's outcome (D-06, rules 17-19): glyph, `
         self.reveal = QPushButton('Reveal'); self.reveal.setEnabled(status == 'ok' and bool(self.out)); self.reveal.clicked.connect(self.open)
         self.reveal.setToolTip(f'Show the {name} in your file manager'); self.reveal.setAccessibleName(f'Reveal the {name}')
         head.addWidget(self.glyph, 0, Qt.AlignTop); head.addWidget(self.name, 0, Qt.AlignTop); head.addWidget(self.path, 1); head.addWidget(self.reveal)
+        if platform == 'mac-app' and status == 'ok' and self.out:
+            launch = QPushButton('Open game'); launch.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(self.out)))
+            head.addWidget(launch)
         self.reason = QLabel(reason or ''); self.reason.setTextFormat(Qt.PlainText); self.reason.setWordWrap(True)   # T-11-09: text, never markup
         self.reason.setStyleSheet(f'color: {firstrun.colour(self, STATUS_KEY.get(status, "note"))}')
         self.reason.setVisible(bool(reason) and status != 'ok')
@@ -118,6 +123,8 @@ class PortTab(QWidget):
     def __init__(self, win):
         super().__init__()
         self.win, self.info, self.result, self.items, self.rows, self.t0 = win, None, None, {}, [], 0
+        self.inspection = 0
+        self.report = None
         self.red, self.cancelled = '', False   # run() resets them; on_finished reads them, so they exist before a run too
         self.porter = Porter(self); self.porter.event.connect(self.on_event); self.porter.finished.connect(self.on_finished)
         v = QVBoxLayout(self)
@@ -134,8 +141,10 @@ class PortTab(QWidget):
         o = QGroupBox('Options'); f = QFormLayout(o)
         self.app_name = QLineEdit(); self.app_name.setPlaceholderText('the game\'s name')
         self.language = QComboBox(); self.language.addItem('English (default)', '')   # no --language: porter's default; on_inspect adds the game's languages
+        self.version = QComboBox(); self.version.addItem('Newest in the folder', '')
         self.out = QLineEdit(); self.out.setPlaceholderText('the game folder')
         self.install = QCheckBox('Install on the device when done')
+        self.install.toggled.connect(self.update_port_button)
         self.device = QComboBox(); self.device.setMinimumWidth(260)
         refresh = QPushButton('Refresh'); refresh.clicked.connect(self.refresh_devices)
         dev = QWidget(); dh = QHBoxLayout(dev); dh.setContentsMargins(0, 0, 0, 0); dh.addWidget(self.install); dh.addWidget(self.device, 1); dh.addWidget(refresh)
@@ -145,7 +154,8 @@ class PortTab(QWidget):
         self.experimental.toggled.connect(lambda _: self.update_port_button())
         self.targets = TargetChoice(self)   # rules 1-7: the form's first row
         self.android_box, self.mac_box, self.targets_note = self.targets.android_box, self.targets.mac_box, self.targets.targets_note
-        f.insertRow(0, 'Targets', self.targets)
+        f.insertRow(0, 'Play on', self.targets)
+        f.addRow('Game version', self.version)
         f.addRow('App name', self.app_name); f.addRow('Game language', self.language)
         f.addRow('Output folder', path_row(self.out, self.pick_out)); f.addRow('Device', dev); f.addRow('', self.debug); f.addRow('', self.experimental)
         v.addWidget(o)
@@ -157,9 +167,11 @@ class PortTab(QWidget):
         self.cancel_btn = QPushButton('Cancel'); self.cancel_btn.setEnabled(False); self.cancel_btn.clicked.connect(self.cancel)
         self.log_btn = QPushButton('Open log'); self.log_btn.setEnabled(False); self.log_btn.clicked.connect(self.open_log); self.log_path = self.error = None; self.args = []
         self.inst_btn = QPushButton('Install on device'); self.inst_btn.setEnabled(False); self.inst_btn.clicked.connect(self.install_now)
+        self.benchmark_btn = QPushButton('Run benchmark…'); self.benchmark_btn.setEnabled(False); self.benchmark_btn.clicked.connect(self.run_benchmark)
+        self.export_btn = QPushButton('Save benchmark report…'); self.export_btn.hide(); self.export_btn.clicked.connect(self.export_benchmark)
         for b in (self.port_btn, self.cancel_btn): bar.addWidget(b)
         bar.addStretch(1)
-        for b in (self.log_btn, self.inst_btn): bar.addWidget(b)   # rule 19-20: the single output button is gone; each result row has its own Reveal
+        for b in (self.log_btn, self.inst_btn, self.benchmark_btn, self.export_btn): bar.addWidget(b)
         v.addLayout(bar)
 
         self.step = QLabel(''); self.step.setTextFormat(Qt.PlainText); self.step.setWordWrap(True); self.prog = QProgressBar(); self.prog.setTextVisible(True); self.prog.setRange(0, 1000); self.prog.setValue(0)
@@ -187,11 +199,18 @@ class PortTab(QWidget):
 
     def inspect(self):
         d = self.folder.text().strip()
-        self.info = None; self.port_btn.setEnabled(False)
-        if not d: return
+        self.inspection += 1
+        inspection = self.inspection
+        self.info = None
+        self.version.clear(); self.version.addItem('Newest in the folder', '')
+        self.update_port_button()
+        if not d: self.card.setText('Choose a game folder.'); return
         if not Path(d).is_dir(): self.card.setText(f'<span style="color:#c62828">Not a folder: {html.escape(d, quote=True)}</span>'); return
         self.card.setText('Reading the game folder…')
-        call_json(self, ['inspect', d, '--json'], self.on_inspect)
+        def got(info, code, fail):
+            if inspection == self.inspection and d == self.folder.text().strip():
+                self.on_inspect(info, code, fail)
+        call_json(self, ['inspect', d, '--json'], got)
 
     def on_inspect(self, info, code, fail):
         self.info = info
@@ -199,6 +218,11 @@ class PortTab(QWidget):
         cur = self.language.currentData(); self.language.clear(); self.language.addItem('English (default)', '')   # porter inspect's languages (D-12), the choice kept
         for x in info.get('languages') or []: self.language.addItem(x['name'], x['code'])
         self.language.setCurrentIndex(max(self.language.findData(cur), 0))
+        self.version.clear()
+        self.version.addItem('Newest in the folder', '')
+        for version in info.get('versions') or []:
+            display = (info.get('registered') or {}).get(version)
+            self.version.addItem(f'{display} ({version})' if display else version, version)
         a = info.get('android') or {}; e = lambda x: html.escape(str(x), quote=True)   # the game's, the profile's and porter's strings are text, not markup
         st = a.get('status', 'ios only' if info.get('profile') else 'not supported')
         col = STATUS_COLOUR.get(st, '#c62828')
@@ -214,10 +238,15 @@ class PortTab(QWidget):
 
     def update_port_button(self):   # a supported game, or any game with Experimental ticked
         i = self.info or {}
-        self.port_btn.setEnabled(bool(i.get('supported') or (i.get('experimental') and self.experimental.isChecked())) and not self.porter.running())
+        idle = not self.porter.running()
+        self.port_btn.setText('Build and install' if self.android_box.isChecked() and self.install.isChecked() else 'Port')
+        self.port_btn.setEnabled(bool(i.get('supported') or (i.get('experimental') and self.experimental.isChecked())) and idle)
+        self.version.setEnabled(self.version.count() > 1 and idle)
+        self.benchmark_btn.setEnabled(bool(i.get('benchmarks')) and idle)
 
     def on_targets_changed(self):   # rule 10: the Install row belongs to the Android APK, and only while nothing runs
         self.install_row.setEnabled(self.android_box.isChecked() and not self.porter.running())
+        self.update_port_button()
         self.update_install_button()   # rule 20: and so does the bar's Install button, once a row says the APK built
 
     def platform_arg(self) -> str:   # rule 8, QUAL-07: the one place the two boxes become porter's --platform token
@@ -242,7 +271,13 @@ class PortTab(QWidget):
         cfg = config.load()
         if not cfg.get('keys'):
             QMessageBox.warning(self, 'prod.keys', 'Set the path of your prod.keys on the Setup tab first.'); self.win.tabs.setCurrentIndex(1); return
-        args = ['port', self.folder.text().strip(), '--progress', 'json', '--platform', self.platform_arg()]
+        platform = self.platform_arg()
+        if cfg.get('gui_target') != platform:
+            cfg['gui_target'] = platform
+            try: config.save(cfg)
+            except OSError as error: self.append(f'Could not save where you play ({error}).')
+        args = ['port', self.folder.text().strip(), '--progress', 'json', '--platform', platform]
+        if self.version.currentData(): args += ['--version', self.version.currentData()]
         if self.app_name.text().strip(): args += ['--app-name', self.app_name.text().strip()]
         if self.language.currentData(): args += ['--language', self.language.currentData()]
         if self.out.text().strip(): args += ['--out', self.out.text().strip()]
@@ -259,10 +294,53 @@ class PortTab(QWidget):
         if self.device.currentData(): args += ['--device', self.device.currentData()]
         self.run(args)
 
+    def run_benchmark(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle('Run an Android benchmark')
+        dialog.setMinimumWidth(450)
+        form = QFormLayout(dialog)
+        scenes = QComboBox()
+        for benchmark in self.info['benchmarks']:
+            scenes.addItem(benchmark['name'].replace('-', ' ').capitalize(), benchmark)
+        form.addRow('Scene', scenes)
+        cue = QLabel(); cue.setTextFormat(Qt.PlainText); cue.setWordWrap(True)
+        form.addRow(cue)
+        title = self.info['title_id']
+        link = QLabel(f'<a href="https://github.com/NamelessSaint8/nxhost/tree/main/nxnative/dm/games/{title}">Game setup and reference results</a>')
+        link.setOpenExternalLinks(True); form.addRow(link)
+
+        def update_cue():
+            scene = scenes.currentData()
+            settings = scene['settings']
+            defaults = []
+            if 'docked' in settings: defaults.append('Resolution' if settings['docked'] == '1' else 'Performance')
+            if 'rate60' in settings: defaults.append('60 FPS' if settings['rate60'] == '1' else '30 FPS')
+            profile_defaults = f'\nProfile defaults: {", ".join(defaults)}.' if defaults else ''
+            text = scene['cue'].replace('press Enter', 'click Start capture').replace('Press Enter', 'Click Start capture')
+            cue.setText(f'Open update {scene["version"]} on the Android device and follow the game setup for this scene. '
+                        f'The capture lasts {scene["seconds"]} seconds.{profile_defaults}\n\n{text}')
+
+        scenes.currentIndexChanged.connect(update_cue); update_cue()
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setText('Start capture')
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); form.addRow(buttons)
+        if dialog.exec() != QDialog.Accepted: return
+        args = ['benchmark', '--profile', title, '--benchmark', scenes.currentData()['name'], '--now', '--progress', 'json']
+        if self.device.currentData(): args += ['--device', self.device.currentData()]
+        self.run(args)
+
+    def export_benchmark(self):
+        name = (self.report.get('benchmark') or {}).get('name', 'benchmark')
+        path, _ = QFileDialog.getSaveFileName(self, 'Save benchmark report', f'{name}.json', 'JSON (*.json)')
+        if not path: return
+        try: Path(path).write_text(json.dumps(self.report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        except OSError as error: QMessageBox.warning(self, 'Save benchmark report', str(error))
+
     def run(self, args):
         self.stages.clear(); self.items = {}; self.log.clear(); self.prog.setValue(0); self.step.setText('starting…'); self.clear_results()   # rule 15: no previous run's rows survive
-        self.result = None; self.t0 = time.time(); self.cancelled = False; self.log_path = self.error = None; self.args = args; self.red = ''
-        for b in (self.port_btn, self.log_btn, self.inst_btn): b.setEnabled(False)
+        self.result = self.report = None; self.t0 = time.time(); self.cancelled = False; self.log_path = self.error = None; self.args = args; self.red = ''
+        self.export_btn.hide()
+        for b in (self.port_btn, self.log_btn, self.inst_btn, self.benchmark_btn, self.version): b.setEnabled(False)
         self.cancel_btn.setEnabled(True)
         self.targets.boxes_enabled(False); self.install_row.setEnabled(False); self.targets.refresh(clear=True)   # rule 11: no target changes mid-run
         self.append('$ porter ' + ' '.join(f'"{a}"' if ' ' in a else a for a in args))
@@ -310,6 +388,8 @@ class PortTab(QWidget):
             self.log_path = ev.get('path'); self.log_btn.setEnabled(bool(self.log_path))
         elif e == 'error':
             self.error = ev
+        elif e == 'result' and self.args[:1] == ['benchmark']:
+            self.report = ev.get('report')
         elif e == 'result':
             self.result = ev; self.log_path = ev.get('log') or self.log_path; self.log_btn.setEnabled(bool(self.log_path)); self.show_results(ev)   # rules 15-16
 
@@ -328,7 +408,14 @@ class PortTab(QWidget):
         if code == 130 or self.cancelled:   # rule 24: today's line, no dialog
             self.step.setText('cancelled'); self.append('[RED] cancelled'); self.prog.setRange(0, 1000); self.prog.setValue(0)
         elif code == 0:   # rule 21: every target built, or another was skipped — a skip is not a failure
-            self.step.setText(f'done in {took}'); self.prog.setRange(0, 1000); self.prog.setValue(1000)
+            message = f'done in {took}'
+            if self.report:
+                message = (f'{self.report["displayed_fps"]:.2f} displayed FPS. '
+                           f'99th-percentile interval {self.report["p99_ms"]:.2f} ms. Longest gap {self.report["max_ms"]:.2f} ms.')
+                self.export_btn.show()
+            elif self.args[:1] == ['install'] or '--install' in self.args and any(r.platform == 'android' for r in built):
+                message = 'Installed. Tap the game’s icon on your Android device.'
+            self.step.setText(message); self.prog.setRange(0, 1000); self.prog.setValue(1000)
         elif built and failed:   # rule 22: porter exits non-zero when a target failed, but something was produced, so the bar stays full
             self.step.setText(f'finished in {took}: ' + ' and '.join(f'the {TARGET_LABEL.get(r.platform, r.platform)}' for r in failed) + ' failed')
             self.prog.setRange(0, 1000); self.prog.setValue(1000)
@@ -528,7 +615,7 @@ class Window(QMainWindow):
         if self.quitting and not self.runs(): self.close()
 
     def ask_stop(self, installing):
-        box = QMessageBox(QMessageBox.Warning, 'nx2android', 'A port, an install or a tool download is still running. Stop it and quit?'
+        box = QMessageBox(QMessageBox.Warning, 'nx2android', 'A task is still running. Stop it and quit?'
                           + (' The app on the device may be left half-installed.' if installing else ''), parent=self)
         stop = box.addButton('Stop and quit', QMessageBox.DestructiveRole); keep = box.addButton('Keep running', QMessageBox.RejectRole)
         box.setDefaultButton(keep); box.exec()

@@ -8,7 +8,7 @@ import errno, json, os, platform, re, sys, threading, time, traceback
 
 from porter import paths, procs, toolchain
 
-LONG = ('port', 'install')   # and tools --download, tools --prepare
+LONG = ('port', 'install', 'benchmark')   # and tools --download, tools --prepare
 MARKER, LOGS_KEPT = '.port-running', 30
 RED = re.compile(r'(?:\[\d\d:\d\d:\d\d\] )?\[RED\] (.*)', re.S)   # upstream's say() puts the clock first
 _lock = threading.Lock()   # PROG.say runs on other threads too (the stage pollers)
