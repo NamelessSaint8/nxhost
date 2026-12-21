@@ -53,8 +53,11 @@ HLE_FORCE("_ZN2nn4chat26GetRemoteCameraImageHandleEPKNS0_21RemoteCameraVideoType
 // (sdk+0x6be4d4, from main+0xb57a9d0). No chat here: nobody is chatting (a zero Uid), there is no room (GetRoomInfo fails), the camera and sharing calls succeed and do nothing
 typedef struct { uint64_t a, b; } chat_uid_t;   // nn::account::Uid, returned in two registers
 HLE_FORCE("_ZN2nn4chat14GetChattingUidEv", "GameChat: the chatting user; nobody (a zero Uid)", chat_uid_t, h_chat_ChattingUid, void) { return (chat_uid_t){0, 0}; }
-HLE_FORCE("_ZN2nn4chat11GetRoomInfoEPNS0_8RoomInfoE", "GameChat room: none (fails, the structure is left as it was)", Result, h_chat_RoomInfo, void *info) {
-    (void)info; static int once; if (!once++) LOG("chat: GetRoomInfo with no chat room: fails"); return RES_FAIL;   // the chat library's real result is not known; the game reads any failure as "not in a room"
+HLE_FORCE("_ZN2nn4chat11GetRoomInfoEPNS0_8RoomInfoE", "GameChat room: none (fails, the header written as an empty room)", Result, h_chat_RoomInfo, void *info) {
+    // Mario Kart World (main+0x2996750) ignores the result, reads the member count at +0x38 and walks members from +0x40 (0x10 each): left as it was, a stack
+    // buffer's garbage count walked off the stack. Both callers read the SDK's one RoomInfo, so its first 0x40 bytes are inside the structure for every game.
+    if (info) memset(info, 0, 0x40);
+    static int once; if (!once++) LOG("chat: GetRoomInfo with no chat room: fails"); return RES_FAIL;   // the chat library's real result is not known; the game reads any failure as "not in a room"
 }
 HLE_FORCE("_ZN2nn4chat13SetSharingKeyERKNS0_10SharingKeyE", "GameChat sharing key: kept nowhere (no chat)", Result, h_chat_SetKey, const void *key) { (void)key; return RES_OK; }
 HLE_FORCE("_ZN2nn4chat15ClearSharingKeyEv", "GameChat sharing key cleared (no chat)", void, h_chat_ClearKey, void) {}

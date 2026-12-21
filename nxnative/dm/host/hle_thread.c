@@ -1160,10 +1160,10 @@ static int svc_thread_impl(int num, uint64_t *regs) {
 }
 
 // ---------- SystemEvent of the service layer ----------
-uint32_t hle_new_event(uint32_t *write_end) {
+uint32_t hle_new_event(uint32_t *write_end) {   // write_end NULL: nobody signals it (the camera's event in hle_sf.c; Mario Kart World wrote through a NULL here)
     uint64_t regs[31] = {0};
     svc_thread_impl(0x45, regs);
-    *write_end = (uint32_t)regs[1];
+    if (write_end) *write_end = (uint32_t)regs[1];
     return (uint32_t)regs[2];
 }
 int hle_signal_event_handle(uint32_t write_end) {
