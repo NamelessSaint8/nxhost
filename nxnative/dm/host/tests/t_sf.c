@@ -5,6 +5,7 @@ static uintptr_t guest_lo,guest_hi;
 int dm_guest_as_contains(uintptr_t a){return a>=guest_lo && a<guest_hi;}
 module_t *module_of(const void *p){(void)p;return NULL;}
 Result sf_audren(sf_req *req) { (void)req; return RES_FAIL; }
+uint32_t hle_new_event(uint32_t *write_end) { if (write_end) *write_end = 0x1234; return 0x1234; }
 static unsigned checks,failed;
 #define CHECK(x) do{checks++;if(!(x)){failed++;fprintf(stderr,"FAIL line %d: %s\n",__LINE__,#x);}}while(0)
 static void request(uint32_t m[256],uint32_t cmd,void *out,unsigned bytes,int domain){
@@ -81,5 +82,15 @@ int main(void){
     ((uint8_t *)(message + 8))[0x19] = 10;
     CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[6] == RES_OK);
     h_sf_Close(h);
+    CHECK(h_cam_Context(&h) == RES_OK && h != 0);
+    request(message, 3, NULL, 0, 0);
+    CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[6] == RES_OK);
+    request(message, 29, NULL, 0, 0);
+    CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[6] == 0x7c4);
+    request(message, 21, NULL, 0, 0);
+    CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[2] == 2 && message[3] == 0x1234);
+    request(message, 4, NULL, 0, 0);
+    CHECK(dm_sf_send(h, message, sizeof message) == RES_OK && message[6] == RES_OK);
+    CHECK(dm_sf_close_object(h));
     printf("HIPC dispatch: %u checks, %u failed\n",checks,failed);return failed!=0;
 }

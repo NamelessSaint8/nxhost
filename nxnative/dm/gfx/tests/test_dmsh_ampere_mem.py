@@ -42,6 +42,16 @@ class Suatom(Translated):
         msl = self.translate(inst(*SUATOM) + inst(*EXIT))
         self.assertRegex(msl, r'uint \w+ = [^;]*atomic_fetch_add')
 
+    def test_atomic_and_reduction_keep_uniform_handle_bank(self):
+        # Put the descriptor at c[16][0x30], outside the driver's image table.
+        hi, lo = SUATOM
+        lo |= 16 << 54
+        for opcode in (0x593, 0x59f):
+            with self.subTest(opcode=hex(opcode)):
+                msl = self.translate(inst(hi, (lo & ~0xfff) | opcode) + inst(*EXIT), uniform_image_handles=True)
+                self.assertIn('atomic_fetch_add', msl)
+                self.assertIn('cp_i_cb16_C_r32ui', msl)
+
 
 class MufuF16(Translated):
     """MUFU.F16 (Splatoon Raiders' upscaler network): the source is the half bits 60..61 select (bit 62 its abs, as in every B slot), the result the low half"""
