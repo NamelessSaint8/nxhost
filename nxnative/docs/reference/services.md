@@ -30,7 +30,7 @@ SDK calls and system services the host answers (`dm/host/hle_*.c`). Each entry: 
 Most service calls can be found before they crash, before the first boot or the next one: the calls that would abort in `sm::Initialize` (or read a null service object) are in the import list.
 
 - **Procedure:** list `main`'s `nn::` imports (its undefined imports) that no host hook names, by namespace: the survey's import table (`nso_syms.py`), then `main`'s undefined `nn::` symbols that no hook (`HLE` / `HLE_FORCE`) names ([02](../agents/02-survey.md#imports-vs-host-hooks)), and read each one's SDK code. This gives the calls a game will make before they are met. The import list itself says where to look: diff the undefined symbols against the closest title the host already runs (and every other game's imports), drop what the host hooks, and the rest are the candidates. To find which `sdk` function aborted, map the backtrace offsets to the nearest exported symbol ([The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) 1.4.3).
-- **What needs nothing:** most `nn::os` / `nn::mem` imports run natively in `sdk`. Calls that are pure computations need nothing, nor do socket calls behind a `Socket()` that already fails offline, nor library helpers that only fill the game's own structures.
+- **What needs nothing:** most `nn::os` / `nn::mem` imports run natively in `sdk`. Calls that are pure computations need nothing, nor do socket calls behind a `Socket()` or `Connect()` that already fails offline, nor library helpers that only fill the game's own structures.
 - **Hook names:** hooks are `HLE_FORCE`, `SSF`, `SKF`, `IKB_IGNORE` across `dm/host` and `dm/gfx`. `strings` misses names the symbol table stores as the tail of a longer one, so list them with `nso_syms.dynsyms`.
 - **The survey table's blind spots:** it counts only names given to `HLE` / `HLE_FORCE` directly: hooks made through macros (`SKF` and `SSF` in `hle_net.c`, `TOUCH(N)` in `hle_hid.c`) show as missing. The touch-screen states (`GetTouchScreenState<16>`) were already hooked by such a macro, which the import table does not see. It once listed every vi call as unhooked: `nso_syms.py host_hooks` read only `dm/host`, and the vi hooks are in `dm/gfx` (it reads `dm/gfx` and `dm/gfx/nvn` now; found on [Absolum](../../dm/games/0100A83022A22000/README.md)).
 - **What it found** (the calls themselves are in the entries of their service below):
@@ -731,9 +731,38 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** its poll factory probes `nn::socket::EventFd`. This provides local synchronization, but the host returned ENETDOWN as for network sockets.
 - **Fix:** `hle_net.c` provides guest-numbered counters, drain/semaphore reads, nonblocking errors, overflow protection, poll/select readiness and
   close notifications. Blocking native waits release the guest core. Generations prevent old waiters from consuming a descriptor reused after close.
-  C and C++ close calls share the table; network sockets remain offline.
+  C and C++ close calls share the table; network sockets remain offline, except TCP over loopback (next section).
 - **Found on:** [Ocarina of Time, SDK 22.2.8](../../dm/games/0400486024DEC000/README.md#follow-up-2026-11-15-startup-fixes-and-the-native-compiler).
 - **Check:** `dm/host/tests/t_net_eventfd.c`: 33 checks normally and with ASan/UBSan; the tablet reaches dispatcher/timer creation.
+
+### Loopback TCP and the C library's errno work offline
+
+- **Symptom:** an empty-save boot aborts about 4 s in, before the first frame. The abort is libuv's `uv__io_poll` (`main+0xbe2efc4`): `poll()` returned -1
+  with errno 14 (EFAULT), and libuv aborts on anything but EINTR. Whether it aborts depends on stale stack contents, so some boots and saves got through.
+- **Cause:** libuv makes its signal and async wakeup pipes from a TCP pair over 127.0.0.1 (`main+0xbe32700`). It calls `socket` twice, then binds to
+  port 0, listens, reads the port with `getsockname`, connects and accepts. It returns `-errno` on failure.
+  - The host's offline `Socket` failed but set only its own last-error copy.
+  - On hardware, nn::socket's last error is the C library's errno (SDK 21's `GetLastError`, `sdk+0x189570`, reads `__errno_location`, which is
+    ThreadLocalRegion+0x1d8). The SDK's socket calls set it when they fail.
+  - With errno still 0, the stand-in reported success, and the async pipe kept two uninitialised stack words.
+  - nnmusl's `poll()` (`sdk+0xb6320`) refuses any descriptor without its `0x0303xxxx` tag with EFAULT.
+  - Setting errno alone is not enough: libuv then fails cleanly, but the game ignores `uv_loop_init`'s result and crashes in `uv_run`
+    (`main+0xbe2ce6c`).
+- **Fix:** `hle_net.c` does what the bsd service does for a game without a network.
+  - Every socket failure also writes the guest's errno, through the C library's own `__errno_location` when a loaded module has one.
+  - TCP over 127.0.0.1 or 0.0.0.0 works in the EventFd table:
+    - `Socket` (AF_INET, SOCK_STREAM, honouring the NonBlock flag), `Bind` (port 0 picks a free one), `Listen` and `GetSockName`.
+    - `Connect` to a local listener, which completes at once, and `Accept`.
+    - `Read` and `Write`, with a 512-byte buffer per end.
+    - `Poll`/`Select`: readable when bytes or a connection wait, or after the other end closed (end of file and `POLLHUP`).
+    - `Close`.
+  - UDP sockets, connections to other addresses, and `Fcntl` / `Get`/`SetSockOpt` / `Recv` / `Send` still fail with ENETDOWN.
+  - Shortcut: no backlog limit, and `Listen` on an unbound socket is refused rather than given a port.
+- **Found on:** [Star Fox, SDK 21.4.4](../../dm/games/0400E88025B1A000/README.md) (Viper engine; empty save after a reinstall).
+- **Check:**
+  - `dm/host/tests/t_net_eventfd.c`: 43 checks normally and with ASan/UBSan, covering libuv's pair, end of file, a refused connect, remote addresses
+    and UDP staying offline, and the errno.
+  - On the Y700, Star Fox with an empty save reaches its title at 30 fps and goes into the prologue after one A press.
 
 ### Socket `Poll` and `Select` with nothing to wait on
 
