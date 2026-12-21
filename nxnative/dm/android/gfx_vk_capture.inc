@@ -6,9 +6,14 @@
 // POOL_ADDRS supplies extra indirect destinations. POOLS=slices captures v3
 // descriptor ranges and explicit POOL_SLICES=address+byte_count ranges.
 // POOL_LAYOUT=offset+size,... matches a relative layout in the current raw table.
+// DM_VK_CAPTURE_CS_VOLUMES=1 also records whole, single-level 3D color images.
+// The image3d rows are diagnostic-only: the 2D compute replay rejects them.
+// DM_VK_CAPTURE_CS_BINDINGS=1,2,... captures only the listed actual binding IDs.
+// An empty list restores full capture. Nonempty lists emit a diagnostic partial
+// row so the replay rejects captures that lack the remaining descriptors.
 // All versions deliberately refuse arrays, mip chains, compressed/depth images,
 // atlas bindings and indirect dispatches rather than writing an incomplete replay.
-enum { CSC_SLICES = 32, CSC_WHOLE_POOLS = 16, CSC_MIB = 1024 * 1024 };
+enum { CSC_SLICES = 32, CSC_WHOLE_POOLS = 16, CSC_MIB = 1024 * 1024, CSC_IMAGE_LIMIT = 64 * CSC_MIB };
 typedef struct {
     vkpool_t *pool;
     VkDeviceSize begin, end;
@@ -19,6 +24,9 @@ typedef struct {
 static struct {
     FILE *file; char base[1024]; unsigned n, version, npool;
     int map_binding;
+    VkDeviceSize volume_bytes, selected_bytes;
+    unsigned nselected;
+    uint16_t selected[32];
     cscap_span pools[CSC_SLICES];
     struct {
         unsigned binding, type, image, bytes_per_pixel;
@@ -27,6 +35,50 @@ static struct {
         VkDeviceSize size, offset; VkBuffer staging; void *data;
     } item[32];
 } g_cscap;
+static void cscap_select_bindings(const vkshader_t *cs) {
+    const char *p=getenv("DM_VK_CAPTURE_CS_BINDINGS");
+    if(!p || !*p)return;
+    while(*p){
+        if(*p<'0' || *p>'9' || g_cscap.nselected==32)
+            die("[RED] compute capture bindings require 1-32 comma-separated decimal binding IDs");
+        unsigned binding=0;
+        do{
+            unsigned digit=(unsigned)(*p++-'0');
+            if(binding>(UINT16_MAX-digit)/10)die("[RED] compute capture binding ID out of range");
+            binding=binding*10+digit;
+        }while(*p>='0' && *p<='9');
+        if(*p && (*p!=',' || !p[1]))die("[RED] invalid compute capture binding separator");
+        for(unsigned i=0;i<g_cscap.nselected;i++)
+            if(g_cscap.selected[i]==binding)die("[RED] duplicate compute capture binding %u",binding);
+        unsigned matches=0;
+        for(int i=0;i<cs->nbind;i++)if(cs->b[i].binding==binding)matches++;
+        if(matches!=1)die("[RED] compute capture binding %u must identify one reflected descriptor",binding);
+        g_cscap.selected[g_cscap.nselected++]=(uint16_t)binding;
+        if(*p)p++;
+    }
+}
+static int cscap_wants_binding(unsigned binding) {
+    if(!g_cscap.file)return 0;
+    if(!g_cscap.nselected)return 1;
+    for(unsigned i=0;i<g_cscap.nselected;i++)if(g_cscap.selected[i]==binding)return 1;
+    return 0;
+}
+static void cscap_charge_selected(VkDeviceSize bytes) {
+    if(!g_cscap.nselected)return;
+    if(bytes>CSC_IMAGE_LIMIT-g_cscap.selected_bytes)
+        die("[RED] partial compute capture exceeds total descriptor byte limit");
+    g_cscap.selected_bytes+=bytes;
+}
+static int cscap_complete(const vkshader_t *cs) {
+    if(!g_cscap.nselected)return g_cscap.n==(unsigned)cs->nbind;
+    if(g_cscap.n!=g_cscap.nselected)return 0;
+    for(unsigned i=0;i<g_cscap.nselected;i++){
+        unsigned matches=0;
+        for(unsigned j=0;j<g_cscap.n;j++)if(g_cscap.item[j].binding==g_cscap.selected[i])matches++;
+        if(matches!=1)return 0;
+    }
+    return 1;
+}
 static void cscap_write(const char *suffix, const void *data, size_t size) {
     char path[1200]; snprintf(path,sizeof path,"%s.%s",g_cscap.base,suffix);
     FILE *f=fopen(path,"wb"); if(!f)die("[RED] compute capture cannot write %s",path);
@@ -57,20 +109,26 @@ static int cscap_begin(const vkshader_t *cs, const p_dispatch *d) {
     if((!all&&strlen(e)>=sizeof done) || d->ind || cs->atlas_specs)die("[RED] unsupported compute capture request");
     const char *root=getenv("DM_ROOT");if(!root)die("[RED] compute capture needs DM_ROOT");
     memset(&g_cscap,0,sizeof g_cscap);if(!all)snprintf(done,sizeof done,"%s",e);
+    cscap_select_bindings(cs);
     snprintf(g_cscap.base,sizeof g_cscap.base,"%s/capture_%016llx_%llu",root,(unsigned long long)key,(unsigned long long)g_tex_frame);
     if(all){size_t len=strlen(g_cscap.base);snprintf(g_cscap.base+len,sizeof g_cscap.base-len,"_%u",sequence++);}
     const char *pools=getenv("DM_VK_CAPTURE_POOLS");
     g_cscap.version=pools && !strcmp(pools,"slices")?3:pools && atoi(pools)?2:1;
     char path[1100];
     snprintf(path,sizeof path,"%s.tsv",g_cscap.base);
-    if(g_cscap.version==3){
+    if(g_cscap.version==3 || g_cscap.nselected){
         // An interrupted retry must not publish new bytes under an old manifest.
-        if(unlink(path) && errno!=ENOENT)die("[RED] cannot replace compute slice manifest");
+        if(unlink(path) && errno!=ENOENT)die("[RED] cannot replace compute capture manifest");
         snprintf(path,sizeof path,"%s.tsv.tmp",g_cscap.base);
     }
     g_cscap.file=fopen(path,"w");
     if(!g_cscap.file)die("[RED] cannot create compute capture manifest");
     fprintf(g_cscap.file,"capture %u\ndispatch %016llx %u %u %u\n",g_cscap.version,(unsigned long long)key,d->x,d->y,d->z);
+    if(g_cscap.nselected){
+        fprintf(g_cscap.file,"partial %u %d",g_cscap.nselected,cs->nbind);
+        for(unsigned i=0;i<g_cscap.nselected;i++)fprintf(g_cscap.file,"%s%u",i?",":" ",(unsigned)g_cscap.selected[i]);
+        fputc('\n',g_cscap.file);
+    }
     g_cscap.map_binding=-1;
     for(int i=0;i<cs->nbind;i++)if(cs->b[i].kind==RK_GMEM_MAP || cs->b[i].kind==RK_GMEM_LOG){
         if(cs->b[i].kind==RK_GMEM_MAP)g_cscap.map_binding=cs->b[i].binding;
@@ -80,29 +138,47 @@ static int cscap_begin(const vkshader_t *cs, const p_dispatch *d) {
     VKLOG("compute capture begin: %s",g_cscap.base);return 1;
 }
 static void cscap_buffer(unsigned binding, unsigned type, const VkDescriptorBufferInfo *info) {
-    if(!g_cscap.file)return;
+    if(!cscap_wants_binding(binding))return;
     if(g_cscap.n==32 || !info->range || info->range>64*1024*1024 || info->range%4)die("[RED] unsupported compute capture buffer");
+    cscap_charge_selected(info->range);
     unsigned i=g_cscap.n++;g_cscap.item[i].binding=binding;g_cscap.item[i].type=type;g_cscap.item[i].buffer=*info;g_cscap.item[i].size=info->range;
     fprintf(g_cscap.file,"buffer %u %u %llu\n",binding,type,(unsigned long long)info->range);
 }
 static void cscap_cpu(unsigned binding, uint64_t address, uint64_t size) {
-    if(!g_cscap.file || !address || !size || size>64*1024*1024)return;
+    if(!cscap_wants_binding(binding) || !address || !size || size>64*1024*1024)return;
     char suffix[64];snprintf(suffix,sizeof suffix,"b%u.cpu.bin",binding);cscap_write(suffix,(const void *)(uintptr_t)address,(size_t)size);
 }
 static void cscap_image(const dmsv_bind *b, vkimg_t *im, VkImageView view, VkSampler sampler, int storage) {
-    if(!g_cscap.file)return;
-    if(g_cscap.n==32 || b->count!=1 || !im || im->samples!=1 || im->layers!=1 || im->d!=1 || im->levels!=1 || im->aspect!=VK_IMAGE_ASPECT_COLOR_BIT)
+    if(!cscap_wants_binding(b->binding))return;
+    if(g_cscap.n==32 || b->count!=1 || !im || im->samples!=1 || im->layers!=1 || !im->d || im->levels!=1 || im->aspect!=VK_IMAGE_ASPECT_COLOR_BIT)
         die("[RED] unsupported compute capture image shape");
+    int volume=im->vtype==VK_IMAGE_VIEW_TYPE_3D;
+    if(volume){
+        const char *enable=getenv("DM_VK_CAPTURE_CS_VOLUMES");
+        if(!enable || strcmp(enable,"1"))die("[RED] 3D compute capture requires DM_VK_CAPTURE_CS_VOLUMES=1");
+    }else if(im->d!=1)die("[RED] unsupported compute capture image shape");
     unsigned i=g_cscap.n++;typeof(g_cscap.item[0]) *x=&g_cscap.item[i];
-    if(!vk_tex_view_description(im,view,&x->view) || x->view.viewType!=VK_IMAGE_VIEW_TYPE_2D || x->view.subresourceRange.baseMipLevel || x->view.subresourceRange.baseArrayLayer)
+    if(!vk_tex_view_description(im,view,&x->view) || x->view.viewType!=(volume?VK_IMAGE_VIEW_TYPE_3D:VK_IMAGE_VIEW_TYPE_2D) ||
+       x->view.subresourceRange.baseMipLevel || x->view.subresourceRange.baseArrayLayer)
         die("[RED] unsupported compute capture view");
     const vkfmt_t *f=vk_fmt(im->nvn_format);
     if(!f || f->compressed || f->vk!=im->fmt || !f->bpb)die("[RED] unsupported compute capture texel encoding");
-    x->binding=b->binding;x->image=1;x->im=im;x->bytes_per_pixel=f->bpb;x->size=(uint64_t)im->w*im->h*f->bpb;
+    if(volume && (x->view.subresourceRange.aspectMask!=VK_IMAGE_ASPECT_COLOR_BIT ||
+                  x->view.subresourceRange.levelCount!=1 || x->view.subresourceRange.layerCount!=1 ||
+                  x->view.format!=im->fmt || !(im->usage&VK_IMAGE_USAGE_TRANSFER_SRC_BIT)))
+        die("[RED] unsupported compute capture volume view or encoding");
+    // Bound the packed image before multiplying by depth or texel size.
+    uint64_t pixels=(uint64_t)im->w*im->h;
+    if(!pixels || pixels>CSC_IMAGE_LIMIT/im->d/f->bpb)die("[RED] compute capture image exceeds limit");
+    x->binding=b->binding;x->image=1;x->im=im;x->bytes_per_pixel=f->bpb;x->size=pixels*im->d*f->bpb;
+    cscap_charge_selected(x->size);
     x->type=storage?VK_DESCRIPTOR_TYPE_STORAGE_IMAGE:VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER;
-    if(x->size>64*1024*1024)die("[RED] compute capture image exceeds limit");
     VkComponentMapping s=x->view.components;
-    fprintf(g_cscap.file,"image %u %u %u %u %u %u %u %u %u %u %u\n",b->binding,x->type,im->w,im->h,im->fmt,x->view.format,f->bpb,s.r,s.g,s.b,s.a);
+    if(volume){
+        if(x->size>CSC_IMAGE_LIMIT-g_cscap.volume_bytes)die("[RED] compute capture volumes exceed total byte limit");
+        g_cscap.volume_bytes+=x->size;
+        fprintf(g_cscap.file,"image3d %u %u %u %u %u %u %u %u %u %u %u %u\n",b->binding,x->type,im->w,im->h,im->d,im->fmt,x->view.format,f->bpb,s.r,s.g,s.b,s.a);
+    }else fprintf(g_cscap.file,"image %u %u %u %u %u %u %u %u %u %u %u\n",b->binding,x->type,im->w,im->h,im->fmt,x->view.format,f->bpb,s.r,s.g,s.b,s.a);
     if(!storage){samp_par p;if(!vk_samp_parameters(sampler,&p))die("[RED] compute capture sampler unknown");
         char suffix[64];snprintf(suffix,sizeof suffix,"b%u.sampler.bin",b->binding);cscap_write(suffix,&p,sizeof p);}
 }
@@ -274,7 +350,7 @@ static void cscap_copy(int after) {
         typeof(g_cscap.item[0]) *x=&g_cscap.item[i];
         if(after && x->type!=VK_DESCRIPTOR_TYPE_STORAGE_IMAGE && x->type!=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER)continue;
         x->data=vk_scratch(x->size,16,&x->staging,&x->offset);
-        if(x->image){VkBufferImageCopy copy={.bufferOffset=x->offset,.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={x->im->w,x->im->h,1}};
+        if(x->image){VkBufferImageCopy copy={.bufferOffset=x->offset,.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1},.imageExtent={x->im->w,x->im->h,x->im->d}};
             vkCmdCopyImageToBuffer(cb,x->im->img,VK_IMAGE_LAYOUT_GENERAL,x->staging,1,&copy);
         }else{VkBufferCopy copy={x->buffer.offset,x->offset,x->size};vkCmdCopyBuffer(cb,x->buffer.buffer,x->staging,1,&copy);}
     }
@@ -292,11 +368,11 @@ static void cscap_copy(int after) {
     if(after){
         if(fclose(g_cscap.file))die("[RED] compute capture manifest close failed");
         g_cscap.file=NULL;
-        if(g_cscap.version==3){
+        if(g_cscap.version==3 || g_cscap.nselected){
             char staging[1100],manifest[1100];
             snprintf(staging,sizeof staging,"%s.tsv.tmp",g_cscap.base);
             snprintf(manifest,sizeof manifest,"%s.tsv",g_cscap.base);
-            if(rename(staging,manifest))die("[RED] cannot publish compute slice manifest");
+            if(rename(staging,manifest))die("[RED] cannot publish compute capture manifest");
         }
         VKLOG("compute capture complete: %s",g_cscap.base);
     }

@@ -60,6 +60,12 @@ static vkpool_t *gmem_physical_pool(const nvn_sparse_gpu_range *range) {
     return NULL;
 }
 
+// Live diagnostics (gfx_vk_exec.c x_read; default off).
+// DM_VK_X_GMEM_NOWAIT=1: a raw writer whose map is coherent (every destination zero-copy: nothing to publish) is not waited for. Ocarina of
+// Time's first compute dispatch of a frame waits about 11 ms in vk_gmem_finish for the frame before (TB323FU, 2026-12-19).
+// shortcut: a later replay operation that reads on the CPU what the writer stored gets the bytes from before it; a default needs a dependency model
+// DM_VK_X_GMEM_PAGES=1: zero-copy pools are write-logged too and the first 16 finishes list the pages stored (low 44 address bits); the wait stays
+int g_x_gmem_nowait, g_x_gmem_pages;
 void vk_gmem_descriptor(int log, unsigned entries, uint64_t key, VkDescriptorBufferInfo *out) {
     if(!V.has_bda || !vkGetBufferDeviceAddress)die("[RED] raw global memory requires Vulkan buffer device addresses");
     vksub_t *s=cur();
@@ -119,7 +125,7 @@ void vk_gmem_descriptor(int log, unsigned entries, uint64_t key, VkDescriptorBuf
             // pages only for copied pools; coherent zero-copy stores need no
             // page publication. This immutable per-pool flag avoids millions
             // of redundant CAS probes without weakening copied-pool tracking.
-            table[count++][3]=p->zero_copy?DMSH_GMEM_MAP_NO_WRITE_LOG:0;
+            table[count++][3]=p->zero_copy && !g_x_gmem_pages?DMSH_GMEM_MAP_NO_WRITE_LOG:0;
             if(!p->zero_copy)s->gmem_coherent=0;
             end=p->hi;
         }
@@ -194,6 +200,11 @@ void vk_gmem_finish(void) {
     if(g_cur<0 || !g_slot[g_cur].ngmem_logs)return;
     g_vk_sparse_write_epoch++;
     vksub_t *s=cur();
+    static unsigned listed;if(!g_x_gmem_pages)listed=0;
+    if(g_x_gmem_nowait && !g_x_gmem_pages && vk_gmem_coherent()){
+        static int said;if(!said++)VKLOG("raw global writes: coherent map, not waited for (DM_VK_X_GMEM_NOWAIT)");
+        s->ngmem_logs=0;return;
+    }
     // The destinations are GPU data. Until we have a proven dependency model,
     // resolve them before another replay operation can take a CPU shadow or
     // read a handle. This conservative path deliberately waits; no prediction
@@ -202,6 +213,11 @@ void vk_gmem_finish(void) {
     int coherent = wait_start && vk_gmem_coherent();
     vk_end_pass_land();vk_cmd_sync_host();
     uint64_t wait_end = wait_start ? vk_monotonic_ns() : 0;
+    for(unsigned j=0;g_x_gmem_pages && j<s->ngmem_logs && listed<16;j++,listed++){
+        const uint32_t *w=s->gmem_logs[j];char line[1200];int n=0,stored=0;
+        for(unsigned k=1;k<=1u<<DMSH_GMEM_LOG_LOG2;k++)if(w[k] && stored++<64)n+=snprintf(line+n,sizeof line-(size_t)n," %#llx",(unsigned long long)w[k]<<12);
+        VKLOG("raw writer pages (fence %llu): %d%s:%s",(unsigned long long)(g_fence+1),stored,w[0]?", log overflowed":"",n?line:" none");
+    }
     uint64_t pages=0,bytes=0;unsigned overflow=0;
     pthread_rwlock_rdlock(&g_pool_mu);
     for(unsigned j=0;j<s->ngmem_logs;j++){

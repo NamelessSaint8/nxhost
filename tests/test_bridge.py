@@ -515,6 +515,37 @@ class Targets(unittest.TestCase):   # D-02 / UI-SPEC rules 1-11: two target boxe
                 self.assertTrue(p.android_box.isEnabled()); self.assertEqual(p.mac_box.isEnabled(), mac)
                 self.assertTrue(p.platform_arg() in ('android', 'mac-app', 'both'))
 
+    def test_remembered_android_target_on_mac(self):
+        cfg = {**app.config.load(), 'gui_target': 'android'}
+        with mock.patch.object(app.config, 'load', return_value=cfg):
+            p = self.port(True)
+        self.assertEqual(p.platform_arg(), 'android')
+
+    def test_build_and_install_uses_selected_update(self):
+        p = self.port(False)
+        p.version.addItem('1.0.3 (v196608)', 'v196608'); p.version.setCurrentIndex(1)
+        p.install.setChecked(True)
+        with mock.patch.object(app.config, 'load', return_value={'keys': 'prod.keys'}), \
+                mock.patch.object(app.config, 'save') as save, mock.patch.object(p, 'run') as run:
+            p.start()
+        self.assertEqual(save.call_args.args[0]['gui_target'], 'android')
+        self.assertEqual(p.port_btn.text(), 'Build and install')
+        self.assertEqual(run.call_args.args[0][-3:], ['--version', 'v196608', '--install'])
+
+    def test_benchmark_result_can_be_saved(self):
+        p = self.port(False)
+        p.args = ['benchmark']; p.t0 = time.time()
+        report = {'benchmark': {'name': 'shipwreck'}, 'displayed_fps': 30,
+                  'p99_ms': 33.33, 'max_ms': 33.34, 'device': {'model': 'Tablet'}}
+        p.on_event({'ev': 'result', 'report': report}); p.on_finished(0)
+        self.assertIn('30.00 displayed FPS', p.step.text())
+        self.assertFalse(p.export_btn.isHidden())
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'shipwreck.json'
+            with mock.patch.object(app.QFileDialog, 'getSaveFileName', return_value=(str(path), '')):
+                p.export_benchmark()
+            self.assertEqual(json.loads(path.read_text()), report)
+
     def test_one_helper_names_the_target(self):   # rule 8, QUAL-07: the three reachable box states, nothing else
         p = self.port(False)
         self.assertEqual(p.platform_arg(), 'android')
@@ -551,7 +582,8 @@ class Targets(unittest.TestCase):   # D-02 / UI-SPEC rules 1-11: two target boxe
         for android, mac, token, install in ((True, False, 'android', True), (True, True, 'both', True), (False, True, 'mac-app', False)):
             with self.subTest(token=token):
                 p.mac_box.setChecked(mac); p.android_box.setChecked(android)
-                with mock.patch.object(app.config, 'load', return_value={'keys': 'prod.keys'}), mock.patch.object(p, 'run') as run:
+                with mock.patch.object(app.config, 'load', return_value={'keys': 'prod.keys'}), \
+                        mock.patch.object(app.config, 'save'), mock.patch.object(p, 'run') as run:
                     p.start()
                 args = run.call_args[0][0]
                 self.assertEqual(args[args.index('--platform') + 1], token)

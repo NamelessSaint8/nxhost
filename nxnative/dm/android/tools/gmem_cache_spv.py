@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Cache raw pool lookups per invocation, retaining the complete miss path.
 
-Only GlobalToStorage's recognized table search changes. Reusing an
+Only GlobalToStorage's recognized table search changes: the translator's
+straight-line form, or the branching form glslang gives it. Reusing an
 index requires both guest-address bounds to pass on the immutable current map.
 The cached index is private to an invocation and begins at empty entry zero.
 """
@@ -141,8 +142,29 @@ def cache_lookup(binary, map_binding=None, require_mixed=False, map_log2=12):
         pointers={x[2] for x in physical}
         access_kinds.update('read' for x in body if x[0]&65535==61 and x[3] in pointers)
         access_kinds.update('write' for x in body if x[0]&65535==62 and x[1] in pointers)
-        if any(x[0]&65535 in (246,247,248,249,250,251) for x in body[scales[0]:scales[-1]]):
-            raise ValueError('raw lookup is not a straight-line binary search')
+        # A native mesh program's helper comes back from glslang with each 64-bit compare as short-circuit branches
+        # (Ocarina of Time: all 27, 13.55 ms a frame on the Adreno 840). The cached path skips the search as one region,
+        # so the region must be closed: no loop, switch, return, kill or call in it, every branch stays inside,
+        # nothing jumps in, and it ends in its last block.
+        inner=body[scales[0]:scales[-1]]
+        labels={x[1] for x in inner if x[0]&65535==248}
+        jumps=lambda code:{t for x in code for t in ((x[1],) if x[0]&65535 in (247,249) else x[2:4] if x[0]&65535==250 else ())}
+        tail=inner[max((i for i,x in enumerate(inner) if x[0]&65535==248),default=0):]
+        if (any(x[0]&65535 in (57,246,251,252,253,254,255) for x in inner) or jumps(inner)-labels or
+                jumps(body[:scales[0]]+body[scales[-1]:])&labels or any(x[0]&65535 in (247,249,250) for x in tail)):
+            raise ValueError('raw lookup is not a closed binary search')
+        # It may write only its own locals, and the code after it may not read one of them before writing it again:
+        # on the cached path those stores do not happen.
+        local={x[2] for x in body if x[0]&65535==59 and x[3]==7}
+        written={x[1] for x in inner if x[0]&65535==62};fresh=set();block=fresh
+        if written-local:
+            raise ValueError('raw lookup stores outside its own locals')
+        for x in body[scales[-1]:]:
+            op=x[0]&65535
+            if op==248: block=set()
+            elif op==62: block.add(x[1])
+            elif op==61 and x[3] in written and x[3] not in fresh and x[3] not in block:
+                raise ValueError('raw lookup leaves its result in a local the cached path does not write')
         targets.append((fid,scales))
     # Store-only kernels have less opportunity to reuse a lookup. Keep their
     # existing form; the mixed load/store form has independent tablet coverage.
@@ -192,14 +214,19 @@ def cache_lookup(binary, map_binding=None, require_mixed=False, map_log2=12):
         selected=m.new_id()
         prefix.extend([ins(247,join,0),ins(250,hit,hit_label,miss_label),
                        ins(248,hit_label),ins(249,join),ins(248,miss_label)])
+        original_label=next(x[1] for x in reversed(body[:start]) if x[0]&65535==248)
+        inner_labels=[x[1] for x in body[start:end] if x[0]&65535==248]
+        search_end=inner_labels[-1] if inner_labels else miss_label   # the block a miss reaches the join from
         suffix=[ins(249,join),ins(248,join),
-                ins(245,index_type,selected,cached,hit_label,old_index,miss_label),
+                ins(245,index_type,selected,cached,hit_label,old_index,search_end),
                 ins(62,cache,selected)]
         last[:]=[last[0],last[1],last[2],*(selected if v==old_index else v for v in last[3:])]
-        original_label=next(x[1] for x in reversed(body[:start]) if x[0]&65535==248)
-        for x in body[end:]:
-            if x[0]&65535==245:
-                for i in range(4,len(x),2):
-                    if x[i]==original_label:x[i]=join
+        # The search's first block now starts at the miss label, and what followed its last block starts at the join.
+        for code,was,now in ((body[start:end],original_label,miss_label),
+                             (body[end:],inner_labels[-1] if inner_labels else original_label,join)):
+            for x in code:
+                if x[0]&65535==245:
+                    for i in range(4,len(x),2):
+                        if x[i]==was:x[i]=now
         m.ins[a:b+1]=body[:start]+prefix+body[start:end]+suffix+body[end:]
     return m.data(),len(targets)

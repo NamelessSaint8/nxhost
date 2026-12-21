@@ -1,0 +1,19 @@
+#version 450
+layout(local_size_x = 128) in;
+layout(binding = 0) uniform sampler2D source;
+layout(binding = 1, std430) writeonly buffer Tensor { float values[]; } tensor;
+const uint Width = 854;
+const uint Height = 480;
+const uint PlanePixels = Width * Height;
+
+void main() {
+    uint group = gl_GlobalInvocationID.x;
+    if (group >= PlanePixels / 4) return;
+    for (uint offset = 0; offset < 4; ++offset) {
+        uint pixel = group * 4 + offset;
+        vec3 rgb = clamp(texelFetch(source, ivec2(pixel % Width, pixel / Width), 0).rgb, 0, 1);
+        tensor.values[pixel * 3] = rgb.r;
+        tensor.values[pixel * 3 + 1] = rgb.g;
+        tensor.values[pixel * 3 + 2] = rgb.b;
+    }
+}

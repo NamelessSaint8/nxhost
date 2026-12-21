@@ -39,7 +39,7 @@ def lower(binary, stage, location, component):
     """Replace only the verified layer transport's bitcasts, preserving IDs and interfaces.
 
     The layer is small enough for an exact float conversion. A geometry shader
-    passes the same value through to both BuiltIn Layer and its fragment output.
+    writes BuiltIn Layer and may forward the numeric value to a fragment varying.
     """
     mod = Module(binary)
     entries = [ins for ins in mod.ins if ins[0] & 65535 == OP_ENTRY_POINT]
@@ -60,14 +60,18 @@ def lower(binary, stage, location, component):
         if not condition:
             raise ValueError(f'layer varying {location}.{component}: {description}')
 
-    def variable(storage, decoration, value):
+    def variable(storage, decoration, value, optional=False):
         matches = [var for var in interface if mod.vars.get(var, (0, None))[1] == storage and
                    mod.decos.get(var, {}).get(decoration) == [value]]
+        if optional and not matches:
+            return None
         require(len(matches) == 1, f'expected one interface variable with decoration {decoration}={value}')
         return matches[0]
 
-    def varying(storage, arrayed=False):
-        var = variable(storage, LOCATION, location)
+    def varying(storage, arrayed=False, optional=False):
+        var = variable(storage, LOCATION, location, optional=optional)
+        if var is None:
+            return set()
         typ = mod.pointee(mod.vars[var][0])[1]
         if arrayed:
             require(mod.op(typ) == OP_TYPE_ARRAY, 'expected a per-vertex input array')
@@ -101,7 +105,12 @@ def lower(binary, stage, location, component):
         require(len(outputs) == 1, 'expected one store to the selected vertex output component')
         cast = typed(outputs[0], OP_BITCAST, float32)
         layer = typed(cast[3], OP_IADD, signed)
-        instance = next((values.get(value, []) for value in layer[3:]
+        terms = list(layer[3:])
+        for value in layer[3:]:
+            add = values.get(value, [0, 0])
+            if add[0] & 65535 == OP_IADD and add[1] == signed:
+                terms.extend(add[3:])
+        instance = next((values.get(value, []) for value in terms
                          if values.get(value, [0])[0] & 65535 == OP_ISUB), [])
         require(len(instance) == 5 and instance[1] == signed, 'expected a relative instance index')
         for value, builtin in zip(instance[3:], (INSTANCE_INDEX, BASE_INSTANCE)):
@@ -111,13 +120,16 @@ def lower(binary, stage, location, component):
     elif stage == 'gs':
         inputs = varying(SC_INPUT, arrayed=True)
         layer = variable(SC_OUTPUT, BUILTIN, LAYER)
-        layer_stores, forwarded = stores({layer}), stores(varying(SC_OUTPUT))
+        output = varying(SC_OUTPUT, optional=True)
+        layer_stores, forwarded = stores({layer}), stores(output)
         emits = sum(ins[0] & 65535 == OP_EMIT_VERTEX for ins in ops)
-        require(emits > 0 and len(layer_stores) == len(forwarded) == emits,
-                'expected one layer store and one layer varying store per emitted vertex')
+        require(emits > 0 and len(layer_stores) == emits and (not output or len(forwarded) == emits),
+                'expected one layer store per emitted vertex, including any forwarded varying')
         casts = [typed(value, OP_BITCAST, signed) for value in layer_stores]
-        require([from_varying(cast[3], inputs) for cast in casts] ==
-                [from_varying(value, inputs) for value in forwarded], 'geometry output does not forward the same layer')
+        sources = [from_varying(cast[3], inputs) for cast in casts]
+        if forwarded:
+            require(sources == [from_varying(value, inputs) for value in forwarded],
+                    'geometry output does not forward the same layer')
         edits = casts, F_TO_S
     else:
         varying_id = variable(SC_INPUT, LOCATION, location)

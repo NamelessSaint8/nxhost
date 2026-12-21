@@ -78,7 +78,12 @@ class LayerIndex(unittest.TestCase):
 
     @unittest.skipUnless(SPIRV_TOOLS, 'SPIR-V tools are required')
     def test_rewrites_only_the_layer_bitcasts(self):
-        sources = [('vs', 'vert', VERTEX, 111), ('gs', 'geom', GEOMETRY, 110), ('ps', 'frag', FRAGMENT, 109)]
+        vertex_with_draw_offset = VERTEX.replace(' + layers.first);', ' + layers.first + 1);')
+        geometry_with_builtin_only = GEOMETRY.replace('layout(location = 1) flat out vec4 forwarded;\n', '')
+        geometry_with_builtin_only = geometry_with_builtin_only.replace('        forwarded.x = layer;\n', '')
+        sources = [('vs', 'vert', VERTEX, 111), ('vs', 'vert', vertex_with_draw_offset, 111),
+                   ('gs', 'geom', GEOMETRY, 110), ('gs', 'geom', geometry_with_builtin_only, 110),
+                   ('ps', 'frag', FRAGMENT, 109)]
         with tempfile.TemporaryDirectory() as temp:
             for stage, suffix, source, conversion in sources:
                 with self.subTest(stage=stage):

@@ -158,7 +158,7 @@ int main(void) {
             return source[start:source.index('\n}', start) + 2]
 
         helpers = '\n'.join(function(signature) for signature in (
-            'static int ubo_pool_id(', 'static int texture_id(', 'static VkSampler samp_for('))
+            'static int ubo_pool_id(', 'static int texture_id(', 'static uint32_t ubo_tex_handle(', 'static VkSampler samp_for('))
         code = '#include <assert.h>\n#include "nvn_obj.h"\n' + bindings + r'''
 static struct {
     const dpool_t *tex_pool, *samp_pool;
@@ -183,7 +183,7 @@ int main(void) {
     S.tex_pool = &textures;
     S.samp_pool = &samplers;
     dmsv_bind binding = {.kind = RK_TEX_UBO, .samp = RS_UBO, .reg = 0, .off = 8};
-    uint32_t handle = ubo_word(1, binding.reg, binding.off);
+    uint32_t handle = ubo_tex_handle(1, &binding, 0);
     assert(texture_id(&binding, handle) == 444);
 
     // FFX's final draw uses a local texture ID at byte 8 and a null sampler at byte 0.
@@ -201,8 +201,30 @@ int main(void) {
     // A global sampler can exceed the 12 bits used by a guest sampler ID.
     fragment_ubo[0] = 2050u << 20;
     binding.kind = RK_TEX_UBO;
+    handle = ubo_tex_handle(1, &binding, 0);
     assert(samp_for(1, &binding, handle, 0) == 4354);
+
+    // Stellar Blade: the shader ORs the two words in either order, so the
+    // translator can name the sampler's word as the texture's.
+    dmsv_bind swapped = binding;
+    swapped.off = 0;
+    swapped.samp_arg = 8 << 8;
+    assert(ubo_tex_handle(1, &swapped, 0) == handle);
+    assert(texture_id(&swapped, handle) == 4796);
+    // A null texture stays null and keeps its sampler.
+    fragment_ubo[2] = 0;
+    assert(ubo_tex_handle(1, &binding, 0) == ubo_tex_handle(1, &swapped, 0));
+    assert(texture_id(&binding, ubo_tex_handle(1, &binding, 0)) == 0);
+    assert(samp_for(1, &binding, ubo_tex_handle(1, &binding, 0), 0) == 4354);
+    // Each word gives only its own field when both are combined handles.
+    fragment_ubo[2] = 9u << 20 | 444;
+    fragment_ubo[0] = 2050u << 20 | 7;
+    assert(ubo_tex_handle(1, &binding, 0) == handle);
+    fragment_ubo[2] = 444;
+    fragment_ubo[0] = 2050u << 20;
+
     binding.samp = RS_NONE;  // legacy combined UBO handle
+    assert(ubo_tex_handle(1, &binding, 0) == 444);
     assert(samp_for(1, &binding, fragment_ubo[0] | handle, 0) == 4354);
 
     // The command buffer already resolved this combined handle against its pool.

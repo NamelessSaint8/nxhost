@@ -1,0 +1,61 @@
+#version 450
+layout(local_size_x = 128) in;
+layout(binding = 0, std430) readonly buffer Tensor { uint words[]; } tensor;
+layout(binding = 1, r11f_g11f_b10f) writeonly uniform image2D destination;
+const uint Width = 1920;
+const uint Height = 1080;
+const uint ModelWidth = 1708;
+const uint ModelHeight = 960;
+const uint ModelPlaneWords = ModelWidth * ModelHeight / 4;
+
+uvec3 loadWord(uint wordIndex) {
+    return uvec3(tensor.words[wordIndex * 3], tensor.words[wordIndex * 3 + 1], tensor.words[wordIndex * 3 + 2]);
+}
+
+vec3 getColor(uvec3 first, uvec3 second, uint index) {
+    uvec3 packed = index < 4 ? first : second;
+    // Four RGB pixels occupy three 32-bit words. Extract the RGB byte triple.
+    uint local = index & 3;
+    uint byteIndex = local * 3;
+    uint wordIndex = byteIndex / 4;
+    uint shift = (byteIndex & 3) * 8;
+    uint word = packed[wordIndex] >> shift;
+    if (shift >= 16) word |= packed[min(wordIndex + 1, 2)] << (32 - shift);
+    return vec3(word & 255, (word >> 8) & 255, (word >> 16) & 255) * (1.0 / 255.0);
+}
+
+void main() {
+    uint group = gl_GlobalInvocationID.x;
+    if (group >= Width * Height / 4) return;
+    uint pixel = group * 4;
+    uint x = pixel % Width;
+    uint y = pixel / Width;
+    vec2 scale = vec2(ModelWidth, ModelHeight) / vec2(Width, Height);
+    float sx0 = clamp((float(x) + 0.5) * scale.x - 0.5, 0, ModelWidth - 1);
+    float sy = clamp((float(y) + 0.5) * scale.y - 0.5, 0, ModelHeight - 1);
+    uint top = uint(sy);
+    uint bottom = min(top + 1, ModelHeight - 1);
+    uint firstWord = uint(sx0) / 4;
+    uint secondWord = min(firstWord + 1, ModelWidth / 4 - 1);
+    uint topOffset = top * (ModelWidth / 4);
+    uint bottomOffset = bottom * (ModelWidth / 4);
+    uvec3 topFirst = loadWord(topOffset + firstWord);
+    uvec3 topSecond = loadWord(topOffset + secondWord);
+    uvec3 bottomFirst = loadWord(bottomOffset + firstWord);
+    uvec3 bottomSecond = loadWord(bottomOffset + secondWord);
+    float fy = fract(sy);
+    for (uint offset = 0; offset < 4; ++offset) {
+        float sx = clamp((float(x + offset) + 0.5) * scale.x - 0.5, 0, ModelWidth - 1);
+        uint left = uint(sx);
+        uint right = min(left + 1, ModelWidth - 1);
+        uint relativeLeft = left - firstWord * 4;
+        uint relativeRight = right - firstWord * 4;
+        float fx = fract(sx);
+        vec3 topColor = mix(getColor(topFirst, topSecond, relativeLeft),
+                            getColor(topFirst, topSecond, relativeRight), fx);
+        vec3 bottomColor = mix(getColor(bottomFirst, bottomSecond, relativeLeft),
+                               getColor(bottomFirst, bottomSecond, relativeRight), fx);
+        vec3 color = mix(topColor, bottomColor, fy);
+        imageStore(destination, ivec2(x + offset, y), vec4(color * color, 1));
+    }
+}

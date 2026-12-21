@@ -1,16 +1,32 @@
 // Opt-in presentation experiment. Only the Android swapchain changes size;
 // guest targets, viewports and texture data keep their original dimensions.
 // Android WSI scales a smaller swapchain to the same physical window.
-static unsigned g_present_divisor = 1;
+static unsigned g_present_divisor = 1;   // 0 = fit: images just big enough to take the game's picture 1:1
 static uint32_t g_source_size[4];   // presented texture and active crop
+static uint32_t g_fit_for[2];       // the crop the current fit-sized swapchain was made for
+// "fit" -> 0, "1".."4" -> the divisor, anything else -> -1.
+static int present_divisor_parse(const char *s) {
+    if (!strcmp(s, "fit")) return 0;
+    char *end; long n = strtol(s, &end, 10);
+    return end != s && !*end && n >= 1 && n <= 4 ? (int)n : -1;
+}
+// The window's aspect at the scale where the crop fits exactly (Ocarina of Time: 1920x1080 in 3040x1904 -> 1920x1203), so the
+// present blit copies the picture without scaling and the display hardware does the one scaling step (tn18a: the stretch is
+// 0.54 ms at 3040x1904). Never larger than the window; no crop yet -> the window.
+static VkExtent2D present_fit_extent(VkExtent2D win, uint32_t cw, uint32_t ch) {
+    if (!cw || !ch || !win.width || !win.height) return win;
+    double s = fmax((double)cw / win.width, (double)ch / win.height);
+    if (s >= 1) return win;
+    return (VkExtent2D){(uint32_t)lround(win.width * s), (uint32_t)lround(win.height * s)};
+}
 static int present_size_poll(void) {
     static int initialized; static const char *control; static uint64_t next;
     unsigned divisor = g_present_divisor;
     if (!initialized) {
         initialized = 1; control = getenv("DM_VK_PRESENT_CONTROL");
         const char *e = getenv("DM_VK_PRESENT_DIVISOR");
-        if (e) { int n = atoi(e); if (n >= 1 && n <= 4) divisor = (unsigned)n;
-            else VKLOG("[RED] presentation divisor must be 1..4; keeping native size"); }
+        if (e) { int n = present_divisor_parse(e); if (n >= 0) divisor = (unsigned)n;
+            else VKLOG("[RED] presentation divisor must be 1..4 or fit; keeping native size"); }
     }
     if (control && *control) {
         struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
@@ -18,13 +34,15 @@ static int present_size_poll(void) {
         if (now >= next) {
             next = now + 1000000000ull;
             FILE *f = fopen(control, "r");
-            if (f) { unsigned n; char extra; int fields = fscanf(f, "%u %c", &n, &extra); fclose(f);
-                if (fields == 1 && n >= 1 && n <= 4) divisor = n; }
+            if (f) { char w[8]; char extra; int fields = fscanf(f, "%7s %c", w, &extra); fclose(f);
+                int n = fields == 1 ? present_divisor_parse(w) : -1; if (n >= 0) divisor = (unsigned)n; }
         }
     }
-    if (divisor == g_present_divisor) return 0;
+    // shortcut: a game that changes its crop every frame would remake the swapchain every frame; none seen yet (Ocarina sets it once)
+    if (divisor == g_present_divisor) return !divisor && (g_fit_for[0] != g_source_size[2] || g_fit_for[1] != g_source_size[3]);
     g_present_divisor = divisor;
-    VKLOG("presentation divisor %u: guest render targets unchanged", divisor);
+    if (divisor) VKLOG("presentation divisor %u: guest render targets unchanged", divisor);
+    else VKLOG("presentation size fits the game's picture: guest render targets unchanged");
     return 1;
 }
 

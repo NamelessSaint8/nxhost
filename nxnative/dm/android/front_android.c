@@ -249,6 +249,30 @@ static void on_pause(ANativeActivity *a) { (void)a; go_background(); }
 static void on_resume(ANativeActivity *a) { (void)a; go_foreground(); }
 static void on_destroy(ANativeActivity *a) { (void)a; dm_cheats_exit(); _exit(0); }   // one game per process
 
+// A microSD card dozes: on the Legion Y700 a 4 KB read after 3 s or more of idle took 0.66-0.82 s (19-60 ms after 2 s or less), and the
+// data pack, the mapped shader bundle and an adopted app's private files all live on it. Ocarina of Time stalled 0.8-1 s once or more a
+// session on such reads. While the game is in front, read 4 KB of the data pack every 1.5 s with the page dropped first, so the read reaches
+// the card. DM_STORAGE_KEEPAWAKE=0 turns it off (read each time, so a ctl.txt env line works live).
+static void *storage_keepawake(void *a) {
+    int fd = (int)(intptr_t)a; off_t pages = lseek(fd, 0, SEEK_END) / 4096; char buf[4096]; uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (;;) {
+        usleep(1500000);
+        const char *e = getenv("DM_STORAGE_KEEPAWAKE");
+        if (atomic_load(&g_bg) || (e && !atoi(e))) continue;
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17; off_t at = (off_t)(x % (uint64_t)pages) * 4096;
+        posix_fadvise(fd, at, 4096, POSIX_FADV_DONTNEED);   // a cached page would not reach the card
+        if (pread(fd, buf, sizeof buf, at) < 0) { LOG("[RED] storage keep-awake: read failed (%s), stopped", strerror(errno)); close(fd); return NULL; }
+    }
+}
+static void storage_keepawake_start(void) {
+    if (!strncmp(g_root, "/storage/emulated/", 18) || !strncmp(g_root, "/data/", 6)) return;   // internal flash does not doze
+    const char *names[] = {"RomFS.img", "shaders.dmsv"}; char p[600]; int fd = -1;
+    for (int i = 0; i < 2 && fd < 0; i++) { snprintf(p, sizeof p, "%s/%s", g_root, names[i]); fd = open(p, O_RDONLY | O_CLOEXEC); }
+    if (fd < 0 || lseek(fd, 0, SEEK_END) < 4096) { if (fd >= 0) close(fd); LOG("storage keep-awake: no data file to read in %s", g_root); return; }
+    pthread_t t; if (pthread_create(&t, NULL, storage_keepawake, (void *)(intptr_t)fd)) { close(fd); return; }
+    pthread_detach(t); LOG("storage keep-awake: 4 KB of %s every 1.5 s while in front", p);
+}
+
 // ---- input ----
 static pthread_mutex_t g_queue_mu = PTHREAD_MUTEX_INITIALIZER;
 static AInputQueue *g_queue;
@@ -1204,6 +1228,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
       else atomic_store(&g_set_rate60, nvn_present_get_display()); }   // no choice yet: the menu shows what the profile decided (60 for a display-interval port)
     { pthread_t w; if (!pthread_create(&w, NULL, pad_watch, act->vm)) pthread_detach(w); }
     LOG("NX2A host on Android: files %s, saves %s", g_root, act->internalDataPath);
+    storage_keepawake_start();
     pthread_t t; pthread_create(&t, NULL, input_thread, NULL); pthread_detach(t);
     // The game's main thread: a 16 MB stack mapped here and handed over whole (pthread_attr_setstack), so the range pthread_getattr_np reports, which
     // svcQueryMemory gives the game as its main thread stack (hle_svc.c), is exactly mapped memory: IL2CPP's garbage collector scans that range from

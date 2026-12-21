@@ -315,7 +315,7 @@ static uint64_t spv_compare_arrays(const vkshader_t *s, const uint32_t *w, uint3
 static uint64_t spv_float_storage_texels(const vkshader_t *s, const uint32_t *w, uint32_t nw) {
     uint64_t candidates = 0;
     for (int b = 0; b < s->nbind && b < 64; b++)
-        if (s->b[b].kind == RK_IMG_TBUF) candidates |= 1ull << b;
+        if (s->b[b].desc == RD_STORAGE_TBUF) candidates |= 1ull << b;
     if (!candidates || nw < 5 || !w[3] || w[3] > 1u << 24) return 0;
     uint8_t *type = calloc(w[3], sizeof *type);
     if (!type) die("[RED] cannot allocate SPIR-V texel type index");
@@ -821,14 +821,19 @@ static uint32_t *spv_frag_depth(const uint32_t *w, uint32_t nw, uint32_t *onw) {
     o[3] = c.bound; *onw = no; free(c.nt); return o;
 }
 // DM_VK_SPV_DIR=<dir> with DM_VK_SPV_ALT=1 (live, debugging): pipelines made while it is on use <dir>/<key>.spv in place of the bundle's code where the file
-// exists (same bindings), so two compilations of a shader can be compared in one run: the translator's module through spirv-opt, its GLSL through glslc...
-static VkShaderModule alt_module(vkshader_t *s) {
+// exists (same bindings). Numbered, scoped fragment variants use <key>.<id>.spv
+// and retain separate cached modules so an experiment can change probes live.
+static VkShaderModule alt_module(vkshader_t *s, unsigned id) {
     const char *dir = getenv("DM_VK_SPV_DIR"); char path[512]; if (!dir) return s->mod;
-    snprintf(path, sizeof path, "%s/%016llx.spv", dir, (unsigned long long)s->key); FILE *f = fopen(path, "rb"); if (!f) return s->mod;
+    if (id) snprintf(path, sizeof path, "%s/%016llx.%u.spv", dir, (unsigned long long)s->key, id);
+    else snprintf(path, sizeof path, "%s/%016llx.spv", dir, (unsigned long long)s->key);
+    FILE *f = fopen(path, "rb");
+    if (!f) { if (id) VKLOG("shader %016llx: alternative %u unavailable at %s", (unsigned long long)s->key, id, path); return s->mod; }
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); uint32_t *w = n > 20 && !(n & 3) ? malloc((size_t)n) : NULL; VkShaderModule m = s->mod;
     if (w && fread(w, 1, (size_t)n, f) == (size_t)n) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)n, w};
         for (uint32_t i = 5, nw = (uint32_t)(n / 4); i < nw;) { uint32_t k = w[i] >> 16; if (!k) break; if ((w[i] & 0xffff) == 71 && k >= 4 && w[i + 2] == 34) w[i + 3] = (uint32_t)s->set; i += k; }   // the stage's set, as at load
         if (vkCreateShaderModule(V.dev, &ci, NULL, &m)) m = s->mod; else VKLOG("shader %016llx: alternative code from %s", (unsigned long long)s->key, path); }
+    if (id && m == s->mod) VKLOG("shader %016llx: alternative %u failed to load from %s", (unsigned long long)s->key, id, path);
     free(w); fclose(f); return m;
 }
 // A pixel program can serve both vertex and mesh draws. Qualify only the variant's
@@ -873,6 +878,13 @@ VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_
     if (s->stage != 1 && s->stage != 0) ou = oi = 0;
     if (fd && (s->stage != 1 || s->depth_repl)) fd = 0;
     if(s->stage!=6 && s->stage!=7)mi=0;
+    const uint32_t alternate_marker = 1u << 31;
+    unsigned alternate_id = s->stage == 1 && (xo & alternate_marker) ? xo & ~alternate_marker : 0;
+    // Numbered alternatives are prepared fragment modules with the existing
+    // interface. If any runtime transformation is required, keep the normal
+    // module path and never interpret the variant number as an output mask.
+    if (alternate_id && (alternate_id > 16 || um || im || fd || pm || ou || oi || mi))
+        xo = 0;
     if (!(um | im | xo | (uint32_t)fd | pm | ou | oi | (uint32_t)mi)) return s->mod;
     if (!s->spv) return VK_NULL_HANDLE;
     // Cache every created module. A fixed eight-entry array leaked later variants.
@@ -883,10 +895,11 @@ VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_
         if (!v) { pthread_mutex_unlock(&g_sh_mu); VKLOG("[RED] shader variant cache allocation failed"); return VK_NULL_HANDLE; }
         s->var = v; s->capvar = cap;
     }
-    if (xo == 1u << 31 && !(ou | oi) && !mi) {   // DM_VK_SPV_ALT
+    if ((xo == alternate_marker && !(ou | oi) && !mi) ||
+        (alternate_id && xo == (alternate_marker | alternate_id))) {
         for (int i = 0; i < s->nvar; i++) if (s->var[i].um == 0 && s->var[i].im == 0 && s->var[i].xo == xo) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
-        VkShaderModule m = alt_module(s); s->var[s->nvar++] = (vkshader_variant){.xo = xo, .mod = m}; pthread_mutex_unlock(&g_sh_mu); return m; }
-    xo &= ~(1u << 31);
+        VkShaderModule m = alt_module(s, alternate_id); s->var[s->nvar++] = (vkshader_variant){.xo = xo, .mod = m}; pthread_mutex_unlock(&g_sh_mu); return m; }
+    xo &= ~alternate_marker;
     for (int i = 0; i < s->nvar; i++) if (s->var[i].um == um && s->var[i].im == im && s->var[i].xo == xo && s->var[i].fd == fd && s->var[i].pm == pm && s->var[i].ou == ou && s->var[i].oi == oi && s->var[i].mi==(uint32_t)mi) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
     uint16_t bind[64]; uint8_t kind[64]; int nb = 0;
     for (int i = 0; i < s->nbind && i < 64; i++) if ((um | im) >> i & 1) { bind[nb] = s->b[i].binding; kind[nb++] = um >> i & 1 ? 1 : 2; }

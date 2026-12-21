@@ -81,6 +81,40 @@ int main(void) {
             result = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_fit_size(self):
+        cc = shutil.which('cc') or shutil.which('clang')
+        if not cc:
+            self.skipTest('a C compiler is needed for the presentation size check')
+        src = (SOURCE.parent / 'gfx_vk_present_metrics.inc').read_text(encoding='utf-8')
+        helpers = src[src.index('static int present_divisor_parse'):src.index('static int present_size_poll')]
+        harness = r'''
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
+typedef struct { uint32_t width, height; } VkExtent2D;
+''' + helpers + r'''
+static int is(VkExtent2D e, uint32_t w, uint32_t h) { return e.width == w && e.height == h; }
+int main(void) {
+    assert(present_divisor_parse("fit") == 0 && present_divisor_parse("2") == 2 && present_divisor_parse("4") == 4);
+    assert(present_divisor_parse("5") == -1 && present_divisor_parse("0") == -1 && present_divisor_parse("2x") == -1 && present_divisor_parse("") == -1);
+    VkExtent2D y700 = {3040, 1904};
+    assert(is(present_fit_extent(y700, 1920, 1080), 1920, 1203));  // Ocarina of Time: the picture copied 1:1, display scales
+    assert(is(present_fit_extent(y700, 0, 0), 3040, 1904));         // no picture yet
+    assert(is(present_fit_extent((VkExtent2D){1920, 1080}, 2560, 1440), 1920, 1080));  // never larger than the window
+    assert(is(present_fit_extent((VkExtent2D){1080, 2400}, 1920, 1080), 1080, 2400));  // a portrait window: the window
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='nx2a_present_fit_') as tmp:
+            c, exe = Path(tmp) / 'check.c', Path(tmp) / 'check'
+            c.write_text(harness, encoding='utf-8')
+            result = subprocess.run([cc, '-std=gnu11', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(exe), '-lm'], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == '__main__':
     unittest.main()

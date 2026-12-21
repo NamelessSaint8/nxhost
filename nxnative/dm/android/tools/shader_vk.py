@@ -25,6 +25,7 @@ import texture_expr   # noqa: E402
 import shadow_pool   # noqa: E402
 import ampere_attribute_bridge   # noqa: E402
 import layer_index_spv   # noqa: E402
+import nvn2_ubo_handles   # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('pkg'); ap.add_argument('out')
@@ -35,6 +36,7 @@ ap.add_argument('--capture', help='a folder of shaders captured at run time on t
 ap.add_argument('--xlate', help="the translator (dmsh_xlate.dll) to run (default: the iOS chain's dm/gfx/tools/dmsh_xlate_bin; the porter builds one from the in-repo source)")
 ap.add_argument('--virtual-atlas', action='store_true', help='opt-in checked 2D-array atlas sampling, including fragment implicit LOD and queries; unsupported accesses fail')
 ap.add_argument('--ampere-attribute-bridge', action='store_true', help='carry NVN2 raw per-vertex attributes through a Vulkan geometry stage')
+ap.add_argument('--nvn2-ubo-handles', action='store_true', help='NVN2: resolve fixed compute-pool handles through their uniform-buffer bindings, and read the 1D fetches of graphics handles in the uniform buffer as texel buffers')
 ap.add_argument('--indexed-gmem-map', action='store_true', help='try bounds-checked host address buckets before the raw pool search')
 ap.add_argument('--sparse-load-ir', action='store_true', help='lower verified read-only sparse bindings without recompiling the rest of the shader')
 ap.add_argument('--optimize-large', action='store_true', help='optimize large translated SPIR-V modules while retaining their bindings and stage interfaces')
@@ -617,6 +619,9 @@ def main():
     keys = [k for k in keys if k in jobs]
     for job in jobs.values():
         job['wide_gmem_map'] = True
+        job['uniform_image_handles'] = True
+        if a.nvn2_ubo_handles and job.get('arch') == 'sm86':
+            job['ubo_handles' if job['stage'] == 'cs' else 'ubo_texel_buffers'] = True
         if a.indexed_gmem_map:
             job['indexed_gmem_map'] = True
         if a.ampere_attribute_bridge and job.get('arch') == 'sm86' and job['stage'] == 'ps':
@@ -761,6 +766,9 @@ def main():
         res=json.loads(res_path.read_text()) if res_path.exists() else {}
         resources={b['binding']:classify(stages[k],b,res) for b in spirv_bindings(spvs[k])[0]}
         try:
+            if a.nvn2_ubo_handles and jobs[k].get('arch') == 'sm86' and stages[k] == 'cs':
+                spvs[k] = nvn2_ubo_handles.lower(spvs[k], resources, c1s[k])
+                resources = {b['binding']: classify(stages[k], b, res) for b in spirv_bindings(spvs[k])[0]}
             writable=any(x['flags']&1 for x in res.get('sbufs',[]))
             try:
                 lowered,recipes=texture_expr.lower(spvs[k],resources,writable)
@@ -821,12 +829,20 @@ def main():
             for target in stores + loads:
                 target['sparse_store'] = True
         wide_gmem = res.get('wide_gmem_map', False) and any(b['kind']=='gmem_map' for b in cl)
-        if st=='cs':
+        # Compute: helpers that read and write. Vertex, pixel and native mesh: read-only helpers (glslang compiles a mesh
+        # helper with branches). Ocarina of Time on the Adreno 840: eight mesh shaders 13.55 -> 5.22 ms a frame,
+        # 19.1 -> 22.8 fps; the pixel shaders of its 128x128 environment faces make 253 lookups a fragment, and a face
+        # went 15.9 -> 6.4 ms. A helper the tool cannot prove closed keeps its uncached module.
+        if st in ('vs','ps','cs','ms'):
             import gmem_cache_spv
             for binding in cl:
                 if binding['kind']=='gmem_map':
-                    cached,count=gmem_cache_spv.cache_lookup(spv,binding['binding'],require_mixed=True,
-                                                            map_log2=13 if wide_gmem else 12)
+                    try:
+                        cached,count=gmem_cache_spv.cache_lookup(spv,binding['binding'],require_mixed=st=='cs',
+                                                                map_log2=13 if wide_gmem else 12)
+                    except ValueError as error:
+                        if st=='cs': raise
+                        print(f'{k}: raw pool lookups left uncached ({error})',flush=True);continue
                     if count:
                         checked=Path(w)/(k+'.gmem-cache.spv');checked.write_bytes(cached)
                         subprocess.run(['spirv-val','--target-env','vulkan1.2',str(checked)],check=True,capture_output=True)

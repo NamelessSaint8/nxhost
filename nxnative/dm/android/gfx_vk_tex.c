@@ -163,8 +163,10 @@ void vk_tex_note_use(vkimg_t *im){
     if(!im->touch_ns || im->used!=g_tex_frame || im->last_use!=fence){struct timespec now;clock_gettime(CLOCK_MONOTONIC,&now);im->touch_ns=(uint64_t)now.tv_sec*1000000000ull+now.tv_nsec;}
     im->used=g_tex_frame;im->last_use=fence;
 }
+static uint64_t g_wseq;   // order of GPU writes to images (vkimg_t.wseq): alias_check, image_superseded
 void vk_tex_mark_gpu_write(vkimg_t *im){
     vk_tex_note_use(im);
+    if(im)im->wseq=++g_wseq;
     if(im && !atomic_load_explicit(&im->gpu_w,memory_order_relaxed) && !atomic_exchange_explicit(&im->gpu_w,1,memory_order_acq_rel))atomic_fetch_add_explicit(&g_image_ownership_gen,1,memory_order_release);
 }
 static akey storage_key(const tex_t *t, const vkfmt_t *f) {
@@ -502,8 +504,7 @@ static void vk_tex_view_drop_all_mode(vkimg_t *im,int completed);
 static void vk_tex_view_drop_all(vkimg_t *im);
 // Images over the same memory with different descriptions (the storage key differs) are separate Vulkan images: on the Switch a texture sees what another
 // one over its memory rendered, here it does not. They are linked both ways at creation (up to 8 each), and a sampled image older than an overlapping
-// image's last rendering is logged ([alias] stale read), to find what a game reinterprets
-static uint64_t g_wseq;
+// image's last GPU write is logged ([alias] stale read), to find what a game reinterprets
 static void alias_link(vkimg_t *im) {
     for (uint32_t i = 0; i < g_by_key.cap; i++) {
         vkimg_t *o = g_by_key.vals[i]; if (!o || o == im || o->pool != im->pool || o->off >= im->off + im->size || im->off >= o->off + o->size) continue;
@@ -518,9 +519,16 @@ static void alias_check(vkimg_t *im) {   // im is about to be sampled
     for (int i = 0; i < im->novl; i++) {
         vkimg_t *o = im->ovl[i]; if (o->wseq <= im->wseq || o->wseq <= im->rseen) continue;
         im->rseen = o->wseq;
-        static int n; if (n++ < 200) VKLOG("[alias] stale read: %ux%u fmt %#x levels %u at %+lld..%+lld sampled, but %ux%u fmt %#x levels %u at %+lld..%+lld rendered over its memory later",
+        static int n; if (n++ < 200) VKLOG("[alias] stale read: %ux%u fmt %#x levels %u at %+lld..%+lld sampled, but %ux%u fmt %#x levels %u at %+lld..%+lld written over its memory later",
             im->w, im->h, im->nvn_format, im->levels, (long long)im->off, (long long)(im->off + im->size), o->w, o->h, o->nvn_format, o->levels, (long long)o->off, (long long)(o->off + o->size));
     }
+}
+// Another image over some of its memory was written by the GPU after it: on the Switch those texels are gone (image_drop_superseded; one only partly
+// written over goes too, as evict_overlaps drops one). The 8 links see most: Ocarina of Time's per-frame targets in a CPU-less virtual pool at its
+// memory peak (tn12a), 516 of the 676 MiB idle and written over later
+static int image_superseded(const vkimg_t *im) {
+    for (int i = 0; i < im->novl; i++) if (im->ovl[i]->wseq > im->wseq) return 1;
+    return 0;
 }
 extern uint64_t g_tex_frame;   // presents so far, for the packaged textures' last use (vk_tex_sweep)
 // Images are kept per storage key until their pool goes, so a texture the game streams into memory another texture had before gets an image of its own and the old one
@@ -530,10 +538,10 @@ extern uint64_t g_tex_frame;   // presents so far, for the packaged textures' la
 enum { EVICT_KEEP = 60 };
 static uint64_t g_img_n, g_img_bytes, g_img_evicted;   // live images and their bytes, images evicted so far (vk_tex_sweep's line)
 void vk_tex_memory_census(void){
-    uint64_t gpu=0,cpu=0,other=0,old_gpu=0,family_bytes=0,family_max=0,file_pixels=0;unsigned families=0,family_images=0;vkimg_t *largest[12]={0};pthread_mutex_lock(&g_img_mu);
+    uint64_t gpu=0,cpu=0,other=0,old_gpu=0,over_gpu=0,family_bytes=0,family_max=0,file_pixels=0;unsigned families=0,family_images=0;vkimg_t *largest[12]={0};pthread_mutex_lock(&g_img_mu);
     for(int table=0;table<2;table++){nvn_hmap *map=table?&g_by_serial:&g_by_key;
         for(uint32_t i=0;i<map->cap;i++){vkimg_t *image=map->vals[i];if(!image)continue;if(image->file_paged){file_pixels+=image->file_bytes;continue;}
-            if(image->gpu_w){gpu+=image->device_bytes;if(g_tex_frame-image->used>2)old_gpu+=image->device_bytes;}
+            if(image->gpu_w){gpu+=image->device_bytes;if(g_tex_frame-image->used>2)old_gpu+=image->device_bytes;if(!table && image_superseded(image))over_gpu+=image->device_bytes;}
             else if(image->packaged)cpu+=image->device_bytes;else other+=image->device_bytes;
             for(unsigned at=0;at<12;at++)if(!largest[at] || image->device_bytes>largest[at]->device_bytes){memmove(largest+at+1,largest+at,(11-at)*sizeof *largest);largest[at]=image;break;}
         }
@@ -550,7 +558,20 @@ void vk_tex_memory_census(void){
         }
         if(first && count>1){families++;family_images+=count;family_bytes+=bytes;family_max+=maximum;}
     }
-    VKLOG("texture census: GPU-written %.2f MiB (unused for >2 presents %.2f MiB), CPU-backed %.2f MiB, other %.2f MiB (image requirements, exclude slab slack)",gpu/1048576.0,old_gpu/1048576.0,cpu/1048576.0,other/1048576.0);
+    // The GPU-written images unused for >2 presents by what lies over their memory (a full scan, census only): an image written after them anywhere
+    // over it (seen through the 8 ovl links or not), only older or unwritten ones, nothing; and by pool flags
+    uint64_t idle_later=0,idle_linked=0,idle_older=0,idle_alone=0;unsigned idle_n=0;struct{int flags;uint64_t bytes;}by_pool[8]={{0}};
+    for(uint32_t i=0;i<g_by_key.cap;i++){vkimg_t *im=g_by_key.vals[i];if(!im || im->file_paged || !im->gpu_w || g_tex_frame-im->used<=2)continue;
+        int over=0,later=0,linked=0;idle_n++;
+        for(uint32_t j=0;j<g_by_key.cap && !later;j++){vkimg_t *o=g_by_key.vals[j];if(!o || o==im || o->pool!=im->pool || o->off>=im->off+im->size || im->off>=o->off+o->size)continue;over=1;later=o->wseq>im->wseq;}
+        for(int j=0;j<im->novl;j++)if(im->ovl[j]->wseq>im->wseq)linked=1;
+        if(later)idle_later+=im->device_bytes;else if(over)idle_older+=im->device_bytes;else idle_alone+=im->device_bytes;if(linked)idle_linked+=im->device_bytes;
+        int pf=im->pool?((const pool_t *)(uintptr_t)im->pool)->flags:0;for(int s=0;s<8;s++)if(!by_pool[s].bytes || by_pool[s].flags==pf){by_pool[s].flags=pf;by_pool[s].bytes+=im->device_bytes;break;}
+    }
+    char pools[240]="";int at=0;for(int s=0;s<8 && by_pool[s].bytes && at<(int)sizeof pools-24;s++)at+=snprintf(pools+at,sizeof pools-at," %#x %.2f",by_pool[s].flags,by_pool[s].bytes/1048576.0);
+    VKLOG("texture census: %u GPU-written images unused for >2 presents: written over later %.2f MiB (%.2f through links), over only older %.2f MiB, nothing over %.2f MiB; MiB by pool flags%s",
+        idle_n,idle_later/1048576.0,idle_linked/1048576.0,idle_older/1048576.0,idle_alone/1048576.0,pools);
+    VKLOG("texture census: GPU-written %.2f MiB (unused for >2 presents %.2f MiB, written over later %.2f MiB), CPU-backed %.2f MiB, other %.2f MiB (image requirements, exclude slab slack)",gpu/1048576.0,old_gpu/1048576.0,over_gpu/1048576.0,cpu/1048576.0,other/1048576.0);
     if(file_pixels)VKLOG("texture census: %.2f MiB inactive GPU pixels retained in private file storage",file_pixels/1048576.0);
     VKLOG("texture census: %u GPU-only resolution families / %u images, %.2f MiB separate requirements, %.2f MiB largest-per-family (potential only)",families,family_images,family_bytes/1048576.0,family_max/1048576.0);
     for(unsigned i=0;i<12 && largest[i];i++){const vkimg_t *im=largest[i];VKLOG("texture census largest: %.2f MiB %ux%ux%u layers %u levels %u samples %u format %#x flags %#x poolflags %#x GPU-written %d",im->device_bytes/1048576.0,im->w,im->h,im->d,im->layers,im->levels,im->samples,im->nvn_format,im->flags,im->pool?((const pool_t *)(uintptr_t)im->pool)->flags:0,(int)im->gpu_w);}
@@ -1057,6 +1078,76 @@ typedef struct vview { VkImageView v; VkImageViewType type; VkFormat fmt; uint32
 static nvn_hmap g_views = {.klen = sizeof(vkimg_t *)};   // vkimg_t* → vview list
 static pthread_mutex_t g_view_mu = PTHREAD_MUTEX_INITIALIZER;
 extern uint64_t g_tex_gen;
+
+// A candidate's canonical D32 attachment must be usable by the upcoming
+// render pass. Install the exact view in the ordinary cache before changing
+// any paged pixels, so a view-creation failure still takes the original path.
+static int image_file_depth_attachment(vkimg_t *im,const vkimg_t *fresh){
+    pthread_mutex_lock(&g_view_mu);
+    if(nvn_hm_get(&g_views,&im)){pthread_mutex_unlock(&g_view_mu);return 0;}
+    VkFormatProperties properties;vkGetPhysicalDeviceFormatProperties(V.pd,VK_FORMAT_D32_SFLOAT,&properties);
+    VkImageUsageFlags usage=(properties.optimalTilingFeatures&VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT)?VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT:0;
+    if(!usage || (fresh->usage&usage)!=usage || (properties.optimalTilingFeatures&VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT)){
+        pthread_mutex_unlock(&g_view_mu);return 0;
+    }
+    vview *entry=calloc(1,sizeof *entry);
+    if(!entry){pthread_mutex_unlock(&g_view_mu);return 0;}
+    VkImageViewUsageCreateInfo uci={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_USAGE_CREATE_INFO,.usage=usage};
+    VkImageViewCreateInfo ci={.sType=VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,.pNext=&uci,.image=fresh->img,
+        .viewType=VK_IMAGE_VIEW_TYPE_2D,.format=VK_FORMAT_D32_SFLOAT,.subresourceRange={VK_IMAGE_ASPECT_DEPTH_BIT,0,1,0,1}};
+    VkImageView view;
+    if(vkCreateImageView(V.dev,&ci,NULL,&view)!=VK_SUCCESS){free(entry);pthread_mutex_unlock(&g_view_mu);return 0;}
+    *entry=(vview){.v=view,.type=VK_IMAGE_VIEW_TYPE_2D,.fmt=VK_FORMAT_D32_SFLOAT,.nlv=1,.nly=1,.aspect=VK_IMAGE_ASPECT_DEPTH_BIT,.attach=1};
+    nvn_hm_put(&g_views,&im,entry);
+    pthread_mutex_unlock(&g_view_mu);
+    return 1;
+}
+
+// The caller proves that a pending guest depth clear covers the full bound
+// target. Repeat the image/storage/view checks under the residency lock: a
+// prior use (including sampling) would already have restored this file image.
+// A diagnostic mode records that proof without changing image contents.
+void vk_tex_clear_paged_depth(const tex_t *t,const view_t *v,float depth){
+    const char *flag=getenv("DM_VK_IMAGE_CLEAR_PAGED");
+    int clear=flag && !strcmp(flag,"2"), proof=flag && !strcmp(flag,"1");
+    if((!clear && !proof) || !vk_sub_open() || !V.has_dynrender || !(depth>=0.0f && depth<=1.0f) || !t || !t->serial ||
+       t->magic!=MAGIC('T','E','X',0) || !t->pool || nvn_sparse_pool(t->pool) || linear_storage(t) ||
+       t->d.target!=NVN_TEXTURE_TARGET_2D || t->d.format!=NVN_FORMAT_DEPTH32F || t->d.levels!=1 || t->d.samples>1 ||
+       (t->d.flags&NVN_TEXTURE_FLAGS_SPARSE) || (v && ((v->set_levels && (v->base_level || v->nlevels>1)) ||
+       (v->set_layers && (v->min_layer || v->nlayers>1)) || (v->set_format && v->format!=NVN_FORMAT_DEPTH32F) ||
+       (v->set_target && v->target!=NVN_TEXTURE_TARGET_2D) || (v->set_dsmode && v->dsmode) || v->set_swizzle)))return;
+    const vkfmt_t *f=vk_fmt(t->d.format);
+    if(!f || f->vk!=VK_FORMAT_D32_SFLOAT)return;
+    akey key=storage_key(t,f);
+    pthread_mutex_lock(&g_img_mu);
+    vkimg_t *im=nvn_hm_get(&g_by_key,&key);
+    if(!im || !im->file_paged || im->img || im->mem || im->sub || im->full || !im->gpu_w ||
+       im->last_use>vk_fence_done() || im->w!=t->d.width || im->h!=t->d.height || im->samples!=1 ||
+       im->levels!=1 || im->layers!=1 || im->d!=1 || im->fmt!=VK_FORMAT_D32_SFLOAT || im->aspect!=VK_IMAGE_ASPECT_DEPTH_BIT ||
+       im->pool!=key.pool || im->off!=key.off || !im->file_bytes || im->file_bytes!=image_file_size(im) ||
+       im->file_bytes>IF_STAGE){pthread_mutex_unlock(&g_img_mu);return;}
+    VKLOG("GPU image full depth clear eligible: present=%llu pool=%#llx offset=%lld shape=%ux%u bytes=%llu depth=%g mode=%s",
+        (unsigned long long)g_tex_frame,(unsigned long long)im->pool,(long long)im->off,im->w,im->h,
+        (unsigned long long)im->file_bytes,depth,clear?"clear":"proof");
+    if(!clear || image_restore_disabled){pthread_mutex_unlock(&g_img_mu);return;}
+    uint64_t wait_ns=0,start=image_file_clock();
+    image_restore_slot *slot=image_restore_take(&wait_ns);
+    if(!slot){pthread_mutex_unlock(&g_img_mu);return;}
+    vkimg_t *fresh=image_file_new_image(im);
+    if(!fresh){pthread_mutex_unlock(&g_img_mu);return;}
+    if(!image_file_matching_image(im,fresh) || fresh->levels!=1 || fresh->layers!=1 || fresh->samples!=1 || fresh->d!=1 ||
+       fresh->vtype!=VK_IMAGE_VIEW_TYPE_2D || fresh->aspect!=VK_IMAGE_ASPECT_DEPTH_BIT || fresh->layout!=VK_IMAGE_LAYOUT_UNDEFINED ||
+       !(fresh->usage&VK_IMAGE_USAGE_TRANSFER_DST_BIT) || !image_file_depth_attachment(im,fresh)){
+        vk_free_completed_image(fresh->img,fresh->mem,fresh->sub);free(fresh);pthread_mutex_unlock(&g_img_mu);return;
+    }
+    image_file_clear_depth(im,fresh,slot,depth);
+    vk_tex_note_use(im);
+    VKLOG("GPU image full depth clear queued: present=%llu pool=%#llx offset=%lld shape=%ux%u skipped_bytes=%llu ring_wait_ms=%.3f total_ms=%.3f",
+        (unsigned long long)g_tex_frame,(unsigned long long)im->pool,(long long)im->off,im->w,im->h,
+        (unsigned long long)im->file_bytes,wait_ns/1e6,(image_file_clock()-start)/1e6);
+    pthread_mutex_unlock(&g_img_mu);
+}
+
 static void vk_tex_view_drop_all_mode(vkimg_t *im,int completed) {
     pthread_mutex_lock(&g_view_mu);
     vview *v = nvn_hm_get(&g_views, &im); g_tex_gen++;
@@ -1121,7 +1212,7 @@ VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, 
             if (pf && pf->compressed) c = pf->bpb >= 16 ? 0 : 1; else if (pf) c = pf->bpb >= 4 ? 2 : 3;
             if (c >= 0) { vk_view_fmt = VK_FORMAT_R8G8B8A8_UNORM; vk_view_layers = arrayed ? 6 : 1; return vk_paint_view(arrayed, c); }
         } }
-    if (as_attachment) { im->wseq = ++g_wseq; vk_tex_mark_gpu_write(im); } else if (im->novl) alias_check(im);
+    if (as_attachment) vk_tex_mark_gpu_write(im); else if (im->novl) alias_check(im);
     vk_watch(im, as_attachment ? "attachment" : "sampled or image");
     if (!purpose) { void vk_texdump_note(vkimg_t *im); vk_texdump_note(im); }
     const vkfmt_t *f = vk_fmt(vw && vw->set_format ? vw->format : t->d.format); if (!f) f = vk_fmt(t->d.format);
@@ -1469,8 +1560,24 @@ VkBufferView vk_dummy_tbuf(int storage) {
     VKCHK(vkCreateBufferView(V.dev, &ci, NULL, &v[storage]));
     return v[storage];
 }
+// A sampled buffer texture that starts below the device's view alignment (minTexelBufferOffsetAlignment, 64 on the Legion Y700; NVN takes any element): its bytes at an aligned
+// offset, copied on the GPU in the upload buffer, so as the CPU and the earlier submissions left them. With a dummy view instead, Stellar Blade's Niagara counter reset read an empty
+// list in most of a level's first frames, the GPU particles were written past their slots and drew as coloured blocks. Unreal gives draws "the rest of" a 1 MB upload buffer from
+// their own first element (73 of the 100 views in four such pools were misaligned), so a view inside a copy of this submission, a whole number of alignments after its start, shares it
+static void texel_aligned(vkpool_t *pl, VkDeviceSize offset, VkDeviceSize bytes, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *at) {
+    enum { NC = 64 }; static struct { uint64_t pool, sub; VkDeviceSize lo, hi, o; VkBuffer b; } c[NC]; static unsigned next;
+    static uint64_t views, copies, copied; uint64_t sub = mtl_last_fence() + 1;   // the submission being recorded: scratch lives as long
+    views++; if (!(views & (views - 1))) VKLOG("misaligned sampled texels: %llu views, %llu copies, %.1f MB so far", (unsigned long long)views, (unsigned long long)copies, copied / 1048576.0);
+    for (int i = 0; i < NC; i++) if (c[i].sub == sub && c[i].pool == pl->serial && c[i].lo <= offset && offset + bytes <= c[i].hi && (offset - c[i].lo) % align == 0) {
+        *buf = c[i].b; *at = c[i].o + (offset - c[i].lo); return; }
+    if (vk_gpu_wrote_open(pl->lo + offset, bytes)) VKRED_ONCE(2, "misaligned sampled texels (%llu bytes) overlap a GPU write of the same submission: they are read as they were before it", (unsigned long long)bytes);
+    vk_scratch(bytes, align, buf, at);
+    VkCommandBuffer cb = vk_upload_cmd(); vk_img_barrier_all(cb);   // after the writes of earlier submissions
+    vkCmdCopyBuffer(cb, vk_pool_buffer(pl), *buf, 1, &(VkBufferCopy){offset, *at, bytes});
+    c[next++ % NC] = (typeof(c[0])){pl->serial, sub, offset, offset + bytes, *at, *buf}; copies++; copied += bytes;
+}
 // a buffer texture's texel buffer view over its pool (cached by texture contents: the registered copy)
-VkBufferView vk_tbuf_view(const tex_t *t, int float_view, vk_texel_copy *unaligned) {
+VkBufferView vk_tbuf_view(const tex_t *t, int float_view, int storage, vk_texel_copy *unaligned) {
     static nvn_hmap cache = {.klen = 24}; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     // keyed by the pool too: a pool finalized and another made at the same address has a new VkBuffer, and the old one's memory is freed once the GPU is past it. Keyed by address
     // alone, the view over the old buffer was handed out again and shaders read and wrote freed memory, which the kernel gives to newer buffers (Xenoblade Chronicles 3: the
@@ -1492,8 +1599,18 @@ VkBufferView vk_tbuf_view(const tex_t *t, int float_view, vk_texel_copy *unalign
     VkDeviceSize align = V.props.limits.minTexelBufferOffsetAlignment;
     if (bytes > pl->hi - address) return VK_NULL_HANDLE;
     if (offset % align) {
+        if (!storage) {   // one view per texture and submission, so draws that bind the same textures still share a descriptor set
+            enum { NV = 256 }; static struct { uint64_t mem, pool, sub; VkFormat f; uint32_t n; VkBufferView v; } c[NV];
+            uint64_t sub = mtl_last_fence() + 1; unsigned i = (unsigned)((address >> 2) * 0x9E3779B1u >> 24) % NV;
+            if (c[i].mem == address && c[i].pool == pl->serial && c[i].sub == sub && c[i].f == format && c[i].n == t->d.width) return c[i].v;
+            VkBuffer b; VkDeviceSize o; texel_aligned(pl, offset, bytes, align, &b, &o);
+            VkBufferViewCreateInfo ci = {VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, NULL, 0, b, format, o, bytes}; VkBufferView v;
+            if (vkCreateBufferView(V.dev, &ci, NULL, &v)) return VK_NULL_HANDLE;
+            vk_defer_free_buffer_view(v); c[i] = (typeof(c[0])){address, pl->serial, sub, format, t->d.width, v};
+            return v;
+        }
         if (!unaligned) {
-            VKRED_ONCE(1, "buffer texture is misaligned (format %#x, %u elements)", t->d.format, t->d.width);
+            VKRED_ONCE(1, "storage buffer texture is misaligned (format %#x, %u elements)", t->d.format, t->d.width);
             return VK_NULL_HANDLE;
         }
         // Keep the original format and bounds when NVN uses a smaller alignment.

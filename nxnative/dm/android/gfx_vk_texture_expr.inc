@@ -10,7 +10,7 @@ static int expr_word_at(uint64_t address,uint32_t *value) {
         vk_end_pass_land();VkBuffer source,target;VkDeviceSize from,to;
         if(!vk_buf_at(address,4,&source,&from))return 0;
         const void *mapped=vk_scratch(4,4,&target,&to);VkCommandBuffer cb=vk_cmd();vk_img_barrier_all(cb);VkBufferCopy copy={from,to,4};vkCmdCopyBuffer(cb,source,target,1,&copy);vk_img_barrier_all(cb);vk_cmd_sync_host();memcpy(value,mapped,4);g_expr_waits++;
-    }else vk_ubd_read(address,4,(uint8_t*)value);
+    }else{rw_note(4,0,16,address,4);vk_ubd_read(address,4,(uint8_t*)value);}   // DM_VK_X_RACEWATCH=2 watches the word (gfx_vk_racewatch.inc)
     return 1;
 }
 static int expr_load(void *opaque,uint32_t kind,uint32_t reg,uint32_t extra,uint32_t offset,uint32_t *value) {

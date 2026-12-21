@@ -1,0 +1,37 @@
+#version 450
+layout(local_size_x = 128) in;
+layout(binding = 0, std430) readonly buffer Tensor { float values[]; } tensor;
+layout(binding = 1, r11f_g11f_b10f) writeonly uniform image2D destination;
+const uint Width = 1920;
+const uint Height = 1080;
+const uint ModelWidth = 1708;
+const uint ModelHeight = 960;
+const uint ModelPlanePixels = ModelWidth * ModelHeight;
+
+vec3 atPixel(uint x, uint y) {
+    uint i = y * ModelWidth + x;
+    return vec3(tensor.values[i * 3], tensor.values[i * 3 + 1], tensor.values[i * 3 + 2]);
+}
+
+void main() {
+    uint group = gl_GlobalInvocationID.x;
+    if (group >= Width * Height / 4) return;
+    uint pixel = group * 4;
+    uint x = pixel % Width;
+    uint y = pixel / Width;
+    vec2 scale = vec2(ModelWidth, ModelHeight) / vec2(Width, Height);
+    float sy = clamp((float(y) + 0.5) * scale.y - 0.5, 0, ModelHeight - 1);
+    uint top = uint(sy);
+    uint bottom = min(top + 1, ModelHeight - 1);
+    float fy = fract(sy);
+    for (uint offset = 0; offset < 4; ++offset) {
+        float sx = clamp((float(x + offset) + 0.5) * scale.x - 0.5, 0, ModelWidth - 1);
+        uint left = uint(sx);
+        uint right = min(left + 1, ModelWidth - 1);
+        float fx = fract(sx);
+        vec3 topColor = mix(atPixel(left, top), atPixel(right, top), fx);
+        vec3 bottomColor = mix(atPixel(left, bottom), atPixel(right, bottom), fx);
+        vec3 color = max(mix(topColor, bottomColor, fy), 0);
+        imageStore(destination, ivec2(x + offset, y), vec4(color * color, 1));
+    }
+}

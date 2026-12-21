@@ -160,6 +160,13 @@ void vk_init(void) {
                           "VK_GOOGLE_display_timing", "VK_EXT_mesh_shader", "VK_KHR_cooperative_matrix"};
     const char *on[64]; uint32_t non = 0;
     for (unsigned i = 0; i < sizeof want / sizeof *want; i++) if (has_ext(ex, ne, want[i])) on[non++] = want[i]; else VKLOG("device has no %s", want[i]);
+    if (vk_npu_mode_requested() &&
+        has_ext(ex, ne, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) &&
+        has_ext(ex, ne, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME)) {
+        on[non++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+        on[non++] = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+        V.has_npu_dma = 1;
+    }
     if (getenv("DM_VK_CRUMBS") && has_ext(ex, ne, VK_EXT_DEVICE_FAULT_EXTENSION_NAME))
         on[non++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     if(has_ext(ex,ne,"VK_KHR_pipeline_library") && has_ext(ex,ne,"VK_EXT_graphics_pipeline_library")){on[non++]="VK_KHR_pipeline_library";on[non++]="VK_EXT_graphics_pipeline_library";}
@@ -272,6 +279,7 @@ void vk_init(void) {
     V.max_aniso = V.props.limits.maxSamplerAnisotropy;
     // enable: everything the shaders may use that the device has
     VkPhysicalDeviceFeatures en = ff.features; en.robustBufferAccess &= robust; en.shaderFloat64 = 0;
+    V.has_npu_storage = en.shaderStorageImageExtendedFormats;
     if (robust) VKLOG("robust buffer access %u, robustness2 buffers/images %u/%u",
         en.robustBufferAccess, fr2.robustBufferAccess2, fr2.robustImageAccess2);
     f12.bufferDeviceAddressCaptureReplay = 0; f12.bufferDeviceAddressMultiDevice = 0;
@@ -299,6 +307,9 @@ void vk_init(void) {
 #define VK_LOADD(f) f = (PFN_##f)vkGetDeviceProcAddr(V.dev, #f); if (!f) f = (PFN_##f)vkGetDeviceProcAddr(V.dev, #f "KHR"); if (!f) f = (PFN_##f)p_vkGetInstanceProcAddr(V.inst, #f);   // a promoted function by its extension's name (Vulkan 1.1 / 1.2 devices)
     VK_DEV_FNS(VK_LOADD)
     vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
+    // FastRPC's select-based vendor listener requires low file descriptors.
+    // Initialize the opted-in NPU model before allocating the guest's GPU pools.
+    vk_npu_prewarm();
     VkPipelineCacheCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     char path[1024]; const char *root = getenv("DM_ROOT"); void *data = NULL; size_t dn = 0;
     if (root && !getenv("DM_VK_NOPCACHE")) { snprintf(path, sizeof path, "%s/vk_pipeline_cache.bin", root); FILE *f = fopen(path, "rb");   // DM_VK_NOPCACHE=1: start empty
@@ -985,6 +996,7 @@ static void wait_fence(uint64_t f) {
 // rather than as soon as the GPU has. DM_VK_X_NOPRERESET=1 (start-up): reset as they are begun
 static int g_prereset = -1;
 int mtl_wait(uint64_t fence, uint64_t timeout_ns);
+int g_x_ring;   // DM_VK_X_RING (read in x_read, gfx_vk_exec.c)
 static void slot_recycle(vksub_t *s) {   // the GPU has passed this slot's last submission: free what it held, rewind its allocators
     if (g_prereset < 0) { const char *e = getenv("DM_VK_X_NOPRERESET"); g_prereset = !(e && atoi(e)); }
     if (g_prereset || s->oq) mtl_wait(s->fence, ~0ull); else wait_fence(s->fence);
@@ -1416,8 +1428,19 @@ int vk_compact_dirty_pools(int at_present) {
     return remapped;
 }
 
+// DM_VK_X_PRESENT_SERIAL=<bits> (live, experiments on the order of the presenting thread's replay, the GPU and the game's other threads; the thread that last
+// presented is the presenting thread). Ocarina of Time on the Y700 at three slots showed distant objects missing or moved for one frame in 34 of 559 recorded
+// frames, and 0 of 1,815 at two slots (where every submission waits for the one two before it), at 54-58 ms a frame instead of 42.
+// 1: its first submission after a present waits for the GPU to finish what was committed before that present (the wait OoT's host sync makes anyway, taken first).
+//    Not the cure by itself: with 20 ms slept before each present (DM_TEST_PRESENT_LAG=1,20: the GPU idle when the frame starts) 46 of 989 frames were still bad.
+// 2: each of its submissions waits for the GPU to finish the one it committed before (two slots' order for that thread alone).
+// 4: a fence wait on any other thread also lasts until the presenting thread has presented the frame it is replaying (150 ms at most): the game's update
+//    thread then writes nothing while that frame is replayed. Tells a game thread's write during the replay from a GPU write the replay reads too early
+int g_x_present_serial; static uint64_t g_ps_fence; static pid_t g_ps_tid; static volatile int g_ps_busy;
+void vk_present_serial_mark(void) { g_ps_busy = 0; if (g_x_present_serial) { g_ps_tid = gettid(); if (g_x_present_serial & 1) g_ps_fence = g_fence; } }
 void mtl_sub_begin(void) {
     vk_init();
+    if (g_ps_tid == gettid()) { uint64_t f = g_ps_fence; g_ps_fence = 0; g_ps_busy = g_x_present_serial & 4; wait_fence(f); }
     uint64_t hitch = g_submit_hitch_ns ? vk_monotonic_ns() : 0;
     pthread_mutex_lock(&g_sub_lock);
     uint64_t locked = hitch ? vk_monotonic_ns() : 0;
@@ -1436,7 +1459,9 @@ void mtl_sub_begin(void) {
     }
     // the next slot of the ring (g_cur is -1 between submissions, so it cannot say where the ring is: every submission took slot 0 and waited in slot_recycle
     // for the one before to finish on the GPU, which kept the replay of a frame from overlapping the GPU work of the last)
-    static int next; g_cur=next;next=(next+1)%submission_slots();vksub_t *s=&g_slot[g_cur];
+    // DM_VK_X_RING=m (live, a measurement): only the first m slots are used, so how often a slot comes back can be changed in one session without the memory
+    // or the start-up of another slot count
+    static int next; g_cur=next;{int n=submission_slots();if(g_x_ring>1&&g_x_ring<n)n=g_x_ring;next=(next+1)%n;}vksub_t *s=&g_slot[g_cur];
     s->trace_begin_ns = begin; s->trace_first_submit_ns = 0;
     if (hitch) {
         s->hitch_begin = hitch;
@@ -1748,6 +1773,15 @@ void vk_gpu_wrote(uint64_t a, uint64_t n) {
     g_gw[g_ngw++] = (gpuw_t){a, a + n, f};
     sub_gpu_wrote(a, n);
 }
+int vk_sub_gpu_wrote_any(uint64_t a, uint64_t n) {   // DM_VK_X_RACEWATCH=2: did the open submission's own GPU work (copies, fills, deferred uniform updates, dispatches) write at or near this range
+    if (g_cur < 0) return 0;
+    const vksub_t *s = &g_slot[g_cur]; for (int k = 0; k < s->ngw; k++) if (s->gw[k].lo < a + n && a < s->gw[k].hi) return 1;
+    return 0;
+}
+int vk_gpu_wrote_open(uint64_t a, uint64_t n) {
+    for (int i = g_ngw - 1; i >= 0 && g_gw[i].fence == g_fence + 1; i--) if (g_gw[i].lo < a + n && a < g_gw[i].hi) return 1;
+    return 0;
+}
 int vk_gpu_pending(uint64_t a, uint64_t n) {
     if (!g_ngw && !g_gw_overflow_fence) return 0;
     uint64_t done = vk_fence_done();
@@ -1968,6 +2002,7 @@ uint64_t mtl_sub_commit(void) {
     { extern uint32_t g_sub_ops[64]; memset(g_sub_ops, 0, sizeof g_sub_ops); }
     if (s->up_used) { vk_img_barrier_all(s->up); VKCHK(vkEndCommandBuffer(s->up)); }
     uint64_t f = ++g_fence;
+    if ((g_x_present_serial & 2) && g_ps_tid == gettid()) g_ps_fence = f;   // DM_VK_X_PRESENT_SERIAL & 2: this thread's next submission waits for this one
     { void vk_racewatch_commit(uint64_t fence); vk_racewatch_commit(f); }
     VkCommandBuffer cbs[1 + MAIN_CBS]; uint32_t ncb = 0; if (s->up_used) cbs[ncb++] = s->up; for (int i = s->nmain_sent; i < s->nmain_used; i++) cbs[ncb++] = s->ordered[i];
     VkTimelineSemaphoreSubmitInfo ts = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, NULL, 0, NULL, 1, &f};
@@ -2026,6 +2061,7 @@ int mtl_wait(uint64_t fence, uint64_t timeout_ns) {
     while (g_done < fence) if (pthread_cond_timedwait(&g_done_cv, &g_done_mu, &dl)) break;
     int ok = g_done >= fence; pthread_mutex_unlock(&g_done_mu);
     report_fence_wait("published", fence, start);
+    if (g_ps_busy && g_ps_tid != gettid()) for (int i = 0; i < 300 && g_ps_busy; i++) usleep(500);   // DM_VK_X_PRESENT_SERIAL & 4 (mtl_sub_begin)
     return ok;
 }
 void mtl_finish(void) { mtl_wait(g_fence, ~0ull); }

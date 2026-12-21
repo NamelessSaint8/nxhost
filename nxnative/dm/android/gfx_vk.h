@@ -22,11 +22,11 @@
 // ---- Vulkan entry points (loaded from libvulkan.so) ----
 #define VK_FNS(X) \
     X(vkCreateInstance) X(vkEnumeratePhysicalDevices) X(vkGetPhysicalDeviceProperties) X(vkGetPhysicalDeviceProperties2) X(vkGetPhysicalDeviceFeatures2) \
-    X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceFormatProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) \
+    X(vkGetPhysicalDeviceExternalBufferProperties) X(vkGetPhysicalDeviceMemoryProperties) X(vkGetPhysicalDeviceQueueFamilyProperties) X(vkGetPhysicalDeviceFormatProperties) X(vkCreateDevice) X(vkGetDeviceProcAddr) \
     X(vkEnumerateDeviceExtensionProperties) X(vkGetPhysicalDeviceSurfaceCapabilitiesKHR) X(vkGetPhysicalDeviceSurfaceFormatsKHR) X(vkGetPhysicalDeviceSurfacePresentModesKHR) \
     X(vkCreateAndroidSurfaceKHR) X(vkDestroySurfaceKHR) X(vkGetPhysicalDeviceSurfaceSupportKHR)
 #define VK_DEV_FNS(X) \
-    X(vkGetDeviceQueue) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkAllocateMemory) X(vkFreeMemory) X(vkBindBufferMemory) X(vkBindImageMemory) X(vkGetBufferMemoryRequirements) X(vkGetBufferDeviceAddress) \
+    X(vkGetDeviceQueue) X(vkCreateBuffer) X(vkDestroyBuffer) X(vkAllocateMemory) X(vkFreeMemory) X(vkBindBufferMemory) X(vkBindImageMemory) X(vkGetBufferMemoryRequirements) X(vkGetBufferMemoryRequirements2) X(vkGetBufferDeviceAddress) \
     X(vkGetImageMemoryRequirements) X(vkCreateImage) X(vkDestroyImage) X(vkCreateImageView) X(vkDestroyImageView) X(vkCreateSampler) X(vkDestroySampler) X(vkMapMemory) X(vkUnmapMemory) \
     X(vkCreateCommandPool) X(vkResetCommandPool) X(vkResetCommandBuffer) X(vkAllocateCommandBuffers) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) X(vkQueueSubmit) X(vkQueueWaitIdle) X(vkDeviceWaitIdle) \
     X(vkCreateSemaphore) X(vkWaitSemaphores) X(vkGetSemaphoreCounterValue) X(vkCreateFence) X(vkWaitForFences) X(vkResetFences) X(vkDestroyFence) \
@@ -52,7 +52,7 @@ typedef struct {
     VkPhysicalDeviceProperties props; VkPhysicalDeviceMemoryProperties mem;
     VkPipelineCache pcache;
     int has_bc, has_astc, has_gs, has_depth_clip_ctl, has_custom_border, has_robust2, has_xfb, has_imageless, has_dtiming, has_dynrender, has_gpl, has_cache_feedback;
-    int has_coarse_fragment;
+    int has_coarse_fragment, has_npu_dma, has_npu_storage;
     float max_aniso;
     int has_task, has_mesh, has_tess;
     int has_indirect_count, has_bda, has_precise_occ, has_shadow_pool, robust_storage_bounds;
@@ -61,6 +61,8 @@ typedef struct {
 extern vkdev_t V;
 uint32_t vk_mem_type(uint32_t bits, VkMemoryPropertyFlags want, VkMemoryPropertyFlags avoid);
 void vk_init(void);   // once, from mtl_init or the first use
+int vk_npu_mode_requested(void); // modes that may execute Hexagon reconstruction
+void vk_npu_prewarm(void); // optional FastRPC/model initialization before guest allocations
 int vk_compact_dirty_pools(int at_present);
 
 // ---- memory pools (gfx_vk_core.c): the guest's pool memory is GPU memory (AHardwareBuffer mapped over it) ----
@@ -69,6 +71,7 @@ VkBuffer vk_pool_buffer(vkpool_t *pool);
 VkBuffer vk_pool_sparse_buffer(vkpool_t *pool);
 void vk_pool_add_flags(const void *memory, uint64_t size, int flags);
 vkpool_t *vk_pool_of(uint64_t addr, uint64_t len);   // the pool containing [addr, addr+len), NULL if none
+int vk_gpu_wrote_open(uint64_t a, uint64_t n);   // a GPU write recorded in the open submission overlaps [a, a+n) (gfx_vk_core.c)
 int vk_pool_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n);   // a CPU read of [a, a+n) sees what the GPU would read now (gfx_vk_core.c)
 int vk_pool_sparse_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n);
 int vk_ubd_plain(uint64_t a, uint64_t n);   // vk_ubd_read of [a, a+n) would be memory unchanged (no deferred or in-flight update over it)
@@ -153,7 +156,7 @@ int vk_color_num(VkFormat format);   // attachment numeric type: 0 float, 1 uint
 typedef struct vkimg vkimg_t;
 struct vkimg {
     uint64_t device_bytes;
-    uint64_t file_offset,file_bytes;int file_paged;
+    uint64_t file_offset,file_bytes;int file_paged,file_saves;   // file_saves: times saved to the backing file (capped), see image_file_trim
     VkImageUsageFlags usage; VkImageCreateFlags cflags;   // as created (an imageless framebuffer names them)
     VkImage img; VkDeviceMemory mem; void *sub; VkFormat fmt; VkImageViewType vtype; VkImageAspectFlags aspect;
     uint32_t w, h, d, layers, levels, samples; int target, nvn_format;
@@ -188,6 +191,7 @@ int vk_tex_gpu_content(const tex_t *t); // GPU destinations, including sparse ve
 uint64_t vk_image_ownership_gen(void);   // changes whenever an image's GPU ownership changes or an image is created or dropped (vk_atlas_version)
 void vk_tex_mark_gpu_write(vkimg_t *im);
 void vk_tex_note_use(vkimg_t *im);
+void vk_tex_clear_paged_depth(const tex_t *t,const view_t *v,float depth); // caller has proved a whole depth-only clear
 void vk_lrz_forget(vkimg_t *im);                                 // an image is being dropped: the pass code forgets it (gfx_vk_exec.c)
 VkImageView vk_tex_view(const tex_t *t, const view_t *v, int dim, int arrayed, int purpose, vkimg_t **img_out);   // 0 sampled, 1 attachment, 2 storage, 3 fully cleared attachment
 VkImageView vk_tbuf_rows_view(const tex_t *t, const view_t *v, vkimg_t **img_out);
@@ -197,6 +201,7 @@ void vk_geometry_census_frame(void);   // one-shot direct indexed draw census (g
 void vk_tex_wrote(vkimg_t *im, const tex_t *t, int how, const char *detail);   // DM_VK_TEXLOG's write side: 1 attachment, 2 storage image, 3 buffer copy, 4 image copy, 5 clear, 6 writeback
 void vk_tex_writeback_linear(vkimg_t *im, const tex_t *t, int from_transfer);
 vkimg_t *vk_tex_by_id(int tid, const view_t **view_out, const tex_t **tex_out);   // registered texture ID → image (NULL if none)
+void vk_registry_dump(const char *directory);   // registered texture and sampler metadata
 VkSampler vk_samp_by_id(int sid);
 int vk_samp_parameters(VkSampler sampler, samp_par *out);
 int vk_atlas_enabled(void);
@@ -220,7 +225,7 @@ typedef struct {
     VkBufferCopy copy;
     uint64_t address;
 } vk_texel_copy;
-VkBufferView vk_tbuf_view(const tex_t *t, int float_view, vk_texel_copy *unaligned);
+VkBufferView vk_tbuf_view(const tex_t *t, int float_view, int storage, vk_texel_copy *unaligned);
 void vk_end_pass_land(void);   // vk_end_pass, then the deferred uniform updates land (before copies, dispatches, the submission's end)
 void vk_img_barrier_all(VkCommandBuffer cb);   // version 1: one global memory barrier (all images stay in GENERAL)
 void vk_tex_prepare(VkCommandBuffer cb, vkimg_t *im);   // first use: transition from UNDEFINED to GENERAL (and upload a packaged texture)
