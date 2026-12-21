@@ -10,6 +10,27 @@ memory use, frame-time stalls and broader rendering validation remain open.
   `Lib/agl/agl_resource.Nin_Ounce_NVN2.release.sarc` (BAHS packs, 3,924 of them), the effect set (`Effect/static.…esetb.byml.zs`, 1,017 compute
   programs) and the UI layouts.
 
+## Merged-branch test app (2026-12-21)
+
+A debuggable test app, `org.nx2a.mariokartworld.test`, built from `feat/android-switch2-perf` (cb496424 plus the two host fixes below, f441d821), reached a VS race on the Y700 with the November rewritten modules and the 2026-12-14 shader bundle, on a copy of `reference-save`.
+
+- Two crashes came from the Star Fox service stand-ins, and both are now fixed in the shared host:
+  - `nn::chat::GetRoomInfo` left the RoomInfo unfilled. The game (main+0x2996750) ignores the result and walked a garbage member count (+0x38, members from +0x40, 0x10 each) off its stack. The stand-in now zeroes the first 0x40 bytes.
+  - The camera service's event (`sf_camera` command 21) passed a NULL write end to `hle_new_event`, which now accepts it.
+- The November 0.17 driver cache misses every pipeline of this build. Cold compiles take 5-7 s each, and cache hits 0.2-1.4 s. The title, the menus and two courses needed about 160 pipelines.
+- Ocarina of Time's levers were measured in an Acorn Heights VS race, with Peach parked in 24th. The run had 45 windows of 8 s alternating A F A C A O:
+  - plain windows: 19.0 presents/s
+  - cuts before any pass: +0.37 (sd 1.16, 7 pairs)
+  - fit-size screen images: -0.22 (sd 0.46, 8 pairs); the screen copy drops from 0.46 to 0.26 ms of GPU
+  - both together: -0.62 (sd 1.75)
+- The race is GPU-bound: GPU p50 43 ms of a 52 ms frame, replay 14 ms. The levers move fractions of a millisecond.
+- Not tested: performance mode 2, prewarm, and the raw-lookup shader cache (it needs a bundle rebuild).
+- Open:
+  - `unknown record op 52` appeared once during the menus.
+  - `nvnCommandBufferBindShadingRateImage` and `nvnCommandBufferShadingRateImagePalette` are unimplemented; the game calls them with null arguments.
+
+Evidence and scripts are in the work folder, `switch2-perf-20261221/`.
+
 ## Android session handoff (2026-11-12)
 
 Where the Android port stands, what is proven, and the one item still open. Written to be read cold.
