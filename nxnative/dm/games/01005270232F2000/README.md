@@ -4,6 +4,84 @@ Update 1.0.5 (v327680) over the base game, an XCI; SDK 19.3.13. Square Enix, Unr
 
 Status: brought up on the Mac through character creation and the story opening into free play (26 minutes from a fresh save with no red line, 2.74 GB resident). Playable on an iPhone: 30 fps through character creation, name entry and the story opening, no audio underruns, three saves, a footprint of about 2.35 GB after 3.4 minutes; it plays at 60 fps on an iPhone too (`fps_target 60`). Battles are not tested yet.
 
+## Build on Android
+
+Use the base Switch XCI and the 1.0.5 update NSP in one folder outside the repository. The build uses the update's main build `9fe60a212cff9b9a3656ab63d4f882e5`. Build on Apple silicon with Xcode, Android NDK r27c, and .NET 10. The Android shader pack uses the game's Oodle decoder in the Mac host. [Repository setup](../../../../README.md#setup-from-the-repository)
+
+```sh
+game_dir="/path/to/OCTOPATH TRAVELER 0"
+release="$game_dir/Android/Release"
+python -m porter port "$game_dir" -k "/path/to/prod.keys" \
+  --benchmark wishvale --fps60 -o "$release"
+```
+
+The release contains `OctopathTraveler0.apk` and `OctopathTraveler0-data/`. The 60 FPS option uses the game's existing Unreal frame-rate patch, which sets `t.MaxFPS=60` and `rhi.SyncInterval=1`.
+
+| Reference data pack file | SHA-256 |
+|---|---|
+| `RomFS.img` | `2374bab5bbfe8abfaa24b8459ee90171e564a48627709d7b46382d12a4449787` |
+| `shaders.dmsv` | `9a249df7763456ec53fc3a5f65f9a491d450011c6fe29e18c84bf2ef72e4c8c0` |
+| `cheats/9fe60a212cff9b9a.txt` | `283d58d851dd106443ac8a677af76aaf33fa49044eaecefc85fb3df5d7441bbe` |
+| `cheats/9fe60a212cff9b9a.meta.tsv` | `a5d01e0b2d3ed71aa503b47749e02dce1a1eb7fa2b7c8f03f8ae01257f998b5e` |
+
+### Install on microSD
+
+Run `adb shell sm list-volumes all` and confirm that the adopted `private:<id>` and portable `public:<id>` volumes both show `mounted`. Substitute their UUIDs below. If several Android devices are connected, use `adb -s <serial>` for every command.
+
+```sh
+adopted_uuid="<adopted UUID>"
+portable_uuid="<portable UUID>"
+package=org.nx2a.t01005270232f2000
+files="/storage/$portable_uuid/Android/data/$package/files"
+
+adb install --streaming -r --force-uuid "$adopted_uuid" "$release/OctopathTraveler0.apk"
+adb shell pm path "$package"
+adb shell dumpsys package "$package" | grep -E 'versionCode=|dataDir='
+```
+
+Confirm the APK and `dataDir` are both under `/mnt/expand/<adopted UUID>/` and that `versionCode=327681`. These copy commands assume a fresh data pack. Back up any customized `settings.txt` before refreshing an existing install, then restore it before launch.
+
+```sh
+adb shell am force-stop "$package"
+adb shell "mkdir -p '$files/captures'"
+adb push "$release/OctopathTraveler0-data/." "$files/"
+adb shell am start -W -n "$package/android.app.NativeActivity"
+adb shell "grep -m 1 'NX2A host on Android:' '$files/log.txt'"
+adb shell "grep -m 1 'fs RomFS image' '$files/log.txt'"
+```
+
+The startup log should show the game files and `RomFS.img` on portable microSD and the save root on adopted microSD.
+
+### Controller and cheats
+
+Use the left stick for movement and the D-pad for menus. With an Xbox-layout controller, the right face button is Switch A and confirms, and the bottom face button is Switch B and goes back. The Mode button opens the host pause menu. In the name or dish entry screen, the D-pad moves the keyboard highlight, Switch A types, Switch B erases, and Start accepts the text.
+
+Open **Pause → Cheats** for **Refill SP in battle**, **Refill BP in battle**, or **Double battle rewards**. The first two set SP to 999 or BP to five when the game updates those values. The reward toggle doubles EXP, JP and leaves. All three start off on a fresh install. Turning a toggle off restores the original instruction. The codes are pinned to the 1.0.5 executable. [Original 1.0.5 codes and credits](https://www.deepfun.net/thread-38579-1-1.html)
+
+### Tablet verification
+
+The Lenovo Legion Y700 TB323FU ran Android 16 with an Adreno 840, Vulkan 1.4, driver `0x8034a01f`, and a 120 Hz display. The tablet reopened the Wishvale autosave on adopted microSD. A virtual Xbox-layout Android HID controller verified menu navigation, left-stick movement, right-stick zoom, and D-pad input in the on-screen keyboard. Physical controller pairing remains untested.
+
+The tablet verified that each cheat replaced and restored its expected instructions. In the opening spar with Watch Captain Fried, BP refilled to five after a boosted turn and SP rose to 999 after using Twin Shot. Double Battle Rewards was checked at the instruction level. The benchmark used all cheats off.
+
+Android translated 10,263 of the 10,324 shaders. The other 61 are vertex shaders with dynamic texture-handle selection, which the Android translator rejects. The opening requests some of these shaders and skips the affected draws. The profile uses Performance mode and holds the game's patched 60 FPS cadence.
+
+### Wishvale benchmark
+
+1. Complete character creation. In the prologue, walk downstairs and speak to your mother. Exit the house, close the Path Actions tutorial, and stay on the path outside the house where your father is standing.
+2. Use **Performance** mode and leave all cheats off. Walk east and west along the path once to warm the pipelines and textures. Stay in the same area for the measured run.
+3. Press Enter when the character is on the path, then walk back and forth with the left stick for 30 seconds.
+
+```sh
+records="$release/Captures"
+mkdir -p "$records"
+python devtools/frame_pacing.py --profile 01005270232F2000 --benchmark wishvale \
+  --samples "$records/wishvale-presents.tsv" > "$records/wishvale.json"
+adb push "$records/wishvale-presents.tsv" "$records/wishvale.json" "$files/captures/"
+```
+
+The warm walk averaged **59.80 displayed FPS**, with a **16.67 ms p99 frame interval** and a **25.00 ms longest gap**. Opening and loading transitions can still hitch.
+
 ## What it needs
 
 | Setting | Where | Why |
@@ -79,6 +157,7 @@ No `pad_layout` key: the iPhone gamepad starts in the 2D layout ([README](../../
 
 General host changes first needed here; each applies to every game (or every Unreal game):
 
+- **D-pad navigation in Android text entry:** [Android D-pad movement in the software keyboard](../../../docs/reference/services.md#android-d-pad-movement-in-the-software-keyboard).
 - **Unreal's allocator replaced by the host's** (`hle_uemalloc.c`, a rewriter cut of the constructor), explained in [Memory](#memory) above; the later Unreal builds and their vtable layouts: [Unreal's FMallocBinned3 replaced by the host allocator](../../../docs/reference/memory.md#unreals-fmallocbinned3-replaced-by-the-host-allocator).
 - **Unreal's frame limits written in game memory** (`hle_fpslock.c`, `fps_target`), explained in [Frame rate](#frame-rate) above.
 - **Game arguments set before `nninitStartup`** (`main.c`, profile key `game_args`), and **the engine region given what the alias region has room for** (`dm/tools/ue_region.py`, `hle_svc.c`): [Unreal's engine address region and its options](../../../docs/reference/memory.md#unreals-engine-address-region-and-its-options).

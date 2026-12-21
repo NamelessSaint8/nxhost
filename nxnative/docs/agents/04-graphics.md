@@ -4,6 +4,8 @@ The graphics layer records NVN commands into its own command format (`dm/gfx/nvn
 
 ## 1. Find every shader container
 
+For scene reconstruction, the [cross-game upscaling pipeline](../../../docs/UPSCALING_PIPELINE.md) covers explicit NVN2 DLSS commands, static shader evidence, resource contracts, and validation of replacement backends.
+
 Do not stop at the obvious archive. In Mario the main `bfsha` held 4,888 of the 12,811 shaders the game actually uses.
 
 `dm/gfx/tools/shader_split.py <RomFS> <ExeFS main> <pkg dir> <map out> <facts out> [<pairs out>]` scans **every** RomFS file (zstd-decompressed, SARC expanded recursively) and `main`, and recognizes the containers listed by engine in [reference/shaders.md](../reference/shaders.md#containers-by-engine). The pairs table lists the (vertex key, pixel key) of every BNSH variation or Unity program. Unity shaders need a second pass: files whose type trees are missing are scanned again once the bundles have supplied the `Shader` tree (or with the one `unityfs.py` has written out for that hash, when no bundle has it). For a base game plus an update, give RomFS and `main` as comma-separated lists, base first: keys are content hashes, so the output is the union of both versions and one shader build serves both (Mario 1.2.1 recompiled 3,451 of its pixel shaders; v0 rows keep their package indices).
@@ -16,7 +18,7 @@ The host key is `sha256(control[0:0x880] + code)[:16]` (`prog_get` in `nvn_mtl.m
 
 ## 3. Find the binding layout by census
 
-The NVN driver puts its binding tables in driver constant banks. Every game so far, NVN 53 and 55 drivers from SDK 6 to 21, has the one layout below, which `dmsh_build.py` decodes and `nvn_mtl.m` fills at run time. Check a new game against it with a census of what its translated shaders reference (the translator alone takes seconds) rather than assuming it.
+The NVN driver puts its binding tables in driver constant banks. The NVN 53 and 55 games from SDK 6 to 21 use the layout below, which `dmsh_build.py` decodes and `nvn_mtl.m` fills at run time. Check a new game with a census of what its translated shaders reference. For Switch 2 compute, derive the bank layout from each shader's control section and trace any handles loaded from application buffers. [NVN2 compute driver constants and pool handles](../reference/shaders.md#nvn2-compute-driver-constants-and-pool-handles)
 
 | Binding | Where | How it was measured |
 |---|---|---|

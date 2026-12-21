@@ -308,6 +308,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** Skyrim on the Y700 with a GameSir G8+ (MFi, vendor logs as a gamepad with `KEYBOARD | GAMEPAD | JOYSTICK`): the position mapping is right for it and the swap would be wrong for a Switch pad. The Nintendo branch is unverified on hardware — no Switch pad has been attached yet.
 - **Check:** with a pad attached, `grep 'controller attached' <log>` names the layout the host chose; press the button printed A and confirm the UI treats it as confirm.
 
+### Android D-pad movement in the software keyboard
+
+- **Symptom:** the same D-pad can move the pause-menu highlight and leave the on-screen keyboard highlight in place.
+- **Cause:** Android sends some D-pads as joystick hat motion. The text-entry overlay consumed these motion events before reading the hat axes.
+- **Fix:** `front_android.c` moves the text-entry highlight on a new hat direction and clears the previous direction when a text field opens. The existing D-pad key-event path handles controllers that report discrete buttons.
+- **Found on:** [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md#controller-and-cheats) during character creation on Android.
+
 ### History reads fill every requested entry
 
 - **Symptom:** buttons and menus work, the sticks do nothing in play (Super Mario Odyssey: its first hint, "Look Around", waited forever); an `nn::diag` abort with Result 0x2aca in the first frames of `nnMain` (Hollow Knight: Silksong, Unity 6000.0.50f1: `bt: sdk+0x514580 main+0x1296c64 …`).
@@ -366,6 +373,20 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** The SDK probes the infrared camera over HIPC and reads connection state from shared memory.
 - **Fix:** `irs` returns an IR camera handle and a copy of the status-memory handle. The SVC layer maps the status read-only in guest alias memory. The status reports a disconnected camera, and the mapping participates in the usual collision and unmap checks.
 - **Found on:** [L.A. Noire](../../dm/games/0100830004FB6000/README.md).
+
+### Touchscreen sensitivity requested during startup
+
+- **Symptom:** `[RED] sf: the game connects to service hid itself` followed by `Break#1 reason=0 Result=0xe15` in `nn::hid::SetTouchScreenConfigurationForNx`.
+- **Cause:** The SDK requests Switch panel sensitivity through `hid` command 1002. The host receives touch and stylus contacts from the front end after the device has processed them. [HID command and mode definitions](https://switchbrew.org/wiki/HID_services#SetTouchScreenConfiguration)
+- **Fix:** `hle_hid.c` handles the configuration call at the SDK boundary. The front end continues to supply touch points to the game.
+- **Found on:** [Dr Kawashima’s Brain Training for Nintendo Switch](../../dm/games/0100ED000D390000/README.md).
+
+### Application alarm notifications during startup
+
+- **Symptom:** The game faults in `nn::notification::GetNotificationSystemEvent()` when starting without a service session.
+- **Cause:** The SDK dereferences the application notification service object before looking for a launch parameter from a scheduled alarm.
+- **Fix:** `hle_misc.c` returns a bound, unsignalled SystemEvent and an empty queue. The offline host lists no registered alarms and declines new alarm registrations.
+- **Found on:** [Dr Kawashima’s Brain Training for Nintendo Switch](../../dm/games/0100ED000D390000/README.md).
 
 ### SDK 20 six-axis sensor and amiibo (`nfp`) calls
 
@@ -659,6 +680,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [DRAGON QUEST XI S](../../dm/games/01006C300E9F0000/README.md) (SDK 7.3.2: the game then runs its opening movie at 30 fps); [DRAGON QUEST VII Reimagined](../../dm/games/0100A9D01C446000/README.md) (SDK 19.3.1: `FinalizeForShopServiceAccessors`, `Cancel`, `GetErrorCode`, `ShowShopSubscriptionDetails`, found by the import list).
 - **Note:** the shop's `Show…` pages are under [System applets opened by `Show…` calls](#system-applets-opened-by-show-calls).
 
+### Offline purchase notification queue
+
+- **Symptom:** the title crashes in `nn::ec::InitializePurchasedEvent` at `sdk+0x3f39e8`.
+- **Cause:** SDK 21 tries to open a notification queue through the unavailable shop-service object and reads through a null pointer.
+- **Fix:** the host exposes an empty queue and a borrowed, unsignalled `SystemEvent`. Initialization, finalization, and popping notifications can run without a shop session.
+- **Found on:** [Star Fox](../../dm/games/0400E88025B1A000/README.md) on Android.
+
 ### Parental controls and free communication
 
 - **Symptom:** abort in `nn::sm::Initialize` under `nn::pctl::IsFreeCommunicationAvailable` (Engage, entering its first battle map).
@@ -933,8 +961,8 @@ Most service calls can be found before they crash, before the first boot or the 
 ### The Joy-Con mouse pointer
 
 - **Symptom:** an abort in `nn::hid` at boot, in a Switch 2 game that sets up the Joy-Con's mouse mode.
-- **Cause:** `InitializeNmouse` opens the hid service, and the host has neither the service nor the sensor.
-- **Fix:** `InitializeNmouse`, `GetNmouseHandles` (none) and the button configuration calls are hooked (`hle_hid.c`).
+- **Cause:** `InitializeNmouse` opens the HID service. A title can also query a pointer state after receiving an empty handle list. The SDK then tries to read the absent transfer memory.
+- **Fix:** `hle_hid.c` handles the pointer lifecycle and button configuration. Enumeration returns zero handles, and state and type queries for an unavailable handle return false.
 - **Found on:** [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md).
 
 ### The display's largest buffer

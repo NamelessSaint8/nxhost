@@ -31,8 +31,95 @@ From a saved File 1, A passes the title, Main Story and file selection. Y skips 
 
 The NSP script produces the unsigned `MarioRabbidsKingdomBattle.ipa` (about 5 GB), with the update, all four supplied DLC images and 14,143 iOS Metal libraries (11,625 stages plus variants). It has not been installed or tested on an iOS device.
 
+## Build for Android
+
+Put the base XCI and update NSP `v589824` (1.9.589692) in one folder. The Android build uses the main executable with build ID `3b39e0c06b8841f1baf0ea4d54286bfe`. The reference toolchain was macOS arm64, Android NDK r27c (`27.2.12479018`), and .NET SDK 10. [Repository setup](../../../../README.md#setup-from-the-repository)
+
+```sh
+game_dir="/absolute/path/to/Mario Rabbids Kingdom Battle"
+keys="/absolute/path/to/prod.keys"
+release="$game_dir/Android/Release"
+
+python -m porter port "$game_dir" -k "$keys" --benchmark world-1-1 -o "$release"
+```
+
+The build produces `MarioRabbidsKingdomBattle.apk` and `MarioRabbidsKingdomBattle-data/`, including a 2.8 GiB RomFS image and 11,625 shaders translated for Vulkan. The profile starts in Resolution mode with a 60 FPS presentation target, prime-core replay, and Vulkan dynamic rendering. [Android profile](android.tsv)
+
+| Data pack file | SHA-256 |
+|---|---|
+| `RomFS.img` | `05270add8482a1f68ff0b74f7ba49e584fce907b054c3d1e30a7e041d9690fff` |
+| `shaders.dmsv` | `91d0dfa4526d2b84b1c4885be14875864f2e2d30f5caf547fc0dc93a0c850e94` |
+| `cheats/3b39e0c06b8841f1.txt` | `3dce308419d7df4ee67b8bd63a51a64407de32e1747cebb1c158d6d43b154696` |
+
+### Install on microSD
+
+Run `adb shell sm list-volumes all` and confirm that both `private:<id>` and `public:<id>` for the card are mounted. Substitute their UUIDs below. If several devices are connected, add `-s <serial>` to each ADB command. Back up customized `settings.txt` before refreshing a previous install. [Shared Android storage procedure](../../../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile)
+
+```sh
+adopted="<adopted UUID>"
+portable="<portable UUID>"
+package=org.nx2a.t010067300059a000
+files="/storage/$portable/Android/data/$package/files"
+pack="$release/MarioRabbidsKingdomBattle-data"
+
+adb install --streaming -r --force-uuid "$adopted" "$release/MarioRabbidsKingdomBattle.apk"
+adb shell pm path "$package"
+adb shell dumpsys package "$package" | grep -E 'versionCode=|dataDir='
+```
+
+Verify that the APK and `dataDir` both start with `/mnt/expand/<adopted UUID>/` and the version code is `589825`. Copy the manifest after the other files so the game selects the portable data directory only when the pack is ready.
+
+```sh
+adb shell am force-stop "$package"
+adb shell "mkdir -p '$files/captures'"
+for entry in "$pack"/*; do
+    if [ "${entry##*/}" != nx2a-data.json ]; then
+        adb push "$entry" "$files/" || exit 1
+    fi
+done
+adb push "$pack/nx2a-data.json" "$files/"
+adb shell am start -W -n "$package/android.app.NativeActivity"
+adb shell "grep -m 1 'NX2A host on Android:' '$files/log.txt'"
+adb shell "grep -m 1 'fs RomFS image' '$files/log.txt'"
+```
+
+The startup log should show the portable game data and the adopted save directory.
+
+### Controller and cheats
+
+Use the left stick to move, the right stick for the camera, and the D-pad for menu navigation. On an Xbox-layout controller, the right face button is Switch A (confirm), the bottom is Switch B (back), and the left is Switch Y (skip when prompted). Open the host pause menu with the controller's Mode button or Android Back.
+
+Open **Pause → Cheats** after loading a campaign. The three toggles start off. On the World 1-1 path, **Mario Infinite Health** raised Mario's HP from 220 to 999, and **99999 Coins** raised the HUD balance from 1 to 99,999. The release APK reloaded the save with 220 HP and the original balance after both cheats were switched off. **Mario Max Attack** targets Mario's equipped weapon. Its effect remains unverified. [Build-matched codes by patjenova](https://gbatemp.net/threads/cheat-codes-ams-and-sx-os-add-and-request.520293/page-1293#post-9119130)
+
+### World 1-1 benchmark
+
+Select **Resolution** and **60 FPS** in the host pause menu. Leave cheats off. In Main Story, load File 1, advance past the first Ziggy card and Beep-0's dialogue, then walk the opening path and sweep the camera to warm the Vulkan cache. Start the recorder when the party can move on that path, before entering the first battle. For the moving run, alternate short steps and camera movements for 30 seconds.
+
+```sh
+records="$game_dir/Android/Captures"
+mkdir -p "$records"
+python devtools/frame_pacing.py --profile 010067300059A000 --benchmark world-1-1 \
+  --samples "$records/world-1-1-presents.tsv" > "$records/world-1-1.json"
+adb push "$records/world-1-1-presents.tsv" "$records/world-1-1.json" "$files/captures/"
+```
+
+### Tablet results
+
+The Lenovo Legion Y700 TB323FU ran Android 16 with an Adreno 840, Vulkan 1.4 driver `0x8034a01f`, and a 120 Hz display. The release APK reopened the World 1-1 autosave on adopted microSD. The log and matching file hashes confirmed the RomFS image, shaders, and cheat file on portable microSD. A virtual Xbox-layout controller navigated the menus, moved the party, and completed the first battle tutorial. The game saved again as the party returned to exploration. Physical controller pairing remains open.
+
+| Resolution-mode run | Displayed FPS | p99 interval | Longest interval |
+|---|---:|---:|---:|
+| Original 30-second first walk after loading the save | 58.46 | 16.67 ms | 766.72 ms |
+| Updated release, 45-second warm walk and camera input | 60.00 | 16.67 ms | 16.67 ms |
+
+Use `--seconds 45` to repeat the updated measurement. The dedicated 64 KiB texel scratch blocks reduced live Vulkan allocations in the warm scene from about 875 MiB in the first corrected build to 827 MiB in the updated release. The warm sample had no gaps above 50 ms. One fresh launch still had a 102 ms frame before the walk. Longer startup and load-time pacing remain open.
+
+The guest presents at 1920×1080, with the tested world rendered at 1600×900 before composition. The warning screens, language selector, opening cinematic, and dialogue render. The title screen and World 1-1 show surface detail, terrain colours, and shadows after the compute storage texel fix. The original albedo pass already showed the terrain textures. Lighting went wrong when the compute shaders wrote to dummy buffers. Shader `38c757aa0b2d5dea` writes 52 R32 float texels, and `6df283f716e87420` writes two RGBA32 float texels. Both storage views can start 32 bytes past a 64-byte Vulkan alignment boundary. [Compute storage texels with a smaller NVN alignment](../../../docs/reference/rendering.md#compute-storage-texels-with-a-smaller-nvn-alignment)
+
 ## Found on this game
 
+- [Texture buffers accessed through wrapped 1D fetches on Vulkan](../../../docs/reference/rendering.md#texture-buffers-accessed-through-wrapped-1d-fetches-on-vulkan).
+- [Compute storage texels with a smaller NVN alignment](../../../docs/reference/rendering.md#compute-storage-texels-with-a-smaller-nvn-alignment).
 - [An unwritten secondary blend source](../../../docs/reference/rendering.md#an-unwritten-secondary-blend-source).
 - [Index copied before the bounds check](../../../docs/reference/rewriter.md#index-copied-before-the-bounds-check).
 - [Separate virtual ranges in Snowdrop's page allocator](../../../docs/reference/memory.md#separate-virtual-ranges-in-snowdrops-page-allocator).

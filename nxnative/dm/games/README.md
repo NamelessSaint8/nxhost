@@ -81,6 +81,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [Splatoon Raiders](0400380020056000/README.md) | `0400380020056000` | v65536 (Switch 2) | 21.4.4 (Ounce) | Nintendo EPD (sead / agl / gsys) | NVN2 |
 | [Donkey Kong Country Returns HD](01009D901BC56000/README.md) | `01009D901BC56000` | 1.1.0 | 18.3.5 | Unity 6000.0.28f1 IL2CPP | NVN |
 | [Donkey Kong Country: Tropical Freeze](0100C1F0051B6000/README.md) | `0100C1F0051B6000` | 1.0.2 | 4.4.0 | Retro Studios' engine | NVN |
+| [Dr Kawashima’s Brain Training for Nintendo Switch](0100ED000D390000/README.md) | `0100ED000D390000` | 1.2.0 | 9.3.0 | NintendoWare Bezel Engine 1.35.1 | NVN |
 | [DRAGON QUEST I & II HD-2D Remake](0100D7C01F254000/README.md) | `0100D7C01F254000` | 1.0.2 | 18.3.2 | Unreal Engine 4.27.2 | NVN |
 | [DRAGON QUEST III HD-2D Remake](01003E601E324000/README.md) | `01003E601E324000` | 1.1.2 | 16.2.6 | Unreal Engine 4.27 | NVN |
 | [DRAGON QUEST VII Reimagined](0100A9D01C446000/README.md) | `0100A9D01C446000` | 1.2.0 | 19.3.1 | Unreal Engine 4.27 | NVN |
@@ -89,6 +90,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition](0100CE4010AAC000/README.md) | `0100CE4010AAC000` | 1.0.3 | 8.2.1 | Unity 2018.4.2f1 IL2CPP, FMOD | NVN |
 | [FINAL FANTASY RESONANCE](0100606026F12000/README.md) | `0100606026F12000` | 1.0.1 | 20.5.17 | Unreal Engine 5.6.1 | NVN |
 | [FINAL FANTASY RESONANCE, Asian release](0100B8A026F14000/README.md) | `0100B8A026F14000` | 1.0.1 | 20.5.17 | Unreal Engine 5.6.1 | NVN |
+| [Fallout 4 Anniversary Edition](0400B7A02454A000/README.md) | `0400B7A02454A000` | 1.11.290.0 (Switch 2) | 20.5.17 (Ounce) | Bethesda Creation Engine | NVN2 |
 | [FINAL FANTASY TACTICS - The Ivalice Chronicles](010038B015560000/README.md) | `010038B015560000` | 1.4.0 | 19.3.9 | Square Enix's engine | NVN |
 | [FINAL FANTASY X/X-2 HD Remaster](0100BC300CB48000/README.md) | `0100BC300CB48000` | 1.0.0 (base) | 5.4.0 | PhyreEngine (Virtuos) | NVN |
 | [Fire Emblem Engage](0100A6301214E000/README.md) | `0100A6301214E000` | 2.0.0 | 12.3.7 | Unity 2020.3.18f1 IL2CPP, Wwise | NVN |
@@ -128,6 +130,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [Patrick's Parabox](0100E44016C22000/README.md) | `0100E44016C22000` | 1.0.1 | 13.3.7 | Unity 2020.3.30f1 IL2CPP | NVN |
 | [Persona 4 Golden](010062B01525C000/README.md) | `010062B01525C000` | 1.0.2 | 14.3.0 | Atlus in-house (CRI middleware) | NVN |
 | [Persona 5 Royal](01005CA01580E000/README.md) | `01005CA01580E000` | 1.0.2 | 13.3.2 | Atlus GFD / Needle (CRI middleware) | NVN |
+| [Phoenix Wright: Ace Attorney Trilogy](0100CB000A142000/README.md) | `0100CB000A142000` | 1.1.0 | 5.5.0 | Unity 2017.4.8f1 IL2CPP | NVN |
 | [Pikmin 4](0100B7C00933A000/README.md) | `0100B7C00933A000` | 1.1.1 | 10.4.8 | Unreal Engine 4.26.2 | NVN |
 | [Pokémon Brilliant Diamond](0100000011D90000/README.md) | `0100000011D90000` | 1.3.0 | 11.4.3 | Unity 2019.4.27f1 IL2CPP | NVN |
 | [Pokémon Legends: Arceus](01001F5010DFA000/README.md) | `01001F5010DFA000` | 1.1.1 | 11.4.0 | Game Freak's engine (between Sword's and Trinity) | NVN |
@@ -148,6 +151,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [Silver Pines](0100D5B026844000/README.md) | `0100D5B026844000` | 1.0.0 (base) | 21.4.7 | Unity 6000.3.15f1 IL2CPP | NVN |
 | [STEINS;GATE RE:BOOT](01008BC024FDE000/README.md) | `01008BC024FDE000` | 1.0.3 | 20.5.17 | M2's ADV engine | NVN |
 | [Stardew Valley](0100E65002BB8000/README.md) | `0100E65002BB8000` | 1.6.15.13 | 20.5.27 | MonoGame (C# → C++ by BRUTE) | NVN |
+| [Star Fox](0400E88025B1A000/README.md) | `0400E88025B1A000` | v131072 (Switch 2) | 21.4.4 (Ounce) | Viper, Wwise 2024.1 | NVN2 |
 | [SteamWorld Dig](01009320084A4000/README.md) | `01009320084A4000` | 1.12.0 | 3.4.0 | Image & Form's own engine (SteamWorld) | NVN |
 | [SteamWorld Dig 2](0100CA9002322000/README.md) | `0100CA9002322000` | 4.1.1 | 3.4.0 | Image & Form's own engine (SteamWorld) | NVN |
 | [SteamWorld Heist II](010089C01E9CA000/README.md) | `010089C01E9CA000` | 1.5.1 | 17.5.6 | Thunderful's own engine (SteamWorld) | NVN |
@@ -186,6 +190,7 @@ One row per profile; the notes are each profile's `README.md`.
 
 | Game | Title ID | Build | Runtime | Graphics |
 |---|---|---|---|---|
+| [Dr Kawashima’s Brain Training for Nintendo Switch](0100ED000D390000/README.md) | `0100ED000D390000` | 1.2.0 | Native AArch64 | NVN |
 | [INAZUMA ELEVEN: Victory Road](0100B36008F90000/README.md) | `0100B36008F90000` | 5.0.0 | Native AArch64 | NVN |
 | [L.A. Noire](0100830004FB6000/README.md) | `0100830004FB6000` | 1.2 | Native AArch64 | NVN |
 | [LEGO Star Wars: The Skywalker Saga](010042D00D900000/README.md) | `010042D00D900000` | 1.10.0 | Native AArch64 | NVN |
@@ -197,9 +202,12 @@ One row per profile; the notes are each profile's `README.md`.
 | [Metal Gear Solid 3: Snake Eater](010047F01AA10001/README.md) | `010047F01AA10001` | 3.0.0 | Native AArch64 | NVN |
 | [Metal Gear Solid 4: Guns of the Patriots](0100D0B01C4F4002/README.md) | `0100D0B01C4F4002` | 1.4.1 | Native AArch64 | NVN |
 | [Metroid Prime 4: Beyond](010019A01E2F2000/README.md) | `010019A01E2F2000` | 1.1.0 | Native AArch64 | NVN |
+| [Monster Hunter Stories](010069301B1D4000/README.md) | `010069301B1D4000` | 1.2.2 | Native AArch64 | NVN |
 | [Ni no Kuni: Wrath of the White Witch](0100E5600D446000/README.md) | `0100E5600D446000` | 1.0.2 | AArch32 translated by Dynarmic | NVN |
+| [Nintendo World Championships: NES Edition](0100AD10185F8000/README.md) | `0100AD10185F8000` | 1.1.0 | Native AArch64 | NVN |
 | [Princess Peach: Showtime!](01007A3009184000/README.md) | `01007A3009184000` | 1.0.0 | Native AArch64 | NVN |
 | [Resident Evil 5](010018100CD46000/README.md) | `010018100CD46000` | 1.0.0 | Native AArch64 | NVN |
+| [Resident Evil 6](01002A000CD48000/README.md) | `01002A000CD48000` | 1.0.2 | Native AArch64 | NVN |
 
 ## Keys
 

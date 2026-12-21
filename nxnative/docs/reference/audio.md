@@ -296,6 +296,13 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Fix:** `hle_audio.c` gained the 4-argument hook, which opens through the same `au_open_at` and leaves the release event NULL (`au_open_at(g, NULL, name, param, __builtin_return_address(0))`), so the output polls its released buffers. The log then reads `OpenAudioOut … , no release event (the game polls)`.
 - **Found on:** [Well Dweller](../../dm/games/0100217023F6C000/README.md) (SDK 22.2.0); the game's first `AudioOut` is the "DeviceOut" form, the second its 48 kHz music output.
 
+### SDK 21 virtual output streams
+
+- **Symptom:** Wwise uses `OpenOutputStream` and `WriteOutputStream` to send PCM to the SDK's audio device manager. `AudioOut` hooks alone do not handle these calls.
+- **Cause:** this interface supplies interleaved float or 16-bit PCM and requests a stream capacity in frames.
+- **Fix:** each stream has an `AudioOut` queue. The host converts float samples to interleaved PCM16, reclaims blocks as the device plays them, and signals the release event through the existing backend. The statistics result is 24 bytes, matching the caller's return storage.
+- **Found on:** [Star Fox](../../dm/games/0400E88025B1A000/README.md), whose Android run opened a 48 kHz stereo stream and recorded 2,000 consecutive device callbacks without an underrun in a title-screen sample.
+
 ## Codecs
 
 ### Hardware Opus decoders built on the SDK's software decoders
@@ -318,6 +325,8 @@ For a replaced DSP renderer the size query keeps the service's work-buffer contr
 - **Fix:** the fold detects, per frame, a rear channel that is a scaled copy of its front channel (98% of the rear's energy explained by the best-fit scale), and ramps that rear pair's gain to zero over about 100 ms (`rear_gain`, 0.05 per 5 ms frame, so the decision does not click). A rear that carries something else is still folded at 0.707. `DM_AUDREN_DOWNMIX=all` restores the plain fold; `=front` is the front pair alone, for an A/B.
 - **Found on:** [Skyrim](../../../docs/BRINGUP_SKYRIM.md) on the Mac and the Legion Y700, 2026-11-06.
 - **Check:** `DM_AUDREN_PCM6=<file>` writes the six mix channels before the fold (6 × int16, 48 kHz); compare the rear against `0.5 * front`. Then the output's RMS should be the front pair's, not 1.35× it.
+
+The six-channel `OutputStream` path in `hle_audio.c` also fades out correlated rear copies. Fallout 4 Anniversary Edition 1.11.290.0 passed its menu PCM through a virtual stream. In a six-second capture, the best-fit gain for each rear channel was 0.50001, the unexplained RMS stayed below 0.07% of the rear signal, and the previous stereo fold added 2.63 dB. The filter leaves the center and LFE coefficients in place and restores rear gain for independent surround content. `t_audio` checks the fade and classification of independent rear content.
 
 ## Renderers
 
