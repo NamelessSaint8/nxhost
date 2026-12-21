@@ -129,6 +129,12 @@ uint64_t vk_replay_ns(void) { return g_vkst.ns_exec; }   // the replay time so f
 static int g_fdz = 1;  // DM_VK_FDZ (live): fragment-depth variants for draws on depth written by fragment shaders (pipeline key fdz)
 enum { LRZ_LOAD = 1, LRZ_SWITCH = 2, LRZ_CUT = 4, LRZ_ALL = 7 };
 static int g_x_nosetc, g_x_nodrvc, g_x_landcut, g_x_nokeep, g_x_nobc, g_x_cutany, g_lrz_touch_mask, g_xfb_on = 1, g_x_nogs, g_spv_alt; int g_x_noshc;   // g_xfb_on: DM_VK_XFB=0 captures no transform feedback (A/B)
+// DM_VK_X_CSBAR (live, a cost measurement): the full barrier before and after every compute dispatch. 1: the one after names the compute stage as its source, which
+// promises the same (the one before has covered everything earlier); 2: none after, may draw wrong; 3: none before either, draws wrong. Measured on the Adreno 840 with
+// Stellar Blade, whose first fight has 415 dispatches a scene (18 of the GPU's 34 ms), 300 of them of one work group: such a dispatch takes 23 µs with 0, 1 and 2 and
+// 21 with 3 (the still beach, each setting twice in turn, and the fight), and the scene rate stays inside its run-to-run spread. The barriers are 2 µs of a dispatch
+// there and the rest is the driver's own: nothing to gain from them
+static int g_x_csbar;
 static int g_x_zalways;   // DM_VK_X_ZALWAYS=1 (live, draws wrong): depth-tested draws pass the test always; geometry that comes back was submitted and rejected by depth
 static int g_x_clamp;     // DM_VK_X_CLAMP=1 (live, A/B): depth clamp on for every draw; geometry that comes back was submitted and clipped at the near or far plane
 static int g_x_clearpass = -1;   // DM_VK_X_CLEARPASS=P (live, A/B): the submission's pass P starts with its colour targets cleared to 0, so a pass dump shows only this frame's draws (bisect with DM_VK_X_SKIPVS)
@@ -177,6 +183,13 @@ static uint64_t g_ubolog_key; static int g_ubolog_n;
 // DM_VK_TRACE_CS_INPUTS=1 saves the descriptor registry and up to 4 KiB of
 // each bound uniform buffer before the dispatch. This can synchronize the GPU.
 static uint64_t g_cstrace_key; static int g_cstrace_n;
+// DM_VK_UBO_DUMP with DM_VK_UBO_LOG: what else the logged shader's draws read, as files beside the uniform buffers' (CPU view at replay): each buffer texture, the
+// index data and each vertex stream's vertices. With them a draw's vertex positions can be worked out off the device (a cloth-simulated mesh that lands beside its mesh)
+static void ubo_dump_bytes(uint64_t key, const char *what, const void *p, uint64_t n) {
+    const char *root = getenv("DM_ROOT"); static unsigned sequence; char path[1024]; if (!root || !p || !n || !getenv("DM_VK_UBO_DUMP")) return;
+    snprintf(path, sizeof path, "%s/ubo_%016llx_%llu_x%u_%s.bin", root, (unsigned long long)key, (unsigned long long)g_tex_frame, sequence++, what);
+    FILE *file = fopen(path, "wb"); if (file) { fwrite(p, 1, (size_t)n, file); fclose(file); VKLOG("ubo bytes: %s", path); }
+}
 static void ubo_log(const vkshader_t *s, int st, int reg, uint64_t a, uint64_t n) {
     if (!g_ubolog_key || s->key != g_ubolog_key || g_ubolog_n <= 0) return;
     g_ubolog_n--; uint8_t buf[4096]; if (n > sizeof buf) n = sizeof buf; void vk_ubd_read(uint64_t a, uint64_t n, uint8_t *dst); vk_ubd_read(a, n, buf);
@@ -339,6 +352,7 @@ static void x_read(void) { const char *c = getenv("DM_VK_CB_DRAWS"); g_x_cbdraws
     g_x_zalways = (e = getenv("DM_VK_X_ZALWAYS")) && atoi(e); g_x_clamp = (e = getenv("DM_VK_X_CLAMP")) && atoi(e); g_x_clearpass = (e = getenv("DM_VK_X_CLEARPASS")) && *e ? atoi(e) : -1;
     g_x_rdkeep = (e = getenv("DM_VK_X_RDKEEP")) && atoi(e); g_x_nosetmemo = (e = getenv("DM_VK_X_NOSETMEMO")) && atoi(e); g_x_setverify = (e = getenv("DM_VK_X_SETVERIFY")) && atoi(e);
     g_desc_profile = (e = getenv("DM_VK_DESC_PROFILE")) && atoi(e);
+    g_x_csbar = (e = getenv("DM_VK_X_CSBAR")) ? atoi(e) : 0;
     g_setmemo_used_bindings = (e = getenv("DM_VK_SETMEMO_USED_BINDINGS")) && atoi(e);
     g_drv_c2_reuse = (e = getenv("DM_VK_DRV_C2_REUSE")) && atoi(e);
     g_lazy_sparse = (e = getenv("DM_VK_SPARSE_LAZY_CHECK")) && atoi(e);
@@ -354,7 +368,8 @@ static void x_read(void) { const char *c = getenv("DM_VK_CB_DRAWS"); g_x_cbdraws
     { extern int g_ubo_snap; g_ubo_snap = (e = getenv("DM_VK_UBO_SNAP")) && atoi(e); }   // constant buffers as they are at the submit (gfx_vk_core.c vk_ubd_shadow)
     { extern int g_x_present_serial; g_x_present_serial = (e = getenv("DM_VK_X_PRESENT_SERIAL")) ? atoi(e) : 0; }   // bits: which of the presenting thread's waits are on (gfx_vk_core.c)
     { extern int g_x_ring; g_x_ring = (e = getenv("DM_VK_X_RING")) ? atoi(e) : 0; }   // gfx_vk_core.c
-    { extern int g_x_gmem_nowait, g_x_gmem_pages; g_x_gmem_nowait = (e = getenv("DM_VK_X_GMEM_NOWAIT")) ? atoi(e) : 0; g_x_gmem_pages = (e = getenv("DM_VK_X_GMEM_PAGES")) ? atoi(e) : 0; }   // gfx_vk_gmem.inc
+    // DM_VK_X_GMEM_NOWAIT=1 (Ocarina of Time's name) or DM_VK_GMEM_WAIT=0 (Stellar Blade's): one switch, gfx_vk_gmem.inc vk_gmem_finish
+    { extern int g_x_gmem_nowait, g_x_gmem_pages; g_x_gmem_nowait = (e = getenv("DM_VK_X_GMEM_NOWAIT")) ? atoi(e) : ((e = getenv("DM_VK_GMEM_WAIT")) && !atoi(e)); g_x_gmem_pages = (e = getenv("DM_VK_X_GMEM_PAGES")) ? atoi(e) : 0; }   // gfx_vk_gmem.inc
     { int v = (e = getenv("DM_VK_X_RACEWATCH")) ? atoi(e) : 0; if (v != g_x_racewatch) g_rw_cases = 0; g_x_racewatch = v; }   // 1: watch, 2: and who wrote; the first 24 cases are logged again after a change
     { uint64_t key = (e = getenv("DM_VK_X_SETVERIFY_SHADER")) ? strtoull(e, NULL, 16) : 0;
       if (key != g_x_setverify_shader) { g_x_setverify_target_checks = 0; if (key) VKLOG("set memo targeted verify: shader %016llx", (unsigned long long)key); }
@@ -1774,7 +1789,9 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
         uint32_t stage_xo = xo[i];
         uint32_t pm = k->mesh && i == 1 ? stg[0]->mesh.primitive_mask : 0;
         int alternate = k->alt == PIPE_ALT_ALL || ((k->alt & PIPE_ALT_VERTEX) && i == 0);
-        if (alternate && !k->mesh && !um && !im && !xo[i] && !(ou | oi | vu | v_int)) stage_xo = 1u << 31;
+        // DM_VK_SPV_ALT: the shader's file whatever variant was asked for (a skinned mesh's integer vertex inputs are the file's to declare);
+        // a pixel shader's extra outputs stay off the marker, where they would read as a numbered probe
+        if (alternate && !k->mesh && (i != 1 || !xo[i])) stage_xo = xo[i] | 1u << 31;
         if (i == 1 && (k->alt & PIPE_ALT_FRAGMENT)) {
             unsigned variant = k->alt >> PIPE_ALT_FS_VARIANT_SHIFT;
             // This diagnostic module retains the bundle's bindings and interface.
@@ -3153,6 +3170,10 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, vk_texel
             vk_texel_copy *copy = texel_copy && storage && can_stage_storage_texels(s, i) ? texel_copy : NULL;
             bv[nw] = tid && vk_tex_by_id(tid, &v, &t) && t && t->d.target == NVN_TEXTURE_TARGET_BUFFER
                 ? vk_tbuf_view(t, float_view, storage, copy) : VK_NULL_HANDLE;
+            if (t && t->d.target == NVN_TEXTURE_TARGET_BUFFER && (g_tracing || (g_ubolog_n > 0 && s->key == g_ubolog_key))) { const vkfmt_t *f = vk_fmt(t->d.format); char what[64];
+                VKLOG("  texel buffer: stage %d binding %u texture id %d: %u elements, nvn format %#x, at %p", st, b->binding, tid, t->d.width, t->d.format, (const void *)t->mem);
+                snprintf(what, sizeof what, "tbuf%u_id%d_f%x_n%u", b->binding, tid, t->d.format, t->d.width);
+                if (!g_tracing) ubo_dump_bytes(s->key, what, (const void *)t->mem, (uint64_t)t->d.width * (f ? f->bpb : 4)); }
             if (!bv[nw]) bv[nw] = vk_dummy_tbuf(storage);
             else if (!storage && i < 64) { int num = view_num(t, NULL); if (num == 1) g_num_um |= 1ull << i; else if (num == 2) g_num_im |= 1ull << i; }   // texel buffers read their words alike
             wr->pTexelBufferView = &bv[nw]; wr->descriptorType = storage ? VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER : VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER; nw++;
@@ -4016,8 +4037,8 @@ static void trace_draw(const char *kind, int prim, uint32_t count, uint32_t inst
     VKLOG("  scissor set %d: %d %d %d %d; depth range %.3f %.3f; viewport count first %.1f %.1f %.1f %.1f; depth test %u write %u func %u, stencil %u, clamp %d, cull %d",
           S.sc_set, S.sc.x, S.sc.y, S.sc.w, S.sc.h, S.dnear, S.dfar, S.vp[0][0], S.vp[0][1], S.vp[0][2], S.vp[0][3], (unsigned)S.ds.dt, (unsigned)S.ds.dw, (unsigned)S.ds.df, (unsigned)S.ds.st, (int)S.depth_clamp, (int)S.poly.cull);
     vkshader_t *vsh = S.sh[0]; uint32_t in_mask = vsh ? vsh->local[0] : 0;
-    for (int l = 0; l < 16; l++) if (in_mask >> l & 1) { uint32_t a = S.vattr[l]; VKLOG("  location %d: attrib state %#x (stream %u) stride %d divisor %d buffer %#llx +%llu", l, a, (a >> 16) & 0x1f,
-        S.vstream[(a >> 16) & 0xf].stride, S.vstream[(a >> 16) & 0xf].divisor, (unsigned long long)S.vbuf[(a >> 16) & 0xf].address, (unsigned long long)S.vbuf[(a >> 16) & 0xf].size); }
+    for (int l = 0; l < 16; l++) if (in_mask >> l & 1) { uint32_t a = S.vattr[l]; VKLOG("  location %d: attrib state %#x (stream %u) stride %d divisor %d buffer %#llx +%llu", l, a, a >> 27,   // va_st: the stream is the top five bits
+        S.vstream[(a >> 27) & 0xf].stride, S.vstream[(a >> 27) & 0xf].divisor, (unsigned long long)S.vbuf[(a >> 27) & 0xf].address, (unsigned long long)S.vbuf[(a >> 27) & 0xf].size); }
 }
 static void draw(const p_draw *d,unsigned max_draws,unsigned stride) {
     int prim = d->prim;
@@ -4108,6 +4129,10 @@ static void draw_idx(const p_draw_idx *d,unsigned max_draws,unsigned stride) {
         for (uint32_t i = 0; i < (uint32_t)d->count; i++) { uint32_t v = isz == 1 ? ix[i] : isz == 2 ? ((const uint16_t *)ix)[i] : ((const uint32_t *)ix)[i]; h = (h ^ v) * 1099511628211ull; if (v < mn) mn = v; if (v > mx) mx = v; }
         VKLOG("ubo: present %llu index buffer %#llx count %d base vertex %d indirect %#llx hash %016llx range %u..%u", (unsigned long long)g_tex_frame, (unsigned long long)d->ibuf, d->count, d->base_vertex,
               (unsigned long long)d->ind, (unsigned long long)h, mn, mx);
+        if (getenv("DM_VK_UBO_DUMP") && mn != ~0u) { char what[64]; snprintf(what, sizeof what, "idx_t%u_c%d", (unsigned)isz, d->count); ubo_dump_bytes(g_ubolog_key, what, ix, (uint64_t)(uint32_t)d->count * isz);
+            for (int s = 0; s < 16; s++) if (S.vbuf[s].address) { uint32_t st = S.vstream[s].stride; uint64_t o = (uint64_t)((int64_t)d->base_vertex + mn) * st, n = st ? (uint64_t)(mx - mn + 1) * st : 16;
+                snprintf(what, sizeof what, "vtx_s%d_st%u_v%u_n%u", s, st, mn, mx - mn + 1);
+                if (o + n <= S.vbuf[s].size) ubo_dump_bytes(g_ubolog_key, what, (const void *)(uintptr_t)(S.vbuf[s].address + o), n); } }
         if (S.vbuf[0].address && mn != ~0u) { uint32_t st = S.vstream[0].stride ? S.vstream[0].stride : 12; uint64_t v0 = (uint64_t)(int64_t)d->base_vertex + mn;   // the first vertex this draw reads, every word
             if ((v0 + 1) * st <= S.vbuf[0].size) { const float *vf = (const float *)(uintptr_t)(S.vbuf[0].address + v0 * st); char t[512]; int k = 0;
                 for (uint32_t i = 0; i < st / 4 && i < 24; i++) k += snprintf(t + k, sizeof t - k, " %g", vf[i]);
@@ -4591,7 +4616,7 @@ static void dispatch(const p_dispatch *d) {
         const vkshader_t *actual=ck[4] && cs->coherent?cs->coherent:cs;
         cscap_write("spv",actual->spv,(size_t)actual->nspv*4);
     }
-    vk_img_barrier_all(cb);
+    if (g_x_csbar < 3) vk_img_barrier_all(cb);
     if (texels.scratch) {
         VkBufferCopy copy = {texels.copy.dstOffset, texels.copy.srcOffset, texels.copy.size};
         vkCmdCopyBuffer(cb, texels.backing, texels.scratch, 1, &copy);
@@ -4609,7 +4634,9 @@ static void dispatch(const p_dispatch *d) {
     vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, (uint32_t)cs->ndyn, dofs);
     if (d->ind) { VkBuffer b; VkDeviceSize o; if (vk_buf_at(d->ind, 12, &b, &o)) vkCmdDispatchIndirect(cb, b, o); }
     else vkCmdDispatch(cb, (uint32_t)d->x, (uint32_t)d->y, (uint32_t)d->z);
-    vk_img_barrier_all(cb);
+    if (!g_x_csbar) vk_img_barrier_all(cb);
+    else if (g_x_csbar == 1) { VkMemoryBarrier mb = {VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &mb, 0, NULL, 0, NULL); }
     if (texels.scratch) {
         void vk_gpu_wrote(uint64_t, uint64_t);
         vkCmdCopyBuffer(cb, texels.scratch, texels.backing, 1, &texels.copy);
@@ -4912,11 +4939,128 @@ static void copy_t2t(const p_copy_t2t *c) {
         vk_tex_writeback_linear(d, c->dst, 1);
     vk_img_barrier_all(cb);
 }
-static void dlss_spatial(const p_dlss *c) {
+#include "dlss_temporal_comp.spv.h"
+
+// What shaders/dlss_temporal.comp keeps for one DLSS network: two histories, read and written in turn, and the picture. All at the output's size
+typedef struct { uint64_t net, used; int w, h, now, valid; float pre_exposure; VkImage img[3]; VkDeviceMemory mem[3]; VkImageView view[3]; } dlss_history;
+static dlss_history g_dlss[4];
+
+static dlss_history *dlss_history_for(VkCommandBuffer cb, uint64_t net, int w, int h) {
+    static uint64_t use;
+    dlss_history *e = NULL;
+    for (int i = 0; i < 4 && !e; i++) if (g_dlss[i].used && g_dlss[i].net == net) e = &g_dlss[i];
+    if (!e) { e = g_dlss; for (int i = 1; i < 4; i++) if (g_dlss[i].used < e->used) e = &g_dlss[i]; e->valid = 0; }
+    e->net = net; e->used = ++use;
+    if (e->w == w && e->h == h) return e;
+    for (int i = 0; i < 3; i++) {
+        if (e->view[i]) vk_defer_free_view(e->view[i]);
+        if (e->img[i]) vk_defer_free_image(e->img[i], e->mem[i]);
+        VkImageCreateInfo ii = {VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO, NULL, 0, VK_IMAGE_TYPE_2D, VK_FORMAT_R16G16B16A16_SFLOAT, {(uint32_t)w, (uint32_t)h, 1}, 1, 1, VK_SAMPLE_COUNT_1_BIT,
+            VK_IMAGE_TILING_OPTIMAL, VK_IMAGE_USAGE_STORAGE_BIT | (i < 2 ? VK_IMAGE_USAGE_SAMPLED_BIT : VK_IMAGE_USAGE_TRANSFER_SRC_BIT), VK_SHARING_MODE_EXCLUSIVE, 0, NULL, VK_IMAGE_LAYOUT_UNDEFINED};
+        VKCHK(vkCreateImage(V.dev, &ii, NULL, &e->img[i]));
+        VkMemoryRequirements req; vkGetImageMemoryRequirements(V.dev, e->img[i], &req);
+        VkMemoryAllocateInfo ai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, req.size, vk_mem_type(req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0)};
+        VKCHK(vk_memory_allocate(V.dev, &ai, NULL, &e->mem[i])); VKCHK(vkBindImageMemory(V.dev, e->img[i], e->mem[i], 0));
+        VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, e->img[i], VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R16G16B16A16_SFLOAT, {0}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        VKCHK(vkCreateImageView(V.dev, &vi, NULL, &e->view[i]));
+        VkImageMemoryBarrier b = {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER, NULL, 0, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+            VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, e->img[i], {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1}};
+        vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, NULL, 0, NULL, 1, &b);
+    }
+    e->w = w; e->h = h; e->valid = 0;
+    return e;
+}
+
+static int dlss_inside(const tex_t *t, int x, int y, int w, int h) { return x >= 0 && y >= 0 && w > 0 && h > 0 && x + w <= (int)t->d.width && y + h <= (int)t->d.height; }
+
+// A game that calls DLSS draws every frame at the input's size with another sub-pixel offset. Scaled up frame by frame the picture shakes by it: in Stellar Blade's first fight (640x360
+// to 1280x720) 50 to 56% of the pixels changed by more than 8 levels a frame. The shader takes the offset out, follows the motion vectors and averages over frames. 0: not done, the
+// caller scales the frame by itself. DM_VK_DLSS=0 (live) does that for a comparison.
+// shortcut: the motion vectors are read undilated and the depth is unused, dilate them here when a game passes raw input-size ones (Stellar Blade's are dilated and at the output's size).
+static int dlss_temporal(const p_dlss *c, const p_copy_t2t *r) {
+    enum { MV_LOW_RES = 1 << 1, MV_JITTERED = 1 << 2 };   // the network's flags (NGX's)
+    const tex_t *mot = c->tex[DLSS_MOTION];
+    const char *on = getenv("DM_VK_DLSS");
+    int bx = c->base[DLSS_MOTION][0], by = c->base[DLSS_MOTION][1], mw = r->dr.width, mh = r->dr.height;
+    int low = mot && ((c->flags & MV_LOW_RES) || (int)mot->d.width - bx < mw || (int)mot->d.height - by < mh);
+    if (low) { mw = r->sr.width; mh = r->sr.height; }
+    const char *why = on && !atoi(on) ? "DM_VK_DLSS=0" : !mot ? "no motion vectors" : mot->d.target != NVN_TEXTURE_TARGET_2D || mot->d.samples > 1 ? "motion vectors not in a single-sample 2D texture" :
+        !dlss_inside(mot, bx, by, mw, mh) ? "motion vectors smaller than the input" :
+        !dlss_inside(r->src, r->sr.xoffset, r->sr.yoffset, r->sr.width, r->sr.height) || !dlss_inside(r->dst, r->dr.xoffset, r->dr.yoffset, r->dr.width, r->dr.height) ? "a rectangle outside its texture" :
+        r->dst->d.flags & (NVN_TEXTURE_FLAGS_LINEAR | NVN_TEXTURE_FLAGS_LINEAR_RENDER_TARGET) ? "a linear output texture" : NULL;
+    vkimg_t *ci = NULL, *mi = NULL, *oi = why ? NULL : vk_tex(r->dst);
+    VkImageView cv = why ? VK_NULL_HANDLE : vk_tex_view(r->src, NULL, 1, 0, 0, &ci), mv = why ? VK_NULL_HANDLE : vk_tex_view(mot, NULL, 1, 0, 0, &mi);
+    VkFormatProperties fp = {0}; if (oi) vkGetPhysicalDeviceFormatProperties(V.pd, oi->fmt, &fp);
+    if (!why && (!oi || !cv || !mv || !(fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT))) why = "a texture the device cannot read or write this way";
+    if (why) {
+        for (int i = 0; i < 4; i++) if (g_dlss[i].net == c->net) g_dlss[i].valid = 0;   // it misses a frame now
+        static const char *said; if (said != why) VKLOG("%sDLSS without history: %s", on && !atoi(on) ? "" : "[RED] ", said = why);
+        return 0;
+    }
+    if (c->flags & MV_JITTERED) VKRED_ONCE(157, "DLSS: motion vectors that contain the jitter are used as they are");
+    if (c->tex[DLSS_BIAS]) VKRED_ONCE(158, "DLSS: the game's bias mask is not used");
+
+    struct { int32_t color_base[2], in_size[2], out_size[2], motion_base[2], motion_size[2]; float jitter[2], motion_jitter[2], motion_scale[2], exposure, history_valid; } k = {
+        {r->sr.xoffset, r->sr.yoffset}, {r->sr.width, r->sr.height}, {r->dr.width, r->dr.height}, {bx, by}, {mw, mh}, {c->jitter[0], c->jitter[1]},
+        {low ? c->jitter[0] : 0, low ? c->jitter[1] : 0}, {c->mv[0], c->mv[1]}, 1, 0};
+    static VkDescriptorSetLayout set_layout; static VkPipelineLayout layout; static VkPipeline pipeline; static VkSampler sampler;
+    if (!pipeline) {
+        VkDescriptorSetLayoutBinding b[5];
+        for (uint32_t i = 0; i < 5; i++) b[i] = (VkDescriptorSetLayoutBinding){i, i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL};
+        VkDescriptorSetLayoutCreateInfo si = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 5, b};
+        VKCHK(vkCreateDescriptorSetLayout(V.dev, &si, NULL, &set_layout));
+        void vk_dsl_register(VkDescriptorSetLayout l, const VkDescriptorSetLayoutBinding *b, uint32_t n); vk_dsl_register(set_layout, b, 5);
+        VkPushConstantRange range = {VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k};
+        VkPipelineLayoutCreateInfo li = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &set_layout, 1, &range};
+        VKCHK(vkCreatePipelineLayout(V.dev, &li, NULL, &layout));
+        VkSamplerCreateInfo sc = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO, .magFilter = VK_FILTER_LINEAR, .minFilter = VK_FILTER_LINEAR, .mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST,
+            .addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE, .addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE};
+        VKCHK(vkCreateSampler(V.dev, &sc, NULL, &sampler));
+        VkShaderModuleCreateInfo mci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, sizeof(dlss_temporal_comp_spv), dlss_temporal_comp_spv};
+        VkShaderModule shader;
+        VKCHK(vkCreateShaderModule(V.dev, &mci, NULL, &shader));
+        VkComputePipelineCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO, .layout = layout,
+            .stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, VK_SHADER_STAGE_COMPUTE_BIT, shader, "main", NULL}};
+        VKCHK(vkCreateComputePipelines(V.dev, VK_NULL_HANDLE, 1, &pi, NULL, &pipeline));
+        vkDestroyShaderModule(V.dev, shader, NULL);
+    }
+
+    VkCommandBuffer cb = vk_cmd(); vk_tex_prepare(cb, ci); vk_tex_prepare(cb, mi); vk_tex_prepare(cb, oi);
+    dlss_history *e = dlss_history_for(cb, c->net, r->dr.width, r->dr.height);
+    if (c->reset) e->valid = 0;
+    k.history_valid = (float)e->valid;
+    if (e->valid && e->pre_exposure > 0 && c->pre_exposure > 0) k.exposure = c->pre_exposure / e->pre_exposure;
+    static unsigned logged;
+    if (logged++ < 8) VKLOG("DLSS temporal: net %#llx %dx%d (format %#x) to %dx%d (format %#x), motion %dx%d (format %#x) scale %g,%g, jitter %g,%g, pre-exposure %g, flags %#x, reset %u, history %d",
+        (unsigned long long)c->net, r->sr.width, r->sr.height, r->src->d.format, r->dr.width, r->dr.height, r->dst->d.format, mw, mh, mot->d.format, c->mv[0], c->mv[1], c->jitter[0], c->jitter[1],
+        c->pre_exposure, c->flags, c->reset, e->valid);
+
+    VkDescriptorImageInfo ii[5] = {{sampler, cv, VK_IMAGE_LAYOUT_GENERAL}, {sampler, mv, VK_IMAGE_LAYOUT_GENERAL}, {sampler, e->view[e->now], VK_IMAGE_LAYOUT_GENERAL},
+        {VK_NULL_HANDLE, e->view[!e->now], VK_IMAGE_LAYOUT_GENERAL}, {VK_NULL_HANDLE, e->view[2], VK_IMAGE_LAYOUT_GENERAL}};
+    VkDescriptorSet set = vk_alloc_set(set_layout); VkWriteDescriptorSet w[5];
+    for (uint32_t i = 0; i < 5; i++) w[i] = (VkWriteDescriptorSet){VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, set, i, 0, 1, i < 3 ? VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER : VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &ii[i], NULL, NULL};
+    vkUpdateDescriptorSets(V.dev, 5, w, 0, NULL);
+    vk_img_barrier_all(cb);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, NULL);
+    vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof k, &k);
+    vkCmdDispatch(cb, (uint32_t)(r->dr.width + 7) / 8, (uint32_t)(r->dr.height + 7) / 8, 1);
+    vk_img_barrier_all(cb);
+    // A blit, not a storage write into the game's texture: it converts to whatever format that has
+    VkImageBlit out = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{0, 0, 0}, {r->dr.width, r->dr.height, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1},
+        {{r->dr.xoffset, r->dr.yoffset, 0}, {r->dr.xoffset + r->dr.width, r->dr.yoffset + r->dr.height, 1}}};
+    vkCmdBlitImage(cb, e->img[2], VK_IMAGE_LAYOUT_GENERAL, oi->img, VK_IMAGE_LAYOUT_GENERAL, 1, &out, VK_FILTER_NEAREST);
+    vk_tex_mark_gpu_write(oi); vk_tex_wrote(oi, r->dst, 4, "DLSS");
+    vk_img_barrier_all(cb);
+    e->now = !e->now; e->valid = 1; e->pre_exposure = c->pre_exposure;
+    return 1;
+}
+
+static void dlss(const p_dlss *c) {
     const tex_t *src = c->tex[DLSS_COLOR], *dst = c->tex[DLSS_OUTPUT];
     if (!src || !dst || src->d.target != NVN_TEXTURE_TARGET_2D || dst->d.target != NVN_TEXTURE_TARGET_2D ||
         src->d.samples > 1 || dst->d.samples > 1) {
-        VKRED_ONCE(156, "DLSS spatial fallback requires two single-sample 2D color textures");
+        VKRED_ONCE(156, "DLSS requires two single-sample 2D color textures");
         return;
     }
     int sx = c->base[DLSS_COLOR][0], sy = c->base[DLSS_COLOR][1];
@@ -4925,15 +5069,16 @@ static void dlss_spatial(const p_dlss *c) {
     int sh = c->ih > 0 ? c->ih : (int)src->d.height - sy;
     int dw = c->ow > 0 ? c->ow : (int)dst->d.width - dx;
     int dh = c->oh > 0 ? c->oh : (int)dst->d.height - dy;
-    static unsigned logged;
-    if (logged++ < 4) VKLOG("DLSS spatial fallback: %dx%d at %d,%d (format %#x) to %dx%d at %d,%d (format %#x)",
-        sw, sh, sx, sy, src->d.format, dw, dh, dx, dy, dst->d.format);
     p_copy_t2t copy = {
         .src = src, .dst = dst,
         .sr = {sx, sy, 0, sw, sh, 1}, .dr = {dx, dy, 0, dw, dh, 1},
         .flags = NVN_COPY_FLAGS_LINEAR_FILTER_BIT,
     };
     vk_end_pass_land();
+    if (dlss_temporal(c, &copy)) return;
+    static unsigned logged;
+    if (logged++ < 4) VKLOG("DLSS spatial fallback: %dx%d at %d,%d (format %#x) to %dx%d at %d,%d (format %#x)",
+        sw, sh, sx, sy, src->d.format, dw, dh, dx, dy, dst->d.format);
     copy_t2t(&copy);
 }
 // nvnCommandBufferDrawTexture: a rectangle of one texture into each bound colour target. Skyrim draws its menu and its movie frames this way (Streets of Rage 4's movie frames on
@@ -5285,7 +5430,7 @@ static void exec_ops(const uint8_t *p) {
         case OP_COPY_B2T: copy_b2t((const p_copy_b2t *)a, 1); break;
         case OP_COPY_T2B: copy_b2t((const p_copy_b2t *)a, 0); break;
         case OP_COPY_T2T: copy_t2t((const p_copy_t2t *)a); break;
-        case OP_DLSS: dlss_spatial((const p_dlss *)a); break;
+        case OP_DLSS: dlss((const p_dlss *)a); break;
         case OP_CLEAR_TEX: clear_tex((const p_clear_tex *)a); break;
         case OP_RENDER_COND: render_cond((const p_render_cond *)a); break;   // recorded only with the profile key render_cond (hle_nvn.c)
         case OP_TF_BIND: { const p_tf_bind *b = (const p_tf_bind *)a; if (b->index >= 0 && b->index < 4) g_tf[b->index] = *b; break; }

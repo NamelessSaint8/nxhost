@@ -801,7 +801,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     vkEndCommandBuffer(cb);
     VkPipelineStageFlags ws = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 1, &g_acq[k], &ws, 1, &cb, 1, &g_done_sem[k]};
-    extern pthread_mutex_t g_vk_queue_mu;
+    extern pthread_mutex_t g_vk_queue_mu; extern VkQueue g_vk_present_q; int own = g_vk_present_q != V.q;   // own: only this thread uses the present queue (g_present_mu)
     pthread_mutex_lock(&g_vk_queue_mu);
     if (vkQueueSubmit(V.q, 1, &si, g_pfence[k])) { pthread_mutex_unlock(&g_vk_queue_mu); VKRED_ONCE(91, "present submit failed"); return; }
     if (g_present_queries) {
@@ -817,9 +817,10 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     VkPresentTimeGOOGLE ptm = {++g_pace_id, period >= 0 ? pace_desired(period, trace) : 0};
     VkPresentTimesInfoGOOGLE pti = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, NULL, 1, &ptm};
     if (V.has_dtiming) pi.pNext = &pti;
-    r = vkQueuePresentKHR(V.q, &pi);
+    if (own) pthread_mutex_unlock(&g_vk_queue_mu);   // the blit is queued after the frame on V.q; the present waits for it by g_done_sem and may sleep in queueBuffer
+    r = vkQueuePresentKHR(g_vk_present_q, &pi);
     if (V.has_dtiming && r >= 0) present_time_map(ptm.presentID, ticket);
-    pthread_mutex_unlock(&g_vk_queue_mu);
+    if (!own) pthread_mutex_unlock(&g_vk_queue_mu);
     if (trace) pace_trace_write(trace, ptm, ticket, r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) swap_destroy();
 }

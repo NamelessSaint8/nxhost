@@ -31,6 +31,13 @@ static size_t g_cache_last_size;
 static int g_cache_save_trace, g_pace_skip_compile, g_pace_track_compile;
 static uint64_t g_submit_hitch_ns;
 pthread_mutex_t g_vk_queue_mu = PTHREAD_MUTEX_INITIALIZER;   // VkQueue access is externally synchronized: submissions and presents
+// vkQueuePresentKHR's queue: a second queue of V.q's family when it has one, so the present thread calls it without g_vk_queue_mu; V.q otherwise, or with
+// DM_VK_PRESENT_QUEUE=0 (start-up, A/B). Android's queueBuffer waits there for the fence of the buffer queued before ("Throttling EGL Production", which a
+// Vulkan swapchain gets too), and the replay's vkQueueSubmit waited behind it on the lock. Stellar Blade's first fight on the Adreno 840 (atrace, 6 s): the
+// game presents twice a scene, the second queueBuffer sleeps up to 24 ms (p95 20.6) for the first one's blit, and the RHI thread sleeps 17% of the time
+// until the present thread wakes it ([submit hitch] queue_lock_ms 8.8 ms a scene, the driver's own vkQueueSubmit 0.06 ms). On its own queue the lock
+// wait is 0.00 ms and the same 30 s of that fight draw 27.6 and 27.9 scenes a second against 24.7 and 26.3 on one queue (two runs each, same picture)
+VkQueue g_vk_present_q;
 
 static uint64_t vk_monotonic_ns(void) {
     struct timespec now;
@@ -153,6 +160,8 @@ void vk_init(void) {
     VkQueueFamilyProperties qp[16]; if (qn > 16) qn = 16; vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &qn, qp);
     V.qf = 0; while (V.qf < qn && (qp[V.qf].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) != (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) V.qf++;
     if (V.qf == qn) die("[vk] no graphics + compute queue");
+    const char *present_queue = getenv("DM_VK_PRESENT_QUEUE");
+    uint32_t queues = qp[V.qf].queueCount > 1 && !(present_queue && !atoi(present_queue)) ? 2 : 1;   // (g_vk_present_q)
     uint32_t ne = 0; vkEnumerateDeviceExtensionProperties(V.pd, NULL, &ne, NULL);
     VkExtensionProperties *ex = calloc(ne, sizeof *ex); vkEnumerateDeviceExtensionProperties(V.pd, NULL, &ne, ex);
     const char *want[] = {"VK_KHR_swapchain", "VK_ANDROID_external_memory_android_hardware_buffer", "VK_EXT_queue_family_foreign", "VK_EXT_custom_border_color",
@@ -298,15 +307,16 @@ void vk_init(void) {
         t->pNext = (VkBaseOutStructure *)&shading;
     }
     VkPhysicalDeviceFeatures2 enf = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, ff.pNext, en};
-    float prio = 1;
-    VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, V.qf, 1, &prio};
+    float prio[2] = {1, 1};
+    VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, V.qf, queues, prio};
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &enf, 0, 1, &qci, 0, NULL, non, on, NULL};
     VKCHK(vkCreateDevice(V.pd, &dci, NULL, &V.dev));
     vkGetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)p_vkGetInstanceProcAddr(V.inst, "vkGetDeviceProcAddr");
     if (fault[0]) g_device_fault_info = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(V.dev, "vkGetDeviceFaultInfoEXT");
 #define VK_LOADD(f) f = (PFN_##f)vkGetDeviceProcAddr(V.dev, #f); if (!f) f = (PFN_##f)vkGetDeviceProcAddr(V.dev, #f "KHR"); if (!f) f = (PFN_##f)p_vkGetInstanceProcAddr(V.inst, #f);   // a promoted function by its extension's name (Vulkan 1.1 / 1.2 devices)
     VK_DEV_FNS(VK_LOADD)
-    vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
+    vkGetDeviceQueue(V.dev, V.qf, 0, &V.q); vkGetDeviceQueue(V.dev, V.qf, queues - 1, &g_vk_present_q);
+    VKLOG("presents on %s", g_vk_present_q != V.q ? "a queue of their own" : "the replay's queue");
     // FastRPC's select-based vendor listener requires low file descriptors.
     // Initialize the opted-in NPU model before allocating the guest's GPU pools.
     vk_npu_prewarm();

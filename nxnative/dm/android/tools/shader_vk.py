@@ -356,6 +356,22 @@ def optimize_spirv(source, target):
     if spirv_bindings(source.read_bytes()) != spirv_bindings(target.read_bytes()):
         raise ValueError('optimizer changed shader reflection')
 
+def trim_geometry_distances(spvs, stages, skip=()):
+    """Drop the clip and cull distances no geometry shader instruction touches from its gl_in and output blocks; returns how many shaders changed.
+
+    The translator declares eight clip and one cull distance in every per-vertex block. The runtime removes the unused ones from the vertex stage at load
+    (gfx_vk_spv_limits.inc), and a geometry stage that still declares them in gl_in then misbehaves on the Adreno 840: Stellar Blade's point-light shadow
+    pass (17 draws into a 512x512 cube) let triangles through its own per-face cull as sheets across whole faces, 400 ms of GPU time a pass and a lost
+    device; 8 ms with gl_in trimmed and every instruction of the shader unchanged. 121 of that game's 122 geometry shaders carry the slots.
+    """
+    trimmed = 0
+    for k in spvs:
+        if stages[k] != 'gs' or k in skip: continue
+        try: spvs[k] = layer_index_spv.trim_per_vertex(spvs[k], 'gs'); trimmed += 1
+        except ValueError as error:   # distances the shader really uses stay; any other shape is reported, because it keeps the slow path
+            if 'in use' not in str(error): print(f'[RED] {k} (gs): unused clip and cull distances not trimmed: {error}', flush=True)
+    return trimmed
+
 # Handle decoding: as dmsh_build.py decode_tex / decode_ubo_tex / reflect (names: <stage>_t<type>_cb<slot>_<handle>, <stage>_c<n>, <stage>_s<n>, <stage>_i…)
 TEX_BASE, IMG_BASE, IMG_SLOTS, SEPTEX_BASE, SEPTEX_SLOT0, SAMP_BASE = 0x20, 0x120, 8, 0x168, 128, 0x568
 SSBO = {'vs': 0x110, 'cs': 0x310, 'ps': 0x510, 'ts': 0x670, 'ms': 0x770}
@@ -760,6 +776,8 @@ def main():
         except ValueError as error:
             raise SystemExit(f'[RED] {k} ({stage}): {error}') from error
         print(f'{k}: carry layer varying {location}.{component} as a numeric float', flush=True)
+    trimmed = trim_geometry_distances(spvs, stages, layer_rules)   # the layer rules above trimmed theirs already
+    if trimmed: print(f'trimmed unused clip and cull distances from {trimmed} geometry shaders', flush=True)
     expression_blobs, expression_offsets = {}, {}
     for k in list(spvs):
         res_path=translated/(k+'.res.json')

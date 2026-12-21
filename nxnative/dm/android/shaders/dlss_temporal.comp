@@ -1,0 +1,83 @@
+#version 450
+// The stand-in for NVN2's DLSS (gfx_vk_exec.c dlss_temporal): accumulates the jittered input frames at the output's size.
+// The history holds colour / (1 + luma), so one very bright texel cannot outweigh its neighbours, and in alpha the weight of the samples behind it.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0) uniform sampler2D color;
+layout(set = 0, binding = 1) uniform sampler2D motion;
+layout(set = 0, binding = 2) uniform sampler2D history;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D next_history;
+layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D result;
+layout(push_constant) uniform Frame {
+    ivec2 color_base, in_size, out_size, motion_base, motion_size;
+    vec2 jitter;          // input pixels: the scene's point p is drawn at p + jitter
+    vec2 motion_jitter;   // the same for motion vectors at the input's size, 0 at the output's
+    vec2 motion_scale;    // to pixels of motion_size; current position + motion = previous position
+    float exposure;       // this frame's pre-exposure over the history's
+    float history_valid;
+} f;
+
+// The most weight the history keeps. A frame adds about 0.35 at a 2x upscale, so a still pixel averages some 30 frames and a moving one some 8
+const float STILL_WEIGHT = 12.0, MOVING_WEIGHT = 3.0;
+// How much of the local contrast the new samples may drift from the history before it is doubted, and dropped
+const float KEEP_ALL = 0.15, KEEP_NONE = 0.35;
+
+float luma(vec3 c) { return dot(c, vec3(0.25, 0.5, 0.25)); }
+vec3 squash(vec3 c) { return c / (1.0 + luma(c)); }
+vec3 expand(vec3 c) { return c / max(1.0 - luma(c), 1e-4); }
+vec3 to_ycocg(vec3 c) { return vec3(luma(c), 0.5 * (c.r - c.b), 0.5 * c.g - 0.25 * (c.r + c.b)); }
+vec3 to_rgb(vec3 c) { return vec3(c.x + c.y - c.z, c.x + c.z, c.x - c.y - c.z); }
+// A NaN or an infinity would stay in the history for good. Compared as bits: a driver may assume isnan is never true
+vec4 finite(vec4 c) { return mix(clamp(c, vec4(0.0), vec4(65000.0)), vec4(0.0), greaterThanEqual(floatBitsToUint(c) & 0x7fffffffu, uvec4(0x7f800000u))); }
+
+// Catmull-Rom in five bilinear taps (the corners weigh little and are left out)
+vec3 history_color(vec2 uv) {
+    vec2 size = vec2(f.out_size), p = uv * size, c = floor(p - 0.5) + 0.5, t = p - c;
+    vec2 w0 = t * (-0.5 + t * (1.0 - 0.5 * t)), w1 = 1.0 + t * t * (-2.5 + 1.5 * t), w2 = t * (0.5 + t * (2.0 - 1.5 * t)), w3 = t * t * (-0.5 + 0.5 * t), w12 = w1 + w2;
+    vec2 a = (c - 1.0) / size, b = (c + w2 / w12) / size, d = (c + 2.0) / size;
+    vec4 s = vec4(textureLod(history, b, 0.0).rgb, 1.0) * w12.x * w12.y;
+    s += vec4(textureLod(history, vec2(b.x, a.y), 0.0).rgb, 1.0) * w12.x * w0.y + vec4(textureLod(history, vec2(b.x, d.y), 0.0).rgb, 1.0) * w12.x * w3.y;
+    s += vec4(textureLod(history, vec2(a.x, b.y), 0.0).rgb, 1.0) * w0.x * w12.y + vec4(textureLod(history, vec2(d.x, b.y), 0.0).rgb, 1.0) * w3.x * w12.y;
+    return max(s.rgb / s.a, vec3(0.0));
+}
+
+// The history at this frame's exposure
+vec3 then(vec2 uv) { return squash(expand(textureLod(history, uv, 0.0).rgb) * f.exposure); }
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(p, f.out_size))) return;
+    vec2 uv = (vec2(p) + 0.5) / vec2(f.out_size), scale = vec2(f.out_size) / vec2(f.in_size);
+
+    // The same point in the history
+    ivec2 m = clamp(ivec2(floor(uv * vec2(f.motion_size) + f.motion_jitter)), ivec2(0), f.motion_size - 1);
+    vec2 move = texelFetch(motion, f.motion_base + m, 0).xy * f.motion_scale / vec2(f.motion_size), before = uv + move;
+    bool known = f.history_valid > 0.0 && all(greaterThanEqual(before, vec2(0.0))) && all(lessThanEqual(before, vec2(1.0)));   // (false for a NaN motion vector)
+
+    // This frame's samples around the pixel, weighted by their distance in output pixels (sharp) and in input pixels (wide, for where there is no history),
+    // and how far they are from the history at their own places
+    vec2 at = uv * vec2(f.in_size) + f.jitter;
+    ivec2 texel = ivec2(floor(at));
+    vec4 sharp = vec4(0.0), wide = vec4(0.0); float sharp_w = 0.0, wide_w = 0.0, nearest = 0.0; vec3 lo = vec3(1e9), hi = vec3(-1e9), drift = vec3(0.0);
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+        ivec2 q = texel + ivec2(x, y);
+        vec4 c = finite(texelFetch(color, f.color_base + clamp(q, ivec2(0), f.in_size - 1), 0)); c.rgb = squash(c.rgb);
+        vec2 d = vec2(q) + 0.5 - at; float w = exp(-2.29 * dot(d * scale, d * scale)), v = exp(-2.29 * dot(d, d));
+        sharp += c * w; sharp_w += w; wide += c * v; wide_w += v; nearest = max(nearest, w);
+        vec3 k = to_ycocg(c.rgb); lo = min(lo, k); hi = max(hi, k);
+        if (known) drift += k - to_ycocg(then(before + d / vec2(f.in_size)));
+    }
+
+    // What moves without a motion vector (a shadow, dust) changes these samples in the same direction; the jitter alone scatters them and averages out. Where they
+    // drifted, every pixel takes the new frame alike: 'nearest' differs from one pixel to the next and drew combs along Stellar Blade's moving shadows
+    vec3 span = hi - lo + 0.05, part = abs(drift) / 9.0 / vec3(span.x, vec2(max(span.x, max(span.y, span.z))));
+    float keep = known ? 1.0 - smoothstep(KEEP_ALL, KEEP_NONE, max(part.x, max(part.y, part.z))) : 0.0, weight = 0.0;
+    vec4 now = mix(wide / wide_w, sharp / sharp_w, keep); vec3 old = now.rgb;
+    if (keep > 0.0) {
+        weight = min(textureLod(history, before, 0.0).a, mix(STILL_WEIGHT, MOVING_WEIGHT, min(length(move * vec2(f.out_size)), 1.0)));
+        old = to_rgb(clamp(to_ycocg(squash(expand(history_color(before)) * f.exposure)), lo, hi));
+    }
+    vec3 mixed = max(mix(old, now.rgb, mix(1.0, nearest / (weight + nearest), keep)), vec3(0.0));
+    imageStore(next_history, p, vec4(mixed, weight * keep + nearest));
+    imageStore(result, p, vec4(expand(mixed), now.a));
+}

@@ -39,6 +39,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
             x(0x988, InstName.Sts, AStLocalShared, N, writesRd: false);
             x(0x38c, InstName.Atoms, AAtoms, N);
             x(0x38d, InstName.Atoms, AAtomsCas, N);
+            x(0xf8c, InstName.Atoms, AAtomsOne, N, writesRd: false);
             x(0x992, InstName.Membar, AMembar, N, writesRd: false);
             x(0x9ab, InstName.Membar, AErrbar, N, writesRd: false);
 
@@ -433,6 +434,24 @@ namespace Ryujinx.Graphics.Shader.Instructions
             Operand res = EmitAtomicOp(context, StorageKind.SharedMemory, (AtomOp)x.Bits(87, 91), (AtomSize)x.Bits(73, 76), Const(context.ResourceManager.SharedMemoryId), offset, value);
 
             ASet(context, x, res);
+        }
+
+        // 0xf8c: ATOMS with no data register and no result, on [Ra + offset] as 0x38c's: counts one. Stellar Blade's 256-bin counting shader (c7907bd589c55a4e:
+        // each thread clears 10 counters, runs this on counter texel * 10 + thread % 10 for four texels a pass, then adds each row of 10 into an image) has
+        // nothing else it could add. All 5 uses in the game have Rd RZ, the uniform register at 64..70 URZ, operation 10 at 87..91 and size 0; the
+        // meaning is read from that shader, not from a disassembler, so any other encoding stays unimplemented
+        public static void AAtomsOne(EmitterContext context)
+        {
+            AmpereOp x = new(context.CurrOp);
+            if (x.Rd != RegisterConsts.RegisterZeroIndex || x.Bits(64, 70) != RegisterConsts.UniformZeroIndex || x.Bits(87, 91) != 10 || x.Bits(73, 76) != 0)
+            {
+                AUnsupported(context);
+            }
+
+            Operand ra = x.Ra >= RegisterConsts.RegisterZeroIndex ? Const(0) : AStride(context, x, Register(x.Ra, RegisterType.Gpr));
+            Operand offset = context.ShiftRightU32(context.IAdd(ra, Const((int)x.SignedField(40, 64))), Const(2));
+
+            context.AtomicAdd(StorageKind.SharedMemory, Const(context.ResourceManager.SharedMemoryId), offset, Const(1));
         }
 
         // MEMBAR: the order of this thread's memory operations

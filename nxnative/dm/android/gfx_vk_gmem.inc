@@ -2,7 +2,7 @@
 // Included by gfx_vk_core.c: allocations stay in submission scratch, and pool
 // buffers retire through the existing deferred-free queue.
 static struct {
-    uint64_t map_builds, map_ns, waits, wait_ns, publish_ns, coherent_waits, logged_pages;
+    uint64_t map_builds, map_ns, waits, wait_ns, publish_ns, coherent_waits, logged_pages, skipped;
 } g_gmem_timing;
 
 void vk_gmem_report(uint64_t frame) {
@@ -12,13 +12,13 @@ void vk_gmem_report(uint64_t frame) {
     previous_frame = frame;
     if (g_gmem_timing.waits || g_gmem_timing.map_builds) {
         double frame_ns_per_ms = frames * 1000000.0;
-        VKLOG("raw global memory over %llu frames ending at %llu: %.2f map builds/frame (%.2f ms/frame), %.2f host waits/frame (%.2f ms/frame), %.2f ms/frame publishing; %llu of %llu waits used coherent maps, %llu logged pages",
+        VKLOG("raw global memory over %llu frames ending at %llu: %.2f map builds/frame (%.2f ms/frame), %.2f host waits/frame (%.2f ms/frame), %.2f ms/frame publishing; %llu of %llu waits used coherent maps, %llu logged pages, %llu waits skipped",
               (unsigned long long)frames, (unsigned long long)frame,
               (double)g_gmem_timing.map_builds / frames, g_gmem_timing.map_ns / frame_ns_per_ms,
               (double)g_gmem_timing.waits / frames, g_gmem_timing.wait_ns / frame_ns_per_ms,
               g_gmem_timing.publish_ns / frame_ns_per_ms,
               (unsigned long long)g_gmem_timing.coherent_waits, (unsigned long long)g_gmem_timing.waits,
-              (unsigned long long)g_gmem_timing.logged_pages);
+              (unsigned long long)g_gmem_timing.logged_pages, (unsigned long long)g_gmem_timing.skipped);
         memset(&g_gmem_timing, 0, sizeof g_gmem_timing);
     }
 }
@@ -201,9 +201,14 @@ void vk_gmem_finish(void) {
     g_vk_sparse_write_epoch++;
     vksub_t *s=cur();
     static unsigned listed;if(!g_x_gmem_pages)listed=0;
-    if(g_x_gmem_nowait && !g_x_gmem_pages && vk_gmem_coherent()){
-        static int said;if(!said++)VKLOG("raw global writes: coherent map, not waited for (DM_VK_X_GMEM_NOWAIT)");
-        s->ngmem_logs=0;return;
+    // DM_VK_GMEM_WAIT=0, or DM_VK_X_GMEM_NOWAIT=1 (the same switch, both live, an experiment, may draw wrong): no wait when the map is coherent. Every pool is then zero-copy, the stores land in guest memory in
+    // queue order and nothing is copied back, so the wait only puts them before the replay's later CPU reads (handle words, CPU copies). Stellar Blade on the
+    // Adreno 840 waits here 4 to 13 times for each scene it draws, 40 to 50 ms of the 71 ms the scene's replay takes. Skipping takes its still
+    // beach from 14 to 30 scenes a second (the game's cap) and its first fight from 12 to 25, with the same picture in both. Right only while no CPU read depends
+    // on a raw store still in flight, which nothing checks yet: the default waits. Not while DM_VK_X_GMEM_PAGES logs the pages.
+    if (g_x_gmem_nowait && !g_x_gmem_pages && vk_gmem_coherent()) {
+        static int said; if (!said++) VKLOG("raw global writes: host wait skipped for coherent maps (DM_VK_GMEM_WAIT=0 / DM_VK_X_GMEM_NOWAIT=1, an experiment)");
+        s->ngmem_logs = 0; g_gmem_timing.skipped++; return;
     }
     // The destinations are GPU data. Until we have a proven dependency model,
     // resolve them before another replay operation can take a CPU shadow or
