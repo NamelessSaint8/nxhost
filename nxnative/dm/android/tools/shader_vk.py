@@ -129,7 +129,8 @@ def captured(d):
         if hashlib.sha256(key_control + code).hexdigest()[:16] != nm[:16]: print(f'[RED] capture {nm}: its content does not hash to its name', flush=True); continue
         st = 'cs' if code[:4] == bytes.fromhex('79563412') else SPH_STAGE.get(struct.unpack_from('<I', code, 0x30)[0] >> 10 & 0xf) if code[:4] == bytes.fromhex('78563412') and len(code) > 0x80 else None
         if dmsh_ampere.is_nvn2(ctl):
-            native = dmsh_nvn2_mesh.metadata(ctl, code)
+            try: native = dmsh_nvn2_mesh.metadata(ctl, code)
+            except ValueError as e: print(f'[RED] capture {nm}: {e}', flush=True); continue   # one refused capture (Ocarina of Time: non-triangle mesh output) used to end the whole run, porter's re-port included
             st = 'cs' if native or len(ctl) > 0x56 and ctl[0x56] == 5 else SPH_STAGE.get(struct.unpack_from('<I', code)[0] >> 10 & 0xf) if len(code) >= 4 else None
         if not st: print(f'[RED] capture {nm}: no stage in its code area header', flush=True); continue
         rec = bytearray(b'BTCDBTCD' + bytes(0x30)); struct.pack_into('<2I', rec, 0x28, len(ctl), len(code)); rec += code + ctl
