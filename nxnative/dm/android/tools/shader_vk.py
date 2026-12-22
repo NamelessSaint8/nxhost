@@ -26,6 +26,7 @@ import shadow_pool   # noqa: E402
 import ampere_attribute_bridge   # noqa: E402
 import layer_index_spv   # noqa: E402
 import nvn2_ubo_handles   # noqa: E402
+import not_compare_spv   # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('pkg'); ap.add_argument('out')
@@ -813,6 +814,7 @@ def main():
                     fails['atlas wrap: '+str(error)] += 1
                     print(f'[RED] {k}: atlas wrap rejected ({error})', flush=True)
                     del spvs[k]
+    negations = negated = 0
     for k in keys:
         if k not in spvs: continue
         spv = formatless_image_capabilities(spvs.pop(k))[0]; res_p = translated / (k + '.res.json')
@@ -872,6 +874,10 @@ def main():
         if st in ('ts', 'ms') and any(e['kind'] == '?' for e in cl):
             raise ValueError(f'{k}: unclassified native task/mesh bindings: {cl}')
         for e in cl: kinds_all[e['kind']] += 1
+        # After the last rebuild of a module (atlas wrap, sparse access, pool lookups), so that none brings the shape back, and before its reflection is read.
+        # Not validated per module: the rewrite puts one instruction in another's place with the same result, and the 1,035 changed modules of a 1,513 sample
+        # of Stellar Blade's all pass spirv-val.
+        spv, flipped = not_compare_spv.lower(spv); negations += flipped; negated += bool(flipped)
         # header words 2-4: a compute shader's local size; a vertex shader's input locations (all, signed int, unsigned int); a pixel shader's output locations
         hdr3 = (local or jobs[k].get('local') or [1, 1, 1]) if st in ('cs', 'ts', 'ms') else io[1] if st == 'vs' else io[3] if st == 'ps' else [0, 0, 0]
         info = jobs[k].get('nvn2_mesh')
@@ -889,6 +895,7 @@ def main():
             print(f'[RED] {k}: reflection does not fit the bundle ABI ({e})', flush=True)
             continue
         entries.append((int(k, 16), STAGES[st], spv, refl, flags))
+    if negated: print(f'negations of a shared compare written as the opposite compare: {negations} in {negated} shaders', flush=True)
     entries.sort(key=lambda e: e[0])
     size = write_bundle(a.out, entries)
     print(f'{len(entries)} of {len(keys)} shaders → {a.out} ({size / 2**20:.1f} MB); failed: {dict(fails)}; unparseable: {dict(unparseable)}; binding kinds: {dict(kinds_all)}')

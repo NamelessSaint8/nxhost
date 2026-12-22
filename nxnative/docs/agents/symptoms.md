@@ -944,6 +944,7 @@ One line per symptom in the [subsystem references](../reference/): what you see 
 - a native cooperative convolution passes integer fixtures and memory canaries but differs from the float32 FMA/K16 helper on fractional tensors. → [Native F16 cooperative matrices round products and additions separately](../reference/shaders.md#native-f16-cooperative-matrices-round-products-and-additions-separately)
 - a native convolution takes roughly four times longer through the raw game kernel than through a direct-buffer kernel, even with no published write-log pages. → [Inactive multi-probe atomic logging slows a cooperative kernel](../reference/shaders.md#inactive-multi-probe-atomic-logging-slows-a-cooperative-kernel)
 - an NVN2 mesh shader fails translation on opcode `0x243`; its depth partner can still draw while the material mesh is absent. → [Ampere unsigned-byte F2IP conversion is missing](../reference/shaders.md#ampere-unsigned-byte-f2ip-conversion-is-missing)
+- hair that should be dark is silver or white, coloured suits are grey or chalk white, ground decals are missing and the ground washes out, although the G-buffer's base colour is right: a shader takes a branch its condition excludes. → [A negated compare with other users reads wrong on Adreno](../reference/shaders.md#a-negated-compare-with-other-users-reads-wrong-on-adreno)
 
 ## Cheats on a Switch
 
