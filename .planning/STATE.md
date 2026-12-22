@@ -281,6 +281,8 @@ Items acknowledged and deferred at milestone close, most recent first:
 | Category | Item | Status | Deferred At | Milestone |
 |----------|------|--------|-------------|-----------|
 | *(none)* | | | | |
+| fast | Android missing-shader log and capture without the 256-key cap (nvn_hmap under a mutex): Ocarina of Time logged 330 keys on the woods run; the 88 skipped on the stream route fixed white Link (tn27b) | 2026-12-21 | 045b086c | - |
+| fast | shader_vk.py skips a capture whose NVN2 mesh layout is refused ([RED] line) instead of ending the cook and the re-port; tests/test_shader_vk_capture.py | 2026-12-22 | adeac4a9 | - |
 
 ## Session Continuity
 
