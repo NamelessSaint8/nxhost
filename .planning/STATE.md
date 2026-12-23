@@ -5,10 +5,10 @@ current_phase: 12
 current_phase_name: One command that verifies a change
 status: planning
 stopped_at: Completed 11-03-PLAN.md
-last_updated: "2026-12-22T23:00:01.155Z"
+last_updated: "2026-12-23T02:32:14.964Z"
 last_activity: 2026-11-23
 last_activity_desc: Phase 13 closed in the roadmap; Phases 1, 2, 11 and 13 complete of 14
-state_head: 38567a7958802c5bf783b4c7fa0f65c060c6d2d3
+state_head: 52ee51aec1d2b8dad0810aa962bdf36419b55883
 progress:
   total_phases: 14
   completed_phases: 4
@@ -274,6 +274,7 @@ None yet.
 | fast | Android: while shaders are looked up, one block of the shader bundle is read every 2 s so removable storage stays awake (`DM_VK_STORAGE_AWAKE=0` turns it off); on the Y700 a microSD left alone for 5 s took 0.73-0.80 s for its next 4 KB read (11-57 ms awake) and Stellar Blade froze 0.85 s at a compute shader's first use in 15 of 17 runs; with a shell loop reading a block every 2 s the same read took 3.4 ms; in the app on the Y700 (three rounds each way at the still beach): no stall with it on (longest frame 53-62 ms), a 0.90-0.93 s frame in 2 of 3 rounds with it off | 2026-12-18 | branch feat/android-stellar-blade-nvn2 | - |
 | fast | Android debug aids: `DM_VK_SPV_ALT` now takes a shader's file for every pipeline (it skipped skinned meshes, whose bone indices arrive as integers; the file declares them itself) and `DM_VK_UBO_DUMP` also writes each buffer texture, the index data and each vertex stream of the logged shader's draws; a pass trace names each attribute's own stream. Run on the Y700 with Stellar Blade: the dumps (126 files a capture) place both cloth-simulated meshes at Eve's back, the masked ponytail and the suit's translucent back piece, where the picture has them, and a flat-colour file for the back piece's fragment shader was taken live and dropped again | 2026-12-18 | branch feat/android-stellar-blade-nvn2 | - |
 | 261222-ovg | Android Vulkan cook: the negation of a shared compare as the opposite compare (not_compare_spv.py); Stellar Blade's silver hair on the Adreno 840 is dark, 0 of about 1,380 hair pixels lit white against a third; with all shaders through it suit colours and ground decals too | 2026-12-22 | aa2882ea | [261222-ovg-the-negation-of-a-shared-compare-as-the-](./quick/261222-ovg-the-negation-of-a-shared-compare-as-the-/) |
+| 261222-s7r | Android stand-in for NVN2's DLSS: a pass over the depth (dlss_dots.comp) marks the dot patterns of masked hair by the spread of their dots, and dlss_temporal.comp takes the frame as an even mean there (DM_VK_DLSS_DOTS, live); Stellar Blade's hair on the Y700 has smooth edges, 4.41 -> 4.00 levels from the 3x3 mean around Eve, for 0.4 ms of GPU a frame | 2026-12-22 | df5692ea | [261222-s7r-even-out-dot-patterns-in-the-dlss-stand-](./quick/261222-s7r-even-out-dot-patterns-in-the-dlss-stand-/) |
 
 ## Deferred Items
 
