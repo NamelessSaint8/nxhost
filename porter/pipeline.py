@@ -565,7 +565,7 @@ class Port:
         PROG.stage('Vulkan shaders', step='building the translator')
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
-        shader_tools = [DM / 'android/tools' / name for name in ('shader_vk.py', 'layer_index_spv.py', 'nvn2_ubo_handles.py', 'dmsv_pad.py', 'not_compare_spv.py')]
+        shader_tools = [DM / 'android/tools' / name for name in ('shader_vk.py', 'layer_index_spv.py', 'nvn2_ubo_handles.py', 'dmsv_pad.py', 'not_compare_spv.py', 'lane_reduce_spv.py')]
         key = nsp.fingerprint(nsp.package_key(pkg), ('files', shader_tools + nsp.tool_files(NXNATIVE)), ('files', nsp.profile_files(self.g)), xkey,
                               ('files', sorted(cap.glob('*.bin'))))
         if self.dmsv.is_file() and (note := nsp.reused(kf, key)) is not None:

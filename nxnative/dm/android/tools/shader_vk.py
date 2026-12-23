@@ -27,6 +27,7 @@ import ampere_attribute_bridge   # noqa: E402
 import layer_index_spv   # noqa: E402
 import nvn2_ubo_handles   # noqa: E402
 import not_compare_spv   # noqa: E402
+import lane_reduce_spv   # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('pkg'); ap.add_argument('out')
@@ -816,7 +817,7 @@ def main():
                     fails['atlas wrap: '+str(error)] += 1
                     print(f'[RED] {k}: atlas wrap rejected ({error})', flush=True)
                     del spvs[k]
-    negations = negated = 0
+    negations = negated = walks = 0
     for k in keys:
         if k not in spvs: continue
         spv = formatless_image_capabilities(spvs.pop(k))[0]; res_p = translated / (k + '.res.json')
@@ -880,6 +881,7 @@ def main():
         # Not validated per module: the rewrite puts one instruction in another's place with the same result, and the 1,035 changed modules of a 1,513 sample
         # of Stellar Blade's all pass spirv-val.
         spv, flipped = not_compare_spv.lower(spv); negations += flipped; negated += bool(flipped)
+        spv, reduced = lane_reduce_spv.lower(spv); walks += reduced
         # header words 2-4: a compute shader's local size; a vertex shader's input locations (all, signed int, unsigned int); a pixel shader's output locations
         hdr3 = (local or jobs[k].get('local') or [1, 1, 1]) if st in ('cs', 'ts', 'ms') else io[1] if st == 'vs' else io[3] if st == 'ps' else [0, 0, 0]
         info = jobs[k].get('nvn2_mesh')
@@ -899,6 +901,7 @@ def main():
         entries.append((int(k, 16), STAGES[st], spv, refl, flags))
     if unread: print(f'[RED] {sum(unread.values())} texture reads of {len(unread)} shaders have no handle the translator can trace and read 0: {" ".join(sorted(unread)[:20])}', flush=True)
     if negated: print(f'negations of a shared compare written as the opposite compare: {negations} in {negated} shaders', flush=True)
+    if walks: print(f'lane walks written as clustered subgroup operations: {walks}', flush=True)
     entries.sort(key=lambda e: e[0])
     size = write_bundle(a.out, entries)
     print(f'{len(entries)} of {len(keys)} shaders → {a.out} ({size / 2**20:.1f} MB); failed: {dict(fails)}; unparseable: {dict(unparseable)}; binding kinds: {dict(kinds_all)}')
