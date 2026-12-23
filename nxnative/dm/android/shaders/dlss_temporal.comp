@@ -8,13 +8,15 @@ layout(set = 0, binding = 1) uniform sampler2D motion;
 layout(set = 0, binding = 2) uniform sampler2D history;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D next_history;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D result;
+layout(set = 0, binding = 5) uniform sampler2D dots;   // dlss_dots.comp: how much of a dot pattern each input pixel is in. As large as the output, written as far as the input
 layout(push_constant) uniform Frame {
-    ivec2 color_base, in_size, out_size, motion_base, motion_size;
+    ivec2 color_base, in_size, out_size, motion_base, motion_size, depth_base;
     vec2 jitter;          // input pixels: the scene's point p is drawn at p + jitter
     vec2 motion_jitter;   // the same for motion vectors at the input's size, 0 at the output's
     vec2 motion_scale;    // to pixels of motion_size; current position + motion = previous position
     float exposure;       // this frame's pre-exposure over the history's
     float history_valid;
+    float dots;           // the share of its depth by which a sample stands out as a dot (dlss_dots.comp); 0: there is no depth to tell by, and 'dots' is not read
 } f;
 
 // The most weight the history keeps. A frame adds about 0.35 at a 2x upscale, so a still pixel averages some 30 frames and a moving one some 8
@@ -72,7 +74,22 @@ void main() {
     // drifted, every pixel takes the new frame alike: 'nearest' differs from one pixel to the next and drew combs along Stellar Blade's moving shadows
     vec3 span = hi - lo + 0.05, part = abs(drift) / 9.0 / vec3(span.x, vec2(max(span.x, max(span.y, span.z))));
     float keep = known ? 1.0 - smoothstep(KEEP_ALL, KEEP_NONE, max(part.x, max(part.y, part.z))) : 0.0, weight = 0.0;
-    vec4 now = mix(wide / wide_w, sharp / sharp_w, keep); vec3 old = now.rgb;
+    vec4 now = mix(wide / wide_w, sharp / sharp_w, keep);
+    // A dot pattern the game left for DLSS to blend (masked hair, drawn as other dots every frame): 'sharp' takes whole dots at the pixels they fall on, and the history limits
+    // then let the dots through, so hair came out ragged and grainy. There the frame counts as a mean of its samples 2 input pixels wide, the same at every pixel, and
+    // 'nearest' as its mean over the jitter (0.34 at 2x). The doubt and the limits stay as they are: with the history forced to stay, a shot cut the game did not flag left
+    // square blocks around sparks. Stellar Blade, recorded inputs, mean distance of the hair's luma from its 3x3 mean in 8-bit levels: 2.68 to 1.40 in a close-up (the rest
+    // of the picture 0.49 as before), 5.81 to 3.80 standing, 4.21 to 3.33 walking. A tent, not a box: of a pattern 5 pixels long a 3-wide box leaves 3% of the contrast, the tent 1.5%
+    float pattern = f.dots > 0.0 ? textureLod(dots, clamp(at, vec2(0.5), vec2(f.in_size) - 0.5) / vec2(textureSize(dots, 0)), 0.0).r : 0.0;
+    if (pattern > 0.0) {
+        ivec2 first = ivec2(floor(at - 0.5)) - 1; vec4 even = vec4(0.0);
+        for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
+            ivec2 q = first + ivec2(x, y); vec2 w = max(1.0 - abs(vec2(q) + 0.5 - at) / 2.0, 0.0);
+            even += vec4(squash(finite(texelFetch(color, f.color_base + clamp(q, ivec2(0), f.in_size - 1), 0)).rgb), 1.0) * w.x * w.y;
+        }
+        now.rgb = mix(now.rgb, even.rgb / even.a, pattern); nearest = mix(nearest, min(1.372 / (scale.x * scale.y), 1.0), pattern);
+    }
+    vec3 old = now.rgb;
     if (keep > 0.0) {
         weight = min(textureLod(history, before, 0.0).a, mix(STILL_WEIGHT, MOVING_WEIGHT, min(length(move * vec2(f.out_size)), 1.0)));
         old = to_rgb(clamp(to_ycocg(squash(expand(history_color(before)) * f.exposure)), lo, hi));
