@@ -8,7 +8,7 @@ from pathlib import Path
 
 DM = Path(__file__).resolve().parents[1] / 'nxnative/dm'
 SOURCE = (DM / 'android/gfx_vk_exec.c').read_text()
-SHADERS = [(DM / 'android/shaders' / n).read_text() for n in ('dlss_temporal.comp', 'dlss_dots.comp')]
+SHADER = (DM / 'android/shaders/dlss_temporal.comp').read_text()
 
 HARNESS = r'''
 #include <assert.h>
@@ -25,10 +25,10 @@ typedef struct { const tex_t *src, *dst; region sr, dr; uint32_t flags; } p_copy
 @P_DLSS@
 #define H(T, n) ((T)(uintptr_t)(n))
 static struct { VkDevice dev; VkPhysicalDevice pd; } V;
-static const uint32_t dlss_temporal_comp_spv[1], dlss_dots_comp_spv[2];
-static uintptr_t handles = 1000; static int created, freed, spatial, dispatches, blits, marked; static uint32_t groups[2], dot_groups[2];
-static struct { int32_t color_base[2], in_size[2], out_size[2], motion_base[2], motion_size[2], depth_base[2]; float jitter[2], motion_jitter[2], motion_scale[2], exposure, history_valid, dots; } k;
-static VkImageView bound[8]; static VkImage view_of[4096], blitted; static VkImageBlit blit; static VkPipeline pipeline;
+static const uint32_t dlss_temporal_comp_spv[1];
+static uintptr_t handles = 1000; static int created, freed, spatial, dispatches, blits; static uint32_t groups[2];
+static struct { int32_t color_base[2], in_size[2], out_size[2], motion_base[2], motion_size[2], depth_base[2]; float jitter[2], motion_jitter[2], motion_scale[2], exposure, history_valid, depth_far; } k;
+static VkImageView bound[8]; static VkImage view_of[4096], blitted; static VkImageBlit blit;
 #define VKCHK(x) assert((x) == VK_SUCCESS)
 #define VKRED_ONCE(id, ...) ((void)0)
 static void VKLOG(const char *f, ...) {}
@@ -55,36 +55,33 @@ VkResult vkCreatePipelineLayout(VkDevice d, const VkPipelineLayoutCreateInfo *i,
 VkResult vkCreateSampler(VkDevice d, const VkSamplerCreateInfo *i, const VkAllocationCallbacks *a, VkSampler *o) { assert(i->magFilter == VK_FILTER_LINEAR && i->addressModeU == VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE); *o = H(VkSampler, 1); return 0; }
 VkResult vkCreateShaderModule(VkDevice d, const VkShaderModuleCreateInfo *i, const VkAllocationCallbacks *a, VkShaderModule *o) { *o = H(VkShaderModule, i->codeSize); return 0; }
 void vkDestroyShaderModule(VkDevice d, VkShaderModule m, const VkAllocationCallbacks *a) {}
-VkResult vkCreateComputePipelines(VkDevice d, VkPipelineCache c, uint32_t n, const VkComputePipelineCreateInfo *i, const VkAllocationCallbacks *a, VkPipeline *o) { *o = H(VkPipeline, (uintptr_t)i->stage.module); return 0; }   // (the shader's size: 4 dlss_temporal.comp, 8 dlss_dots.comp)
+VkResult vkCreateComputePipelines(VkDevice d, VkPipelineCache c, uint32_t n, const VkComputePipelineCreateInfo *i, const VkAllocationCallbacks *a, VkPipeline *o) { *o = H(VkPipeline, 1); return 0; }
 void vkUpdateDescriptorSets(VkDevice d, uint32_t n, const VkWriteDescriptorSet *w, uint32_t m, const VkCopyDescriptorSet *c) { assert(n == 8); for (uint32_t i = 0; i < n; i++) { assert(w[i].dstBinding == i && w[i].pImageInfo->imageView); bound[i] = w[i].pImageInfo->imageView; } }
-void vkCmdBindPipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) { pipeline = p; }
+void vkCmdBindPipeline(VkCommandBuffer c, VkPipelineBindPoint b, VkPipeline p) {}
 void vkCmdBindDescriptorSets(VkCommandBuffer c, VkPipelineBindPoint b, VkPipelineLayout l, uint32_t f, uint32_t n, const VkDescriptorSet *s, uint32_t m, const uint32_t *o) {}
 void vkCmdPushConstants(VkCommandBuffer c, VkPipelineLayout l, VkShaderStageFlags s, uint32_t o, uint32_t n, const void *p) { assert(n == sizeof k); memcpy(&k, p, n); }
-// The dots are marked before the frame that reads them is resolved
-void vkCmdDispatch(VkCommandBuffer c, uint32_t x, uint32_t y, uint32_t z) {
-    if (pipeline == H(VkPipeline, 8)) { assert(marked++ == dispatches && k.dots > 0); dot_groups[0] = x; dot_groups[1] = y; return; }
-    assert(pipeline == H(VkPipeline, 4) && marked == (k.dots > 0 ? dispatches + 1 : dispatches)); marked = ++dispatches; groups[0] = x; groups[1] = y;
-}
+void vkCmdDispatch(VkCommandBuffer c, uint32_t x, uint32_t y, uint32_t z) { dispatches++; groups[0] = x; groups[1] = y; }
 void vkCmdBlitImage(VkCommandBuffer c, VkImage s, VkImageLayout a, VkImage d, VkImageLayout b, uint32_t n, const VkImageBlit *r, VkFilter f) { assert(s == view_of[(uintptr_t)bound[4]]); blits++; blitted = d; blit = *r; }
 '''
 
 MAIN = r'''
-static VkImageView wrote;
-static int temporal(const p_dlss *c) { int s = spatial, d = dispatches, b = blits; dlss(c); assert(dispatches - d == blits - b && dispatches - d + spatial - s == 1); wrote = bound[3]; return dispatches - d; }
+static VkImageView wrote, saw;
+static int temporal(const p_dlss *c) { int s = spatial, d = dispatches, b = blits; dlss(c); assert(dispatches - d == blits - b && dispatches - d + spatial - s == 1); wrote = bound[3]; saw = bound[7]; return dispatches - d; }
 int main(void) {
     tex_t in = {{1, 1, 1, 640, 360, 0}}, motion = {{1, 1, 1, 1280, 720, 0}}, small = {{1, 1, 1, 640, 360, 0}}, out = {{1, 1, 1, 1280, 720, 0}}, big = {{1, 1, 1, 1920, 1080, 0}};
     p_dlss c = {.tex = {[DLSS_COLOR] = &in, [DLSS_MOTION] = &motion, [DLSS_OUTPUT] = &out}, .net = 7, .iw = 640, .ih = 360, .ow = 1280, .oh = 720, .mv = {1, 1}, .jitter = {.25f, -.5f}, .pre_exposure = 2, .flags = 8};
     // The first frame has no history. The next reads what it wrote, at this frame's exposure
-    assert(temporal(&c) && !k.history_valid && created == 4 && groups[0] == 160 && groups[1] == 90 && blitted == vk_tex(&out)->img);
+    assert(temporal(&c) && !k.history_valid && created == 5 && groups[0] == 160 && groups[1] == 90 && blitted == vk_tex(&out)->img);
     assert(k.in_size[0] == 640 && k.out_size[1] == 720 && k.motion_size[0] == 1280 && k.jitter[1] == -.5f && !k.motion_jitter[0] && !k.motion_jitter[1]);
-    VkImageView last = wrote; c.pre_exposure = 3;
-    assert(temporal(&c) && k.history_valid == 1 && k.exposure == 1.5f && bound[2] == last && bound[3] != last && created == 4);
-    last = wrote; assert(temporal(&c) && bound[2] == last && bound[3] != last && k.exposure == 1);
+    VkImageView last = wrote, seen = saw; c.pre_exposure = 3;   // (and what it saw of each place, the image that goes with the history)
+    assert(temporal(&c) && k.history_valid == 1 && k.exposure == 1.5f && bound[2] == last && bound[3] != last && bound[6] == seen && bound[7] != seen && created == 5);
+    last = wrote; seen = saw; assert(temporal(&c) && bound[2] == last && bound[3] != last && bound[6] == seen && bound[7] != seen && k.exposure == 1);
+    for (int i = 0; i < 8; i++) for (int j = 0; j < i; j++) assert(bound[i] != bound[j] || (!j && i == 5));   // five images of its own, the colour in the depth's place
     // A reset, another network in between, another output size
     c.reset = 1; assert(temporal(&c) && !k.history_valid); c.reset = 0; assert(temporal(&c) && k.history_valid); last = wrote;
-    c.net = 8; assert(temporal(&c) && !k.history_valid && created == 8); c.net = 7; assert(temporal(&c) && k.history_valid && bound[2] == last);
+    c.net = 8; assert(temporal(&c) && !k.history_valid && created == 10); c.net = 7; assert(temporal(&c) && k.history_valid && bound[2] == last);
     c.tex[DLSS_OUTPUT] = &big; c.ow = 1920; c.oh = 1080; c.base[DLSS_OUTPUT][0] = 1; assert(!temporal(&c));   // outside its texture: scaled by itself
-    c.base[DLSS_OUTPUT][0] = 0; c.ow = 960; c.oh = 540; c.base[DLSS_OUTPUT][0] = 960; assert(temporal(&c) && !k.history_valid && freed == 4 && blit.dstOffsets[0].x == 960 && blit.dstOffsets[1].x == 1920 && !blit.srcOffsets[0].x);
+    c.base[DLSS_OUTPUT][0] = 0; c.ow = 960; c.oh = 540; c.base[DLSS_OUTPUT][0] = 960; assert(temporal(&c) && !k.history_valid && freed == 5 && blit.dstOffsets[0].x == 960 && blit.dstOffsets[1].x == 1920 && !blit.srcOffsets[0].x);
     c.base[DLSS_OUTPUT][0] = 0; c.tex[DLSS_OUTPUT] = &out; c.ow = 1280; c.oh = 720; assert(temporal(&c) && !k.history_valid); assert(temporal(&c) && k.history_valid);
     // Motion vectors at the input's size carry its jitter: by the network's flag or by their texture's size
     c.flags |= 2; assert(temporal(&c) && k.motion_size[0] == 640 && k.motion_jitter[0] == .25f); c.flags &= ~2u;
@@ -96,17 +93,15 @@ int main(void) {
     vk_tex(&out)->fmt = 0; assert(!temporal(&c)); vk_tex(&out)->fmt = 1;   // a format no blit can write
     // A fifth network takes the place of the one unused for longest (8)
     int n = created; for (uint64_t i = 20; i < 22; i++) { c.net = i; assert(temporal(&c) && !k.history_valid); }
-    c.net = 7; assert(temporal(&c) && !k.history_valid); assert(temporal(&c) && k.history_valid && created == n + 8);
-    c.net = 30; assert(temporal(&c) && !k.history_valid && created == n + 8); c.net = 8; assert(temporal(&c) && !k.history_valid);
-    // The dot patterns are marked from a depth that covers the input, into an image of the history that the frame then samples. Without one the colour stands in, unread
+    c.net = 7; assert(temporal(&c) && !k.history_valid); assert(temporal(&c) && k.history_valid && created == n + 10);
+    c.net = 30; assert(temporal(&c) && !k.history_valid && created == n + 10); c.net = 8; assert(temporal(&c) && !k.history_valid);
+    // The depth tells uncovered places by, reversed or not by the network's flag. Without a single-sample 2D one that covers the input the colour stands in, unread
     tex_t depth = {{1, 130, 1, 641, 360, 0}}, layers = {{1, 130, 4, 641, 360, 0}};
-    assert(!k.dots && !dot_groups[0] && bound[6] == bound[0] && bound[5] == bound[7] && bound[5] != bound[2] && bound[5] != bound[3] && bound[5] != bound[4]);
-    c.tex[DLSS_DEPTH] = &depth; c.base[DLSS_DEPTH][0] = 1;
-    assert(temporal(&c) && k.dots == 0.001f && k.depth_base[0] == 1 && !k.depth_base[1] && dot_groups[0] == 80 && dot_groups[1] == 45 && bound[6] == H(VkImageView, (uintptr_t)vk_tex(&depth)->img) && bound[5] == bound[7]);
-    setenv("DM_VK_DLSS_DOTS", "0.0005", 1); assert(temporal(&c) && k.dots == 0.0005f); setenv("DM_VK_DLSS_DOTS", "0", 1); assert(temporal(&c) && !k.dots && bound[6] == bound[0]); unsetenv("DM_VK_DLSS_DOTS");
-    c.base[DLSS_DEPTH][0] = 2; assert(temporal(&c) && !k.dots); c.base[DLSS_DEPTH][0] = 1;   // it does not cover the input
-    c.tex[DLSS_DEPTH] = &layers; assert(temporal(&c) && !k.dots); c.tex[DLSS_DEPTH] = &depth; assert(temporal(&c) && k.dots && k.history_valid);
-    c.iw = 1281; assert(!temporal(&c)); in.d.width = motion.d.width = 1281; c.tex[DLSS_DEPTH] = &motion; c.base[DLSS_DEPTH][0] = 0; assert(temporal(&c) && !k.dots && k.in_size[0] == 1281);   // an input larger than the image of the dots
+    assert(k.depth_far < 0 && bound[5] == bound[0]); c.tex[DLSS_DEPTH] = &depth; c.base[DLSS_DEPTH][0] = 1;
+    assert(temporal(&c) && !k.depth_far && k.depth_base[0] == 1 && !k.depth_base[1] && bound[5] == H(VkImageView, (uintptr_t)vk_tex(&depth)->img));
+    c.flags &= ~8u; assert(temporal(&c) && k.depth_far == 1); c.flags |= 8;
+    c.base[DLSS_DEPTH][0] = 2; assert(temporal(&c) && k.depth_far < 0); c.base[DLSS_DEPTH][0] = 1;   // it does not cover the input
+    c.tex[DLSS_DEPTH] = &layers; assert(temporal(&c) && k.depth_far < 0); c.tex[DLSS_DEPTH] = &depth; assert(temporal(&c) && !k.depth_far && k.history_valid);
     return 0;
 }
 '''
@@ -132,10 +127,9 @@ class DlssTemporal(unittest.TestCase):
         c = re.search(r'struct \{ (int32_t color_base\[2\].*?) \} k = ', SOURCE, re.S).group(1)
         kinds = {('int32_t', '[2]'): 'ivec2', ('float', '[2]'): 'vec2', ('float', ''): 'float'}
         c = [(kinds[t, size], n) for t, names in re.findall(r'(\w+) ([^;]+);?', c) for n, size in re.findall(r'(\w+)(\[2\])?', names)]
-        for shader in SHADERS:
-            glsl = re.search(r'push_constant\) uniform Frame \{(.*?)\} f;', shader, re.S).group(1)
-            glsl = [(t, n.strip()) for t, names in re.findall(r'(\w+) ([\w, ]+);', re.sub(r'//.*', '', glsl)) for n in names.split(',')]
-            self.assertEqual(glsl, c)
+        glsl = re.search(r'push_constant\) uniform Frame \{(.*?)\} f;', SHADER, re.S).group(1)
+        glsl = [(t, n.strip()) for t, names in re.findall(r'(\w+) ([\w, ]+);', re.sub(r'//.*', '', glsl)) for n in names.split(',')]
+        self.assertEqual(glsl, c)
 
 
 if __name__ == '__main__':

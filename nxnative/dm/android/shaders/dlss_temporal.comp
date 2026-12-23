@@ -8,7 +8,9 @@ layout(set = 0, binding = 1) uniform sampler2D motion;
 layout(set = 0, binding = 2) uniform sampler2D history;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D next_history;
 layout(set = 0, binding = 4, rgba16f) uniform writeonly image2D result;
-layout(set = 0, binding = 5) uniform sampler2D dots;   // dlss_dots.comp: how much of a dot pattern each input pixel is in. As large as the output, written as far as the input
+layout(set = 0, binding = 5) uniform sampler2D depth;
+layout(set = 0, binding = 6) uniform sampler2D seen;   // the last frame's next_seen
+layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D next_seen;   // how the samples drifted from the history over the last frames (YCoCg), and the depth here
 layout(push_constant) uniform Frame {
     ivec2 color_base, in_size, out_size, motion_base, motion_size, depth_base;
     vec2 jitter;          // input pixels: the scene's point p is drawn at p + jitter
@@ -16,13 +18,24 @@ layout(push_constant) uniform Frame {
     vec2 motion_scale;    // to pixels of motion_size; current position + motion = previous position
     float exposure;       // this frame's pre-exposure over the history's
     float history_valid;
-    float dots;           // the share of its depth by which a sample stands out as a dot (dlss_dots.comp); 0: there is no depth to tell by, and 'dots' is not read
+    float depth_far;      // the depth farthest away: 0 (reversed) or 1; negative: there is no depth to tell uncovered places by, and 'depth' is not read
 } f;
 
-// The most weight the history keeps. A frame adds about 0.35 at a 2x upscale, so a still pixel averages some 30 frames and a moving one some 8
-const float STILL_WEIGHT = 12.0, MOVING_WEIGHT = 3.0;
-// How much of the local contrast the new samples may drift from the history before it is doubted, and dropped
-const float KEEP_ALL = 0.15, KEEP_NONE = 0.35;
+// The most weight the history keeps. A frame adds about 0.35 at a 2x upscale, so a pixel averages some 30 frames
+const float MOST_WEIGHT = 12.0;
+// How far the new samples may drift from the history, as a share of the local contrast, before it is doubted and dropped: in one frame, and as a mean over the last ones.
+// Detail finer than a sample (a strand of hair, a thin line, a dot pattern the game leaves for DLSS to blend) comes and goes with the jitter and drifts one way in one frame and
+// the other way in the next: doubted from 0.15 of a single frame's drift, as this once did, its history never got past a few frames, and hair stayed loose dots. From 0.35 on,
+// thin moving shadows broke up into combs
+const vec2 DRIFT_NOW = vec2(0.25, 0.45), DRIFT_LASTING = vec2(0.2, 0.4);
+// The lasting drift from which the history is limited to this frame's colours. Limits that are always there cut the same detail in every frame that misses it
+const vec2 LIMITS = vec2(0.12, 0.25);
+const float DRIFT_RATE = 1.0 / 3.0;   // a frame's part in the lasting drift
+// A place counts as the same surface where the depth there was within this share of the depths around the pixel, and is kept where 8 of 9 such samples were
+const float SAME_DEPTH = 0.05;
+// The weight behind a pixel (in samples that lie on it) under which its neighbours fill in for it on screen, all of it at the first and none at the second. While Stellar Blade's Eve runs,
+// a fifth to a third of the pixels on and around her have less than one sample behind them: shown as they were, they drew stair steps, dots and dotted outlines. The history keeps its own
+const vec2 THIN = vec2(0.5, 3.0);
 
 float luma(vec3 c) { return dot(c, vec3(0.25, 0.5, 0.25)); }
 vec3 squash(vec3 c) { return c / (1.0 + luma(c)); }
@@ -43,8 +56,11 @@ vec3 history_color(vec2 uv) {
     return max(s.rgb / s.a, vec3(0.0));
 }
 
-// The history at this frame's exposure
-vec3 then(vec2 uv) { return squash(expand(textureLod(history, uv, 0.0).rgb) * f.exposure); }
+// The history at this frame's exposure, and its weight
+vec4 then(vec2 uv) { vec4 h = textureLod(history, uv, 0.0); return vec4(squash(expand(h.rgb) * f.exposure), h.a); }
+
+// 0 far away and larger nearer by, so that a share of it is a share of the distance. Times 1024 because half floats lose what is small
+float nearness(float d) { return abs(d - f.depth_far) * 1024.0; }
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -60,41 +76,45 @@ void main() {
     // and how far they are from the history at their own places
     vec2 at = uv * vec2(f.in_size) + f.jitter;
     ivec2 texel = ivec2(floor(at));
-    vec4 sharp = vec4(0.0), wide = vec4(0.0); float sharp_w = 0.0, wide_w = 0.0, nearest = 0.0; vec3 lo = vec3(1e9), hi = vec3(-1e9), drift = vec3(0.0);
+    vec4 sharp = vec4(0.0), wide = vec4(0.0), around = vec4(0.0), around_then = vec4(0.0); float sharp_w = 0.0, wide_w = 0.0, nearest = 0.0; vec3 lo = vec3(1e9), hi = vec3(-1e9), drift = vec3(0.0); float far = 1e9, near = 0.0;
     for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
         ivec2 q = texel + ivec2(x, y);
         vec4 c = finite(texelFetch(color, f.color_base + clamp(q, ivec2(0), f.in_size - 1), 0)); c.rgb = squash(c.rgb);
         vec2 d = vec2(q) + 0.5 - at; float w = exp(-2.29 * dot(d * scale, d * scale)), v = exp(-2.29 * dot(d, d));
         sharp += c * w; sharp_w += w; wide += c * v; wide_w += v; nearest = max(nearest, w);
         vec3 k = to_ycocg(c.rgb); lo = min(lo, k); hi = max(hi, k);
-        if (known) drift += k - to_ycocg(then(before + d / vec2(f.in_size)));
+        float u = exp(-1.2 * dot(d, d)); around += vec4(c.rgb, 1.0) * u;
+        if (known) { vec4 h = then(before + d / vec2(f.in_size)); drift += (k - to_ycocg(h.rgb)) / 9.0; around_then += vec4(h.rgb, 1.0) * (h.a * u); }
+        if (f.depth_far >= 0.0) { float z = nearness(texelFetch(depth, f.depth_base + clamp(q, ivec2(0), f.in_size - 1), 0).r); far = min(far, z); near = max(near, z); }
     }
 
-    // What moves without a motion vector (a shadow, dust) changes these samples in the same direction; the jitter alone scatters them and averages out. Where they
-    // drifted, every pixel takes the new frame alike: 'nearest' differs from one pixel to the next and drew combs along Stellar Blade's moving shadows
-    vec3 span = hi - lo + 0.05, part = abs(drift) / 9.0 / vec3(span.x, vec2(max(span.x, max(span.y, span.z))));
-    float keep = known ? 1.0 - smoothstep(KEEP_ALL, KEEP_NONE, max(part.x, max(part.y, part.z))) : 0.0, weight = 0.0;
-    vec4 now = mix(wide / wide_w, sharp / sharp_w, keep);
-    // A dot pattern the game left for DLSS to blend (masked hair, drawn as other dots every frame): 'sharp' takes whole dots at the pixels they fall on, and the history limits
-    // then let the dots through, so hair came out ragged and grainy. There the frame counts as a mean of its samples 2 input pixels wide, the same at every pixel, and
-    // 'nearest' as its mean over the jitter (0.34 at 2x). The doubt and the limits stay as they are: with the history forced to stay, a shot cut the game did not flag left
-    // square blocks around sparks. Stellar Blade, recorded inputs, mean distance of the hair's luma from its 3x3 mean in 8-bit levels: 2.68 to 1.40 in a close-up (the rest
-    // of the picture 0.49 as before), 5.81 to 3.80 standing, 4.21 to 3.33 walking. A tent, not a box: of a pattern 5 pixels long a 3-wide box leaves 3% of the contrast, the tent 1.5%
-    float pattern = f.dots > 0.0 ? textureLod(dots, clamp(at, vec2(0.5), vec2(f.in_size) - 0.5) / vec2(textureSize(dots, 0)), 0.0).r : 0.0;
-    if (pattern > 0.0) {
-        ivec2 first = ivec2(floor(at - 0.5)) - 1; vec4 even = vec4(0.0);
-        for (int y = 0; y < 4; y++) for (int x = 0; x < 4; x++) {
-            ivec2 q = first + ivec2(x, y); vec2 w = max(1.0 - abs(vec2(q) + 0.5 - at) / 2.0, 0.0);
-            even += vec4(squash(finite(texelFetch(color, f.color_base + clamp(q, ivec2(0), f.in_size - 1), 0)).rgb), 1.0) * w.x * w.y;
+    // What the motion vectors lead to may have been covered by something else a frame ago
+    float keep = known ? 1.0 : 0.0, here = f.depth_far < 0.0 ? 0.0 : nearness(texelFetch(depth, f.depth_base + clamp(texel, ivec2(0), f.in_size - 1), 0).r);
+    if (known && f.depth_far >= 0.0) {
+        float same = 0.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+            float z = texelFetch(seen, clamp(ivec2(floor(before * vec2(f.out_size) + vec2(x, y) * scale)), ivec2(0), f.out_size - 1), 0).a;
+            if (z >= far * (1.0 - SAME_DEPTH) - 1e-4 && z <= near * (1.0 + SAME_DEPTH) + 1e-4) same += 1.0 / 9.0;
         }
-        now.rgb = mix(now.rgb, even.rgb / even.a, pattern); nearest = mix(nearest, min(1.372 / (scale.x * scale.y), 1.0), pattern);
+        keep = smoothstep(0.5, 8.0 / 9.0, same);
     }
-    vec3 old = now.rgb;
+
+    // What moves without a motion vector (a shadow, dust) changes these samples in the same direction, and goes on doing so; the jitter alone scatters them and averages out. Where they
+    // drifted, every pixel takes the new frame alike: 'nearest' differs from one pixel to the next and drew combs along Stellar Blade's moving shadows
+    vec3 span = hi - lo + 0.05, part, lasting = known ? mix(textureLod(seen, before, 0.0).rgb, drift, DRIFT_RATE) : vec3(0.0); span.yz = vec2(max(span.x, max(span.y, span.z)));
+    part = abs(drift) / span; float drifted = max(part.x, max(part.y, part.z));
+    part = abs(lasting) / span; float drifting = max(part.x, max(part.y, part.z));
+    keep *= (1.0 - smoothstep(DRIFT_NOW.x, DRIFT_NOW.y, drifted)) * (1.0 - smoothstep(DRIFT_LASTING.x, DRIFT_LASTING.y, drifting));
+    vec4 now = mix(wide / wide_w, sharp / sharp_w, keep);
+    vec3 old = now.rgb; float weight = 0.0;
     if (keep > 0.0) {
-        weight = min(textureLod(history, before, 0.0).a, mix(STILL_WEIGHT, MOVING_WEIGHT, min(length(move * vec2(f.out_size)), 1.0)));
-        old = to_rgb(clamp(to_ycocg(squash(expand(history_color(before)) * f.exposure)), lo, hi));
+        weight = min(textureLod(history, before, 0.0).a, MOST_WEIGHT);
+        vec3 k = to_ycocg(squash(expand(history_color(before)) * f.exposure));
+        old = to_rgb(mix(k, clamp(k, lo, hi), smoothstep(LIMITS.x, LIMITS.y, drifting)));
     }
     vec3 mixed = max(mix(old, now.rgb, mix(1.0, nearest / (weight + nearest), keep)), vec3(0.0));
-    imageStore(next_history, p, vec4(mixed, weight * keep + nearest));
-    imageStore(result, p, vec4(expand(mixed), now.a));
+    float behind = weight * keep + nearest; around += around_then * keep;
+    imageStore(next_history, p, vec4(mixed, behind));
+    imageStore(next_seen, p, vec4(lasting * keep, here));
+    imageStore(result, p, vec4(expand(mix(around.rgb / around.a, mixed, smoothstep(THIN.x, THIN.y, behind))), now.a));
 }
