@@ -5,10 +5,10 @@ current_phase: 12
 current_phase_name: One command that verifies a change
 status: planning
 stopped_at: Completed 11-03-PLAN.md
-last_updated: "2026-12-23T02:32:14.964Z"
+last_updated: "2026-12-23T19:45:32.337Z"
 last_activity: 2026-11-23
 last_activity_desc: Phase 13 closed in the roadmap; Phases 1, 2, 11 and 13 complete of 14
-state_head: 52ee51aec1d2b8dad0810aa962bdf36419b55883
+state_head: 756f5c93dd270fd9b64319c6ab0b973782cdd6a2
 progress:
   total_phases: 14
   completed_phases: 4
@@ -275,6 +275,10 @@ None yet.
 | fast | Android debug aids: `DM_VK_SPV_ALT` now takes a shader's file for every pipeline (it skipped skinned meshes, whose bone indices arrive as integers; the file declares them itself) and `DM_VK_UBO_DUMP` also writes each buffer texture, the index data and each vertex stream of the logged shader's draws; a pass trace names each attribute's own stream. Run on the Y700 with Stellar Blade: the dumps (126 files a capture) place both cloth-simulated meshes at Eve's back, the masked ponytail and the suit's translucent back piece, where the picture has them, and a flat-colour file for the back piece's fragment shader was taken live and dropped again | 2026-12-18 | branch feat/android-stellar-blade-nvn2 | - |
 | 261222-ovg | Android Vulkan cook: the negation of a shared compare as the opposite compare (not_compare_spv.py); Stellar Blade's silver hair on the Adreno 840 is dark, 0 of about 1,380 hair pixels lit white against a third; with all shaders through it suit colours and ground decals too | 2026-12-22 | aa2882ea | [261222-ovg-the-negation-of-a-shared-compare-as-the-](./quick/261222-ovg-the-negation-of-a-shared-compare-as-the-/) |
 | 261222-s7r | Android stand-in for NVN2's DLSS: a pass over the depth (dlss_dots.comp) marks the dot patterns of masked hair by the spread of their dots, and dlss_temporal.comp takes the frame as an even mean there (DM_VK_DLSS_DOTS, live); Stellar Blade's hair on the Y700 has smooth edges, 4.41 -> 4.00 levels from the 3x3 mean around Eve, for 0.4 ms of GPU a frame | 2026-12-22 | df5692ea | [261222-s7r-even-out-dot-patterns-in-the-dlss-stand-](./quick/261222-s7r-even-out-dot-patterns-in-the-dlss-stand-/) |
+| 261222-wry | Android stand-in for NVN2's DLSS keeps detail finer than a sample (dlss_temporal.comp): drift judged as a mean over frames, a depth test for uncovered places, thin history filled in on screen; the dot pass and DM_VK_DLSS_DOTS are gone. Stellar Blade on the Y700: 6.23 to 5.02 levels from a 30-frame mean, standing hair 4.96 to 3.12; no strands yet while she runs | 2026-12-23 | 740511dc | [261222-wry-true-hair-and-shoulder-detail-the-dlss-s](./quick/261222-wry-true-hair-and-shoulder-detail-the-dlss-s/) |
+| 261222-x3p | Shader translator: a handle that merges words of an NVN2 game's own table is traced (BindlessElimination.cs), and the cook counts reads without a handle in a [RED] line; 174 reads in 84 of Stellar Blade's 85,326 graphics shaders gave 0 | 2026-12-23 | 5d80c551 | [261222-x3p-graphics-reads-of-merged-table-handles](./quick/261222-x3p-graphics-reads-of-merged-table-handles/) |
+| 261223-h0n | Android Vulkan cook: a warp's lane walk as one clustered subgroup operation (lane_reduce_spv.py); Stellar Blade on the Y700: motion search 3.9 to 2.8 ms, standing scene 37.9 to 36.2 ms | 2026-12-23 | 34720722 | [261223-h0n-lane-walks-of-a-warp-as-one-clustered-su](./quick/261223-h0n-lane-walks-of-a-warp-as-one-clustered-su/) |
+| 261223-ikl | Android front end hides the navigation bar (hide_system_bars): Android's 100 ms sampling behind it hung the Adreno 840 for 0.3 s; Stellar Blade on the Y700: hangs in 10 of 16 fights before, 0 of 6 after | 2026-12-23 | 756f5c93 | [261223-ikl-hide-the-navigation-bar-while-a-game-is](./quick/261223-ikl-hide-the-navigation-bar-while-a-game-is/) |
 
 ## Deferred Items
 
