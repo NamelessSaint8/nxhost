@@ -780,10 +780,12 @@ def main():
         print(f'{k}: carry layer varying {location}.{component} as a numeric float', flush=True)
     trimmed = trim_geometry_distances(spvs, stages, layer_rules)   # the layer rules above trimmed theirs already
     if trimmed: print(f'trimmed unused clip and cull distances from {trimmed} geometry shaders', flush=True)
-    expression_blobs, expression_offsets = {}, {}
+    expression_blobs, expression_offsets, unread = {}, {}, {}
     for k in list(spvs):
         res_path=translated/(k+'.res.json')
         res=json.loads(res_path.read_text()) if res_path.exists() else {}
+        # The translator removes a read whose handle it cannot trace and only notes it: two such reads took green and blue out of Stellar Blade's light on hair, unseen for weeks
+        if n := sum('Failed to find handle source' in note for note in res.get('notes', ())): unread[k] = n
         resources={b['binding']:classify(stages[k],b,res) for b in spirv_bindings(spvs[k])[0]}
         try:
             if a.nvn2_ubo_handles and jobs[k].get('arch') == 'sm86' and stages[k] == 'cs':
@@ -895,6 +897,7 @@ def main():
             print(f'[RED] {k}: reflection does not fit the bundle ABI ({e})', flush=True)
             continue
         entries.append((int(k, 16), STAGES[st], spv, refl, flags))
+    if unread: print(f'[RED] {sum(unread.values())} texture reads of {len(unread)} shaders have no handle the translator can trace and read 0: {" ".join(sorted(unread)[:20])}', flush=True)
     if negated: print(f'negations of a shared compare written as the opposite compare: {negations} in {negated} shaders', flush=True)
     entries.sort(key=lambda e: e[0])
     size = write_bundle(a.out, entries)

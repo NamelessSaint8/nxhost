@@ -94,6 +94,9 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
         // Every use of a handle shares one binding, typed by the instructions that read it, so a candidate that other reads use as a texture of another shape (a 2D array
         // where this read is 2D: two of Unreal's global pixel shaders in FINAL FANTASY RESONANCE) would make the read invalid and is left out. Those reads are converted in a
         // second sweep (deferSeveral), once every other read has registered its texture
+        // NVN2 graphics shaders keep the table in the game's own uniform buffer (QueryUboTexelBuffers) and OR the sampler's word in only where the read runs, so the phi also has the
+        // bare word, or whatever the register held before. Stellar Blade's ambient light pass (43d7a3165c445039) looks up hair scattering once per colour channel this way: green
+        // and blue read 0
         private enum TableHandle { None, Set, Deferred }
 
         private static TableHandle TryTableHandle(BasicBlock block, ResourceManager resourceManager, IGpuAccessor gpuAccessor, TextureOperation texOp, LinkedListNode<INode> node, bool deferSeveral)
@@ -106,10 +109,11 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             }
 
             List<(Operand Texture, Operand Sampler)> found = new();
+            bool loaded = false;
 
             foreach (Operand leaf in PhiLeaves(handle))
             {
-                if (IsTableWord(leaf))
+                if (IsTableWord(leaf, gpuAccessor))
                 {
                     AddCandidate(found, leaf, null);
                 }
@@ -119,7 +123,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     {
                         foreach (Operand sampler in PhiLeaves(orOp.GetSource(1)))
                         {
-                            if (IsTableWord(texture) && (IsTableWord(sampler) || (sampler.Type == OperandType.Constant && (sampler.Value & 0xfffff) == 0)))
+                            if (IsTableWord(texture, gpuAccessor) && (IsTableWord(sampler, gpuAccessor) || (sampler.Type == OperandType.Constant && (sampler.Value & 0xfffff) == 0)))
                             {
                                 AddCandidate(found, texture, sampler);
                             }
@@ -128,8 +132,23 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                 }
                 else if (leaf.AsgOp is Operation load && load.Inst == Instruction.Load)
                 {
-                    return TableHandle.None;   // a handle loaded from memory or an input is a real bindless access (GenerateBindlessAccess)
+                    if (load.StorageKind != StorageKind.ConstantBuffer || !gpuAccessor.QueryUboTexelBuffers())
+                    {
+                        return TableHandle.None;   // a handle loaded from memory or an input is a real bindless access (GenerateBindlessAccess)
+                    }
+
+                    loaded = true;
                 }
+            }
+
+            // A word alone is no handle for a read that has its other half: it is the register where the read does not run
+            found.RemoveAll(word => word.Sampler == null && word.Texture.GetCbufSlot() != NvnTextureBufferIndex &&
+                found.Exists(pair => pair.Sampler != null && (pair.Texture.Value == word.Texture.Value ||
+                    (pair.Sampler.Type == OperandType.ConstantBuffer && pair.Sampler.Value == word.Texture.Value))));
+
+            if (loaded && !found.Exists(pair => pair.Sampler != null))
+            {
+                return TableHandle.None;
             }
 
             if (found.Count > 1)
@@ -144,7 +163,7 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
                     return TableHandle.Deferred;
                 }
 
-                found = found.FindAll(candidate => resourceManager.GetTextureTypes(NvnTextureBufferIndex, candidate.Texture.GetCbufOffset(), texOp.Inst.IsImage())
+                found = found.FindAll(candidate => resourceManager.GetTextureTypes(candidate.Texture.GetCbufSlot(), candidate.Texture.GetCbufOffset(), texOp.Inst.IsImage())
                     .TrueForAll(type => SameShape(type, texOp.Type)));
             }
 
@@ -209,8 +228,8 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             }
 
             gpuAccessor.Log(found.Count == 1
-                ? "Bindless handle taken from the one c[2] handle among its phi inputs."
-                : $"Bindless handle chosen at run time among {found.Count} c[2] handles of its phi inputs.");
+                ? "Bindless handle taken from the one table handle among its phi inputs."
+                : $"Bindless handle chosen at run time among {found.Count} table handles of its phi inputs.");
 
             return TableHandle.Set;
         }
@@ -243,9 +262,9 @@ namespace Ryujinx.Graphics.Shader.Translation.Optimizations
             return combined;
         }
 
-        private static bool IsTableWord(Operand operand)
+        private static bool IsTableWord(Operand operand, IGpuAccessor gpuAccessor)
         {
-            return operand.Type == OperandType.ConstantBuffer && operand.GetCbufSlot() == NvnTextureBufferIndex;
+            return operand.Type == OperandType.ConstantBuffer && (operand.GetCbufSlot() == NvnTextureBufferIndex || gpuAccessor.QueryUboTexelBuffers());
         }
 
         private static void AddCandidate(List<(Operand Texture, Operand Sampler)> found, Operand texture, Operand sampler)

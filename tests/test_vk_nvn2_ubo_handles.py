@@ -250,6 +250,11 @@ class TranslatedHandles(unittest.TestCase):
     FETCH_UNIFORM_BUFFER = inst(0x000f4200009e0fff, 0x140008ff06047b66)   # TLD.LZ R4:R7, R6, c[0x10][0x20]: a mesh's normals (89ce968b0ab53685 +0x0f0)
     UNIFORM = inst(0x004e2400000e0000, 0x000000000a0a73c2)     # R2U UR10, R10 (0b951b24d840eed2 +0x040)
     STORE_UNIFORM = 0x0011e20008100f00, 0x60000a0400007f9b     # SUST [R0:R1], R4:R7, UR10 (0b951b24d840eed2 +0x2d0, its 3D image a 2D one)
+    # Stellar Blade's ambient light pass (43d7a3165c445039 +0x8b0, +0x8f0) on this test's registers: the handle's words in the game's uniform buffer, under P0
+    WORD = 0x000fe20000000f00, 0x04000c0000090a02              # @P0 MOV R9, c[0x10][0x30]
+    PAIR = inst(0x000fc600078efcff, 0x0400400009090a12)        # @P0 LOP3.OR R9, R9, c[0x10][0x100]
+    AGAIN = inst(0x001fe20003f26070, 0x000000300200780c)       # ISETP.GE P1, R2, 0x30: the read's own predicate, true only where P0 is
+    LOAD = inst(0x000e640000000800, 0x0100000002097b82)        # LDC R9, c[4][R2] (ea2fd2ac012caad7 +0x1b60): another value in the register
 
     SIZE = inst(0x001f420008000703, 0x00000a0003047f6f)        # TXQ R4:R5:R3, R3, UR10: width, height and depth (0b951b24d840eed2 +0x060)
 
@@ -278,6 +283,15 @@ class TranslatedHandles(unittest.TestCase):
 
     def test_register_reused_where_the_read_does_not_run(self):
         self.assertEqual(self.cook(self.THREAD, self.TABLE, self.TEXTURE, self.ENABLE, self.REUSE, self.COORDS, self.tex(0), self.IMAGE, self.STORE, self.EXIT), [('tex_ubo', 13, 0x50, None), self.OUTPUT])
+
+    def test_words_of_the_games_uniform_buffer_joined_under_another_predicate(self):   # a graphics shader's setting; removed, the read is 0
+        hi, lo = self.WORD; always = 7 << 12
+        for name, before in (('a number', inst(0x000fe20000000f00, 0x3e80000000097802)), ('the texture word', inst(hi, lo | always)),
+                             ('the sampler word', inst(hi, (lo | always) & ~(0xffff << 40) | 0x4000 << 40)), ('a loaded number', self.LOAD)):
+            with self.subTest(register=name):
+                wait = inst(0x002fe40000000f00, 0x0000000900087202) if name == 'a loaded number' else b''   # MOV R8, R9 waits for the load
+                self.assertEqual(self.cook(self.THREAD, self.ENABLE, self.AGAIN, before, wait, inst(hi, lo), self.PAIR, self.COORDS, self.tex(1), self.TABLE, self.IMAGE, self.STORE, self.EXIT,
+                                           ubo_texel_buffers=True), [('tex_ubo', 13, 0x30, [13, 0x100]), self.OUTPUT])
 
     def test_register_handle_atomic(self):   # 60 OpImageTexelPointer, 234 OpAtomicIAdd, 237 OpAtomicUMin
         for (hi, lo), atomic in ((self.ATOMIC, 234), (self.REDUCE, 237)):
