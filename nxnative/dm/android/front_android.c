@@ -1189,6 +1189,21 @@ done:
     (*e)->PopLocalFrame(e, NULL);
 }
 
+// The gesture bar goes too, not only the status bar: while it shows, Android samples the picture behind it every 100 ms (the compositor's RegionSampling
+// thread), a graphics job that cuts into the game's each time, and in Stellar Blade on the Adreno 840 the GPU hung on one for 270 ms until the driver
+// restarted it. A swipe from the edge brings the bars back for a moment (sticky). The older call serves every Android version from 10 on.
+static void hide_system_bars(ANativeActivity *act) {
+    JNIEnv *e = act->env; jobject window = NULL, view = NULL; jmethodID m;
+    if ((*e)->PushLocalFrame(e, 8) < 0) { jx(e); return; }
+    m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, act->clazz), "getWindow", "()Landroid/view/Window;");
+    if (!jx(e)) window = (*e)->CallObjectMethod(e, act->clazz, m);
+    if (!jx(e) && window) { m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, window), "getDecorView", "()Landroid/view/View;"); if (!jx(e)) view = (*e)->CallObjectMethod(e, window, m); }
+    if (!jx(e) && view) { m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, view), "setSystemUiVisibility", "(I)V");
+      if (!jx(e)) (*e)->CallVoidMethod(e, view, m, 0x1706); }   // IMMERSIVE_STICKY | LAYOUT_FULLSCREEN | LAYOUT_HIDE_NAVIGATION | LAYOUT_STABLE | FULLSCREEN | HIDE_NAVIGATION
+    if (jx(e) || !view) __android_log_print(ANDROID_LOG_ERROR, "dmhost", "[RED] the navigation bar stays on screen");
+    (*e)->PopLocalFrame(e, NULL);
+}
+
 __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActivity *act, void *saved, size_t saved_size) {
     (void)saved; (void)saved_size;
     g_act = act;
@@ -1200,6 +1215,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     act->callbacks->onInputQueueCreated = on_queue_created; act->callbacks->onInputQueueDestroyed = on_queue_destroyed;
     act->callbacks->onPause = on_pause; act->callbacks->onResume = on_resume; act->callbacks->onDestroy = on_destroy;
     ANativeActivity_setWindowFlags(act, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);
+    hide_system_bars(act);
     static int started; if (started++) return;   // a second onCreate (configuration change) keeps the running game
     app_files_root(act);
     char p[700];

@@ -78,6 +78,7 @@ Installing, launching and the basic control-file lines are in `nx2android-dev/re
 | Picture upside down in one mode only | pass dumps of each copy in that mode's chain | wrong clip-space y convention: NVN's upper-left mode is y-up clip space, so use a negative-height viewport with the scissor unflipped |
 | Shadows detached from characters, distant people flicker | check deferred uniform updates and their shadow copies | a shadow mixed the newest update with memory a still-running GPU copy hadn't written yet |
 | Flat odd colour where a texture should be | `[alias] stale read` lines (textures over the same memory with other descriptions are separate images). The fallback textures are black, so a non-black flat colour isn't the fallback | in NEO this was the LRZ case, not aliasing |
+| The picture stands still for about 0.3 s now and then, with a whole frame queued and nothing in the log | a kernel trace of `dma_fence` and `power/gpu_frequency`: does no graphics job finish until the clock restarts from its lowest step (the driver restarting the GPU)? Whose job came last before the stop? | Android samples the picture behind a visible gesture bar every 100 ms with a graphics job of its own, and the Adreno 840 hung on some of them (Stellar Blade: 10 of 16 fights, then 0 of 6). Fix: the front end hides the navigation bar (`hide_system_bars`) |
 | Frames never appear; every present waits 1 s | present paths that return early | the present ticket must complete on every path |
 | Every draw skipped as "no program" | replay counters | NVN binds programs by stage mask: replace only the masked stages |
 | A model drawn as a flat black silhouette; `shader … is not in the bundle` lines | pass dumps: depth there, G-buffer albedo black = its G-buffer draw was skipped | shaders whose code is in no game file (Xenoblade Chronicles 3: effects and model materials). The app captures them (`captured_shaders/`); port again with `--install` to translate them in |
@@ -115,7 +116,7 @@ How to work a bug:
 - The CPU may be capped by policy, not heat: the Y700's `scaling_max_freq` stayed at ~2.0 GHz (of 3.5 / 4.3) at 55 °C. `dumpsys thermalservice` showed cached temperatures (93 °C) hours old: read `/sys/class/thermal/thermal_zone*/temp`.
 - Dropped submissions leave stale GPU timestamps.
 - One thermal sysfs zone can be stale; read several.
-- The GPU clock isn't readable on retail devices; infer it from GPU busy at a fixed rate.
+- The GPU clock is readable from the shell on the Y700: `echo 1 > /sys/kernel/tracing/events/power/gpu_frequency/enable`, then `atrace --async_start` and `--async_dump`; put the switch back to 0. Lenovo's game mode limits it for every app marked as a game (Balance, the default at each launch: 826 MHz; Savage: 902), so note the mode with every measurement.
 - `simpleperf` is refused on retail devices, and an in-process SIGPROF sampler crashed the game: use the replay's timers and per-thread `/proc` sampling.
 - Runs that reach different scenes aren't comparable.
 - Run analysis scripts with plain `python`, not `python -I`: they need Pillow, numpy and PyAV from user site-packages.
