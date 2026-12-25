@@ -5,10 +5,10 @@ current_phase: 12
 current_phase_name: One command that verifies a change
 status: planning
 stopped_at: Completed 11-03-PLAN.md
-last_updated: "2026-12-23T19:45:32.337Z"
+last_updated: "2026-12-25T04:19:08.920Z"
 last_activity: 2026-11-23
 last_activity_desc: Phase 13 closed in the roadmap; Phases 1, 2, 11 and 13 complete of 14
-state_head: 756f5c93dd270fd9b64319c6ab0b973782cdd6a2
+state_head: fd75215992f932c79d8193436998f6eb5eeb3cac
 progress:
   total_phases: 14
   completed_phases: 4
@@ -279,6 +279,7 @@ None yet.
 | 261222-x3p | Shader translator: a handle that merges words of an NVN2 game's own table is traced (BindlessElimination.cs), and the cook counts reads without a handle in a [RED] line; 174 reads in 84 of Stellar Blade's 85,326 graphics shaders gave 0 | 2026-12-23 | 5d80c551 | [261222-x3p-graphics-reads-of-merged-table-handles](./quick/261222-x3p-graphics-reads-of-merged-table-handles/) |
 | 261223-h0n | Android Vulkan cook: a warp's lane walk as one clustered subgroup operation (lane_reduce_spv.py); Stellar Blade on the Y700: motion search 3.9 to 2.8 ms, standing scene 37.9 to 36.2 ms | 2026-12-23 | 34720722 | [261223-h0n-lane-walks-of-a-warp-as-one-clustered-su](./quick/261223-h0n-lane-walks-of-a-warp-as-one-clustered-su/) |
 | 261223-ikl | Android front end hides the navigation bar (hide_system_bars): Android's 100 ms sampling behind it hung the Adreno 840 for 0.3 s; Stellar Blade on the Y700: hangs in 10 of 16 fights before, 0 of 6 after | 2026-12-23 | 756f5c93 | [261223-ikl-hide-the-navigation-bar-while-a-game-is](./quick/261223-ikl-hide-the-navigation-bar-while-a-game-is/) |
+| 42 | Android present: the picture a chip stop broke (the black flashes of Stellar Blade) is replaced by the one before (`gfx_vk_keep.inc`, `DM_VK_KEEP_PICTURE=0` live); on the Y700 40 stops with 0 dark pictures against 25 with 25 (fd752159) | 2026-12-24 | fd752159 | — |
 
 ## Deferred Items
 
