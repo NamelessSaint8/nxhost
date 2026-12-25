@@ -49,7 +49,7 @@ typedef struct {
     int id;                            // open sequence number (#N in the log; tells simultaneous outputs apart, e.g. Engage's Wwise and Unity's built-in FMOD)
     int nlog;                          // Start / Stop / Close lines logged so far (at most 32 per output)
     _Atomic uint64_t under_n, under_b; // underruns: times the pending queue was empty when the callback needed data / zero-filled bytes
-    uint8_t *ring; uint32_t ring_cap, ring_head, ring_tail, ring_lead; int ring_pre;   // the smoothing ring (pull_ring): the guest's bursts drained at once and played with ring_lead bytes of lead
+    uint8_t *ring; uint32_t ring_cap, ring_lead; uint64_t ring_head, ring_tail; int ring_pre;   // the smoothing ring (ring_drain): the guest's bursts, played with ring_lead bytes of lead. The positions only grow, and ring_cap does not divide 2^32
     _Atomic uint64_t wakes;            // guest wake-ups signalled (DM_AUDIO_LOG: tells a wake-starved producer from a slow mixer)
     uint64_t st_calls, st_count, st_qsum, st_u0, st_ub0; uint32_t st_fmin, st_fmax;   // callback-owned accumulators
     audio_stats st_report; _Atomic int st_pending; // one snapshot, consumed by the watchdog or Close under g_aos_lock
@@ -142,24 +142,29 @@ static uint64_t pull_some(aout *a, uint8_t *dst, uint64_t n) {
 }
 // The guest hands its audio over in bursts; the device wants one callback's worth every period. Persona 4 Golden's 6-channel CRI output queued about two 5 ms
 // blocks at a time, so every other 5 ms callback found the queue empty: 1.5 blocks queued, 25% of the sound zero padding (crackle and judder), the same with
-// 10 ms callbacks, 4 callbacks of device buffer, the blit present or a 4.6 GHz clock. So the output drains the guest into a ring of its own whenever it has
-// anything and plays from a lead of ring_lead bytes, which the bursts cannot reach: DM_AUDIO_RING_MS=<ms> (0 turns it off, default 80)
-static uint32_t ring_avail(const aout *a) { return a->ring_tail - a->ring_head; }
+// 10 ms callbacks, 4 callbacks of device buffer, the blit present or a 4.6 GHz clock. So the output drains the guest into a ring of its own
+// and plays from a lead of ring_lead bytes, which the bursts cannot reach: DM_AUDIO_RING_MS=<ms> (0 turns it off, default 80)
+static uint32_t ring_avail(const aout *a) { return (uint32_t)(a->ring_tail - a->ring_head); }
 static void ring_put(aout *a, const uint8_t *p, uint32_t n) {
-    uint32_t off = a->ring_tail % a->ring_cap, k = a->ring_cap - off; if (k > n) k = n;
+    uint32_t off = (uint32_t)(a->ring_tail % a->ring_cap), k = a->ring_cap - off; if (k > n) k = n;
     memcpy(a->ring + off, p, k); if (n > k) memcpy(a->ring, p + k, n - k);
     a->ring_tail += n;
 }
 static uint32_t ring_get(aout *a, uint8_t *p, uint32_t n) {
     uint32_t avail = ring_avail(a); if (n > avail) n = avail;
-    uint32_t off = a->ring_head % a->ring_cap, k = a->ring_cap - off; if (k > n) k = n;
+    uint32_t off = (uint32_t)(a->ring_head % a->ring_cap), k = a->ring_cap - off; if (k > n) k = n;
     memcpy(p, a->ring + off, k); if (n > k) memcpy(p + k, a->ring, n - k);
     a->ring_head += n; return n;
 }
-static void ring_drain(aout *a) {   // everything the guest has, while the ring has room; never zero-fills
+static void ring_drain(aout *a, uint64_t n) {   // what the guest has, up to the lead plus the n bytes about to be taken; never zero-fills
+    // Not all the ring has room for: a guest that refills each block it gets back ran 400 ms ahead, and its sound came that late (Persona 4 Golden: 80 blocks of 5 ms).
+    // One block taken is one block given back, so the guest's clock stays even too
     if (!a->ring) return;
-    uint8_t tmp[4096];
-    while (a->ring_cap - ring_avail(a) >= sizeof tmp) { uint64_t got = pull_some(a, tmp, sizeof tmp); if (!got) break; ring_put(a, tmp, (uint32_t)got); if (got < sizeof tmp) break; }
+    uint8_t tmp[4096]; uint64_t full = a->ring_lead + n; if (full > a->ring_cap) full = a->ring_cap;
+    while (ring_avail(a) < full) {
+        uint64_t k = full - ring_avail(a); if (k > sizeof tmp) k = sizeof tmp;
+        uint64_t got = pull_some(a, tmp, k); ring_put(a, tmp, (uint32_t)got); if (got < k) break;
+    }
     if (a->ring_pre && ring_avail(a) >= a->ring_lead) a->ring_pre = 0;   // the lead is there: play
 }
 static uint64_t ring_take(aout *a, uint8_t *dst, uint64_t n) {   // the ring's or the guest's bytes, up to n; a shortfall is the caller's
@@ -172,7 +177,7 @@ static void shortfall(aout *a, uint8_t *dst, uint64_t got, uint64_t n) {   // co
 }
 // Take n bytes for the output side (the silent sink and the device callback): the guest's audio, silence where it has none.
 static void pull(aout *a, uint8_t *dst, uint64_t n) {
-    ring_drain(a);
+    ring_drain(a, n);
     if (a->ring_pre) { memset(dst, 0, n); return; }   // still filling the lead: silence, not an underrun
     shortfall(a, dst, ring_take(a, dst, n), n);
 }
@@ -196,7 +201,7 @@ static bool rear_is_front_copy(const int16_t *pcm, uint64_t frames, int channel)
     return front > 0 && rear > 0 && cross > 0 && (double)cross * cross >= 0.98 * front * rear;
 }
 static void pull_device(aout *a, uint8_t *dst, uint64_t bytes) {
-    ring_drain(a);
+    ring_drain(a, bytes / (uint64_t)device_channels(a) * (uint64_t)a->ch);
     int pre = a->ring_pre;   // still filling the lead: the device gets silence
     if (a->ch != 6) { if (pre) memset(dst, 0, bytes); else shortfall(a, dst, ring_take(a, dst, bytes), bytes); return; }
     enum { BLOCK = 128, CF = 32768, CC = 23167, CL = 8224, CB = 23167, RAMP = 7 };
@@ -436,7 +441,7 @@ static Result au_try_open(void *g, void *ev, const char *name, int ch, void *lr,
     if (!a) return RES_FAIL;
     if (pthread_mutex_init(&a->m, NULL)) { free(a); return RES_FAIL; }
     a->event = ev; a->ch = ch;
-    if (smooth) { const char *e = getenv("DM_AUDIO_RING_MS"); int ms = e ? atoi(e) : 80;   // 0 plays straight from the guest's queue
+    if (smooth) { const char *e = getenv("DM_AUDIO_RING_MS"); int ms = e ? atoi(e) : 80;   // 0 plays straight from the guest's queue; the 320 ms over the lead are room for the callback's own bytes
       if (ms > 0) { a->ring_cap = (uint32_t)((uint64_t)RATE * (ms + 320) / 1000 * ch * 2); a->ring_lead = (uint32_t)((uint64_t)RATE * ms / 1000 * ch * 2);
                     if ((a->ring = malloc(a->ring_cap))) a->ring_pre = 1; else a->ring_cap = a->ring_lead = 0; } }
     atomic_init(&a->state, STATE_STOPPED); atomic_init(&a->vol, 0x3f800000u);

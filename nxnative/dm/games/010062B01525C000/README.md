@@ -67,7 +67,19 @@ iPhone: no IPA was built, and the touch layout is untested.
 Brought up on a Lenovo Legion Y700 (`TB323FU`, Snapdragon 8 Elite Gen 5,
 Adreno 840, Android 16) on 2026-11-03 with the 1.0.1 dump: it boots, the
 opening movie plays with sound, and the title screen and its menu draw at
-58–60 fps (frame p50 17.09 ms, GPU p50 2.05 ms) with no `[RED]` line. A new game,
-a save, the pause menu, the gamepad layout and text entry are not tested yet;
-the profile's [`android.tsv`](android.tsv) says `boots` until they are.
+58–60 fps (frame p50 17.09 ms, GPU p50 2.05 ms) with no `[RED]` line. On
+2026-11-18 two saves loaded, and the rooms, street and classroom drew without the
+rainbow textures. A new game, saving, the pause menu, battles, the gamepad layout
+and text entry are not tested yet; the profile's [`android.tsv`](android.tsv) says `boots`
+until they are.
+
+Sound in the opening movie, 2026-12-25, cold launches: Android refused the
+low-latency stream every time, and the paced feed (`DM_AUDIO_PACE`) still played
+200 of 200 blocks a second with no underrun, 3 launches of 3. With
+`DM_AUDIO_PACE=0` it was 154, about 23 % silence. The game was 80 blocks ahead of
+the speaker, 0.4 s; [the smoothing ring](../../../docs/reference/audio.md#the-pcm-smoothing-ring-let-the-guest-run-400-ms-ahead)
+now stops at 80 ms. With that change the same movie ran about 15 blocks ahead,
+0.07 s, still with no underrun (one cold launch, 39 s). On the same build two saves
+loaded at 60 fps, and one of them stood in a room for 26 minutes with no underrun.
+Sound in other places and in battles is not measured.
 

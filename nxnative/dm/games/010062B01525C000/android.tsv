@@ -6,8 +6,12 @@
 # (frame time p50 17.09 ms, GPU p50 2.05 ms) over 4,500 frames with no red log line. A new game, a save, the pause menu,
 # the on-screen gamepad and text entry are not tested yet.
 # On the Y700 (2026-11-18): two saves load and the rooms, street and classroom draw without the rainbow textures (BC7 copies
-# at offsets 8 bytes off a block, now staged in the core) at frame time p50 16.65 ms with no red log line. Audio still runs
-# short in the foreground (about 153 of 200 blocks a second). Saving, the pause menu and battles are not tested yet.
+# at offsets 8 bytes off a block, now staged in the core) at frame time p50 16.65 ms with no red log line. Saving, the
+# pause menu and battles are not tested yet.
+# On the Y700 (2026-12-25): the opening movie's sound plays 200 of 200 blocks a second with no underrun, 3 cold launches of 3
+# (153 before the paced output), and about 0.07 s ahead of the speaker instead of 0.4 s since the smoothing ring stops at its
+# lead (one launch). Two saves load at 60 fps, one stood in a room for 26 minutes with no underrun. Sound in other places
+# and in battles is not measured yet.
 status	boots
 tested	v65536 Lenovo Legion Y700 TB323FU (Snapdragon 8 Elite Gen 5, Adreno 840, Android 16)
 package	org.nx2a.p4g

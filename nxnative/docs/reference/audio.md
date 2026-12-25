@@ -355,6 +355,15 @@ The six-channel `OutputStream` path in `hle_audio.c` also fades out correlated r
 - **Found on:** [Metal Gear Solid 4](../../dm/games/0100D0B01C4F4002/README.md#android-141) on the Lenovo Y700.
 - **Check:** `t_audio_spsc` queues four renderer buffers and verifies that each synthetic 5 ms callback plays and releases exactly one, with smoothing enabled for guest AudioOut.
 
+### The PCM smoothing ring let the guest run 400 ms ahead
+
+- **Symptom:** the sound of a guest AudioOut stream comes about 0.4 s late, with no underruns reported. Counted in the opening movie: 80 blocks of 5 ms handed over ahead of playback, against 0 with `DM_AUDIO_RING_MS=0`.
+- **Cause:** the ring plays from a lead of `DM_AUDIO_RING_MS` (80 ms), but drained the guest for as long as it had room, 320 ms more. A guest that refills every block it gets back kept it full.
+- **Fix:** `ring_drain` stops at the lead plus the bytes the callback is about to take. The ring then also gives back one block for each block played, instead of several at once. The ring's positions are 64-bit: at 32 bits they wrapped every 4 GiB of sound (2 hours of six channels), and with the ring full about 140 ms came out wrong.
+- **Cost:** a guest whose sound thread stops for longer than the lead plus its own queue is heard now, where the full ring hid up to 400 ms. `DM_AUDIO_RING_MS` in the profile's `env` row raises the lead, and the delay with it.
+- **Found on:** [Persona 4 Golden](../../dm/games/010062B01525C000/README.md) on the Lenovo Y700.
+- **Check:** `t_audio_spsc` feeds a six-channel output that always has blocks queued, through the device callback and the silent sink, across the 4 GiB mark. It expects 16 blocks of lead, one block back per callback, every sample in order and no underrun.
+
 ### A catch-up frame that renders silence is not played
 
 - **Symptom:** whole 5 ms blocks of digital silence interrupt a sound that is already playing, heard as clicks or holes, while the output reports no underruns.

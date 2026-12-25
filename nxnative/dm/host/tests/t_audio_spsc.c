@@ -144,8 +144,45 @@ static int renderer_buffer_clock(void) {
     return 0;
 }
 
+static int smoothing_ring_lead(int device) {
+    // A game that always has blocks queued: the smoothing ring keeps DM_AUDIO_RING_MS of lead, not all it has room for, gives one block back per block played and
+    // plays every block once and in order, also past 4 GiB of sound (2 hours of six channels). device: through the device callback's downmix, else the silent sink's pull
+    setenv("DM_AUDIO", "0", 1);
+    setenv("DM_AUDIO_RING_MS", "80", 1);
+    enum { CH = 6, FRAMES = 240, LEAD = 16, N = 200 };   // 5 ms blocks, 80 ms of them
+    static int16_t pcm[N][FRAMES * CH]; static gbuf buffers[N];
+    char out[64], ev[64]; uint32_t prm[4] = {RATE, CH};
+    if (h_au_Open(out, ev, NULL, (void *)prm)) return 1;
+    aout *a = ao(out);
+    if (a->ch != CH) { fprintf(stderr, "opened %d channels\n", a->ch); return 1; }
+    atomic_store(&a->state, STATE_STARTED);
+    a->ring_head = a->ring_tail = ((1ull << 32) / sizeof pcm[0] - 40) * sizeof pcm[0];   // whole blocks from zero, as in play: 4 GiB falls inside one
+    int queued = 0, released = 0, played = 0, max_ahead = 0, uneven = 0, wrong = 0;
+    for (int t = 0; t < 150; t++) {
+        for (; queued < N && h_au_BufCount(out) < 8; queued++) {   // the game refills whatever came back
+            for (int i = 0; i < FRAMES; i++) pcm[queued][i * CH] = (int16_t)(queued + 1);   // front left only: the downmix passes it through
+            buffers[queued] = (gbuf){.ptr = pcm[queued], .size = sizeof pcm[queued], .cap = sizeof pcm[queued]};
+            if (!h_au_Append(out, &buffers[queued])) return 1;
+        }
+        int16_t got[FRAMES * CH]; int back = 0, step = device ? 2 : CH;
+        if (device) pull_device(a, (uint8_t *)got, FRAMES * 2 * sizeof *got); else pull(a, (uint8_t *)got, sizeof got);
+        while (h_au_Released(out)) back++;
+        released += back;
+        if (!a->ring_pre) played++;
+        for (int i = 0; i < FRAMES; i++) wrong += got[i * step] != played;   // silence while the lead fills
+        if (played && released - played > max_ahead) max_ahead = released - played;
+        if (played > 2 && back != 1) uneven++;   // the callback after the first tops the lead up
+    }
+    int failed = max_ahead != LEAD || uneven || wrong || played < 100 || atomic_load(&a->under_n);
+    printf("Smoothing ring, %s: %d blocks played, %d ahead (%d wanted), %d uneven callbacks, %d wrong samples, %llu underruns: %s\n", device ? "device" : "silent sink",
+           played, max_ahead, LEAD, uneven, wrong, (unsigned long long)atomic_load(&a->under_n), failed ? "FAIL" : "PASS");
+    h_au_Close(out);
+    atomic_store(&g_sig, 0); return failed;
+}
+
 int main(void) {
     if (renderer_buffer_clock()) return 1;
+    if (smoothing_ring_lead(1) + smoothing_ring_lead(0)) return 1;
     setenv("DM_AUDIO_RING_MS", "0", 1);   // The queue tests consume PCM immediately.
     if (stop_pending()) return 1;
     char out[64], ev[64]; uint8_t prm[16];
