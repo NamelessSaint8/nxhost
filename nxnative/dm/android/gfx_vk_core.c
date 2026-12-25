@@ -1919,6 +1919,8 @@ static void *completion_main(void *a) {
         pthread_mutex_lock(&g_cmu);
         while (!g_ch) pthread_cond_wait(&g_ccv, &g_cmu);
         cpend *c = g_ch; pthread_mutex_unlock(&g_cmu);
+        { VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, NULL, 0, 1, &g_timeline, &c->fence};   // the chip hangs, the driver is about to repair it (gfx_vk_keep.inc)
+          void vk_keep_stalled(uint64_t fence); if (vkWaitSemaphores(V.dev, &wi, 200000000ull) == VK_TIMEOUT) vk_keep_stalled(c->fence); }
         wait_fence(c->fence);
         uint64_t wait_return = c->trace_begin_ns ? vk_monotonic_ns() : 0;
         { void vk_racewatch_done(uint64_t fence); vk_racewatch_done(c->fence); }

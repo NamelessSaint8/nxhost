@@ -736,6 +736,7 @@ static int pic_view(vkimg_t *im) {   // a view of the whole window image for the
     if (r) { VKRED_ONCE(96, "window view for the present flip failed: %d", r); im->full = VK_NULL_HANDLE; return 0; }
     return 1;
 }
+#include "gfx_vk_keep.inc"
 static void present_window(vkimg_t *im, const int crop[4], double period, uint64_t ticket) {   // period: the game's frame period (s); < 0 for a redraw (ticket 0)
     uint32_t k = g_pi++ % 8;
     vkWaitForFences(V.dev, 1, &g_pfence[k], 1, UINT64_MAX);
@@ -750,6 +751,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}; vkBeginCommandBuffer(cb, &bi);
     if (g_present_queries) vkCmdResetQueryPool(cb, g_present_queries, k * 2, 2);
     vk_img_barrier_all(cb);   // after everything submitted before on this queue
+    keep_record(cb, k, im, ticket);
     barrier(cb, g_simg[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     // Start after producer dependencies and image acquisition (the submit waits
     // at TRANSFER), so earlier guest rendering is outside the measured interval.
@@ -927,6 +929,7 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     static ANativeWindow *rate_win; static double rate_period;
     if (g_win && (g_win != rate_win || period != rate_period)) { rate_win = g_win; rate_period = period; dm_perf_window(g_win, period > 0 ? 1.0 / period : 60); }
     uint64_t n = ++g_presents;
+    { uint64_t mtl_last_fence(void); keep_presented(n, mtl_last_fence()); }
     // without display times (no VK_GOOGLE_display_timing, no window, or none came back) the hand-over time stands in, as before: the governor's late check needs readings
     { int disp = V.has_dtiming && dm_front_window() && (n <= 240 || g_pres_recorded); struct timespec ts; if (!disp) clock_gettime(CLOCK_MONOTONIC, &ts);
       present_time_begin(n, disp ? 0 : (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec); }
