@@ -690,11 +690,12 @@ Vulkan also needs an R16 image for the color attachment. It copies the D16 texel
 
 ### Writeback for CPU-visible linear render targets
 
-- **Symptom:** terrain height samples read by the CPU stay zero after a GPU pass draws the linear height grid. Actors appear sunk into the ground and grass placement thins out.
+- **Symptom:** terrain height samples read by the CPU stay zero after a GPU pass draws the linear height grid. Actors appear sunk into the ground and grass placement thins out. Or whole objects are missing although no draw is skipped: the game reads a depth pyramid back to leave out hidden objects, and submits fewer draws.
 - **Cause:** NVN linear render targets share bytes with their memory pool. The Android replay uses a separate Vulkan image for attachment operations, leaving the guest's pool unchanged when the render pass ends.
 - **Fix:** after a draw, clear, or texture-to-texture copy to CPU-visible, single-level linear colour storage, copy the image pixels back into the pool before the submission fence. Upload and writeback use the same guest row pitch. The copy marks the guest buffer range as a GPU write and makes it visible to host reads. `DM_VK_LINEAR_WRITEBACK=0` restores the old path for testing.
 - **Check:** all eight R16 terrain grids were zero without writeback. With writeback, all contained height data and Link stood on the grass in the same Great Plateau save. [Breath of the Wild 1.6.0 on Android](../../dm/games/01007EF00011E000/README.md#android-160) · [BOTWRecompAndroid terrain investigation](https://github.com/mamcjr/BOTWRecompAndroid/blob/main/docs/BOTW-PORT.md)
 - **Texture copies:** Fallout 4 writes a 640×384 save thumbnail to a linear texture and reads the destination pool on the CPU. With transfer writeback, a new Vault 111 save displayed the correct preview after a cold launch. [Fallout 4 on Android](../../dm/games/0400B7A02454A000/README.md#android-bring-up)
+- **Depth pyramid:** Persona 5 Royal's casino hall went from 1,184 to 1,881 draws a frame when the writeback was switched on. Switching it off again leaves the hall on screen while the camera is still, because the memory keeps the last good depths. [Persona 5 Royal on Android](../../dm/games/01005CA01580E000/README.md#android-retest-2026-12-25)
 
 ### Clears of attachments larger than the render pass
 
