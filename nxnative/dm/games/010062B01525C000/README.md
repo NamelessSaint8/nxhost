@@ -11,6 +11,61 @@ game through the first in-game notices, and the Velvet Room dialogue scene, at
 busiest scene. No `[RED]` line during a run of 9,900 frames. Not tested on the
 iPhone: no IPA was built, and the touch layout is untested.
 
+## Build on Android
+
+This rebuilds the Android port from your own game dump and nothing else. It was checked on 2026-12-25 from commit `e148a22b`: a fresh clone, a new Python environment, a new settings folder and only the two game files gave the same data files, byte for byte, as the tested port on the tablet. Only `env.txt` (package name and storage path) and `nx2a-data.json` (package name and build date) differ. A second build with only the tools that `porter tools --download` fetched gave the same files again. The tablet tests ran a debug build with the package `org.nx2a.p4g.test`.
+
+You need:
+
+- the base game and update 1.0.1 (`v65536`) as NSP or XCI files, in a folder of their own. Decompress NSZ and XCZ files first. The tested `main` is build `66b2b6d53549a6364a43f69e282e3882`. The build stops if the folder has no `v65536` update, so update 1.0.2 (`v131072`) alone does not work with the command below. If the `v65536` file holds another build, the log prints a `[RED]` line about a derived profile, and the result is not the tested port.
+- your own `prod.keys`
+- an Android 10 or later device with an Adreno or Xclipse GPU. Mali and PowerVR do not work, and the installer does not check this
+- Python 3.14 or later, or at least 3.13.4, 3.12.11 or 3.11.13 (older ones lack a security fix and are refused), about 25 GB of free space, and a Mac, Windows or Linux computer. The checks ran on an Apple M4 Max with Android NDK 27.2.12479018 and .NET SDK 11.0.101 and 10.0.403
+
+```sh
+git clone https://github.com/NamelessSaint8/nxhost.git
+cd nxhost
+git checkout e148a22b
+python3 -m venv .venv
+. .venv/bin/activate   # Windows (not tested): use Git Bash, `python` for `python3`, and `. .venv/Scripts/activate`
+python -m pip install --require-hashes -r requirements.txt
+python -m porter tools --download
+
+game_dir="/path/to/Persona 4 Golden"
+python -m porter port "$game_dir" -k "/path/to/prod.keys" -p v65536 -o "$game_dir/Android"
+```
+
+`-p v65536` picks update 1.0.1 (`v65536`) even if the folder holds another one. The build took about 3 minutes on the reference Mac and translates all 26 shaders. It writes `Persona4Golden.apk` and `Persona4Golden-data/`. The sound fix `6a890e34` is part of this commit.
+
+Compare the large files with these:
+
+```sh
+cd "$game_dir/Android/Persona4Golden-data"
+shasum -a 256 RomFS.img shaders.dmsv mods/*.patched.bin
+```
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `RomFS.img` | 9,711,752,900 | `409bce9857a5d7a2091fb98d6ebf4e38252a2cd1a08412027b28a5fd5f6a1635` |
+| `shaders.dmsv` | 460,460 | `ab8debfcbd536a0e166cb7c31f184a806f348f6d5120c2d1e0b9aa4f48614fd4` |
+| `mods/main.patched.bin` | 9,046,336 | `e11e8460ac7a7db7dedca45e987be2a22b0ea2d795062c771ccba67638b76678` |
+| `mods/sdk.patched.bin` | 15,136,316 | `8b996f7a7459dd909737346a65965a959873b9f18aaf19c9b88dbf84034fcb6c` |
+| `mods/subsdk0.patched.bin` | 7,422,152 | `a9096dc5cb5e9f71c6a8974f71dbcc925747f9929c9d829497e26d84137e0af3` |
+
+The APK's own hash differs on every computer: it is signed with your key and holds the path of your checkout.
+
+### Install
+
+Turn on USB debugging, connect the device, and run this from the repository folder:
+
+```sh
+python -m porter install "$game_dir/Android/Persona4Golden-data"
+```
+
+This puts the app (`org.nx2a.p4g`) and its data in the device's main storage. For a microSD card, follow [the two-volume install](../../../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile) with `release_dir="$game_dir/Android"`, `package="org.nx2a.p4g"` and `Persona4Golden` in place of `TombRaiderDefinitiveEdition`. Expect `versionCode=65537`, and skip its `prewarm` check. Tested on the Y700: the opening movie with sound, two loaded saves and the rooms, street and classroom at 60 fps. A new game, saving, the pause menu, battles, the on-screen gamepad and text entry are not tested.
+
+Keep a copy of `signing-key.json` from your settings folder: `~/Library/Application Support/nx2android` on a Mac, `%APPDATA%\nx2android` on Windows, `~/.config/nx2android` on Linux. Android only updates an app signed with the same key, and removing the app to get past that deletes its saves.
+
 ## What it needs
 
 | Setting | Where | Why |

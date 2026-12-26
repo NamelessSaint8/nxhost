@@ -14,6 +14,12 @@ Monster Hunter Stories 1.2.2 has a Secret Path benchmark, dual-volume microSD in
 
 Mario + Rabbids Kingdom Battle 1.9.589692 has a World 1-1 benchmark, dual-volume microSD installation, controller controls, and campaign cheats. [Kingdom Battle Android recipe](../nxnative/dm/games/010067300059A000/README.md#build-for-android)
 
+Persona 4 Golden 1.0.1 has a from-scratch recipe with the hash of every large file. [Persona 4 Golden Android recipe](../nxnative/dm/games/010062B01525C000/README.md#build-on-android)
+
+Persona 5 Royal 1.0.2 has a from-scratch recipe with the hash of every large file. [Persona 5 Royal Android recipe](../nxnative/dm/games/01005CA01580E000/README.md#build-on-android)
+
+Stellar Blade Complete Edition 1.0.0, a Switch 2 game, has its own build script for a `.nup` snapshot. [Stellar Blade Android recipe](../recipes/stellar-blade/README.md)
+
 Ocarina of Time 1.1.1 has an experimental Hexagon reconstruction and Vulkan FSR comparison. The [cross-game upscaling pipeline](UPSCALING_PIPELINE.md) links to the reference measurements, optional NPU runtime build, and validation procedure for additional titles.
 
 ## Tomb Raider Definitive Edition 1.0.3

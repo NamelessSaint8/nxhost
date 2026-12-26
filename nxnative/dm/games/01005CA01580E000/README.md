@@ -5,6 +5,61 @@ Update 1.0.2 (`v65536`) over the base game, SDK 13.3.2. Atlus GFD / Needle on NV
 **Current:** opening casino gameplay tested on Mac with the complete shader library. The unsigned 1.0.2 IPA is built (15,969,549,546 bytes, about 14.9 GiB). iOS and later battles have not been tested.
 **Android:** on the Y700 the opening plays at 60 fps with the whole casino hall drawn, through the first fight and into the backstage rooms after it (2026-12-25, [below](#android-retest-2026-12-25)). Later battles, save/load and the Mac on the current chain are still open.
 
+## Build on Android
+
+This rebuilds the Android port from your own game dump and nothing else. It was checked on 2026-12-25 from commit `e148a22b`: a fresh clone, a new Python environment, a new settings folder and only the two game files gave the same data files, byte for byte, as the tested port on the tablet. Only `env.txt` (the tablet's copy names its microSD card) and `nx2a-data.json` (build date) differ, and `settings.txt`, which holds the player's choices, was not compared. A second build with only the tools that `porter tools --download` fetched gave the same files again.
+
+You need:
+
+- the base game and update 1.0.2 (`v65536`) as NSP or XCI files, in a folder of their own. Decompress NSZ and XCZ files first. The tested `main` is build `d4b150b29a931cd381e2a30318fc299f`. The build stops if the folder has no `v65536` update. If that file holds another build, the log prints a `[RED]` line about a derived profile, and the result is not the tested port.
+- your own `prod.keys`
+- an Android 10 or later device with an Adreno or Xclipse GPU. Mali and PowerVR do not work, and the installer does not check this
+- Python 3.14 or later, or at least 3.13.4, 3.12.11 or 3.11.13 (older ones lack a security fix and are refused), about 40 GB of free space, and a Mac, Windows or Linux computer. The checks ran on an Apple M4 Max with Android NDK 27.2.12479018 and .NET SDK 11.0.101 and 10.0.403
+
+```sh
+git clone https://github.com/NamelessSaint8/nxhost.git
+cd nxhost
+git checkout e148a22b
+python3 -m venv .venv
+. .venv/bin/activate   # Windows (not tested): use Git Bash, `python` for `python3`, and `. .venv/Scripts/activate`
+python -m pip install --require-hashes -r requirements.txt
+python -m porter tools --download
+
+game_dir="/path/to/Persona 5 Royal"
+python -m porter port "$game_dir" -k "/path/to/prod.keys" -p v65536 -o "$game_dir/Android"
+```
+
+`-p v65536` picks update 1.0.2 (`v65536`) even if the folder holds another one. The build took 6 to 9 minutes on the reference Mac and translates all 30,646 shaders. It writes `Persona5Royal.apk` and `Persona5Royal-data/`. The fix for the dark casino hall, `d2fdbcc6`, is part of this commit. The game starts docked at 60 fps; the pause menu changes both.
+
+Compare the large files with these:
+
+```sh
+cd "$game_dir/Android/Persona5Royal-data"
+shasum -a 256 RomFS.img shaders.dmsv mods/*.patched.bin
+```
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `RomFS.img` | 15,178,952,540 | `0e2b9f775917c1266a156f173f18df775164e4b729a0049bd6280e79258b39e8` |
+| `shaders.dmsv` | 491,710,556 | `98d9f419b1419297e429568083a28faaef7269c21212c3b712fd5a8f2187dbad` |
+| `mods/main.patched.bin` | 52,648,172 | `a2627c599a575b6767cf8abbc83287290c3fbe8ba93ac25924468433946aa451` |
+| `mods/sdk.patched.bin` | 15,003,988 | `24c1365eda607c988d2d37fb3056cbf14da8cd30f6a650f0b152bad181dbe222` |
+| `mods/subsdk0.patched.bin` | 7,422,152 | `8b38b5faae5292d1182ca3a7ade66ff90da08dbbd1fde206c07831908460f27b` |
+
+The APK's own hash differs on every computer: it is signed with your key and holds the path of your checkout.
+
+### Install
+
+Turn on USB debugging, connect the device, and run this from the repository folder:
+
+```sh
+python -m porter install "$game_dir/Android/Persona5Royal-data"
+```
+
+This puts the app (`org.nx2a.p5r`) and its data in the device's main storage. For a microSD card, follow [the two-volume install](../../../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile) with `release_dir="$game_dir/Android"`, `package="org.nx2a.p5r"` and `Persona5Royal` in place of `TombRaiderDefinitiveEdition`. Expect `versionCode=65537`, and skip its `prewarm` check. `porter install` keeps the pause-menu settings already on the device. The microSD copy replaces them, so back up `settings.txt` there first. Tested on the Y700: from the opening through the first fight into the backstage rooms at 60 fps. Later battles, saving and loading are not tested.
+
+Keep a copy of `signing-key.json` from your settings folder: `~/Library/Application Support/nx2android` on a Mac, `%APPDATA%\nx2android` on Windows, `~/.config/nx2android` on Linux. Android only updates an app signed with the same key, and removing the app to get past that deletes its saves.
+
 ## What it needs
 
 | Setting | Where | Why |

@@ -1,0 +1,12 @@
+# The played settings of version 1.0.0. recipes/stellar-blade/README.md builds the port with its settings pak and lists the known faults.
+status	wip
+tested	1.0.0 Lenovo Legion Y700 TB323FU
+package	org.nx2a.stellarblade.test
+orientation	landscape
+requires	bcn
+setting	docked=1
+# Held at 30 pictures a second: the graphics chip gives about 26 in play on this tablet.
+env	DM_FPS_PIN=30
+env	DM_FPS_TARGET=30
+# No wait for the chip after a compute shader that writes guest memory directly: part of the setup played so far, and able to draw wrong in a scene not reached yet.
+env	DM_VK_GMEM_WAIT=0
