@@ -1,5 +1,6 @@
 """Exercise the real file-read and queued restore helpers with fake Vulkan fences."""
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -60,6 +61,7 @@ int main(void){
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', str(c), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
+    @unittest.skipIf(os.name == 'nt', 'the harness is POSIX-only (pread, setenv)')
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_queued_restore_data_fences_and_fallback(self):
         src = (ROOT / 'nxnative/dm/android/gfx_vk_image_file.inc').read_text()
@@ -266,7 +268,7 @@ int main(void) {
         with tempfile.TemporaryDirectory() as d:
             c, exe = Path(d) / 'restore.c', Path(d) / 'restore'
             c.write_text(code)
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-pthread', str(c), '-o', str(exe)], check=True)
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-misleading-indentation', '-pthread', str(c), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')

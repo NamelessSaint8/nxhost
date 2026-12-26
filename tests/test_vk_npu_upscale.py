@@ -1,5 +1,6 @@
 """Exercise the opted-in Ocarina upscaler selection without a Vulkan device."""
 
+import os
 import shutil
 import subprocess
 import tempfile
@@ -11,6 +12,7 @@ DM = Path(__file__).resolve().parents[1] / 'nxnative/dm'
 
 
 class NpuUpscale(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'the harness is POSIX-only (setenv, unsetenv)')
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_mode_and_dispatch_guard(self):
         source = (DM / 'android/gfx_vk_exec.c').read_text()
@@ -229,6 +231,7 @@ int main(void) {
                             str(cfile), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True)
 
+    @unittest.skipIf(os.name == 'nt', 'the harness is POSIX-only (setenv, unsetenv)')
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_backend_execution_and_fallback_order(self):
         source = (DM / 'android/gfx_vk_exec.c').read_text()
@@ -370,6 +373,7 @@ int main(int argc, char **argv) {
             for case in range(12):
                 subprocess.run([str(exe), str(case)], check=True)
 
+    @unittest.skipIf(os.name == 'nt', 'the harness is POSIX-only (setenv, unsetenv)')
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_scoped_compute_selection_and_guards(self):
         source = (DM / 'android/gfx_vk_exec.c').read_text()

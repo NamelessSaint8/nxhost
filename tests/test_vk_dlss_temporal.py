@@ -1,4 +1,5 @@
 """The Android stand-in for NVN2's DLSS (gfx_vk_exec.c dlss): which history a frame reads, when there is none, and when the frame is scaled by itself."""
+import os
 import re
 import shutil
 import subprocess
@@ -108,6 +109,7 @@ int main(void) {
 
 
 class DlssTemporal(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'the harness is POSIX-only (setenv, unsetenv)')
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_history_and_fallbacks(self):
         obj = (DM / 'gfx/nvn/nvn_obj.h').read_text()
