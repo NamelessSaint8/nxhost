@@ -280,6 +280,7 @@ None yet.
 | 261223-h0n | Android Vulkan cook: a warp's lane walk as one clustered subgroup operation (lane_reduce_spv.py); Stellar Blade on the Y700: motion search 3.9 to 2.8 ms, standing scene 37.9 to 36.2 ms | 2026-12-23 | 34720722 | [261223-h0n-lane-walks-of-a-warp-as-one-clustered-su](./quick/261223-h0n-lane-walks-of-a-warp-as-one-clustered-su/) |
 | 261223-ikl | Android front end hides the navigation bar (hide_system_bars): Android's 100 ms sampling behind it hung the Adreno 840 for 0.3 s; Stellar Blade on the Y700: hangs in 10 of 16 fights before, 0 of 6 after | 2026-12-23 | 756f5c93 | [261223-ikl-hide-the-navigation-bar-while-a-game-is](./quick/261223-ikl-hide-the-navigation-bar-while-a-game-is/) |
 | 42 | Android present: the picture a chip stop broke (the black flashes of Stellar Blade) is replaced by the one before (`gfx_vk_keep.inc`, `DM_VK_KEEP_PICTURE=0` live); on the Y700 40 stops with 0 dark pictures against 25 with 25 (fd752159) | 2026-12-24 | fd752159 | — |
+| 261227-vc1 | Valkyria Chronicles (32-bit) plays its first battle on the Y700 at a steady 30 fps in Balance, with a cheat menu, installed on the microSD card from its recipe; HUD flicker on Adreno fixed; Ni no Kuni starts again and went from 5.9 to 29.5 fps | 2026-12-27 | 180ee3fa | [261227-vc1-valkyria-chronicles-32-bit-bring-up](./quick/261227-vc1-valkyria-chronicles-32-bit-bring-up/) |
 
 ## Deferred Items
 
