@@ -505,21 +505,25 @@ static void finalize_pool(struct dm_a32_nvn *nvn, struct nvn_object *pool)
     pool->live = 0;
 }
 
+// Empties the slots whose texture lies in pool, or every slot when pool is NULL.
+static void clear_texture_descriptors(struct dm_a32_nvn *nvn, struct nvn_object *descriptors, const struct nvn_object *pool)
+{
+    if (!descriptors->texture_storage) return;
+    for (uint32_t i = 0; i < descriptors->descriptor_count; ++i) {
+        struct nvn_object *storage = descriptors->texture_storage[i];
+        if (!storage || (pool && storage != pool)) continue;
+        ((NVNT_nvnTexturePoolRegisterTexture)nvn->native[TEXTURE_POOL_REGISTER])(descriptors->host, (int)i, NULL, NULL);
+        descriptors->texture_storage[i] = NULL;
+        --storage->users;
+    }
+}
+
 static void finalize_descriptor_pool(struct dm_a32_nvn *nvn, struct nvn_object *descriptors)
 {
     if (descriptors->kind == TEXTURE_POOL) {
-        NVNT_nvnTexturePoolRegisterTexture register_texture =
-            (NVNT_nvnTexturePoolRegisterTexture)nvn->native[TEXTURE_POOL_REGISTER];
-        if (descriptors->texture_storage) {
-            for (uint32_t i = 0; i < descriptors->descriptor_count; ++i) {
-                struct nvn_object *storage = descriptors->texture_storage[i];
-                if (!storage) continue;
-                register_texture(descriptors->host, (int)i, NULL, NULL);
-                --storage->users;
-            }
-            free(descriptors->texture_storage);
-            descriptors->texture_storage = NULL;
-        }
+        clear_texture_descriptors(nvn, descriptors, NULL);
+        free(descriptors->texture_storage);
+        descriptors->texture_storage = NULL;
         ((NVNT_nvnTexturePoolFinalize)nvn->native[TEXTURE_POOL_FINALIZE])(descriptors->host);
     } else {
         ((NVNT_nvnSamplerPoolFinalize)nvn->native[SAMPLER_POOL_FINALIZE])(descriptors->host);
@@ -638,13 +642,8 @@ static int command_uses_pool(const struct command_resource *resources, const str
 
 static int has_tracked_pool_users(const struct dm_a32_nvn *nvn, const struct nvn_object *pool)
 {
-    for (const struct nvn_object *object = nvn->objects[TEXTURE_POOL]; object; object = object->next) {
-        if (!object->live) continue;
-        if (object->memory_pool == pool) return 1;
-        if (object->texture_storage)
-            for (uint32_t i = 0; i < object->descriptor_count; ++i)
-                if (object->texture_storage[i] == pool) return 1;
-    }
+    for (const struct nvn_object *object = nvn->objects[TEXTURE_POOL]; object; object = object->next)
+        if (object->live && object->memory_pool == pool) return 1;
     for (const struct nvn_object *object = nvn->objects[SAMPLER_POOL]; object; object = object->next)
         if (object->live && object->memory_pool == pool) return 1;
     for (const struct nvn_object *object = nvn->objects[TEXTURE]; object; object = object->next)
@@ -2184,6 +2183,9 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         object = find_object(nvn, regs[0], MEMORY_POOL);
         if (!object || !object->live) return -1;
         if (object->users && snapshot_shader_pool(nvn, object)) return -1;
+        // A slot nothing draws with may outlive its texture and the memory: Ni no Kuni frees a pool that slot 8246 still names, on the way to its title.
+        for (struct nvn_object *descriptors = nvn->objects[TEXTURE_POOL]; object->users && descriptors; descriptors = descriptors->next)
+            if (descriptors->live) clear_texture_descriptors(nvn, descriptors, object);
         if (object->users && !has_tracked_pool_users(nvn, object)) {
             for (struct nvn_object *builder = nvn->objects[TEXTURE_BUILDER]; builder; builder = builder->next)
                 if (builder->memory_pool == object) builder->memory_pool = NULL;

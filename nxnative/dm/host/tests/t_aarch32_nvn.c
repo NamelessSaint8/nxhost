@@ -1899,8 +1899,6 @@ int main(void)
     assert(dispatch(nvn, &cpu, "nvnTexturePoolRegisterTexture", regs) == 0 && descriptor_updates == 1);
     regs[0] = REGISTERED_TEXTURE;
     assert(dispatch(nvn, &cpu, "nvnTextureFinalize", regs) == 0 && registered_texture_finalizes == 1);
-    regs[0] = SHADER_POOL;
-    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == -1 && pool_finalizes == 2);
     regs[0] = TEXTURE_POOL; regs[2] = REPLACEMENT_TEXTURE; regs[3] = TEXTURE_VIEW + 1;
     assert(dispatch(nvn, &cpu, "nvnTexturePoolRegisterTexture", regs) == -1 && descriptor_updates == 1);
     regs[3] = TEXTURE_VIEW;
@@ -1914,12 +1912,11 @@ int main(void)
     assert(dispatch(nvn, &cpu, "nvnTexturePoolRegisterTexture", regs) == 0 && descriptor_updates == 3);
     regs[0] = REPLACEMENT_TEXTURE;
     assert(dispatch(nvn, &cpu, "nvnTextureFinalize", regs) == 0 && registered_texture_finalizes == 2);
+    // The slot that still names the finalized texture goes with its memory.
     regs[0] = REPLACEMENT_POOL;
-    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == -1 && pool_finalizes == 3);
+    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == 0 && pool_finalizes == 4 && descriptor_clears == 2);
     regs[0] = TEXTURE_POOL;
     assert(dispatch(nvn, &cpu, "nvnTexturePoolFinalize", regs) == 0 && descriptor_clears == 2);
-    regs[0] = REPLACEMENT_POOL;
-    assert(dispatch(nvn, &cpu, "nvnMemoryPoolFinalize", regs) == 0 && pool_finalizes == 4);
 
     regs[0] = POOL_BUILDER; regs[1] = SHADER_STORAGE; regs[2] = PAGE_SIZE;
     assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetStorage", regs) == 0);
