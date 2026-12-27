@@ -1,0 +1,31 @@
+# Valkyria Chronicles 1.0.1, build FE77FFB8CBFB3A5C.
+# Codes by Lionheartwolf and Hazerou: https://github.com/HamletDuFromage/switch-cheats-db (0100CAF00B744000).
+# Left out: its 60 FPS code. It sets the display rate inside the Switch's graphics driver, which is not there on Android, and the
+# game advances a fixed step per frame: anything but 30 frames a second plays at the wrong speed.
+
+[Infinite command points]
+02000000 009C76BC 00000014
+
+[Infinite money]
+04000000 009F1FA4 05F5E0FF
+
+[Maximum experience]
+04000000 009BAFC0 05F5E0FF
+
+[Infinite HP (may include enemies)]
+04000000 009CD154 0000270F
+300E0000 00000045
+04000000 009C7700 0000270F
+78000000 00000154
+310E0000
+20000000
+
+[Infinite ammo (hold Y)]
+80000008
+04000000 009CD230 FFFFFFFF
+300E0000 00000045
+08000000 009C77F0 FFFFFFFF FFFFFFFF
+78000000 00000154
+310E0000
+20000000
+20000000

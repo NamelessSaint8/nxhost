@@ -1,0 +1,14 @@
+# 30 FPS, the game's own rate (it moves one fixed step a frame), verified in the first battle on 2026-12-27.
+status	wip
+tested	1.0.1 Lenovo Legion Y700 TB323FU
+package	org.nx2a.valkyriachronicles.a32boot
+runtime	aarch32
+orientation	landscape
+env	DM_A32_BOOT_SECONDS=0
+env	DM_PIN_REPLAY=prime
+env	DM_VK_COPYBACK_RANGES=1
+env	DM_NVN_ASYNC=1
+env	DM_NVN_DIRTY_BATCH_FAULTS=1
+env	DM_HINT_PCT=70
+env	DM_FRAME_RATE_MENU=game
+benchmark	first-battle v65536 30 Press Enter once Welkin can be moved in the first battle, then run, turn and aim during the capture.
