@@ -20,6 +20,8 @@ Persona 5 Royal 1.0.2 has a from-scratch recipe with the hash of every large fil
 
 Stellar Blade Complete Edition 1.0.0, a Switch 2 game, has its own build script for a `.nup` snapshot. [Stellar Blade Android recipe](../recipes/stellar-blade/README.md)
 
+MOUSE: P.I. For Hire 1.2.2.8822, a Switch 2 game, has its own build script for a `.nup` snapshot. [MOUSE: P.I. For Hire Android recipe](../recipes/mouse-pi/README.md)
+
 Ocarina of Time 1.1.1 has an experimental Hexagon reconstruction and Vulkan FSR comparison. The [cross-game upscaling pipeline](UPSCALING_PIPELINE.md) links to the reference measurements, optional NPU runtime build, and validation procedure for additional titles.
 
 ## Tomb Raider Definitive Edition 1.0.3
