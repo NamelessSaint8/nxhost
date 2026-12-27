@@ -598,6 +598,21 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** hooked (`hle_oe.c`): `oe::DisableAlbumImageTakenNotification`; `oe::IsInStoreDemoModeEnabled` (no); `oe::GetDefaultDisplayResolution` and its change event; `oe::SendServerMaintenanceOverlayNotification`; `oe::SetUserInactivityDetectionTimeExtendedUnsafe`; `oe::GetPerformanceConfiguration`; `oe::SetAlbumImageOrientation`; `oe::Begin` / `EndAutoSleepDisabledSection` and `IsAutoSleepDisabled` (counted); `oe::ExecuteProgram` (logged red: the host runs one program). The ones with a symptom of their own follow: [The startup logo](#the-startup-logo), [Copyright frame buffer overlay](#copyright-frame-buffer-overlay), [Applet resource user ID, launch parameters and VR mode](#applet-resource-user-id-launch-parameters-and-vr-mode), [CPU overclock calls without an apm session](#cpu-overclock-calls-without-an-apm-session), [Focus handling mode decides whether focus changes are notified](#focus-handling-mode-decides-whether-focus-changes-are-notified).
 - **Found on:** [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md) (SDK 11: `GetDefaultDisplayResolution`, `SendServerMaintenanceOverlayNotification`); [13 Sentinels: Aegis Rim](../../dm/games/01003FC01670C000/README.md) (SDK 11: `SetUserInactivityDetectionTimeExtendedUnsafe`); [Super Mario 3D World + Bowser's Fury](../../dm/games/010028600EBDA000/README.md) (SDK 10: `GetPerformanceConfiguration`, `SetAlbumImageOrientation`); [DRAGON QUEST XI S](../../dm/games/01006C300E9F0000/README.md) (SDK 7.3.2: the auto-sleep calls); [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md) (`oe::ExecuteProgram`); [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md) (SDK 10.4.1, Capcom's MT Framework: `DisableAlbumImageTakenNotification`, then `IsInStoreDemoModeEnabled` from the import list); [Donkey Kong Country: Tropical Freeze](../../dm/games/0100C1F0051B6000/README.md) (SDK 4.4.0: `GetUserInactivityDetectionTimeExtensionMode`, a null read at `sdk+0x15b73c` when the first level's cinematic camera starts, `CScreenDimmingUtil::DisableScreenDimming`). After all of its fixes The Great Ace Attorney Chronicles runs its frame loop at 30 fps; the black screen it showed was its textures, never uploaded (CPU-written textures, the profile's `tex_flush_upload` and `tex_dirty_upload`: [Mapped-range flushes taken as uploads (`tex_flush_upload`)](nvn-objects.md#mapped-range-flushes-taken-as-uploads-tex_flush_upload), [CPU writes with no flush, caught by page protection (`tex_dirty_upload`)](nvn-objects.md#cpu-writes-with-no-flush-caught-by-page-protection-tex_dirty_upload)).
 
+### The controller strap guide has a second overload on Switch 2
+
+- **Symptom:** a null read on the main thread in `nn::applet::StartLibraryAppletImmediately`, called from `nn::hid::ShowControllerStrapGuide(StrapGuideArg const&)`, right after the first-run pages (language, licence, auto-save notice).
+- **Cause:** as for the other `Show…` calls, the library applet needs the applet proxy the host never made. The overload without an argument had a stand-in; SDK 20+ titles import the one that takes a `StrapGuideArg`.
+- **Fix:** `hle_hid.c` answers both overloads with success, as if the player had closed the guide.
+- **Found on:** MOUSE: P.I. For Hire (Nintendo Switch 2).
+
+### A Switch 2 game draws at a Switch 1 panel's size
+
+- **Symptom:** a Switch 2 title's handheld picture and interface are soft: it renders for 1280x720 although the console's own panel is 1920x1080.
+- **Cause:** `oe::GetDefaultDisplayResolution` answers 1280x720 in handheld mode, the first Switch's panel.
+- **Fix:** `DM_HANDHELD_HEIGHT=1080` in the profile's `env` (`hle_oe.c`; 16:9, 360 to 2160). The default stays 720, which the earlier Switch 2 profiles were tuned with.
+- **Check:** `[nvn] WindowCrop` in the log shows the size the game presents. MOUSE: P.I. For Hire draws at 83.3 % of the panel: 1066x599 with 720 and 1599x899 with 1080, which is the 900p Nintendo states for handheld play.
+- **Found on:** MOUSE: P.I. For Hire (Nintendo Switch 2).
+
 ### The startup logo
 
 - **Symptom:** abort in `nn::sm::Initialize` under `nn::oe::FinishStartupLogo`, right after the first frames.

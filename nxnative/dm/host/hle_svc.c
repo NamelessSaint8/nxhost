@@ -477,7 +477,8 @@ static void region_refused_report(uint64_t size) {
     int k = atomic_fetch_add(&n, 1);
     if (k < 8 || k % 64 == 0) {
         uint64_t room = alias_room();
-        LOG("[mem] AllocateAddressRegion refused: %.2f GB asked, %.2f GB of the alias region has room (request #%d)", size / 1073741824.0, room / 1073741824.0, k + 1);
+        // not a refusal by itself: the SDK still fills holes between live regions (MOUSE: P.I. For Hire goes on for good with 6 of 16 GB live)
+        LOG("[mem] AllocateAddressRegion fits only in a hole or not at all: %.2f GB asked, %.2f GB left after the last region (request #%d)", size / 1073741824.0, room / 1073741824.0, k + 1);
     }
 }
 static void region_ask(uint64_t *r, int param) {
@@ -696,6 +697,25 @@ static void obs_new_fail(uint64_t *r, int param) {
     else
         LOG("[obs] operator new failed: %llu bytes (%#llx), from %s | %s", (unsigned long long)r[19], (unsigned long long)r[19], caller, chain);
 }
+// OBS_LOCK / OBS_UNLOCK: one lock around functions of the game that change the same data from several threads without one of their own. The profile's patches.py places the two gates at
+// the start and the single end of each such function; none of them may call another. DM_GAME_LOCK=0 leaves the functions as the game has them (to compare).
+// Found with MOUSE: P.I. For Hire (Unity 6000.3, Switch 2): five job workers create textures at once while a level loads, and all of them add to one unlocked hash set of
+// resource IDs. Two that grew it together freed the old table twice: about one level load in ten to twenty-five ended in a crash inside the game's heap.
+static pthread_mutex_t g_game_lock = PTHREAD_MUTEX_INITIALIZER; static _Atomic uint64_t g_game_lock_met;
+static int game_lock_off(void) {   // read at the first gate: env.txt is applied after the constructors on Android
+    static _Atomic int off = -1; int v = off;
+    if (v < 0) { const char *e = getenv("DM_GAME_LOCK"); off = v = e && !atoi(e); LOG("game lock: %s", v ? "off (DM_GAME_LOCK=0)" : "on"); }
+    return v;
+}
+void dm_gate_lock(pthread_mutex_t *m, uint64_t *regs);   // hle_thread.c
+static void obs_lock(uint64_t *r, int param) {
+    (void)param; if (game_lock_off()) return;
+    if (!pthread_mutex_trylock(&g_game_lock)) return;
+    uint64_t n = atomic_fetch_add(&g_game_lock_met, 1) + 1;   // the overlaps the game would have run into
+    if (!(n & (n - 1))) LOG("game lock: %llu entries met another thread inside", (unsigned long long)n);
+    dm_gate_lock(&g_game_lock, r);
+}
+static void obs_unlock(uint64_t *r, int param) { (void)r; (void)param; if (!game_lock_off()) pthread_mutex_unlock(&g_game_lock); }
 __attribute__((constructor)) static void regions_attach(void) {
     gate_obs_set(OBS_REGION_ASK, region_ask); gate_obs_set(OBS_REGION_GOT, region_got); gate_obs_set(OBS_REGION_FREE, region_free);
     gate_obs_set(OBS_STDALLOC_INIT, stdalloc_init); gate_obs_set(OBS_UE_REGION, ue_region);
@@ -704,6 +724,7 @@ __attribute__((constructor)) static void regions_attach(void) {
     gate_obs_set(OBS_NEW_FAIL, obs_new_fail);
     gate_obs_set(OBS_ARGS, obs_args);
     gate_obs_set(OBS_SDK_ABORT, obs_abort);
+    gate_obs_set(OBS_LOCK, obs_lock); gate_obs_set(OBS_UNLOCK, obs_unlock);
 }
 // Pages set in a bitmap's bits [lo, hi), a word at a time: a 62 GB region is 16 million pages, counted under g_map_lock, which every MapPhysicalMemory takes
 static uint64_t bits_set(_Atomic uint64_t *b, uint64_t lo, uint64_t hi) {

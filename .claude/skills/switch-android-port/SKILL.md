@@ -117,7 +117,7 @@ How to work a bug:
 - Dropped submissions leave stale GPU timestamps.
 - One thermal sysfs zone can be stale; read several.
 - The GPU clock is readable from the shell on the Y700: `echo 1 > /sys/kernel/tracing/events/power/gpu_frequency/enable`, then `atrace --async_start` and `--async_dump`; put the switch back to 0. Lenovo's game mode limits it for every app marked as a game (Balance, the default at each launch: 826 MHz; Savage: 902), so note the mode with every measurement.
-- `simpleperf` is refused on retail devices, and an in-process SIGPROF sampler crashed the game: use the replay's timers and per-thread `/proc` sampling.
+- `simpleperf` works on a retail device for our debuggable apps: `simpleperf record --app <package> -t <tid> -e cpu-clock -f 1000 --duration 20 -o /data/local/tmp/p.data` (Legion Y700, 2026-12-26); without `--app` it is refused. Call stacks stop at `dm_gate`. An in-process SIGPROF sampler crashed the game.
 - Runs that reach different scenes aren't comparable.
 - Run analysis scripts with plain `python`, not `python -I`: they need Pillow, numpy and PyAV from user site-packages.
 
