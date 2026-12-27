@@ -1,0 +1,25 @@
+# MOUSE: P.I. For Hire, update v458752 (Nintendo Switch 2, Unity 6000.3.13f1 IL2CPP with the Universal Render Pipeline and Wwise).
+title_id	040094B02455C000
+program_id	040094B02455C000
+
+name	MOUSE P.I. For Hire
+ipa	MousePIForHire.ipa
+app_category	public.app-category.action-games
+pad_layout	full
+
+build	v458752	v458752	main=bf453c0d862d3629012d027e04c0957c	subsdk0=7d98817943ff2266943b42d169ddf576	sdk=a7c2bf20edbf09bfbb4deee8913d7935
+package	v458752
+shader_versions	v458752
+
+modules	main subsdk0 sdk
+romfs_marker	Data/globalgamemanagers
+
+# The NPDM declares 16 MiB of system resource, as every Unity 6 player does: virtual address memory.
+mem_reserve	0x550000000
+mem_alias	0x400000000
+mem_stack	0x10000000
+app_pool	0x240000000
+sys_resource	0x1000000
+
+shader_groups	/Data/=data
+shader_note	MOUSE P.I. For Hire NVN2 shaders

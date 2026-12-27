@@ -1,0 +1,18 @@
+# MOUSE: P.I. For Hire, update v458752 (in-game 1.2.2.8822, Nintendo Switch 2), on Android. Work in progress: every level loads and was played for a
+# short while, but nobody has played the game through on Android yet.
+status	wip
+tested	v458752 Lenovo Legion Y700 TB323FU: 24 level scenes played for 20 s each, 40 level changes in a row, the menus and 26 of the 27 cheats
+package	org.nx2a.mousepi
+orientation	landscape
+requires	bcn
+setting	overlay=1
+setting	fps=1
+setting	docked=0
+env	DM_VK_METRICS=1
+# The Switch 2's own panel is 1080p. The game's Performance preset draws the scene at 83.3 % of the panel it is told about: 1599x899, with a 1920x1080 interface
+env	DM_HANDHELD_HEIGHT=1080
+# The replay on its own thread, and the window acquire that does not wait for it. The late frames are the CPU's: 2,000-5,000 draws a frame. Alternated every 6 s inside
+# one fight, missed frames fell from 72 to 7 a minute (asylum) and from 45 to 26 (steamboat); no broken picture in 8 recordings of the turning camera (9,000 frames)
+env	DM_NVN_ASYNC=1
+env	DM_NVN_ACQ_REPLAYED=0
+env	DM_FPS_PIN=60
