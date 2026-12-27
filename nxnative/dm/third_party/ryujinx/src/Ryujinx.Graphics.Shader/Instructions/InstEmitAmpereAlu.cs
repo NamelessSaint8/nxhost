@@ -427,13 +427,24 @@ namespace Ryujinx.Graphics.Shader.Instructions
         }
 
         // F2FP.F16.F32.PACK_AB Rd, a, b: a to the high half, b to the low one
+        // F2FP.F16.F32.MERGE_C Rd, a, b, c (bit 78): b to the low half, one half of c kept as the high one (bit 72: its high half), a unused (Mesa NAK, sm70_encode.rs, OpF2FP)
         public static void AF2fp(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
 
-            if (x.Bit(78) || x.Bit(72))
+            if (x.Bit(78))
             {
-                throw AFail(context, "F2FP.MERGE_C");
+                (_, ASrc low, ASrc keep) = AAluSrcs(context, x, abs: false);
+                Operand kept = AGet(context, keep.WithMods(false, false));
+                Operand high = x.Bit(72) ? context.BitwiseAnd(kept, Const(unchecked((int)0xffff0000))) : context.ShiftLeft(kept, Const(16));
+
+                ASet(context, x, context.BitwiseOr(context.PackHalf2x16(AFloat(context, low), ConstF(0)), high), AUniform(context));
+                return;
+            }
+
+            if (x.Bit(72))
+            {
+                throw AFail(context, "F2FP.PACK_AB with a negated source");
             }
 
             (ASrc a, ASrc b) = ASecond(context, x, abs: false);
@@ -475,7 +486,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
             bool bIn32 = x.Form is 1 or 4 or 5 or 6;
             ASrc slot32 = bIn32 ? b : c;
             ASrc slot64 = bIn32 ? c : b;
-            slot32 = slot32.WithMods(x.Bit(63), x.Bit(62));
+            if (slot32.Kind != AKind.Imm)   // an immediate fills bits 32..63: its sign is no modifier
+            {
+                slot32 = slot32.WithMods(x.Bit(63), x.Bit(62));
+            }
+
             slot64 = slot64.WithMods(x.Bit(84), x.Bit(83));
 
             Operand[] ha = AHalfLanes(context, a, x.Bits(74, 76));
@@ -483,6 +498,14 @@ namespace Ryujinx.Graphics.Shader.Instructions
             Operand[] h64 = AHalfLanes(context, slot64, x.Bits(81, 83));
 
             return bIn32 ? (ha, h32, h64) : (ha, h64, h32);
+        }
+
+        // The two sources of HADD2, HMUL2, HSETP2, HSET2 and HMNMX2: the second one is C in forms 2, 3 and 7, as in ASecond (1 - x is HADD2 -Ra, imm in form 2).
+        private static (Operand[] A, Operand[] B) AHalfSecond(EmitterContext context, AmpereOp x)
+        {
+            (Operand[] a, Operand[] b, Operand[] c) = AHalfSrcs(context, x);
+
+            return (a, x.Form is 1 or 4 or 5 or 6 ? b : c);
         }
 
         // The result: two halves packed, or with .F32 (78) the low lane as one float. HFMA2 / HMUL2 (sm_86): .RELU (79) clamps at zero; .BF16_V2 (85)
@@ -514,7 +537,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
         public static void AHadd2(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
-            (Operand[] a, Operand[] b, _) = AHalfSrcs(context, x);
+            (Operand[] a, Operand[] b) = AHalfSecond(context, x);
 
             AHalfResult(context, x, context.FPAdd(a[0], b[0]), context.FPAdd(a[1], b[1]));
         }
@@ -522,7 +545,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
         public static void AHmul2(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
-            (Operand[] a, Operand[] b, _) = AHalfSrcs(context, x);
+            (Operand[] a, Operand[] b) = AHalfSecond(context, x);
 
             AHalfResult(context, x, context.FPMultiply(a[0], b[0]), context.FPMultiply(a[1], b[1]));
         }

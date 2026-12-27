@@ -400,12 +400,12 @@ def glslc_program(d, h, size, label):
     return [(f'{label}#GLSLC@{h:#x}#var', st, ctl, code) for st, (ctl, code) in zip(sts, secs)]
 
 def glslc_nvn2(d, h):
-    """An NVN2 GLSLC 0x20.31 output with one GPU section, followed by the annotated disassembly and reflection sections."""
+    """An NVN2 GLSLC output with one GPU section: 0x20.31's is followed by the annotated disassembly and reflection sections, 0x22.4's by nothing (+0x144 is 0; the 11 of Unity 6000.3's player)"""
     if h + 0x148 > len(d): return None
     size, control_off = struct.unpack_from('<2I', d, h + 0x5c)
     section_size, section_off = struct.unpack_from('<2I', d, h + 0xa8)
     control_size, code_size = struct.unpack_from('<2I', d, h + 0xdc)
-    section_end, = struct.unpack_from('<I', d, h + 0x144)
+    section_end = struct.unpack_from('<I', d, h + 0x144)[0] or section_off + section_size
     if not (0x148 <= control_off == section_off < section_end <= size <= len(d) - h and
             control_size >= 0x58 and code_size >= 0x80 and
             section_size == control_size + code_size == section_end - section_off):
@@ -431,7 +431,7 @@ def glslc_shaders(d, label, need=True, skip=(), ranges=None):
         if any(a <= m.start() < b for a, b in skip): continue
         if m.start() + 0x48 > len(d): continue
         h = m.start()
-        if d[h + 8:h + 12] == b'\x1f\0\x20\0' and d[h + 0x30:h + 0x34] == b'\xc9\0\0\0':
+        if d[h + 8:h + 12] in (b'\x1f\0\x20\0', b'\x04\0\x22\0') and d[h + 0x30:h + 0x34] == b'\xc9\0\0\0':
             if (shader := glslc_nvn2(d, h)) is not None:
                 size, stage, ctl, code = shader
                 out.append((f'{label}#GLSLC@{h:#x}', stage, ctl, code))
@@ -2916,11 +2916,15 @@ def unity_program(code, where, stage=None):
         if why: red(f'{where} {stage}: {why}')
         if end != len(code): red(f'{where}: program code is {len(code):#x} bytes, but control section + code area end at {end:#x}')
         return [(stage, ctl, cd)]
-    h = struct.unpack_from('<24i', code, 0); out = []; end = 0x60
+    # Four arrays of one int per stage slot, the last three each block's offset, control length and code length. Switch 2 (NVN2) has nine slots, task and mesh among them, and one more
+    # int behind the arrays, so its blocks start at 0x94 (MOUSE: P.I. For Hire, Unity 6000.3); the first six keep their order
+    n, start = (9, 0x94) if nvn2_ctl(code[0x94:0x94 + NVN2_KEY_CTL]) else (6, 0x60)
+    h = struct.unpack_from(f'<{4 * n}i', code, 0); out = []; end = start
+    if any(off != -1 for off in h[n + len(NV_STAGES):2 * n]): red(f'{where}: a task or mesh stage, which no reader here takes')
     for i, st in enumerate(NV_STAGES):
-        off, nctl, ncode = h[6 + i], h[12 + i], h[18 + i]
+        off, nctl, ncode = h[n + i], h[2 * n + i], h[3 * n + i]
         if off == -1: continue
-        a = 0x60 + off; ctl, cd = code[a:a + nctl], code[a + nctl:a + nctl + ncode]
+        a = start + off; ctl, cd = code[a:a + nctl], code[a + nctl:a + nctl + ncode]
         why = check(where, st, ctl, cd) if a + nctl + ncode <= len(code) else 'block out of bounds'
         if why: red(f'{where} {st}: {why}')
         out.append((st, ctl, cd)); end = max(end, a + nctl + ncode)
