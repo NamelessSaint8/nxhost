@@ -1,0 +1,95 @@
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -308,7 +308,7 @@ void A32AddressSpace::EmitPrelude() {
+ 
+     prelude_info.return_to_dispatcher = code.xptr<void*>();
+     {
+-        oaknut::Label l_this, l_addr;
++        oaknut::Label l_this, l_addr, l_table, miss;
+ 
+         code.LDAR(Wscratch0, Xhalt);
+         code.CBNZ(Wscratch0, return_from_run_code);
+@@ -318,6 +318,18 @@ void A32AddressSpace::EmitPrelude() {
+             code.B(LE, return_from_run_code);
+         }
+ 
++        static_assert(offsetof(A32JitState, regs) + 16 * sizeof(u32) == offsetof(A32JitState, upper_location_descriptor));
++        static_assert(sizeof(FastDispatchEntry) == 16 && offsetof(FastDispatchEntry, entry_point) == 8);
++        code.LDUR(X0, Xstate, offsetof(A32JitState, regs) + 15 * sizeof(u32));
++        code.LDR(X1, l_table);
++        code.UBFX(X2, X0, 1, fast_dispatch_bits);
++        code.ADD(X1, X1, X2, LSL, 4);
++        code.LDP(X2, X3, X1);
++        code.CMP(X0, X2);
++        code.B(NE, miss);
++        code.BR(X3);
++
++        code.l(miss);
+         code.LDR(X0, l_this);
+         code.MOV(X1, Xstate);
+         code.MOV(X2, SP);
+@@ -327,7 +339,9 @@ void A32AddressSpace::EmitPrelude() {
+ 
+         const auto fn = [](A32AddressSpace& self, A32JitState& context, StackLayout& stack) -> CodePtr {
+             const u64 generation = self.cache_generation;
+-            const CodePtr target = self.GetOrEmit(context.GetLocationDescriptor());
++            const IR::LocationDescriptor location = context.GetLocationDescriptor();
++            const CodePtr target = self.GetOrEmit(location);
++            self.fast_dispatch[(location.Value() >> 1) & (self.fast_dispatch.size() - 1)] = {location.Value(), target};
+             // A cache wrap during dispatch invalidates the host addresses saved
+             // by guest calls in this run. Resolve those returns in the dispatcher.
+             if (self.cache_generation != generation && self.conf.HasOptimization(OptimizationFlag::ReturnStackBuffer)) {
+@@ -344,6 +358,8 @@ void A32AddressSpace::EmitPrelude() {
+         code.dx(mcl::bit_cast<u64>(this));
+         code.l(l_addr);
+         code.dx(mcl::bit_cast<u64>(Common::FptrCast(fn)));
++        code.l(l_table);
++        code.dx(mcl::bit_cast<u64>(fast_dispatch.data()));
+     }
+ 
+     prelude_info.return_from_run_code = code.xptr<void*>();
+--- a/src/dynarmic/backend/arm64/address_space.cpp
++++ b/src/dynarmic/backend/arm64/address_space.cpp
+@@ -3,6 +3,7 @@
+  * SPDX-License-Identifier: 0BSD
+  */
+ 
++#include <algorithm>
+ #include <cstdio>
+ 
+ #include <mcl/bit_cast.hpp>
+@@ -71,6 +72,7 @@ CodePtr AddressSpace::GetOrEmit(IR::LocationDescriptor descriptor) {
+ }
+ 
+ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescriptor>& descriptors) {
++    std::fill(fast_dispatch.begin(), fast_dispatch.end(), fast_dispatch_empty);
+     UnprotectCodeMemory();
+ 
+     for (const auto& descriptor : descriptors) {
+@@ -91,6 +93,7 @@ void AddressSpace::InvalidateBasicBlocks(const tsl::robin_set<IR::LocationDescri
+ 
+ void AddressSpace::ClearCache() {
+     ++cache_generation;
++    std::fill(fast_dispatch.begin(), fast_dispatch.end(), fast_dispatch_empty);
+     block_entries.clear();
+     reverse_block_entries.clear();
+     block_infos.clear();
+--- a/src/dynarmic/backend/arm64/address_space.h
++++ b/src/dynarmic/backend/arm64/address_space.h
+@@ -71,6 +71,16 @@ protected:
+ 
+     const size_t code_cache_size;
+     u64 cache_generation = 0;
++
++    // The A32 dispatcher's direct-mapped table of block entries, looked up without leaving translated code.
++    struct FastDispatchEntry {
++        u64 location;
++        CodePtr entry_point;
++    };
++    static constexpr size_t fast_dispatch_bits = 13;
++    static constexpr FastDispatchEntry fast_dispatch_empty{~u64(0), nullptr};
++    std::vector<FastDispatchEntry> fast_dispatch = std::vector<FastDispatchEntry>(size_t(1) << fast_dispatch_bits, fast_dispatch_empty);
++
+     oaknut::CodeBlock mem;
+     oaknut::CodeGenerator code;
+ 

@@ -22,11 +22,14 @@ enum dm_a32_fs_call {
     DM_A32_FS_ENTRY_TYPE,
     DM_A32_FS_ENSURE_SAVE,
     DM_A32_FS_MOUNT_SAVE,
+    DM_A32_FS_UNMOUNT,
     DM_A32_FS_CREATE_FILE,
     DM_A32_FS_WRITE,
     DM_A32_FS_FLUSH,
     DM_A32_FS_SET_SIZE,
     DM_A32_FS_COMMIT,
+    DM_A32_FS_DELETE_FILE,
+    DM_A32_FS_RENAME_FILE,
 };
 
 enum {
@@ -68,6 +71,8 @@ uint32_t dm_a32_fs_mount_save(const char *name);
 uint32_t dm_a32_fs_open_save_file(uint64_t *out, const char *path, int32_t mode);
 uint32_t dm_a32_fs_save_entry_type(int32_t *out, const char *path);
 uint32_t dm_a32_fs_create_save_file(const char *path, int64_t size);
+uint32_t dm_a32_fs_delete_save_file(const char *path);
+uint32_t dm_a32_fs_rename_save_file(const char *from, const char *to);
 uint32_t dm_a32_fs_write_save(uint64_t handle, int64_t offset, const void *data, size_t size, uint32_t option);
 uint32_t dm_a32_fs_flush_save(uint64_t handle);
 uint32_t dm_a32_fs_set_save_size(uint64_t handle, int64_t size);

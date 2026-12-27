@@ -163,6 +163,12 @@ static int g_any;              // DM_CHEATS_ANY_BUILD
 static module_t *g_main_mod;   // the "main" module of the profile (not an NRO), found at init; its loaded fields come from loader.c
 int dm_guest_as_contains(uintptr_t a);              // hle_svc.c: the address lies in the reserved guest address block
 void svc_guest_range(uint8_t **base, size_t *size); // hle_svc.c: that block (the aslr region of GetInfo), NULL before mem_init
+#if defined(DM_AARCH32_BOOT)
+// A translated 32-bit game: every address here is the guest's, so memory is reached only through its map (aarch32_boot.c)
+int dm_a32_guest_copy(uint64_t addr, void *data, size_t len, int write);
+void dm_a32_heap_range(uint64_t *base, size_t *open_len);
+#define dm_guest_heap_range dm_a32_heap_range
+#endif
 
 // A second mapping of main's memory (same physical pages, mach_vm_remap with copy = false), protected read+write for the
 // whole process: a cheat's write to a code page goes through it while the game's own mapping stays executable. Toggling
@@ -185,6 +191,9 @@ static uint64_t android_text_size(void) {
 }
 
 static void alias_setup(void) {
+#if defined(DM_AARCH32_BOOT)
+    return;   // data writes only: a new instruction would also have to leave the translator's cache
+#endif
     size_t size = android_text_size();
     int fd = (int)syscall(SYS_memfd_create, "dm-cheat-text", MFD_CLOEXEC);
     if (fd < 0) return;
@@ -527,6 +536,11 @@ static int where_get(uint64_t addr, uint64_t len, where_t *w) {
     }
     uint64_t hb; size_t hopen; dm_guest_heap_range(&hb, &hopen);
     if (hb && hopen && addr >= hb && addr - hb < hopen && len <= hopen - (addr - hb)) { w->kind = WH_HEAP; w->base = hb; return 0; }
+#if defined(DM_AARCH32_BOOT)
+    uint8_t probe[8];
+    if (len <= sizeof probe && !dm_a32_guest_copy(addr, probe, len, 0)) { w->kind = WH_GUEST; return 0; }
+    return -1;
+#endif
     if (dm_guest_as_contains((uintptr_t)addr) && dm_guest_as_contains((uintptr_t)(addr + len - 1))) {
         uint8_t *as = NULL; size_t n = 0; svc_guest_range(&as, &n);
         w->kind = WH_GUEST; w->base = (uint64_t)(uintptr_t)as; return 0;
@@ -562,6 +576,11 @@ static int guest_page_write(uint64_t addr, const void *src, uint64_t len) {
 static int mem_read(uint64_t addr, uint64_t len, uint64_t *out) {
     where_t w; uint64_t v = 0;
     if (where_get(addr, len, &w)) return -1;
+#if defined(DM_AARCH32_BOOT)
+    if (dm_a32_guest_copy(addr, &v, len, 0)) return -1;
+    *out = v;
+    return 0;
+#endif
     if (w.kind == WH_HEAP) { if (dm_guest_heap_read(addr, &v, len)) return -1; }
     else if (w.kind == WH_GUEST) { if (guest_page_read(addr, &v, len)) return -1; }
 #if defined(__ANDROID__)
@@ -749,6 +768,10 @@ static void cheat_write(cheat_t *c, uint64_t addr, uint64_t len, uint64_t val) {
     if (atomic_load(&g_dbg)) LOG("cheat \"%s\": write %llu bytes of 0x%llx at guest address 0x%llx (%s)", c->name, (unsigned long long)len, (unsigned long long)val, (unsigned long long)addr,
                                  w.kind == WH_MAIN ? "main NSO" : w.kind == WH_HEAP ? "heap" : w.kind == WH_MODULE ? w.mod->name : w.kind == WH_UNREAL ? "Unreal heap" : "guest page");
     int bad = 0;
+#if defined(DM_AARCH32_BOOT)
+    if (dm_a32_guest_copy(addr, &val, len, 1)) cheat_fail(c, "write", addr, "page not mapped writable");
+    return;
+#endif
     switch (w.kind) {
         case WH_MAIN: main_write_pages(addr, len, &val); break;
         // The heap write happens under the memory lock (dm_guest_heap_write), so a concurrent SetHeapSize cannot shrink it
@@ -1147,6 +1170,9 @@ static void *cheat_tick_thread(void *arg) {
 // presents; a reload that loses the file leaves g_active off and the passes return at once
 static int g_tick_started;
 static void tick_start(void) {
+#if defined(DM_AARCH32_BOOT)
+    return;   // the guest's memory map belongs to the thread that runs it, which presents
+#endif
     if (g_tick_started) return;
     g_tick_started = 1;
     pthread_t th; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);

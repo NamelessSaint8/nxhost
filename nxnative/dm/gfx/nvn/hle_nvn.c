@@ -1409,15 +1409,9 @@ static uint64_t g_replaying;   // the job being replayed (nvn_replaying_job)
 static uint64_t g_job_enq, g_job_done, g_job_fence[JOB_RING];   // jobs queued and replayed so far; the commit fence each left (by job number)
 static pthread_mutex_t g_job_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_job_cv = PTHREAD_COND_INITIALIZER, g_jobdone_cv = PTHREAD_COND_INITIALIZER;
 static int nvn_async(void) {
-#ifdef DM_AARCH32_BOOT
-    // The translated bridge tracks the backing of current descriptor slots.
-    // Keep replay inline until it can retain previous versions for queued jobs.
-    return 0;
-#else
     static int on = -1;
     if (on < 0) { const char *e = getenv("DM_NVN_ASYNC"); on = e && atoi(e); }
     return on;
-#endif
 }
 static void submit_now(NVNqueue *q, int n, const NVNcommandHandle *h);
 static void *replay_main(void *arg) {

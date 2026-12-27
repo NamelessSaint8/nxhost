@@ -107,6 +107,17 @@ static struct audio_output *find_output(struct dm_a32_audio *audio, uint32_t add
     return NULL;
 }
 
+void *dm_a32_audio_output(struct dm_a32_audio *audio, uint32_t guest_address)
+{
+    return find_output(audio, guest_address);
+}
+
+int dm_a32_audio_poll_released(void *opaque)
+{
+    const struct audio_output *output = opaque;   // a closed output keeps its slot, with no host
+    return output && output->host && dm_a32_audio_host_has_released(output->host);
+}
+
 static struct audio_output *adopt_output(struct dm_a32_audio *audio, struct dm_a32_cpu *cpu,
                                          uint32_t address)
 {

@@ -19,7 +19,7 @@
 #include <time.h>
 
 enum {
-    IMAGE_HEADER_SIZE = 32,
+    IMAGE_HEADER_SIZE = 48,
     IMAGE_SEGMENT_SIZE = 20,
     IMAGE_MAX_SEGMENTS = 39,  // rtld, main, sdk and ten subsdk modules
     CODE_START = 0x00200000,
@@ -46,6 +46,8 @@ enum {
     INFO_ALIAS_SIZE = 3,
     INFO_HEAP_ADDRESS = 4,
     INFO_HEAP_SIZE = 5,
+    INFO_TOTAL_MEMORY = 6,
+    INFO_USED_MEMORY = 7,
     INFO_RANDOM_ENTROPY = 11,
     INFO_ASLR_ADDRESS = 12,
     INFO_ASLR_SIZE = 13,
@@ -64,17 +66,17 @@ enum {
 };
 
 enum startup_hook_kind {
-    HOOK_INVALID, HOOK_MOVIE, HOOK_ENTRY, HOOK_VOID, HOOK_FS_CACHE, HOOK_FOCUS_MODE, HOOK_INACTIVITY_EXTENDED,
+    HOOK_INVALID, HOOK_MOVIE, HOOK_ENTRY, HOOK_VOID, HOOK_NOTHING, HOOK_RESULT_OK, HOOK_FS_CACHE, HOOK_FOCUS_MODE, HOOK_INACTIVITY_EXTENDED,
     HOOK_OP_MODE_NOTIFICATIONS, HOOK_PERF_MODE_NOTIFICATIONS, HOOK_GET_OPERATION_MODE,
     HOOK_GET_PERFORMANCE_MODE, HOOK_GET_DEFAULT_RESOLUTION, HOOK_TIME_INITIALIZE,
     HOOK_TIME_SNAPSHOT, HOOK_TIME_CURRENT, HOOK_TIME_USER_DIFF,
     HOOK_GET_DESIRED_LANGUAGE, HOOK_ASSERTION_FAILURE, HOOK_VABORT, HOOK_ABORT,
     HOOK_SOCKET_INITIALIZE, HOOK_NIFM_INITIALIZE, HOOK_SSL_INITIALIZE, HOOK_PREPO_SAVE_USER,
     HOOK_OFFLINE_WEB,
-    HOOK_ACCOUNT_INITIALIZE, HOOK_ACCOUNT_TRY_PRESELECTED, HOOK_ACCOUNT_LAST_OPENED,
+    HOOK_ACCOUNT_INITIALIZE, HOOK_ACCOUNT_TRY_PRESELECTED, HOOK_ACCOUNT_PRESELECTED, HOOK_ACCOUNT_LAST_OPENED,
     HOOK_ACCOUNT_OPEN, HOOK_ACCOUNT_GET_USER_ID, HOOK_ACCOUNT_LIST_OPEN,
     HOOK_ACCOUNT_GET_NICKNAME, HOOK_ACCOUNT_CLOSE,
-    HOOK_AUDIO_DEVICE_CHANNEL_COUNT, HOOK_AUDIO_DEVICE_NAME, HOOK_AUDIO_OUT,
+    HOOK_AUDIO_DEVICE_CHANNEL_COUNT, HOOK_AUDIO_DEVICE_NAME, HOOK_AUDIO_OUT, HOOK_AUDIO_OPEN_EVENT,
     HOOK_ATTACH_SYSTEM_EVENT,
     HOOK_AUDREN_HIPC, HOOK_AUDREN_DFC_ADDRESS,
     HOOK_OPUS_HARDWARE_WORK_SIZE, HOOK_OPUS_SOFTWARE_WORK_SIZE,
@@ -83,6 +85,7 @@ enum startup_hook_kind {
     HOOK_FS_OPEN, HOOK_FS_GET_SIZE, HOOK_FS_READ, HOOK_FS_READ_EXACT, HOOK_FS_CLOSE, HOOK_FS_ENTRY_TYPE,
     HOOK_FS_OPEN_DIRECTORY, HOOK_FS_READ_DIRECTORY, HOOK_FS_COUNT_DIRECTORY, HOOK_FS_CLOSE_DIRECTORY,
     HOOK_FS_ENSURE_SAVE, HOOK_FS_MOUNT_SAVE, HOOK_FS_UNMOUNT, HOOK_FS_CREATE_FILE, HOOK_FS_WRITE, HOOK_FS_COMMIT,
+    HOOK_FS_DELETE_FILE, HOOK_FS_RENAME_FILE,
     HOOK_FS_FLUSH, HOOK_FS_SET_SIZE, HOOK_FS_ACCESS_LOG,
     HOOK_SET_PERFORMANCE_CONFIGURATION, HOOK_NV_INITIALIZE_GRAPHICS, HOOK_NV_INIT_CHECK,
     HOOK_NVDRV_OPEN, HOOK_NVDRV_CLOSE, HOOK_NVDRV_ERROR, HOOK_AM_SELF, HOOK_VI_INITIALIZE,
@@ -95,6 +98,7 @@ enum startup_hook_kind {
     HOOK_HID_SIX_AXIS_START, HOOK_HID_SIX_AXIS_STOP,
     HOOK_HID_VIBRATION_HANDLES, HOOK_HID_INITIALIZE_VIBRATION_DEVICE,
     HOOK_HID_PERMIT_VIBRATION, HOOK_HID_VIBRATION_INFO, HOOK_HID_SEND_VIBRATION,
+    HOOK_HID_SEND_VIBRATION_VALUE, HOOK_HID_SHOW_CONTROLLER,
 };
 
 enum vi_handle { VI_DISPLAY = 1, VI_LAYER, VI_WINDOW };
@@ -153,7 +157,7 @@ static int load_image(struct boot_context *ctx, FILE *f, uint32_t *entry)
 
     uint8_t header[IMAGE_HEADER_SIZE];
     if (fread(header, 1, sizeof header, f) != sizeof header ||
-        memcmp(header, "DMA32\0\0\0", 8) || u32le(header + 8) != 2) return -1;
+        memcmp(header, "DMA32\0\0\0", 8) || u32le(header + 8) != 3) return -1;
 
     const uint32_t count = u32le(header + 12);
     *entry = u32le(header + 16);
@@ -172,6 +176,9 @@ static int load_image(struct boot_context *ctx, FILE *f, uint32_t *entry)
     uint32_t next_va = CODE_START;
     uint32_t next_file = IMAGE_HEADER_SIZE + count * IMAGE_SEGMENT_SIZE;
     int entry_mapped = 0;
+    unsigned text_count = 0;
+    static module_t module;   // the cheats' main+offset: a guest address, which the host must not follow
+    module_t *const main_module = &module;
     for (uint32_t i = 0; i < count; ++i) {
         const uint8_t *row = table[i];
         const uint32_t address = u32le(row);
@@ -189,13 +196,24 @@ static int load_image(struct boot_context *ctx, FILE *f, uint32_t *entry)
         if (permission == 5 && pc >= address && pc < address + stored &&
             address + stored - pc >= instruction_size)
             entry_mapped = 1;
+        // Each module starts with its text; pack_aarch32.py puts rtld first and main second.
+        if (permission == 5 && ++text_count == 2) {
+            main_module->base = (uint8_t *)(uintptr_t)address;
+            main_module->text_end = span;
+        }
+        if (text_count == 2) main_module->size = main_module->key_page_off = address + span - (uintptr_t)main_module->base;
         ctx->mapped_bytes += span;
         next_va = address + span;
         next_file = offset + stored;
         fprintf(stderr, "[aarch32] map %08" PRIx32 "..%08" PRIx32 " perm=%" PRIu32 "\n",
                 address, next_va, permission);
     }
-    return entry_mapped && next_file == (uint32_t)size ? 0 : -1;
+    if (!entry_mapped || next_file != (uint32_t)size) return -1;
+    snprintf(main_module->name, sizeof main_module->name, "main");
+    for (unsigned i = 0; i < 16; ++i) snprintf(main_module->build_id + 2 * i, 3, "%02X", header[32 + i]);
+    g_mod = main_module;
+    g_nmod = text_count > 1;
+    return 0;
 }
 
 static int query_memory(void *opaque, uint32_t address, struct dm_a32_memory_info *out)
@@ -289,11 +307,13 @@ static int get_info(void *opaque, uint32_t id, uint32_t handle, uint64_t subtype
     case INFO_ALIAS_SIZE: *out = alias_size; break;
     case INFO_HEAP_ADDRESS: *out = ctx->heap_base; break;
     case INFO_HEAP_SIZE:
+    case INFO_TOTAL_MEMORY:  // SDK 5.3 (Valkyria Chronicles) asks for 6 and 7 where later SDKs ask for 21 and 22.
     case INFO_TOTAL_NON_SYSTEM_MEMORY: *out = ctx->heap_capacity; break;
     case INFO_ASLR_ADDRESS: *out = CODE_START; break;
     case INFO_ASLR_SIZE: *out = (UINT64_C(1) << 32) - CODE_START; break;
     case INFO_STACK_ADDRESS: *out = STACK_START; break;
     case INFO_STACK_SIZE: *out = STACK_REGION_SIZE; break;
+    case INFO_USED_MEMORY:
     case INFO_USED_NON_SYSTEM_MEMORY: *out = ctx->mapped_bytes + ctx->heap_size; break;
     default: return -1;
     }
@@ -368,6 +388,14 @@ static enum startup_hook_kind hook_kind(const char *symbol, dm_a32_sdk_init_fn c
         {"_ZN2nn2oe38SetUserInactivityDetectionTimeExtendedEb", HOOK_INACTIVITY_EXTENDED},
         {"_ZN2nn2oe42SetOperationModeChangedNotificationEnabledEb", HOOK_OP_MODE_NOTIFICATIONS},
         {"_ZN2nn2oe44SetPerformanceModeChangedNotificationEnabledEb", HOOK_PERF_MODE_NOTIFICATIONS},
+        // The host records no video and exits without the game's consent, so these change nothing here, as on the
+        // 64-bit host (hle_oe.c, hle_sdk16.c). Valkyria Chronicles (SDK 5.3) calls them all.
+        {"_ZN2nn2oe15EnableRecordingEv", HOOK_NOTHING},
+        {"_ZN2nn2oe16DisableRecordingEv", HOOK_NOTHING},
+        {"_ZN2nn2oe30InitializeCopyrightFrameBufferEPvj", HOOK_NOTHING},
+        {"_ZN2nn2oe17SetCopyrightImageEPKvjiiiiNS0_16WindowOriginModeE", HOOK_NOTHING},
+        {"_ZN2nn2oe31EnterExitRequestHandlingSectionEv", HOOK_NOTHING},
+        {"_ZN2nn2oe31LeaveExitRequestHandlingSectionEv", HOOK_NOTHING},
         {"_ZN2nn2oe16GetOperationModeEv", HOOK_GET_OPERATION_MODE},
         {"_ZN2nn2oe18GetPerformanceModeEv", HOOK_GET_PERFORMANCE_MODE},
         {"_ZN2nn2oe27GetDefaultDisplayResolutionEPiS1_", HOOK_GET_DEFAULT_RESOLUTION},
@@ -389,7 +417,7 @@ static enum startup_hook_kind hook_kind(const char *symbol, dm_a32_sdk_init_fn c
         {"_ZN2nn3web19ShowOfflineHtmlPageEPNS0_26OfflineHtmlPageReturnValueERKNS0_22ShowOfflineHtmlPageArgE",
          HOOK_OFFLINE_WEB},
         {"_ZN2nn7account10InitializeEv", HOOK_ACCOUNT_INITIALIZE},
-        {"_ZN2nn7account19OpenPreselectedUserEPNS0_10UserHandleE", HOOK_ACCOUNT_TRY_PRESELECTED},
+        {"_ZN2nn7account19OpenPreselectedUserEPNS0_10UserHandleE", HOOK_ACCOUNT_PRESELECTED},
         {"_ZN2nn7account22TryOpenPreselectedUserEPNS0_10UserHandleE", HOOK_ACCOUNT_TRY_PRESELECTED},
         {"_ZN2nn7account17GetLastOpenedUserEPNS0_3UidE", HOOK_ACCOUNT_LAST_OPENED},
         {"_ZN2nn7account8OpenUserEPNS0_10UserHandleERKNS0_3UidE", HOOK_ACCOUNT_OPEN},
@@ -399,6 +427,8 @@ static enum startup_hook_kind hook_kind(const char *symbol, dm_a32_sdk_init_fn c
         {"_ZN2nn7account9CloseUserERKNS0_10UserHandleE", HOOK_ACCOUNT_CLOSE},
         {"_ZN2nn5audio41GetActiveAudioDeviceChannelCountForOutputEv", HOOK_AUDIO_DEVICE_CHANNEL_COUNT},
         {"_ZN2nn5audio24GetActiveAudioDeviceNameEPNS0_15AudioDeviceNameE", HOOK_AUDIO_DEVICE_NAME},
+        {"_ZN2nn5audio19OpenDefaultAudioOutEPNS0_8AudioOutEPNS_2os11SystemEventERKNS0_17AudioOutParameterE",
+         HOOK_AUDIO_OPEN_EVENT},
         {"_ZN2nn2os33AttachReadableHandleToSystemEventEPNS0_15SystemEventTypeEjbNS0_14EventClearModeE",
          HOOK_ATTACH_SYSTEM_EVENT},
         {"_ZN2nn5audio32CreateAudioRendererManagerByHipcEv", HOOK_AUDREN_HIPC},
@@ -430,12 +460,15 @@ static enum startup_hook_kind hook_kind(const char *symbol, dm_a32_sdk_init_fn c
         {"_ZN2nn2fs10CreateFileEPKcx", HOOK_FS_CREATE_FILE},
         {"_ZN2nn2fs9WriteFileENS0_10FileHandleExPKvjRKNS0_11WriteOptionE", HOOK_FS_WRITE},
         {"_ZN2nn2fs6CommitEPKc", HOOK_FS_COMMIT},
+        {"_ZN2nn2fs10DeleteFileEPKc", HOOK_FS_DELETE_FILE},
+        {"_ZN2nn2fs10RenameFileEPKcS2_", HOOK_FS_RENAME_FILE},
         {"_ZN2nn2fs9FlushFileENS0_10FileHandleE", HOOK_FS_FLUSH},
         {"_ZN2nn2fs11SetFileSizeENS0_10FileHandleEx", HOOK_FS_SET_SIZE},
         {"_ZN2nn2fs6detail18IsEnabledAccessLogEj", HOOK_FS_ACCESS_LOG},
         {"_ZN2nn2fs6detail18IsEnabledAccessLogEv", HOOK_FS_ACCESS_LOG},
         {"_ZN2nn3apm27SetPerformanceConfigurationENS0_15PerformanceModeENS0_24PerformanceConfigurationE",
          HOOK_SET_PERFORMANCE_CONFIGURATION},
+        {"_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi", HOOK_SET_PERFORMANCE_CONFIGURATION},
         {"_ZN2nv18InitializeGraphicsEPvj", HOOK_NV_INITIALIZE_GRAPHICS},
         { "__nx_aarch32_nv_init_check", HOOK_NV_INIT_CHECK},
         {"NvOsDrvOpen", HOOK_NVDRV_OPEN},
@@ -450,6 +483,12 @@ static enum startup_hook_kind hook_kind(const char *symbol, dm_a32_sdk_init_fn c
         {"_ZN2nn2vi18OpenDefaultDisplayEPPNS0_7DisplayE", HOOK_VI_OPEN_DISPLAY},
         {"_ZN2nn2vi11CreateLayerEPPNS0_5LayerEPNS0_7DisplayE", HOOK_VI_CREATE_LAYER},
         {"_ZN2nn2vi15GetNativeWindowEPPvPNS0_5LayerE", HOOK_VI_GET_WINDOW},
+        // Display, layer and window are fixed tokens (open_vi_object): the picture always fills the screen, and there
+        // is nothing to free. The SDK's own SetLayerScalingMode calls through the token: a jump to 0 (sdk+0x286168).
+        {"_ZN2nn2vi19SetLayerScalingModeEPNS0_5LayerENS0_11ScalingModeE", HOOK_RESULT_OK},
+        {"_ZN2nn2vi12DestroyLayerEPNS0_5LayerE", HOOK_NOTHING},
+        {"_ZN2nn2vi12CloseDisplayEPNS0_7DisplayE", HOOK_NOTHING},
+        {"_ZN2nn2vi8FinalizeEv", HOOK_NOTHING},
         {"nvnBootstrapLoader", HOOK_NVN_BOOTSTRAP},
         {"_ZN2nn3hid14InitializeNpadEv", HOOK_HID_INITIALIZE_NPAD},
         {"_ZN2nn3hid24SetSupportedNpadStyleSetENS_4util10BitFlagSetILi32ENS0_12NpadStyleTagEEE",
@@ -488,6 +527,10 @@ static enum startup_hook_kind hook_kind(const char *symbol, dm_a32_sdk_init_fn c
          HOOK_HID_VIBRATION_INFO},
         {"_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi",
          HOOK_HID_SEND_VIBRATION},
+        {"_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE",
+         HOOK_HID_SEND_VIBRATION_VALUE},
+        {"_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultInfoERKNS0_20ControllerSupportArgE",
+         HOOK_HID_SHOW_CONTROLLER},
     };
     for (size_t i = 0; i < sizeof hooks / sizeof *hooks; ++i)
         if (!strcmp(symbol, hooks[i].name)) return hooks[i].kind;
@@ -615,8 +658,12 @@ static int account_call(struct boot_context *ctx, enum startup_hook_kind kind, u
         dm_a32_account_initialize();
         return 0;
     case HOOK_ACCOUNT_TRY_PRESELECTED:
-        regs[0] = dm_a32_account_try_open_preselected(&user);
-        return regs[0] && (!output || write_memory(ctx, output, &user, sizeof user)) ? -1 : 0;
+    case HOOK_ACCOUNT_PRESELECTED: {
+        // Try... answers a bool, the plain one a Result. Valkyria Chronicles (SDK 5.3) took a 1 here for a failure and never saved.
+        const int opened = dm_a32_account_try_open_preselected(&user);
+        regs[0] = kind == HOOK_ACCOUNT_TRY_PRESELECTED ? opened : !opened;
+        return opened && (!output || write_memory(ctx, output, &user, sizeof user)) ? -1 : 0;
+    }
     case HOOK_ACCOUNT_LAST_OPENED:
         regs[0] = dm_a32_account_get_last_opened(&uid);
         return !regs[0] && (!output || write_memory(ctx, output, &uid, sizeof uid)) ? -1 : 0;
@@ -688,6 +735,13 @@ static int open_vi_object(struct boot_context *ctx, enum vi_handle handle, uint3
     return 0;
 }
 
+static int nvn_call(void *opaque, uint32_t id, uint32_t regs[16], const uint32_t fp_regs[64])
+{
+    struct boot_context *ctx = opaque;
+    if (id == MOVIE_RETURN_HOOK) return 1;   // resumes another context: run_guest's
+    return dm_a32_nvn_dispatch(ctx->nvn, ctx->cpu, id - MAX_STARTUP_HOOKS, regs, fp_regs);
+}
+
 static int start_nvn(struct boot_context *ctx)
 {
     const unsigned count = dm_a32_nvn_entry_count();
@@ -702,6 +756,7 @@ static int start_nvn(struct boot_context *ctx)
     ctx->mapped_bytes += NVN_VENEER_SIZE;
     ctx->nvn = dm_a32_nvn_create(NVN_VENEER_BASE, ctx->cpu, code);
     if (!ctx->nvn) return -1;
+    dm_a32_cpu_set_inline_hostcall(ctx->cpu, MAX_STARTUP_HOOKS, nvn_call, ctx);
     if (ctx->vi_objects[VI_WINDOW]) dm_a32_nvn_set_window(ctx->nvn, VI_WINDOW, ctx->vi_objects[VI_WINDOW]);
     code[(AM_METHOD - NVN_VENEER_BASE) / 4] = UINT32_C(0xe3a00000);  // mov r0, #0
     code[(AM_METHOD - NVN_VENEER_BASE) / 4 + 1] = UINT32_C(0xe12fff1e);  // bx lr
@@ -836,12 +891,30 @@ static int bind_hid_style_event(struct boot_context *ctx, const uint32_t *regs)
     return 0;
 }
 
+// OpenDefaultAudioOut(output, event, parameters): the event signals each time a played buffer waits for the game
+// (Valkyria Chronicles' CRI audio, SDK 5.3). It clears itself, as the 64-bit host binds it.
+static int open_audio_with_event(struct boot_context *ctx, uint32_t *regs)
+{
+    const uint32_t output = regs[0], event = regs[1];
+    regs[1] = regs[2];
+    if (dm_a32_audio_dispatch(ctx->audio, ctx->cpu, "_ZN2nn5audio19OpenDefaultAudioOutEPNS0_8AudioOutERKNS0_17AudioOutParameterE", regs) != 1) return -1;
+    if (regs[0]) return 0;
+    const uint32_t handle = dm_a32_threads_create_event(ctx->threads, 0, dm_a32_audio_poll_released,
+                                                        dm_a32_audio_output(ctx->audio, output));
+    if (!handle) return -1;
+    const uint32_t attach[16] = {event, handle, 1, 1};
+    if (!attach_system_event(ctx, attach)) return 0;
+    dm_a32_threads_close_event(ctx->threads, handle);
+    return -1;
+}
+
 static int dispatch_hook(struct boot_context *ctx, const struct startup_hook *hook, uint32_t *regs)
 {
     struct dm_a32_cpu *cpu = ctx->cpu;
-    if (hook->kind == HOOK_AUDIO_OUT) {
+    if (hook->kind == HOOK_AUDIO_OUT || hook->kind == HOOK_AUDIO_OPEN_EVENT) {
         if (!ctx->audio) ctx->audio = dm_a32_audio_create();
         if (!ctx->audio) return -1;
+        if (hook->kind == HOOK_AUDIO_OPEN_EVENT) return open_audio_with_event(ctx, regs);
         return dm_a32_audio_dispatch(ctx->audio, cpu, hook->name, regs) == 1 ? 0 : -1;
     }
     if (hook->kind == HOOK_ENTRY) {
@@ -854,6 +927,8 @@ static int dispatch_hook(struct boot_context *ctx, const struct startup_hook *ho
         fprintf(stderr, "[aarch32] SDK hook %s\n", hook->name);
     switch (hook->kind) {
     case HOOK_VOID: hook->call(); return 0;
+    case HOOK_NOTHING: return 0;
+    case HOOK_RESULT_OK: regs[0] = 0; return 0;
     case HOOK_FS_CACHE: {
         void *buffer = regs[1] ? dm_a32_cpu_writable_span(cpu, regs[0], regs[1]) : NULL;
         if (regs[1] && !buffer) {
@@ -905,6 +980,7 @@ static int dispatch_hook(struct boot_context *ctx, const struct startup_hook *ho
     case HOOK_PREPO_SAVE_USER: regs[0] = dm_a32_prepo_save_user(); return 0;
     case HOOK_ACCOUNT_INITIALIZE:
     case HOOK_ACCOUNT_TRY_PRESELECTED:
+    case HOOK_ACCOUNT_PRESELECTED:
     case HOOK_ACCOUNT_LAST_OPENED:
     case HOOK_ACCOUNT_OPEN:
     case HOOK_ACCOUNT_GET_USER_ID:
@@ -966,10 +1042,13 @@ static int dispatch_hook(struct boot_context *ctx, const struct startup_hook *ho
         read_guest_string(ctx, regs[0], file, sizeof file);
         read_guest_string(ctx, regs[1], function, sizeof function);
         read_guest_string(ctx, regs[2], condition, sizeof condition);
-        if (!read_memory(ctx, regs[13], stack, sizeof stack))
+        uint32_t result = 0;
+        if (!read_memory(ctx, regs[13], stack, sizeof stack)) {
             read_guest_string(ctx, stack[2], format, sizeof format);
-        fprintf(stderr, "[RED] AArch32 abort file=%s function=%s condition=%s line=%u format=%s\n",
-                file, function, condition, regs[3], format);
+            if (stack[0]) read_memory(ctx, stack[0], &result, sizeof result);
+        }
+        fprintf(stderr, "[RED] AArch32 abort file=%s function=%s condition=%s line=%u format=%s Result=%#" PRIx32 "\n",
+                file, function, condition, regs[3], format, result);
         fprintf(stderr, "[aarch32] abort regs r0-r12=%08" PRIx32 " %08" PRIx32
                 " %08" PRIx32 " %08" PRIx32 " %08" PRIx32 " %08" PRIx32
                 " %08" PRIx32 " %08" PRIx32 " %08" PRIx32 " %08" PRIx32
@@ -1031,10 +1110,12 @@ static int dispatch_hook(struct boot_context *ctx, const struct startup_hook *ho
     case HOOK_FS_ENTRY_TYPE: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_ENTRY_TYPE, regs);
     case HOOK_FS_ENSURE_SAVE: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_ENSURE_SAVE, regs);
     case HOOK_FS_MOUNT_SAVE: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_MOUNT_SAVE, regs);
-    case HOOK_FS_UNMOUNT: return 0;
+    case HOOK_FS_UNMOUNT: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_UNMOUNT, regs);
     case HOOK_FS_CREATE_FILE: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_CREATE_FILE, regs);
     case HOOK_FS_WRITE: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_WRITE, regs);
     case HOOK_FS_COMMIT: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_COMMIT, regs);
+    case HOOK_FS_DELETE_FILE: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_DELETE_FILE, regs);
+    case HOOK_FS_RENAME_FILE: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_RENAME_FILE, regs);
     case HOOK_FS_FLUSH: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_FLUSH, regs);
     case HOOK_FS_SET_SIZE: return dm_a32_fs_dispatch(&ctx->files, cpu, DM_A32_FS_SET_SIZE, regs);
     case HOOK_FS_ACCESS_LOG: regs[0] = 0; return 0;
@@ -1211,6 +1292,24 @@ static int dispatch_hook(struct boot_context *ctx, const struct startup_hook *ho
         regs[0] = dm_a32_hid_send_vibration_values(handles, values, count);
         return 0;
     }
+    case HOOK_HID_SEND_VIBRATION_VALUE: {
+        uint32_t handle;
+        dm_vibration value;
+        if (!regs[0] || !regs[1] || ((regs[0] | regs[1]) & 3) ||
+            read_memory(ctx, regs[0], &handle, sizeof handle) ||
+            read_memory(ctx, regs[1], &value, sizeof value)) return -1;
+        dm_a32_hid_send_vibration_values(&handle, &value, 1);
+        return 0;
+    }
+    case HOOK_HID_SHOW_CONTROLLER: {
+        int8_t players[2];   // ControllerSupportArg starts with the fewest and the most players
+        int32_t info[2];     // ControllerSupportResultInfo: player count, selected id
+        if (!regs[1] || read_memory(ctx, regs[1], players, sizeof players)) return -1;
+        const uint32_t rc = dm_a32_hid_show_controller_support(info, players);
+        if (regs[0] && ((regs[0] & 3) || write_memory(ctx, regs[0], info, sizeof info))) return -1;
+        regs[0] = rc;
+        return 0;
+    }
     case HOOK_NVN_BOOTSTRAP: {
         char name[128];
         if (read_guest_string(ctx, regs[0], name, sizeof name)) {
@@ -1334,11 +1433,7 @@ static int run_guest(struct boot_context *ctx)
             if (dm_a32_movie_return(ctx->movie, active)) return 1;
             continue;
         }
-        if (event.reason == DM_A32_HOSTCALL && ctx->nvn && event.detail >= MAX_STARTUP_HOOKS &&
-            event.detail - MAX_STARTUP_HOOKS < dm_a32_nvn_hook_count(ctx->nvn)) {
-            if (dm_a32_nvn_dispatch(ctx->nvn, cpu, event.detail - MAX_STARTUP_HOOKS, regs, active->fp_regs)) return 1;
-            continue;
-        }
+        if (event.reason == DM_A32_HOSTCALL && event.detail >= MAX_STARTUP_HOOKS) return 1;   // a graphics call failed and said why
         if (event.reason == DM_A32_HOSTCALL && event.detail < ctx->hook_count) {
             const struct startup_hook *hook = &ctx->hooks[event.detail];
             const int status = hook->kind == HOOK_MOVIE ?
@@ -1458,6 +1553,25 @@ static int run_guest(struct boot_context *ctx)
     return 1;
 }
 
+static struct boot_context *g_boot;
+static int translated_fault(void *address, int is_write, void *context)
+{
+    return dm_a32_cpu_fault(g_boot->cpu, address, is_write, context);
+}
+
+// The cheats' view of the guest (hle_cheats.c), on the thread that runs it: they apply at each present.
+int dm_a32_guest_copy(uint64_t address, void *data, size_t size, int write)
+{
+    if (address > UINT32_MAX) return -1;
+    return write ? dm_a32_cpu_write(g_boot->cpu, (uint32_t)address, data, size)
+                 : dm_a32_cpu_read(g_boot->cpu, (uint32_t)address, data, size);
+}
+void dm_a32_heap_range(uint64_t *base, size_t *size)
+{
+    *base = g_boot->heap_size ? g_boot->heap_base : 0;
+    *size = g_boot->heap_size;
+}
+
 int dm_a32_boot(const char *directory)
 {
     char path[1024];
@@ -1470,9 +1584,16 @@ int dm_a32_boot(const char *directory)
     }
 
     struct dm_a32_cpu *cpu = dm_a32_cpu_create();
-    if (cpu) dm_a32_cpu_set_write_prepare(cpu, dm_guest_write_prepare);
+    // The translator puts its own SIGSEGV handler in front, which prints a line for every fault it passes on, and the
+    // texture write tracking faults as a matter of course (8 million lines in 45 s of Valkyria Chronicles' first movie).
+    // So the host's handler goes first and hands it only what is the translator's.
+    void crash_install(void), dm_fault_hook_register(int (*fn)(void *addr, int is_write, void *uc));
+    crash_install();
     uint32_t entry = 0;
     struct boot_context ctx = {.cpu = cpu, .trace = getenv("DM_A32_TRACE_SVC") != NULL};
+    g_boot = &ctx;
+    if (cpu) dm_fault_hook_register(translated_fault);
+    if (cpu) dm_a32_cpu_set_write_prepare(cpu, dm_guest_write_prepare);
     const int load_status = cpu ? load_image(&ctx, file, &entry) : -1;
     fclose(file);
     int status = 1;
@@ -1495,6 +1616,7 @@ int dm_a32_boot(const char *directory)
             ctx.mapped_bytes += ctx.stack_size + TLS_SIZE;
             ctx.heap_capacity = ctx.address_type == 0 ? 0x40000000 : 0x80000000;
             ctx.heap_base = 0u - ctx.heap_capacity;
+            dm_cheats_init();
             status = run_guest(&ctx);
             fprintf(stderr, "[aarch32] presented frames=%" PRIu64 "\n", dm_nvn_frame_count());
             dm_a32_audio_destroy(ctx.audio);

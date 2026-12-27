@@ -93,8 +93,37 @@ class SdkHooks(unittest.TestCase):
         with patch.object(hooks, 'module_hooks', movie_hooks):
             labels = {label for _, _, label in hooks.build_hooks(self.exefs)}
             self.assertEqual(labels, {row[2] for kind, row in rows.items() if kind not in hooks.MOVIE_ALIASES})
+            # The loader binds operator delete to the first definition, here main's own.
+            def with_own_delete(plan, image):
+                if plan.path.name == 'main':
+                    yield 0x202020, 0, '_ZdlPv'
+                yield from movie_hooks(plan, image)
+
+            with patch.object(hooks, 'module_hooks', with_own_delete):
+                found = {label: guest for guest, _, label in hooks.build_hooks(self.exefs)}
+            self.assertEqual((found.keys(), found['_ZdlPv']), (labels, 0x202020))
             del rows['FIND_BUFFER']
             self.assertEqual(hooks.build_hooks(self.exefs), [])
+
+    def test_movie_buffer_layout(self):
+        start = b'_ZN5movie7Decoder5StartEv'
+        sync = b'_ZNK5movie6Buffer10GetNvnSyncEv'
+        for change, expected in ((None, 1), ('absent', 1), ('other', 0)):
+            symbols, code, offset = [(start, 0x20, 0x12, 1)], {}, 0x40
+            for name, words in hooks.MOVIE_BUFFER_LAYOUT.items():
+                if name == sync and change == 'absent':
+                    continue
+                symbols.append((name, offset, 0x12, 1))
+                code[offset] = words if name != sync or not change else (0xe5900024, words[1])
+                offset += 4 * len(words)
+            image = module(symbols)
+            for at, words in code.items():
+                struct.pack_into(f'<{len(words)}I', image, 0x100 + at, *words)
+            path = self.exefs / 'subsdk0'
+            path.write_bytes(image)
+            plan, _ = hooks.module_layout(path, hooks.CODE_BASE)
+            labels = [row[2] for row in hooks.module_hooks(plan, hooks.read_module(plan))]
+            self.assertEqual(labels.count(start.decode()), expected, change)
 
     def test_environment_and_time_result_hooks(self):
         (self.exefs / 'sdk').write_bytes(module((

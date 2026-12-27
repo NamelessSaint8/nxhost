@@ -921,6 +921,10 @@ uint32_t dm_a32_hid_send_vibration_values(const uint32_t *handles, const dm_vibr
 {
     return h_hid_SendVibs(handles, values, count);
 }
+uint32_t dm_a32_hid_show_controller_support(int32_t *host_info, const int8_t *host_players)
+{
+    return h_hid_ShowCtrl(host_info, host_players);
+}
 #endif
 
 // Gestures: recognized from the same touch points (hle_touch.c gesture_fill), so only in handheld mode too

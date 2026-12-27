@@ -232,10 +232,10 @@ static void queue_finalize(NVNqueue *q) { assert(q == queue && finalized++ == 2)
 static void device_finalize(NVNdevice *d) { assert(d == device && finalized++ == 3); }
 
 static void pool_builder_defaults(NVNmemoryPoolBuilder *b) { pool_builder = b; }
-static void pool_builder_device(NVNmemoryPoolBuilder *b, NVNdevice *d) { assert(b == pool_builder && d == device); }
+static void pool_builder_device(NVNmemoryPoolBuilder *b, NVNdevice *d) { assert((!pool_builder || b == pool_builder) && d == device); }
 static void pool_builder_flags(NVNmemoryPoolBuilder *b, int flags)
 {
-    assert(b == pool_builder && (flags == 0x22 || flags == 0xa1 || flags == 0x62 || flags == 0xa));
+    assert(b == pool_builder && (flags == 0x22 || flags == 0xa1 || flags == 0x62 || flags == 0x61 || flags == 0xa));
     pool_flags = flags;
     if (flags == 0xa1) ++compressible_pools;
 }
@@ -1021,6 +1021,13 @@ static NVNcommandHandle command_end(NVNcommandBuffer *c)
     return native_records[recorded++] = (uintptr_t)command_backing;
 }
 
+static unsigned viewport_ranges;
+static void command_viewport_array(NVNcommandBuffer *c, int first, int count, const float *ranges)
+{
+    assert(c && first == 1 && count == 2 && ranges[0] == 1 && ranges[7] == 8);
+    ++viewport_ranges;
+}
+
 static void command_handle_finalize(NVNdevice *d, NVNcommandHandle handle)
 {
     assert(d == device && handle == native_records[0]);
@@ -1220,6 +1227,7 @@ void *dm_a32_nvn_native_proc(const char *name)
     MOCK(nvnCommandBufferAddControlMemory, command_add_control)
     MOCK(nvnCommandBufferBeginRecording, command_begin)
     MOCK(nvnCommandBufferEndRecording, command_end)
+    MOCK(nvnCommandBufferSetViewports, command_viewport_array)
     MOCK(nvnDeviceFinalizeCommandHandle, command_handle_finalize)
     MOCK(nvnQueueSubmitCommands, queue_submit)
     MOCK(nvnQueueFinish, queue_finish)
@@ -1332,9 +1340,26 @@ static void test_texture_copy_record(struct dm_a32_nvn *nvn, struct dm_a32_cpu *
     assert(dispatch(nvn, cpu, copy, regs) == -1 && !texture_blits);
     guest_word(cpu, SOURCE_REGION + 12, source_region[3]);
     assert(dispatch(nvn, cpu, copy, regs) == 0 && texture_blits == 1);
+    view_t other = view;
+    other.set_layers = 1; other.min_layer = 1; other.nlayers = 1;   // the texture has one layer
+    assert(dm_a32_cpu_write(cpu, TEXTURE_VIEW, &other, sizeof other) == 0);
+    assert(dispatch(nvn, cpu, copy, regs) == -1 && texture_blits == 1);
+    other = view; other.set_format = 1; other.format = NVN_FORMAT_RGBA16F;   // twice the texel size
+    assert(dm_a32_cpu_write(cpu, TEXTURE_VIEW, &other, sizeof other) == 0);
+    assert(dispatch(nvn, cpu, copy, regs) == -1 && texture_blits == 1);
+    other.format = NVN_FORMAT_RGBA8_SRGB; other.set_layers = 1; other.nlayers = 1;
+    assert(dm_a32_cpu_write(cpu, TEXTURE_VIEW, &other, sizeof other) == 0);
     regs[2] = 0;
     guest_word(cpu, COPY_STACK + 4, TEXTURE_VIEW);
     assert(dispatch(nvn, cpu, copy, regs) == 0 && texture_blits == 2);
+    for (unsigned i = 0; i < 8; ++i) {
+        const float value = (float)(i + 1);
+        assert(dm_a32_cpu_write(cpu, SOURCE_REGION + 4 * i, &value, sizeof value) == 0);
+    }
+    uint32_t ranges[16] = {COMMAND_BUFFER, 15, 2, SOURCE_REGION};
+    assert(dispatch(nvn, cpu, "nvnCommandBufferSetViewports", ranges) == -1 && !viewport_ranges);
+    ranges[1] = 1;
+    assert(dispatch(nvn, cpu, "nvnCommandBufferSetViewports", ranges) == 0 && viewport_ranges == 1);
     assert(dispatch(nvn, cpu, "nvnCommandBufferEndRecording", regs) == 0);
     const uint64_t token = regs[0] | (uint64_t)regs[1] << 32;
 
@@ -1428,9 +1453,10 @@ static void test_command_ring(void)
     assert(dispatch(nvn, &cpu, "nvnSyncInitialize", regs) == 0 && regs[0] == 1);
     regs[0] = COMMAND_BUFFER;
     assert(dispatch(nvn, &cpu, "nvnCommandBufferInitialize", regs) == 0 && regs[0] == 1);
-    regs[0] = POOL_BUILDER;
-    assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetDefaults", regs) == 0);
+    regs[0] = POOL_BUILDER;   // the device before the defaults
+    pool_builder = NULL;
     assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetDevice", regs) == 0);
+    assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetDefaults", regs) == 0);
     regs[1] = 0x22;
     assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetFlags", regs) == 0);
     regs[1] = REPLACEMENT_STORAGE; regs[2] = PAGE_SIZE;
@@ -1448,6 +1474,11 @@ static void test_command_ring(void)
     command_ring.timeout = 0;
     fence_ring_slot(nvn, &cpu);
     assert(command_ring.releases == 1 && submit_ring_slot(nvn, &cpu, submitted_token) == -1);
+    const unsigned handles_finalized = command_handles_finalized;
+    uint32_t handle[16] = {DEVICE, 0, (uint32_t)submitted_token, (uint32_t)(submitted_token >> 32)};
+    assert(dispatch(nvn, &cpu, "nvnDeviceFinalizeCommandHandle", handle) == 0 && command_handles_finalized == handles_finalized);
+    handle[3] = 0x7fffffff;
+    assert(dispatch(nvn, &cpu, "nvnDeviceFinalizeCommandHandle", handle) == -1);
 
     const uint64_t other = record_ring_slot(nvn, &cpu, 128);
     const uint64_t overlap = record_ring_slot(nvn, &cpu, 64);
@@ -1524,6 +1555,10 @@ int main(void)
     assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetFlags", regs) == -1);
     regs[1] = 0x26;
     assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetFlags", regs) == -1);
+    regs[1] = 0x49;
+    assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetFlags", regs) == -1);
+    regs[1] = 0x61;   // shader code the CPU no longer touches
+    assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetFlags", regs) == 0);
     regs[1] = 0x22;
     assert(dispatch(nvn, &cpu, "nvnMemoryPoolBuilderSetFlags", regs) == 0);
     regs[1] = STORAGE; regs[2] = PAGE_SIZE - 1;

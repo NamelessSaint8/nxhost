@@ -37,8 +37,15 @@ struct dm_a32_event {
 // One guest CPU and its address space. All operations are on its owning thread.
 struct dm_a32_cpu *dm_a32_cpu_create(void);
 void dm_a32_cpu_destroy(struct dm_a32_cpu *cpu);
+// From the host's SIGSEGV handler: 1 when the fault was translated code touching memory the guest does not own, and the
+// translator has taken it; 0 when it is someone else's (a page under the graphics layer's watch, a host bug).
+int dm_a32_cpu_fault(struct dm_a32_cpu *cpu, void *host, int is_write, void *context);
 // Notify the renderer before a write to pinned guest backing.
 void dm_a32_cpu_set_write_prepare(struct dm_a32_cpu *cpu, void (*prepare)(void *, size_t));
+// Host calls from id `first` up are answered without ending the slice: a game makes thousands of graphics
+// calls a frame. They must not switch guest threads. A nonzero result ends the slice with the host call's event.
+typedef int (*dm_a32_hostcall)(void *context, uint32_t id, uint32_t regs[16], const uint32_t fp_regs[64]);
+void dm_a32_cpu_set_inline_hostcall(struct dm_a32_cpu *cpu, uint32_t first, dm_a32_hostcall call, void *context);
 
 // Map zero-filled, page-aligned guest memory. The returned pointer is for loading
 // the initial contents. Guest permissions use Horizon's R=1, W=2, X=4 bits.

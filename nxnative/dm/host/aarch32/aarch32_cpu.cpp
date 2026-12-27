@@ -9,7 +9,9 @@
 #include <memory>
 #include <optional>
 #include <vector>
+#include <signal.h>
 #include <sys/mman.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 #include <dynarmic/frontend/A32/a32_ir_emitter.h>
@@ -60,12 +62,51 @@ struct PinnedSpan {
     uint64_t end() const { return static_cast<uint64_t>(address) + size; }
 };
 
-std::shared_ptr<uint8_t> allocate(uint32_t size) {
-    auto *p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) return {};
-    return std::shared_ptr<uint8_t>(static_cast<uint8_t *>(p),
-                                    [size](uint8_t *base) { munmap(base, size); });
-}
+// The guest's whole address space at one host address: translated code reaches a guest address with one instruction
+// (base + address), and a page the guest may not touch faults and goes to the callbacks below. Looking the page up
+// first took about eight, for a third of a game's instructions. Needs host pages of the guest's size; without them
+// base is null and memory lies wherever mmap puts it.
+struct Window {
+    static constexpr size_t size = address_space_end + 0x10000;  // An access at the last address ends in the guard.
+    uint8_t *base = nullptr;
+
+    Window() {
+        if (sysconf(_SC_PAGESIZE) != page_size) return;
+        auto *p = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (p != MAP_FAILED) base = static_cast<uint8_t *>(p);
+    }
+    ~Window() { if (base) munmap(base, size); }
+    Window(const Window &) = delete;
+    Window &operator=(const Window &) = delete;
+
+    static bool hide(uint8_t *at, size_t bytes) {
+        return mmap(at, bytes, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0) != MAP_FAILED;
+    }
+
+    // Zeroed pages for [address, address + bytes). The result is the host's own, always writable pointer to them.
+    std::shared_ptr<uint8_t> allocate(uint32_t address, uint32_t bytes, bool guest_writes) const {
+        constexpr int rw = PROT_READ | PROT_WRITE;
+        if (!base || guest_writes) {
+            auto *p = mmap(base ? base + address : nullptr, bytes, rw, MAP_PRIVATE | MAP_ANONYMOUS | (base ? MAP_FIXED : 0), -1, 0);
+            if (p == MAP_FAILED) return {};
+            return {static_cast<uint8_t *>(p), [bytes, placed = base != nullptr](uint8_t *at) {
+                if (placed) hide(at, bytes); else munmap(at, bytes);
+            }};
+        }
+        // Code and constants: the guest's view is read-only and the loader fills them through a second one.
+        const int file = static_cast<int>(syscall(SYS_memfd_create, "a32 read-only", 1u /* MFD_CLOEXEC */));
+        if (file < 0) return {};
+        auto *view = base + address;
+        auto *p = ftruncate(file, bytes) ? MAP_FAILED : mmap(nullptr, bytes, rw, MAP_SHARED, file, 0);
+        const bool mapped = p != MAP_FAILED && mmap(view, bytes, PROT_READ, MAP_SHARED | MAP_FIXED, file, 0) != MAP_FAILED;
+        close(file);
+        if (!mapped) {
+            if (p != MAP_FAILED) munmap(p, bytes);
+            return {};
+        }
+        return {static_cast<uint8_t *>(p), [bytes, view](uint8_t *at) { munmap(at, bytes); hide(view, bytes); }};
+    }
+};
 
 struct Hook {
     uint32_t address;
@@ -127,16 +168,23 @@ public:
 }
 
 struct dm_a32_cpu final : Dynarmic::A32::UserCallbacks {
+    const Window window;  // First, so that it outlives every mapping in it.
+    struct sigaction translator_fault{};
     std::vector<Region> regions;
     // All mappings start on 4 KiB boundaries, leaving the low pointer bits
     // available for permissions and the graphics write-preparation flag.
     std::array<uintptr_t, address_space_end / page_size> pages{};
+    // Plain read-write pages, which translated code accesses without a callback (a callback for
+    // every load and store was a fifth of a Valkyria Chronicles battle). Empty for the rest.
+    // A pinned page is one of them: a store the graphics layer has to see faults on its page protection,
+    // and the host's fault handler lets it through, as for a 64-bit game.
+    std::array<uint8_t *, address_space_end / page_size> direct{};
     std::vector<BorrowedStack> borrowed_stacks;
     std::vector<PinnedSpan> pinned_spans;
     void (*write_prepare)(void *, size_t) = nullptr;
-    const uintptr_t host_page_size = static_cast<uintptr_t>(getpagesize());
-    std::array<uintptr_t, 64> prepared_pages{};
-    bool in_guest_slice = false;
+    dm_a32_hostcall inline_call = nullptr;
+    void *inline_context = nullptr;
+    uint32_t inline_first = 0;
     std::vector<Hook> hooks;
     std::shared_ptr<uint8_t> heap_backing;
     uint32_t heap_address = 0;
@@ -154,7 +202,17 @@ struct dm_a32_cpu final : Dynarmic::A32::UserCallbacks {
         config.global_monitor = &monitor;
         config.coprocessors[15] = cp15;
         config.check_halt_on_memory_access = true;
-        config.code_cache_size = 16 * 1024 * 1024;
+        // Vector code runs in the game's own float mode, not the architecture's fixed one (denormals to zero, default NaN),
+        // which would take two mode switches per operation. Other emulators run 32-bit games this way by default.
+        config.unsafe_optimizations = true;
+        config.optimizations |= Dynarmic::OptimizationFlag::Unsafe_IgnoreStandardFPCRValue;
+        config.page_table = &direct;
+        if (window.base) config.fastmem_pointer = reinterpret_cast<uintptr_t>(window.base);
+        config.detect_misaligned_access_via_page_table = 16 | 32 | 64 | 128;
+        config.only_detect_misalignment_via_page_table_on_page_boundary = true;
+        // The translator's own maximum. A full cache is thrown away whole and translated again, a long pause in play:
+        // Valkyria Chronicles filled 13 of 16 MB in its first five minutes. Only the used part takes memory.
+        config.code_cache_size = 128 * 1024 * 1024;
         return config;
     }
 
@@ -179,10 +237,16 @@ struct dm_a32_cpu final : Dynarmic::A32::UserCallbacks {
         const auto last = first + (size >> page_bits);
         if (!backing || !permission) {
             std::fill(first, last, uintptr_t{0});
-            return;
+        } else {
+            auto entry = reinterpret_cast<uintptr_t>(backing) | permission;
+            for (; first != last; ++first, entry += page_size) *first = entry;
         }
-        auto entry = reinterpret_cast<uintptr_t>(backing) | permission;
-        for (; first != last; ++first, entry += page_size) *first = entry;
+        set_direct(address, size);
+    }
+
+    void set_direct(uint32_t address, uint32_t size) {
+        for (uint32_t page = address >> page_bits, end = page + (size >> page_bits); page != end; ++page)
+            direct[page] = (pages[page] & write_permission) ? page_pointer(pages[page], 0) : nullptr;
     }
 
     void set_pinned_pages(uint32_t address, uint32_t size, bool pinned) {
@@ -213,24 +277,8 @@ struct dm_a32_cpu final : Dynarmic::A32::UserCallbacks {
         return start < end && next != pinned_spans.end() && next->address < end;
     }
 
-    void prepare_pinned_store(void *dst, size_t count) {
-        const uintptr_t address = reinterpret_cast<uintptr_t>(dst);
-        const uintptr_t offset = address % host_page_size;
-        if (!in_guest_slice || count > host_page_size - offset) {
-            write_prepare(dst, count);
-            return;
-        }
-        // Inline graphics replay can protect a page between JIT slices.
-        // Within one slice the first store has already marked the page dirty.
-        const uintptr_t page = address - offset;
-        auto &prepared = prepared_pages[(page / host_page_size) % prepared_pages.size()];
-        if (prepared == page) return;
-        write_prepare(dst, count);
-        prepared = page;
-    }
-
     void prepare_store(void *dst, uint64_t at, size_t count) {
-        if (write_prepare && overlaps_pin(at, at + count)) prepare_pinned_store(dst, count);
+        if (write_prepare && overlaps_pin(at, at + count)) write_prepare(dst, count);
     }
 
     bool read(uint32_t address, void *out, size_t size, uint32_t permission) const {
@@ -302,7 +350,7 @@ struct dm_a32_cpu final : Dynarmic::A32::UserCallbacks {
         if (entry & write_permission) {
             if ((address & page_mask) <= page_size - sizeof(T)) {
                 auto *dst = page_pointer(entry, address);
-                if ((entry & pinned_page) && write_prepare) prepare_pinned_store(dst, sizeof value);
+                if ((entry & pinned_page) && write_prepare) write_prepare(dst, sizeof value);
                 std::memcpy(dst, &value, sizeof value);
                 return;
             }
@@ -318,7 +366,7 @@ struct dm_a32_cpu final : Dynarmic::A32::UserCallbacks {
             return false;
         }
         auto *p = reinterpret_cast<T *>(page_pointer(entry, address));
-        if ((entry & pinned_page) && write_prepare) prepare_pinned_store(p, sizeof(T));
+        if ((entry & pinned_page) && write_prepare) write_prepare(p, sizeof(T));
         return __atomic_compare_exchange_n(p, &expected, value, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
     }
 
@@ -352,6 +400,8 @@ struct dm_a32_cpu final : Dynarmic::A32::UserCallbacks {
         return false;
     }
 
+    // Constants beside the code (literal pools) become immediates.
+    bool IsReadOnlyMemory(uint32_t a) override { return (pages[a >> page_bits] & writeable) == read_permission; }
     uint8_t MemoryRead8(uint32_t a) override { return load<uint8_t>(a); }
     uint16_t MemoryRead16(uint32_t a) override { return load<uint16_t>(a); }
     uint32_t MemoryRead32(uint32_t a) override { return load<uint32_t>(a); }
@@ -366,7 +416,11 @@ struct dm_a32_cpu final : Dynarmic::A32::UserCallbacks {
     bool MemoryWriteExclusive64(uint32_t a, uint64_t v, uint64_t e) override { return exclusive(a, v, e); }
     void InterpreterFallback(uint32_t pc, size_t) override { stop(DM_A32_UNTRANSLATED, pc, 0); }
     void CallSVC(uint32_t imm) override {
-        if (imm & hostcall_flag) stop(DM_A32_HOSTCALL, jit.Regs()[15], imm & ~hostcall_flag);
+        if (imm & hostcall_flag) {
+            const uint32_t id = imm & ~hostcall_flag;
+            if (inline_call && id >= inline_first && !inline_call(inline_context, id, jit.Regs().data(), jit.ExtRegs().data())) return;
+            stop(DM_A32_HOSTCALL, jit.Regs()[15], id);
+        }
         else stop(DM_A32_SVC, jit.Regs()[15], imm);
     }
     void ExceptionRaised(uint32_t pc, Dynarmic::A32::Exception type) override {
@@ -378,13 +432,30 @@ struct dm_a32_cpu final : Dynarmic::A32::UserCallbacks {
 
 struct dm_a32_cpu *dm_a32_cpu_create(void) {
     try {
-        return new dm_a32_cpu;
+        auto *cpu = new dm_a32_cpu;
+        sigaction(SIGSEGV, nullptr, &cpu->translator_fault);  // Installed by the translator just now.
+        return cpu;
     } catch (...) {
         return nullptr;
     }
 }
 
 void dm_a32_cpu_destroy(struct dm_a32_cpu *cpu) { delete cpu; }
+
+int dm_a32_cpu_fault(struct dm_a32_cpu *cpu, void *host, int is_write, void *context) {
+    static thread_local bool busy;  // The translator passes on what is not its own, which can end up here again.
+    const auto offset = reinterpret_cast<uintptr_t>(host) - reinterpret_cast<uintptr_t>(cpu->window.base);
+    if (!cpu->window.base || offset >= Window::size || busy || !(cpu->translator_fault.sa_flags & SA_SIGINFO)) return 0;
+    // A page the guest does own is one the graphics layer watches.
+    if (offset < address_space_end && (cpu->pages[offset >> page_bits] & (is_write ? write_permission : read_permission))) return 0;
+    siginfo_t info{};
+    info.si_signo = SIGSEGV;
+    info.si_addr = host;
+    busy = true;
+    cpu->translator_fault.sa_sigaction(SIGSEGV, &info, context);
+    busy = false;
+    return 1;
+}
 
 void *dm_a32_cpu_map(struct dm_a32_cpu *cpu, uint32_t address, uint32_t size,
                      uint32_t permission, uint32_t state) {
@@ -397,7 +468,7 @@ void *dm_a32_cpu_map(struct dm_a32_cpu *cpu, uint32_t address, uint32_t size,
     if ((next != cpu->regions.end() && end > next->start) ||
         (next != cpu->regions.begin() && address < (next - 1)->end())) return nullptr;
     try {
-        auto backing = allocate(size);
+        auto backing = cpu->window.allocate(address, size, permission & write_permission);
         if (!backing) return nullptr;
         cpu->regions.insert(next, {address, size, permission, state, backing.get(), backing});
         cpu->set_pages(address, size, backing.get(), permission);
@@ -423,11 +494,11 @@ int dm_a32_cpu_resize_heap(struct dm_a32_cpu *cpu, uint32_t address, uint32_t ca
         if ((it != regions.end() && end > it->start) ||
             (it != regions.begin() && address < (it - 1)->end())) return -1;
         try {
-            cpu->heap_backing = allocate(capacity);
+            cpu->heap_backing = cpu->window.allocate(address, capacity, true);
         } catch (...) {
             return -1;
         }
-        if (!cpu->heap_backing) return -1;
+        if (!cpu->heap_backing || (cpu->window.base && !Window::hide(cpu->heap_backing.get(), capacity))) return -1;
         cpu->heap_address = address;
         cpu->heap_capacity = capacity;
     }
@@ -441,7 +512,7 @@ int dm_a32_cpu_resize_heap(struct dm_a32_cpu *cpu, uint32_t address, uint32_t ca
             if (stack.src < old_end && static_cast<uint64_t>(stack.src) + stack.size > new_end) return -1;
         }
         // Only discarded pages are replaced. A later heap growth sees zeros.
-        if (mmap(cpu->heap_backing.get() + size, previous - size, PROT_READ | PROT_WRITE,
+        if (mmap(cpu->heap_backing.get() + size, previous - size, cpu->window.base ? PROT_NONE : PROT_READ | PROT_WRITE,
                  MAP_FIXED | MAP_PRIVATE | MAP_ANONYMOUS, -1, 0) == MAP_FAILED) return -1;
         it = cpu->at_or_after(new_end);
         if (it != regions.begin() && (it - 1)->end() > new_end)
@@ -449,6 +520,7 @@ int dm_a32_cpu_resize_heap(struct dm_a32_cpu *cpu, uint32_t address, uint32_t ca
         regions.erase(it, cpu->at_or_after(old_end));
         cpu->set_pages(static_cast<uint32_t>(new_end), previous - size, nullptr, 0);
     } else if (size > previous) {
+        if (cpu->window.base && mprotect(cpu->heap_backing.get() + previous, size - previous, PROT_READ | PROT_WRITE)) return -1;
         it = cpu->at_or_after(old_end);
         if (previous && it != regions.begin() && (it - 1)->permission == writeable) {
             (it - 1)->size += size - previous;
@@ -478,7 +550,11 @@ int dm_a32_cpu_move_memory(struct dm_a32_cpu *cpu, uint32_t dst, uint32_t src, u
                                       [=](const BorrowedStack &x) { return x.dst == dst && x.src == src && x.size == size; });
         if (loan == cpu->borrowed_stacks.end()) return -1;
         auto &regions = cpu->regions;
-        regions.erase(cpu->at_or_after(dst));
+        const auto lent = cpu->at_or_after(dst);
+        auto *home = cpu->at_or_after(src)->backing;
+        if (cpu->window.base && mprotect(home, size, PROT_READ | PROT_WRITE)) return -1;
+        std::memcpy(home, lent->backing, size);
+        regions.erase(lent);
         auto restored = cpu->at_or_after(src);
         restored->permission = writeable;
         cpu->set_pages(dst, size, nullptr, 0);
@@ -505,11 +581,15 @@ int dm_a32_cpu_move_memory(struct dm_a32_cpu *cpu, uint32_t dst, uint32_t src, u
             (cpu->heap_backing && dst_end > cpu->heap_address &&
              dst < static_cast<uint64_t>(cpu->heap_address) + cpu->heap_capacity)) return -1;
         try {
-            // Give the alias the same host bytes and leave the source mapped
-            // in the ledger with permissions cleared for the loan's lifetime.
+            // Nothing can reach the source during the loan, so its bytes move to the alias's own pages
+            // and back. The source stays in the ledger with its permissions cleared.
             std::vector<Region> remapped;
             remapped.reserve(cpu->regions.size() + 3);
-            auto *shared = original->backing + (src - original->start);
+            auto *home = original->backing + (src - original->start);
+            const auto lent = cpu->window.allocate(dst, size, true);
+            if (!lent) return -1;
+            std::memcpy(lent.get(), home, size);
+            if (cpu->window.base && mprotect(home, size, PROT_NONE)) return -1;
             for (const auto &region : cpu->regions) {
                 if (&region != original) {
                     remapped.push_back(region);
@@ -518,17 +598,17 @@ int dm_a32_cpu_move_memory(struct dm_a32_cpu *cpu, uint32_t dst, uint32_t src, u
                 if (src > region.start)
                     remapped.push_back({region.start, src - region.start, writeable, region.state,
                                         region.backing, region.allocation});
-                remapped.push_back({src, size, 0, region.state, shared, region.allocation});
-                remapped.push_back({dst, size, writeable, memory_stack, shared, region.allocation});
+                remapped.push_back({src, size, 0, region.state, home, region.allocation});
+                remapped.push_back({dst, size, writeable, memory_stack, lent.get(), lent});
                 if (src_end < region.end())
                     remapped.push_back({static_cast<uint32_t>(src_end), static_cast<uint32_t>(region.end() - src_end),
-                                        writeable, region.state, shared + size, region.allocation});
+                                        writeable, region.state, home + size, region.allocation});
             }
             std::sort(remapped.begin(), remapped.end(), [](const Region &a, const Region &b) { return a.start < b.start; });
             cpu->borrowed_stacks.push_back({dst, src, size});
             cpu->regions.swap(remapped);
             cpu->set_pages(src, size, nullptr, 0);
-            cpu->set_pages(dst, size, shared, writeable);
+            cpu->set_pages(dst, size, lent.get(), writeable);
         } catch (...) {
             return -1;
         }
@@ -566,6 +646,12 @@ int dm_a32_cpu_write(void *cpu, uint32_t address, const void *in, size_t size) {
 
 void dm_a32_cpu_set_write_prepare(struct dm_a32_cpu *cpu, void (*prepare)(void *, size_t)) {
     cpu->write_prepare = prepare;
+}
+
+void dm_a32_cpu_set_inline_hostcall(struct dm_a32_cpu *cpu, uint32_t first, dm_a32_hostcall call, void *context) {
+    cpu->inline_call = call;
+    cpu->inline_context = context;
+    cpu->inline_first = first;
 }
 
 void *dm_a32_cpu_writable_span(struct dm_a32_cpu *cpu, uint32_t address, size_t size) {
@@ -672,10 +758,7 @@ struct dm_a32_event dm_a32_cpu_run(struct dm_a32_cpu *cpu, uint64_t ticks) {
     cpu->remaining = ticks;
     cpu->event = {};
     if (ticks) {
-        if (cpu->write_prepare) cpu->prepared_pages.fill(0);
-        cpu->in_guest_slice = true;
         cpu->jit.Run();
-        cpu->in_guest_slice = false;
     }
     if (cpu->event.reason == DM_A32_BUDGET || cpu->event.reason == DM_A32_MEMORY_FAULT)
         cpu->event.pc = cpu->jit.Regs()[15];

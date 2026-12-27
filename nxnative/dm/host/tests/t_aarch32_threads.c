@@ -495,6 +495,47 @@ static int poll_event_signal(void *opaque)
     return pending;
 }
 
+static void test_address_arbiter(void)
+{
+    enum { WAIT_IF_LESS, DECREMENT_WAIT_IF_LESS, WAIT_IF_EQUAL };
+    enum { SIGNAL, INCREMENT_IF_EQUAL, MODIFY_BY_WAITERS_IF_EQUAL };
+    const uint32_t wait = DM_A32_SVC_WAIT_FOR_ADDRESS, signal = DM_A32_SVC_SIGNAL_TO_ADDRESS;
+    const uint32_t main = DM_A32_MAIN_THREAD_HANDLE, forever = UINT32_MAX;
+    struct fixture f = {.now = 10};
+    struct dm_a32_threads *threads = new_threads(&f);
+    const uint32_t *main_regs = dm_a32_threads_current(threads)->regs;
+    set_word(&f, 0, 5);
+    assert(svc(threads, wait, MEMORY_BASE + 1, WAIT_IF_EQUAL, 5, forever, forever) == DM_A32_SVC_RESUME && main_regs[0] == 0xcc01);
+    assert(svc(threads, wait, MEMORY_BASE, 3, 5, forever, forever) == DM_A32_SVC_RESUME && main_regs[0] == 0xf001);
+    assert(svc(threads, wait, MEMORY_BASE, WAIT_IF_EQUAL, 4, forever, forever) == DM_A32_SVC_RESUME && main_regs[0] == 0xfa01);
+    assert(svc(threads, wait, MEMORY_BASE, WAIT_IF_LESS, 5, forever, forever) == DM_A32_SVC_RESUME && main_regs[0] == 0xfa01);
+    assert(svc(threads, wait, MEMORY_BASE, DECREMENT_WAIT_IF_LESS, 6, 0, 0) == DM_A32_SVC_RESUME);
+    assert(main_regs[0] == 0xea01 && get_word(&f, 0) == 4);
+
+    const uint32_t workers[] = {create_worker(threads, ARM_ENTRY, 44), create_worker(threads, ARM_ENTRY, 33)};
+    for (unsigned i = 0; i < 2; ++i) start_worker(threads, workers[i]);
+    for (unsigned i = 0; i < 2; ++i) {
+        select_thread(threads, 1, workers[i]);
+        assert(svc(threads, wait, MEMORY_BASE, WAIT_IF_EQUAL, 4, forever, forever) == DM_A32_SVC_THREAD_BLOCK);
+    }
+    select_thread(threads, 1, main);
+    assert(svc(threads, signal, MEMORY_BASE + 4, SIGNAL, 0, forever, 0) == DM_A32_SVC_RESUME && main_regs[0] == 0);
+    assert(svc(threads, signal, MEMORY_BASE, INCREMENT_IF_EQUAL, 9, 1, 0) == DM_A32_SVC_RESUME && main_regs[0] == 0xfa01);
+    assert(svc(threads, signal, MEMORY_BASE, MODIFY_BY_WAITERS_IF_EQUAL, 4, 1, 0) == DM_A32_SVC_THREAD_YIELD);
+    assert(get_word(&f, 0) == 4);   // one waiter is left, so the value stays
+    select_thread(threads, 1, workers[1]);
+    assert(dm_a32_threads_current(threads)->regs[0] == 0);
+    assert(svc(threads, wait, MEMORY_BASE, WAIT_IF_EQUAL, 4, 5, 0) == DM_A32_SVC_THREAD_BLOCK);
+    f.now += 5;
+    select_thread(threads, 1, main);
+    select_thread(threads, 1, workers[1]);
+    assert(dm_a32_threads_current(threads)->regs[0] == 0xea01);
+    assert(svc(threads, DM_A32_SVC_EXIT_THREAD, 0, 0, 0, 0, 0) == DM_A32_SVC_THREAD_EXIT);
+    select_thread(threads, 1, main);
+    assert(svc(threads, signal, MEMORY_BASE, INCREMENT_IF_EQUAL, 4, 0, 0) == DM_A32_SVC_THREAD_YIELD && get_word(&f, 0) == 5);
+    dm_a32_threads_destroy(threads);
+}
+
 static void test_readable_event_reset(void)
 {
     struct fixture f = {0};
@@ -657,6 +698,7 @@ int main(void)
     test_condition_mutex_handoff();
     test_condition_signal_count();
     test_condition_timeouts();
+    test_address_arbiter();
     test_readable_event_reset();
     test_readable_event_close_while_waiting();
     test_readable_event_shared_wait();

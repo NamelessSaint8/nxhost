@@ -19,6 +19,14 @@ BOOST_REVISION = 'ff5f55bd97a93b23d6e5cb6d192290fb49b3f002'
 EXTERNALS = ('fmt', 'mcl', 'oaknut', 'robin-map')
 PATCH_DIR = Path(__file__).with_name('patches')
 RSB_PATCH = PATCH_DIR / 'dynarmic-a32-cache-wrap.patch'
+# The halt flag is 32 bits wide; upstream loads 64, a bus error when that crosses 16 bytes.
+HALT_PATCH = PATCH_DIR / 'dynarmic-a32-halt-flag.patch'
+# Upstream clears and collects the sticky float flags in every block and switches the float mode around every vector
+# operation: a third of the translated code's time in Valkyria Chronicles' battle. The flags now stay in the host
+# register, and Unsafe_IgnoreStandardFPCRValue works on arm64 as it does on x64.
+FLOAT_PATCH = PATCH_DIR / 'dynarmic-a32-float-state.patch'
+# Indirect branches find their block in a table instead of a call into C++ (8% of the same thread's time).
+DISPATCH_PATCH = PATCH_DIR / 'dynarmic-a32-dispatch-table.patch'
 VLD1_PATCH = PATCH_DIR / 'dynarmic-vld1-ram.patch'
 
 
@@ -88,7 +96,7 @@ def build(args):
          *(f'externals/{name}' for name in EXTERNALS)], check=True,
     )
     checkout(boost, BOOST_URL, BOOST_REVISION)
-    patches = (RSB_PATCH, VLD1_PATCH) if args.coalesce_vld1 else (RSB_PATCH,)
+    patches = (RSB_PATCH, HALT_PATCH, FLOAT_PATCH, DISPATCH_PATCH, *([VLD1_PATCH] if args.coalesce_vld1 else []))
     source, digest = prepare_patched_source(source, out, *patches)
     work = out / f'build-{digest}'
 

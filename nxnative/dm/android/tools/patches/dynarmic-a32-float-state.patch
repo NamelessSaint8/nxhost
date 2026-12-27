@@ -1,0 +1,99 @@
+--- a/src/dynarmic/backend/arm64/a32_address_space.cpp
++++ b/src/dynarmic/backend/arm64/a32_address_space.cpp
+@@ -254,6 +254,7 @@ void A32AddressSpace::EmitPrelude() {
+         code.MRS(Xscratch1, oaknut::SystemReg::FPCR);
+         code.STR(Wscratch1, SP, offsetof(StackLayout, save_host_fpcr));
+         code.MSR(oaknut::SystemReg::FPCR, Xscratch0);
++        code.MSR(oaknut::SystemReg::FPSR, XZR);
+ 
+         code.LDAR(Wscratch0, Xhalt);
+         code.CBNZ(Wscratch0, return_from_run_code);
+@@ -292,6 +293,7 @@ void A32AddressSpace::EmitPrelude() {
+         code.MRS(Xscratch1, oaknut::SystemReg::FPCR);
+         code.STR(Wscratch1, SP, offsetof(StackLayout, save_host_fpcr));
+         code.MSR(oaknut::SystemReg::FPCR, Xscratch0);
++        code.MSR(oaknut::SystemReg::FPSR, XZR);
+ 
+         oaknut::Label step_hr_loop;
+         code.l(step_hr_loop);
+@@ -348,6 +350,11 @@ void A32AddressSpace::EmitPrelude() {
+     {
+         code.l(return_from_run_code);
+ 
++        code.LDR(Wscratch0, Xstate, offsetof(A32JitState, fpsr));
++        code.MRS(Xscratch1, oaknut::SystemReg::FPSR);
++        code.ORR(Wscratch0, Wscratch0, Wscratch1);
++        code.STR(Wscratch0, Xstate, offsetof(A32JitState, fpsr));
++
+         if (conf.enable_cycle_counting) {
+             code.LDR(X1, SP, offsetof(StackLayout, cycles_to_run));
+             code.SUB(X1, X1, Xticks);
+--- a/src/dynarmic/backend/arm64/emit_arm64.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64.cpp
+@@ -250,7 +250,7 @@ EmittedBlockInfo EmitArm64(oaknut::CodeGenerator& code, IR::Block block, const E
+         }
+     }
+ 
+-    fpsr_manager.Spill();
++    fpsr_manager.Load();
+ 
+     reg_alloc.AssertNoMoreUses();
+ 
+--- a/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
++++ b/src/dynarmic/backend/arm64/emit_arm64_memory.cpp
+@@ -414,7 +414,6 @@ void InlinePageTableEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx
+         }
+     }();
+     const bool ordered = IsOrdered(args[2].GetImmediateAccType());
+-    ctx.fpsr.Spill();
+     ctx.reg_alloc.SpillFlags();
+     RegAlloc::Realize(Xaddr, Rvalue);
+ 
+@@ -454,7 +453,6 @@ void InlinePageTableEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ct
+         }
+     }();
+     const bool ordered = IsOrdered(args[3].GetImmediateAccType());
+-    ctx.fpsr.Spill();
+     ctx.reg_alloc.SpillFlags();
+     RegAlloc::Realize(Xaddr, Rvalue);
+ 
+@@ -533,7 +531,6 @@ void FastmemEmitReadMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::In
+         }
+     }();
+     const bool ordered = IsOrdered(args[2].GetImmediateAccType());
+-    ctx.fpsr.Spill();
+     ctx.reg_alloc.SpillFlags();
+     RegAlloc::Realize(Xaddr, Rvalue);
+ 
+@@ -583,7 +580,6 @@ void FastmemEmitWriteMemory(oaknut::CodeGenerator& code, EmitContext& ctx, IR::I
+         }
+     }();
+     const bool ordered = IsOrdered(args[3].GetImmediateAccType());
+-    ctx.fpsr.Spill();
+     ctx.reg_alloc.SpillFlags();
+     RegAlloc::Realize(Xaddr, Rvalue);
+ 
+--- a/src/dynarmic/backend/arm64/emit_context.h
++++ b/src/dynarmic/backend/arm64/emit_context.h
+@@ -44,7 +44,7 @@ struct EmitContext {
+ 
+     FP::FPCR FPCR(bool fpcr_controlled = true) const {
+         const FP::FPCR fpcr = conf.descriptor_to_fpcr(block.Location());
+-        return fpcr_controlled ? fpcr : fpcr.ASIMDStandardValue();
++        return fpcr_controlled || conf.HasOptimization(OptimizationFlag::Unsafe_IgnoreStandardFPCRValue) ? fpcr : fpcr.ASIMDStandardValue();
+     }
+ };
+ 
+--- a/src/dynarmic/backend/arm64/fpsr_manager.h
++++ b/src/dynarmic/backend/arm64/fpsr_manager.h
+@@ -27,7 +27,9 @@ public:
+ private:
+     oaknut::CodeGenerator& code;
+     size_t state_fpsr_offset;
+-    bool fpsr_loaded = false;
++    // The host register keeps the guest's sticky flags from block to block; run_code clears it
++    // and return_from_run_code stores it.
++    bool fpsr_loaded = true;
+ };
+ 
+ }  // namespace Dynarmic::Backend::Arm64

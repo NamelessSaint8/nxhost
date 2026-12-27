@@ -62,6 +62,7 @@ INIT_NAMES = frozenset({
     b'_ZN2nn5audio32CreateAudioRendererManagerByHipcEv',
     b'_ZN2nn5audio31CreateAudioRendererManagerByDfcEv',
     b'_ZN2nn5audio19OpenDefaultAudioOutEPNS0_8AudioOutERKNS0_17AudioOutParameterE',
+    b'_ZN2nn5audio19OpenDefaultAudioOutEPNS0_8AudioOutEPNS_2os11SystemEventERKNS0_17AudioOutParameterE',
     b'_ZN2nn5audio13StartAudioOutEPNS0_8AudioOutE',
     b'_ZN2nn5audio12StopAudioOutEPNS0_8AudioOutE',
     b'_ZN2nn5audio13CloseAudioOutEPNS0_8AudioOutE',
@@ -133,6 +134,21 @@ INIT_NAMES = frozenset({
     b'_ZN2nn3hid6detail22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE',
     b'_ZN2nn3hid22GetVibrationDeviceInfoEPNS0_19VibrationDeviceInfoERKNS0_21VibrationDeviceHandleE',
     b'_ZN2nn3hid6detail19SendVibrationValuesEPKNS0_21VibrationDeviceHandleEPKNS0_14VibrationValueEi',
+    b'_ZN2nn2oe15EnableRecordingEv',
+    b'_ZN2nn2oe16DisableRecordingEv',
+    b'_ZN2nn2oe30InitializeCopyrightFrameBufferEPvj',
+    b'_ZN2nn2oe17SetCopyrightImageEPKvjiiiiNS0_16WindowOriginModeE',
+    b'_ZN2nn2oe31EnterExitRequestHandlingSectionEv',
+    b'_ZN2nn2oe31LeaveExitRequestHandlingSectionEv',
+    b'_ZN2nn2oe27SetPerformanceConfigurationENS0_15PerformanceModeEi',
+    b'_ZN2nn2vi19SetLayerScalingModeEPNS0_5LayerENS0_11ScalingModeE',
+    b'_ZN2nn2vi12DestroyLayerEPNS0_5LayerE',
+    b'_ZN2nn2vi12CloseDisplayEPNS0_7DisplayE',
+    b'_ZN2nn2vi8FinalizeEv',
+    b'_ZN2nn2fs10DeleteFileEPKc',
+    b'_ZN2nn2fs10RenameFileEPKcS2_',
+    b'_ZN2nn3hid18SendVibrationValueERKNS0_21VibrationDeviceHandleERKNS0_14VibrationValueE',
+    b'_ZN2nn3hid21ShowControllerSupportEPNS0_27ControllerSupportResultInfoERKNS0_20ControllerSupportArgE',
 })
 OPUS_WORK_SIZE_PAIR = frozenset({
     '_ZN2nn5codec36GetHardwareOpusDecoderWorkBufferSizeEiii',
@@ -158,6 +174,9 @@ MOVIE_BUFFER_LAYOUT = {
     b'_ZNK5movie6Buffer8CapacityEv': (0xe5900014, 0xe12fff1e),
     b'_ZNK5movie6Buffer10GetNvnSyncEv': (0xe5900028, 0xe12fff1e),
 }
+# SDK 5.3 (Valkyria Chronicles) has no decoding into NVN textures: its Buffer ends before the sync
+# word and the accessor does not exist. Absent is fine; present with other code still refuses.
+MOVIE_BUFFER_OPTIONAL = {b'_ZNK5movie6Buffer10GetNvnSyncEv'}
 ELF32_DYNAMIC = struct.Struct('<II')
 ELF32_SYMBOL = struct.Struct('<IIIBBH')
 DT_HASH, DT_STRTAB, DT_SYMTAB, DT_STRSZ, DT_SYMENT = 4, 5, 6, 10, 11
@@ -218,6 +237,7 @@ def module_hooks(plan, image):
     text_end = plan.segments[0].file_size
     movie_rows = []
     movie_layout = set()
+    movie_absent = set(MOVIE_BUFFER_OPTIONAL)
     for index in range(1, count):
         entry = symbols + index * ELF32_SYMBOL.size
         name, value, size, info, _, section = ELF32_SYMBOL.unpack_from(image, entry)
@@ -239,6 +259,7 @@ def module_hooks(plan, image):
         if label not in names:
             continue
         if label in MOVIE_BUFFER_LAYOUT:
+            movie_absent.discard(label)
             words = MOVIE_BUFFER_LAYOUT[label]
             if value + 4 * len(words) <= text_end and struct.unpack_from(f'<{len(words)}I', image, value) == words:
                 movie_layout.add(label)
@@ -249,7 +270,7 @@ def module_hooks(plan, image):
             movie_rows.append(row)
         else:
             yield row
-    if movie_layout == MOVIE_BUFFER_LAYOUT.keys():
+    if movie_layout | movie_absent == MOVIE_BUFFER_LAYOUT.keys():
         yield from movie_rows
 
 def internal_hooks(plan, image):
@@ -288,6 +309,10 @@ def build_hooks(exefs):
             guest, _, label = hook
             movie_kind = MOVIE_SYMBOLS.get(label.encode())
             if movie_kind:
+                # A game may define its own operator delete (Valkyria Chronicles); the loader binds
+                # every module to the first definition in load order.
+                if movie_kind == 'DELETE' and movie_kind in movie:
+                    continue
                 movie.setdefault(movie_kind, set()).add(hook)
                 continue
             if by_name.setdefault(label, hook) != hook or by_address.setdefault(guest, hook) != hook:

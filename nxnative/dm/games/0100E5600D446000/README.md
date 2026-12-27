@@ -4,6 +4,14 @@
 
 The experimental profile runs the AArch32 update through Dynarmic and replays NVN through Vulkan. On the Lenovo Legion Y700 TB323FU, New Game on Normal played the opening movie and reached controllable gameplay in Motorville. The difficulty menu, dialogue and tutorial text render with the packed texture format fix. The opening and Motorville runs increased the translated shader bundle from 36 to 115 stages. The route through Phil's conversation, the town map and Oliver's house added 25 stages. All 25 passed `spirv-val`, and the original 115 entries were byte-identical. The expanded bundle loaded on cold launch and rendered the full Motorville map. The APK and app-private data used adopted microSD. Game data and test records used portable microSD.
 
+### Recheck, 2026-12-27
+
+The 45-second walk below now averages 29.5 displayed FPS in the tablet's Balance mode, against 5.5 to 5.9 before. The game asks for 30. 17 frame gaps were over 50 ms, the longest 91.7 ms and the 99th percentile 58.3 ms, with no sound gaps. The faster translator and the shared graphics memory came with [Valkyria Chronicles](../0100CAF00B744000/README.md#fixes-this-game-needed). The figures in the next section are from the older builds.
+
+A check added on 2026-12-10 stopped the game on the way to the title: a freed memory pool was still named by an old texture slot, and the host refused the call ([fix](../../../docs/reference/nvn-objects.md#a-memory-pool-freed-while-an-old-texture-slot-names-it)).
+
+The title, the opening movie and Motorville were checked. The night scene, saving and everything after them were not played again.
+
 ### Motorville frame pacing
 
 The 45-second route walks Oliver back and forth outside Leila's Milk Bar after the talk tutorial. SurfaceFlinger measured 5.51 displayed FPS with the game's original present interval, with a median displayed frame interval of 183 ms and a 95th percentile of 192 ms. Median frame work was about 180 ms and GPU execution took about 7 ms. A trial with the 60 FPS overlay setting and Dynarmic's larger default code cache measured 5.60 FPS. The build uses the 16 MiB code cache.
@@ -26,6 +34,7 @@ A standalone AArch32 regression confirmed that a code-cache wrap could leave a s
 
 ### Found on this game
 
+- [A memory pool freed while an old texture slot names it](../../../docs/reference/nvn-objects.md#a-memory-pool-freed-while-an-old-texture-slot-names-it).
 - [The AArch32 movie decoder uses the host backend](../../../docs/reference/movies.md#the-aarch32-movie-decoder-uses-the-host-backend).
 - [AArch32 cache wraps invalidate saved JIT return targets](../../../docs/reference/memory.md#aarch32-cache-wraps-invalidate-saved-jit-return-targets).
 - [AArch32 VLD1 reads adjacent words together](../../../docs/reference/memory.md#aarch32-vld1-reads-adjacent-words-together).

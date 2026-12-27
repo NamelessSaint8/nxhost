@@ -17,8 +17,8 @@ import nso
 
 
 MAGIC = b'DMA32\0\0\0'
-VERSION = 2
-HEADER = struct.Struct('<8sIIIIII')
+VERSION = 3
+HEADER = struct.Struct('<8sIIIIII16s')   # the last field: main's build ID, which names its cheat file
 RECORD = struct.Struct('<IIIII')
 CODE_BASE = 0x00200000
 CODE_END = 0x40000000
@@ -121,7 +121,7 @@ def pack(exefs, output):
     with tempfile.TemporaryDirectory(dir=output.parent) as staging:
         partial = Path(staging) / 'startup.a32'
         with partial.open('wb') as target:
-            target.write(HEADER.pack(MAGIC, VERSION, count, CODE_BASE, *process))
+            target.write(HEADER.pack(MAGIC, VERSION, count, CODE_BASE, *process, modules[1].header[0x40:0x50]))
             for module in modules:
                 for segment in module.segments:
                     target.write(RECORD.pack(segment.address, segment.memory_size, segment.permissions,

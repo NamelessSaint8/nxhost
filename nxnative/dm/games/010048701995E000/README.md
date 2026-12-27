@@ -6,6 +6,8 @@ The v0 profile runs the original AArch32 guest through Dynarmic on an arm64 Andr
 
 On the Legion Y700 TB323FU, the translated build rendered Gloomy Manor A-1 Front Yard at 1920×1080 and accepted movement input. SurfaceFlinger measured 30.00 displayed FPS over 45 seconds in both the stationary test and the movement repeat. An earlier movement run averaged 29.51 FPS with one 758 ms gap. Stereo output and save creation and reload were verified. Later missions remain unverified. [Benchmark details](../../../../.planning/workstreams/aarch32-android/phases/04-frame-pacing/04-01-PLAN.md)
 
+**Recheck, 2026-12-27:** with the 32-bit host as of [Valkyria Chronicles](../0100CAF00B744000/README.md), the opening, its dialogue and the Front Yard draw as before. The 45-second movement run held 30.00 displayed FPS in Balance mode: all 1,349 frame gaps at 33.3 ms, no sound gaps.
+
 ### Build from local game data
 
 Use an extraction of the base dump with `ExeFS`, `control.nacp` and a DMROMFS1 `RomFS.img`. The `nx_extract` tool produces this layout with `--romfs-image`. The Vulkan bundle for this build contains 985 material stages from `materials/material_new.dict` and three movie shader stages from the SDK compiler capture. Use the bundle produced by `shader_vk.py` from the local split and capture. Keep those inputs in the game's work folder.

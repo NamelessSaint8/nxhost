@@ -848,6 +848,7 @@ void dm_a32_audio_host_close(void *output) { dm_pcmout_close(output); }
 int dm_a32_audio_host_append(void *output, struct dm_a32_audio_host_buffer *buffer) { return dm_pcmout_append(output, buffer); }
 struct dm_a32_audio_host_buffer *dm_a32_audio_host_release(void *output) { return dm_pcmout_released(output); }
 uint32_t dm_a32_audio_host_state(void *output) { return (uint32_t)h_au_State(output); }
+int dm_a32_audio_host_has_released(void *output) { aout *a = ao(output); return atomic_load(&a->rel_head) != atomic_load(&a->rel_tail); }
 #endif
 
 // Front-end lifecycle / audio session interruption: suspend real audio output, with the silent sink taking over real-time consumption meanwhile (pacing unbroken); switch back to the AudioUnit on resume.

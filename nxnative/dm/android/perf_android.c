@@ -102,7 +102,7 @@ void dm_perf_replay_thread(void) {
     cpu_set_t set; CPU_ZERO(&set); char l[96]; size_t o = 0;
     for (long c = 0; c < n; c++) if (prime ? mhz[c] == hi : mhz[c] > lo) { CPU_SET(c, &set); o += snprintf(l + o, sizeof l - o, " %ld", c); }
     if (sched_setaffinity(0, sizeof set, &set)) { LOG("[perf] DM_PIN_REPLAY: sched_setaffinity refused"); return; }
-    LOG("[perf] replay thread on CPUs%s (%s, up to %ld MHz)", l, prime ? "prime" : "big", hi);
+    LOG("[perf] thread %d on CPUs%s (%s, up to %ld MHz)", (int)gettid(), l, prime ? "prime" : "big", hi);
 }
 
 static int64_t g_work_start;
@@ -210,6 +210,10 @@ void dm_perf_frame(double period) {
     // the CPU hint's target is the game's own period, not the adaptive one: with the longer target the CPU clocks drop until the work fills it,
     // and the work then never shows the room to step back up (NEO stayed at 30 fps with frames of 31 to 48 ms)
     if (g_game_period && (int64_t)g_game_period < p) p = (int64_t)g_game_period;
+    // DM_HINT_PCT (read at the time of use): the hint's target as a share of the period, for a game whose frame is one long chain of work. With the whole period as
+    // the target the clocks drop until the chain fills it, and a heavier frame has no room: Valkyria Chronicles' battle worked 28-30 of 33.3 ms while its
+    // cores ran at their allowed top clock 46% of the time
+    { const char *e = getenv("DM_HINT_PCT"); int pct = e ? atoi(e) : 0; if (pct >= 20 && pct < 100) p = p * pct / 100; }
     hint_init(p);
     if (g_work_start) {   // (a longer span: the game was held, by the pause menu or the background)
         int64_t w = g_prev_present ? t - g_prev_present - g_pace : t - g_work_start;

@@ -31,6 +31,7 @@ enum {
     RESULT_TIMEOUT = 0xea01,
     RESULT_CANCELLED = 0xec01,
     RESULT_OUT_OF_RANGE = 0xee01,
+    RESULT_INVALID_ENUM = 0xf001,
     RESULT_INVALID_STATE = 0xfa01,
 };
 
@@ -39,7 +40,7 @@ static const uint32_t HANDLE_WAIT_MASK = 0x40000000;
 
 enum thread_state { THREAD_FREE, THREAD_CREATED, THREAD_RUNNABLE,
                     THREAD_WAITING, THREAD_SLEEPING, THREAD_LOCK,
-                    THREAD_CONDITION, THREAD_NOTIFICATION, THREAD_EXITED };
+                    THREAD_CONDITION, THREAD_ADDRESS, THREAD_NOTIFICATION, THREAD_EXITED };
 
 struct wait_target {
     uint8_t slot;
@@ -71,7 +72,7 @@ struct guest_thread {
     struct wait_target wait_targets[MAX_WAIT_HANDLES];
     unsigned lock_owner;
     uint32_t lock_address, lock_tag;
-    uint32_t condition_key;
+    uint32_t condition_key;   // or the address of a WaitForAddress
     uint64_t wait_ticket;
     int (*notification_poll)(void *, uint32_t *);
     void *notification_context;
@@ -367,7 +368,7 @@ static int precedes_waiter(const struct guest_thread *candidate, const struct gu
 static void expire_condition_wait(struct dm_a32_threads *threads, struct guest_thread *thread,
                                   uint64_t now)
 {
-    if ((thread->state != THREAD_LOCK && thread->state != THREAD_CONDITION) ||
+    if ((thread->state != THREAD_LOCK && thread->state != THREAD_CONDITION && thread->state != THREAD_ADDRESS) ||
         thread->deadline == UINT64_MAX || thread->deadline > now) return;
     if (thread->state == THREAD_LOCK) --threads->table[thread->lock_owner].wait_refs;
     // The SDK reacquires the mutex itself after a timeout, even if a signal
@@ -507,6 +508,71 @@ static int signal_process_wide_key(struct dm_a32_threads *threads, const uint32_
     return woke ? DM_A32_SVC_THREAD_YIELD : DM_A32_SVC_RESUME;
 }
 
+// The address arbiter (SDK 5.3's light events wait on it; Valkyria Chronicles). All guest threads run on one host
+// thread, so reading, changing and parking are one step. (address, type, value, 64-bit timeout in r3:r4)
+static int wait_for_address(struct dm_a32_threads *threads, uint32_t regs[16])
+{
+    enum { WAIT_IF_LESS, DECREMENT_WAIT_IF_LESS, WAIT_IF_EQUAL };
+    const uint32_t address = regs[0], type = regs[1];
+    const int32_t value = (int32_t)regs[2];
+    const uint64_t timeout = ((uint64_t)regs[4] << 32) | regs[3];
+    uint32_t word;
+    if (address & 3) return resume(regs, RESULT_INVALID_ADDRESS);
+    if (type > WAIT_IF_EQUAL) return resume(regs, RESULT_INVALID_ENUM);
+    if (read_word(threads, address, &word)) return resume(regs, RESULT_INVALID_CURRENT_MEMORY);
+    if (type == WAIT_IF_EQUAL ? (int32_t)word != value : (int32_t)word >= value)
+        return resume(regs, RESULT_INVALID_STATE);
+    if (type == DECREMENT_WAIT_IF_LESS && write_word(threads, address, word - 1))
+        return resume(regs, RESULT_INVALID_CURRENT_MEMORY);
+    if (!timeout) return resume(regs, RESULT_TIMEOUT);
+
+    struct guest_thread *self = &threads->table[threads->current];
+    self->condition_key = address;
+    self->wait_ticket = threads->next_wait_ticket++;
+    self->deadline = deadline_after(threads->ops.now_ns(threads->ops.context), timeout);
+    self->state = THREAD_ADDRESS;
+    return DM_A32_SVC_THREAD_BLOCK;
+}
+
+// (address, type, value, count): wake up to count waiters, all of them for count <= 0
+static int signal_to_address(struct dm_a32_threads *threads, uint32_t regs[16])
+{
+    enum { SIGNAL, INCREMENT_IF_EQUAL, MODIFY_BY_WAITERS_IF_EQUAL };
+    const uint32_t address = regs[0], type = regs[1], value = regs[2];
+    const int32_t count = (int32_t)regs[3];
+    if (address & 3) return resume(regs, RESULT_INVALID_ADDRESS);
+    if (type > MODIFY_BY_WAITERS_IF_EQUAL) return resume(regs, RESULT_INVALID_ENUM);
+    const uint64_t now = threads->ops.now_ns(threads->ops.context);
+    int32_t waiters = 0;
+    for (unsigned i = 0; i < DM_A32_THREAD_CAPACITY; ++i) {
+        struct guest_thread *thread = &threads->table[i];
+        if (thread->state != THREAD_ADDRESS || thread->condition_key != address) continue;
+        expire_condition_wait(threads, thread, now);
+        if (thread->state == THREAD_ADDRESS) ++waiters;
+    }
+    if (type != SIGNAL) {
+        uint32_t word, next = value + 1;
+        // Horizon 7 and later: nobody left waiting after this signal lowers the value
+        if (type == MODIFY_BY_WAITERS_IF_EQUAL && waiters)
+            next = count <= 0 ? value - 2 : waiters <= count ? value - 1 : value;
+        if (read_word(threads, address, &word)) return resume(regs, RESULT_INVALID_CURRENT_MEMORY);
+        if (word != value) return resume(regs, RESULT_INVALID_STATE);
+        if (next != value && write_word(threads, address, next)) return resume(regs, RESULT_INVALID_CURRENT_MEMORY);
+    }
+    int woke = 0;
+    for (; waiters && (count <= 0 || woke < count); --waiters, ++woke) {
+        struct guest_thread *chosen = NULL;
+        for (unsigned i = 0; i < DM_A32_THREAD_CAPACITY; ++i) {
+            struct guest_thread *candidate = &threads->table[i];
+            if (candidate->state == THREAD_ADDRESS && candidate->condition_key == address &&
+                precedes_waiter(candidate, chosen)) chosen = candidate;
+        }
+        wake_thread(chosen, 0);
+    }
+    regs[0] = 0;
+    return woke ? DM_A32_SVC_THREAD_YIELD : DM_A32_SVC_RESUME;
+}
+
 static int target_signaled(const struct dm_a32_threads *threads, struct wait_target target)
 {
     return target.event ? threads->events[target.slot].signaled
@@ -641,6 +707,10 @@ static int update_notification(struct guest_thread *thread, uint64_t now)
 
 int dm_a32_threads_select(struct dm_a32_threads *threads, int rotate, uint64_t *sleep_ns)
 {
+    // Every SDK call ends a slice, so this runs far more often than threads change: looking at all
+    // slots each time took a fifth of a Valkyria Chronicles battle. Waits are looked at when the
+    // running thread blocks, yields or uses up its time slice.
+    if (!rotate && threads->table[threads->current].state == THREAD_RUNNABLE) return 1;
     const uint64_t now = threads->ops.now_ns(threads->ops.context);
     int blocked = 0;
     *sleep_ns = poll_events(threads) ? EXTERNAL_POLL_NS : UINT64_MAX;
@@ -651,13 +721,13 @@ int dm_a32_threads_select(struct dm_a32_threads *threads, int rotate, uint64_t *
         if (update_notification(thread, now)) return -2;
         if (thread->state != THREAD_WAITING && thread->state != THREAD_SLEEPING &&
             thread->state != THREAD_NOTIFICATION && thread->state != THREAD_LOCK &&
-            thread->state != THREAD_CONDITION) continue;
+            thread->state != THREAD_CONDITION && thread->state != THREAD_ADDRESS) continue;
         blocked = 1;
         if (thread->deadline != UINT64_MAX && thread->deadline - now < *sleep_ns)
             *sleep_ns = thread->deadline - now;
     }
     reap_threads(threads);
-    if (!rotate && threads->table[threads->current].state == THREAD_RUNNABLE) return 1;
+    if (!rotate && threads->table[threads->current].state == THREAD_RUNNABLE) return 1;   // its wait just ended
     for (unsigned offset = 1; offset <= DM_A32_THREAD_CAPACITY; ++offset) {
         const unsigned index = (threads->current + offset) % DM_A32_THREAD_CAPACITY;
         if (threads->table[index].state != THREAD_RUNNABLE) continue;
@@ -745,6 +815,10 @@ int dm_a32_threads_svc(struct dm_a32_threads *threads, uint32_t immediate, uint3
         return wait_process_wide_key_atomic(threads, regs);
     case DM_A32_SVC_SIGNAL_PROCESS_WIDE_KEY:
         return signal_process_wide_key(threads, regs);
+    case DM_A32_SVC_WAIT_FOR_ADDRESS:
+        return wait_for_address(threads, regs);
+    case DM_A32_SVC_SIGNAL_TO_ADDRESS:
+        return signal_to_address(threads, regs);
     case DM_A32_SVC_CANCEL_SYNCHRONIZATION: {
         struct guest_thread *target = lookup(threads, regs[0], 1);
         if (!target) return resume(regs, RESULT_INVALID_HANDLE);
