@@ -73,7 +73,7 @@ The stamp rule: every cached stage removes its reuse key first, builds into `<na
 | host | `dm/android/build.py --release` with the player's NDK (`--debug`: a development build, debug information and `DM_CTL`) | `android/host/libdmhost.so` (`android/host-debug/`) |
 | apk | `dm/android/apk/mkapk.py`, signed with the player's own key | `<out>/<App>.apk` |
 | data | The files the app reads from `/sdcard/Android/data/<package>/files` | `<out>/<App>-data/{mods,RomFS,aoc,shaders.dmsv,env.txt,settings.txt,nx2a-data.json}` (+ `fpslock.tsv` with `--fps60`) |
-| install | `adb install`, the profile's `requires` checked against the device, the data pack pushed (optional) | |
+| install | `adb install`, the profile's `requires` checked against the device, the data pack pushed (optional). `porter install --microsd` puts the data on the card's shared part, and the app with its saves on the card's adopted part when it has one; the app finds either place itself (`front_android.c` `app_files_root`) | |
 
 NuGet: `nx_extract` and the shader translator are built after a `dotnet restore` into `<user dir>/nuget` (`NUGET_PACKAGES` in every dotnet call's env). Every restored package's content hash (the `sha512` in `obj/project.assets.json`, which leaves out nuget.org's signature, so a re-signed package still passes) must match `porter/pins.py` `NUGET`; else the port stops before any build, naming the package and both hashes, and removes that package's folder (`porter/nuget.py`). Regenerate the pins with `python devtools/nuget_pins.py` after changing a `.csproj` or `Directory.Packages.props`; nothing is pinned inside `nxnative/`.
 

@@ -106,9 +106,18 @@ class Adb:
         return f'package:{package}' in self.shell(f'pm list packages {shlex.quote(package)}', check=False).split()
 
     # ---- install ----
-    def install(self, apk, package, replace_signer=False):
-        """adb install -r. A package installed with another signing key cannot be updated: replace_signer uninstalls it first (its saves in internal storage go with it)"""
-        try: self.run('install', '-r', apk, timeout=600, retries=1)
+    def microsd(self):
+        """(card, app volume): the UUID of the mounted microSD card's shared part and of its adopted part, None when the card has none (`sm list-volumes all`)"""
+        rows = [ln.split() for ln in self.shell('sm list-volumes all').splitlines()]
+        uuids = {kind: [r[2] for r in rows if len(r) == 3 and r[0].startswith(kind) and r[1] == 'mounted' and r[2] != 'null'] for kind in ('public:', 'private:')}
+        if len(uuids['public:']) != 1: raise AdbError(f'the device has {len(uuids["public:"])} mounted cards or USB drives with a shared part, not one')
+        return uuids['public:'][0], next(iter(uuids['private:']), None)
+
+    def install(self, apk, package, replace_signer=False, volume=None):
+        """adb install -r. A package installed with another signing key cannot be updated: replace_signer uninstalls it first (its saves in internal storage go with it).
+        volume: the UUID of the adopted storage the app goes to"""
+        place = ('--force-uuid', volume) if volume else ()
+        try: self.run('install', '-r', *place, apk, timeout=600, retries=1)
         except AdbError as e:
             if 'INSTALL_FAILED_UPDATE_INCOMPATIBLE' not in str(e): raise
             if not replace_signer:
@@ -116,13 +125,13 @@ class Adb:
                                'uninstall it on the device, or install with --replace-signer (its saves are deleted with it)') from e
             self.log(f'{package} has another signing key: uninstalling it first')
             self.run('uninstall', package, timeout=300, retries=1)
-            self.run('install', apk, timeout=600, retries=1)
+            self.run('install', *place, apk, timeout=600, retries=1)
 
-    def prepare_app_files(self, package, timeout=30):
+    def prepare_app_files(self, package, timeout=30, files=None):
         """Have Android create the app's files folder (/sdcard/Android/data/<package>/files) before anything is pushed into it: the system makes it, owned by the app with
         the app's group, when the app first asks for it. A folder the shell makes first lacks that group underneath FUSE, and the app cannot read what is pushed below it
         (NEO's port died at its first open, mods/main.fixups.tsv). So the app is started once (it stops at once without its data) and stopped again"""
-        files = f'/sdcard/Android/data/{package}/files'
+        files = files or f'/sdcard/Android/data/{package}/files'
         if self.shell(f'[ -d {shlex.quote(files)} ] && echo yes; true').strip() == 'yes': return False
         self.shell(f'am start -W -n {package}/android.app.NativeActivity >/dev/null 2>&1; true', timeout=60)
         for _ in range(timeout * 2):

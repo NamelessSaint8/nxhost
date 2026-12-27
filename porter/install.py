@@ -40,7 +40,8 @@ def preflight(adb_exe, serial, profile, input_bytes):
     return adb.serial
 
 
-def install(apk, data, adb_exe, serial=None, replace_signer=False):
+def install(apk, data, adb_exe, serial=None, replace_signer=False, microsd=False):
+    """microsd: the data goes to the microSD card's shared part, and the app with its saves to the card's adopted part when it has one"""
     apk, data = Path(apk), Path(data)
     man = datapack.read_manifest(data)
     if not man: raise BuildError(f'not a data pack (no {datapack.MANIFEST}): {data}')
@@ -51,17 +52,22 @@ def install(apk, data, adb_exe, serial=None, replace_signer=False):
     pushing = False
     try:
         model = check_device(adb, man['name'], man.get('requires', []))
-        free = adb.free_bytes()
-        files = datapack.files_folder(man['package'])
+        files, volume = datapack.files_folder(man['package']), None
+        if microsd:
+            if adb.remote_sizes(f'{files}/mods').get('main.fixups.tsv') is not None:   # front_android.c app_files_root: such a pack wins over the card's
+                raise BuildError(f'the app reads the pack that is already in main storage: move {files} away first')
+            card, volume = adb.microsd()
+            files = files.replace('/sdcard', f'/storage/{card}', 1)
+        free = adb.free_bytes(f'/storage/{card}' if microsd else '/sdcard')
         have = adb.remote_sizes(files)
         need = man['bytes'] - sum(have.values())
         if free is not None and need > free: raise BuildError(f'the device has {free / 2**30:.1f} GB free; the game needs {need / 2**30:.1f} GB more')
         PROG.set(step=f'installing {apk.name}')
-        adb.install(apk, man['package'], replace_signer=replace_signer)
+        adb.install(apk, man['package'], replace_signer=replace_signer, volume=volume)
         PROG.set(step='letting the app create its files folder')
-        if adb.prepare_app_files(man['package']): say('started the app once so Android made its files folder (it stops at once without its data)')
+        if adb.prepare_app_files(man['package'], files=files): say('started the app once so Android made its files folder (it stops at once without its data)')
         PROG.set(step='pushing the game data', done=0, total=man['bytes'], unit='B'); pushing = True
-        adb.push_tree(data, files, keep=datapack.KEEP_ON_DEVICE, skip=(datapack.MANIFEST,), verify=lambda rel: rel.split('/', 1)[0] not in ('RomFS', 'aoc'),   # the game's own files change only with their version
+        adb.push_tree(data, files, keep=datapack.KEEP_ON_DEVICE, skip=(datapack.MANIFEST,), verify=lambda rel: rel.split('/', 1)[0] not in ('RomFS', 'RomFS.img', 'aoc'),   # the game's own files change only with their version
                       progress=lambda d, t, note: PROG.set(done=d, total=t, note=note))
         stale = [rel for rel in adb.remote_sizes(files) if rel.split('/', 1)[0] in datapack.OWNED and not (data / rel).is_file()]
         if stale:   # an older version's files, which the game would still find
