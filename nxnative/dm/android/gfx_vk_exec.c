@@ -3409,6 +3409,10 @@ static void set_dynamic(VkCommandBuffer cb, int raster_discard) {
     if (!BC_SAME(po, S.pofs)) { vkCmdSetDepthBias(cb, S.pofs.units, S.pofs.clamp, S.pofs.factor); g_bc.po = S.pofs; }
     if (fresh || !g_bc.line) { vkCmdSetLineWidth(cb, 1.0f); g_bc.line = 1; }
 }
+// Does a fragment that fails the depth test change the stencil buffer? (NVN stencil ops: 1 is KEEP; a face whose write mask is 0 writes nothing)
+static int zfail_writes(unsigned op_f, unsigned op_b, uint32_t mask_f, uint32_t mask_b) {
+    return (op_f != 1 && mask_f) || (op_b != 1 && mask_b);
+}
 static int g_no_cull = -1;
 // When the driver refuses a submission (vkEndCommandBuffer), the next ones find the draw it refuses: only draws below a limit are recorded, the limit
 // bisected between a submission that passed and one that failed; the draw found is logged with its whole state (vk_bisect_result, gfx_vk_core.c)
@@ -3609,7 +3613,12 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
     // Not with a depth bias (gl_FragCoord.z need not carry it). DM_VK_FDZ=0 (live): never
     { vkimg_t *dim = has_depth ? P_att[8].im : NULL; vkshader_t *fsh = k.raster_discard ? NULL : draw_sh[1];
       if (dim && fsh && fsh->depth_repl && k.dt && k.dw) dim->fdz_frame = g_tex_frame + 1;
-      k.fdz = g_fdz && dim && fsh && !fsh->depth_repl && k.dt && !k.bias_en && dim->fdz_frame && g_tex_frame + 1 - dim->fdz_frame <= 2; }
+      k.fdz = g_fdz && dim && fsh && !fsh->depth_repl && k.dt && !k.bias_en && dim->fdz_frame && g_tex_frame + 1 - dim->fdz_frame <= 2;
+      // The same culling skips a stencil write on depth fail: MOUSE: P.I. For Hire marks each light's volume with an inverting depth-fail step (Unity's deferred lights), and
+      // whole triangles of the volumes left no mark, straight-edged dark shapes that moved with the view. With this variant on that step alone they were gone; on the lit step
+      // alone they stayed. No difference in frame work (medians 16.8 and 16.9 ms without, 17.0 and 16.4 with)
+      if (g_fdz && dim && fsh && !fsh->depth_repl && k.dt && k.st && !(k.bias_en && (S.pofs.units != 0 || S.pofs.factor != 0)) &&
+          zfail_writes(S.ds.zfail_f, S.ds.zfail_b, (uint32_t)S.swmask[0], (uint32_t)S.swmask[1])) k.fdz = 1; }
     k.sf[0] = S.ds.sf_f; k.sf[1] = S.ds.sf_b; k.sfail[0] = S.ds.fail_f; k.szfail[0] = S.ds.zfail_f; k.szpass[0] = S.ds.zpass_f; k.sfail[1] = S.ds.fail_b; k.szfail[1] = S.ds.zfail_b; k.szpass[1] = S.ds.zpass_b;
     // vertex input: every location the vertex shader reads
     vkshader_t *vsh = mesh ? NULL : draw_sh[0]; uint32_t in_mask = vsh ? vsh->local[0] : 0, int_mask = vsh ? vsh->local[1] | vsh->local[2] : 0, sint_mask = vsh ? vsh->local[1] : 0;

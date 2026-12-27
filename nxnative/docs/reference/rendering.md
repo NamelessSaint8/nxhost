@@ -1728,6 +1728,15 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 - **Fix:** `DM_VK_LRZ_TOUCH_MASK` controls reads on depth loads, writebacks when switching depth images and writebacks when a pass continues across a command-buffer cut. The default retains all three. A title can use a measured subset while retaining the other protections and the normal depth attachment operations.
 - **Found on:** [The Legend of Zelda: Breath of the Wild, Android 1.6.0](../../dm/games/01007EF00011E000/README.md#android-160).
 
+### Adreno skips the stencil write of depth-failed triangles
+
+- **Symptom:** dark shapes with straight edges lie across walls and floors and change with the view: whole triangles of a light's sphere are unlit. Pass dumps show them too, already in the deferred lighting pass.
+- **Cause:** Unity's deferred renderer marks each light volume with a draw that inverts a stencil bit where the depth test fails, then lights the marked pixels. The Adreno 840's early depth culling drops some of that draw's triangles whole, and their stencil operation with them.
+- **Fix:** a draw that writes the stencil on depth fail gets the fragment variant that writes `gl_FragDepth = gl_FragCoord.z` (`gfx_vk_exec.c`, `zfail_writes`), which takes it out of the early culling. `DM_VK_FDZ=0` turns it off. No measurable cost: frame work medians of 16.8 and 16.9 ms without it, 17.0 and 16.4 ms with it.
+- **Limit:** a draw with a nonzero depth bias, or without a fragment shader, does not get the variant.
+- **Found on:** MOUSE: P.I. For Hire (Switch 2, `040094B02455C000`): the shapes went with the variant on the marking draw alone and stayed with it on the lighting draw alone.
+- **Check:** `tests/test_vk_stencil_zfail.py` covers the rule; the picture was compared on the tablet in the office of the film studio level.
+
 ### Inventory Vulkan counter use before adding queries
 
 - **Symptom:** geometry is conservatively drawn despite many conditional-render blocks, while argument batching alone gives mixed frame-time results.
