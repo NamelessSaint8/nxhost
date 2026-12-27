@@ -22,6 +22,8 @@ Stellar Blade Complete Edition 1.0.0, a Switch 2 game, has its own build script 
 
 MOUSE: P.I. For Hire 1.2.2.8822, a Switch 2 game, has its own build script for a `.nup` snapshot. [MOUSE: P.I. For Hire Android recipe](../recipes/mouse-pi/README.md)
 
+Valkyria Chronicles 1.0.1, a 32-bit game, has its own build script for the base and update NSP, and installs on a microSD card with one command. [Valkyria Chronicles Android recipe](../recipes/valkyria-chronicles/README.md)
+
 Ocarina of Time 1.1.1 has an experimental Hexagon reconstruction and Vulkan FSR comparison. The [cross-game upscaling pipeline](UPSCALING_PIPELINE.md) links to the reference measurements, optional NPU runtime build, and validation procedure for additional titles.
 
 ## Tomb Raider Definitive Edition 1.0.3
