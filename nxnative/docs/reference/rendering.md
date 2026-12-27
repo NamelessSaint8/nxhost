@@ -1725,8 +1725,16 @@ Digimon Story Cyber Sleuth: Complete Edition (Media.Vision's MVGL engine, SDK 6.
 
 - **Symptom:** the depth texel copies used to prevent stale low-resolution depth consume GPU time in scenes that change depth targets frequently.
 - **Cause:** a single switch enables all three Adreno workarounds, which act at different pass boundaries.
-- **Fix:** `DM_VK_LRZ_TOUCH_MASK` controls reads on depth loads, writebacks when switching depth images and writebacks when a pass continues across a command-buffer cut. The default retains all three. A title can use a measured subset while retaining the other protections and the normal depth attachment operations.
+- **Fix:** `DM_VK_LRZ_TOUCH_MASK` controls reads on depth loads, writebacks when switching depth images and writebacks when a pass continues across a command-buffer cut. Bit 8 adds the writeback after a pass that only cleared depth ([below](#a-pass-that-only-clears-depth-leaves-adrenos-depth-cache-stale)). The default retains all four. A title can use a measured subset while retaining the other protections and the normal depth attachment operations.
 - **Found on:** [The Legend of Zelda: Breath of the Wild, Android 1.6.0](../../dm/games/01007EF00011E000/README.md#android-160).
+
+### A pass that only clears depth leaves Adreno's depth cache stale
+
+- **Symptom:** squares of 32x32 pixels are missing from the interface and change from frame to frame. The scene behind them is right.
+- **Cause:** the game clears its depth buffer in a pass without draws, then draws the interface on it in the next pass. The Adreno 840 rejects whole squares there, as if the scene's depth were still in the buffer. The one-texel read of `lrz_touch`, which helps after a normal load, does not help here.
+- **Fix:** `vk_end_pass` remembers the depth image of a pass that only cleared it, and the pass that goes on with that image writes the texel back (`gfx_vk_exec.c`, `g_lrz_cleared`; bit 8 of `DM_VK_LRZ_TOUCH_MASK`, on by default, live).
+- **Measured:** 89 of 462 recorded frames had missing squares without it, 0 of 692 with it. With the depth test off there were none either.
+- **Found on:** [Valkyria Chronicles](../../dm/games/0100CAF00B744000/README.md#fixes-this-game-needed), which draws scene and interface on one 1600x1600 D24S8 buffer.
 
 ### Adreno skips the stencil write of depth-failed triangles
 

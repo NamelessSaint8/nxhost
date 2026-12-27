@@ -207,6 +207,8 @@ From the casino through the fight 41 of 34,493 frames were dropped, after it 10 
 
 Sound, with the smoothing ring at its 80 ms: one gap in 35 minutes over four launches, 485 ms long, as a new voice line started in the opening shot. The picture held 60 fps and CRI logged `Output buffer underrun`, so the game itself had stopped supplying sound. The same spot stayed clean in the two launches after it, one of them with four voice lines each left waiting for a minute first, and neither logged a RomFS read over 50 ms. The cause is not known; December's logs show such gaps with the longer ring too.
 
+**Recheck, 2026-12-27:** with the texel written back after a depth-only clear ([rendering](../../../docs/reference/rendering.md#a-pass-that-only-clears-depth-leaves-adrenos-depth-cache-stale)), the casino hall draws whole and holds 60.00 fps (four runs of 12 s and one of 40 s, longest gap 16.67 ms). Switching that write off and on live made no measurable difference in GPU time. The fight and the rooms after it were not played again.
+
 ## Open
 
 - Test later battles, story scenes and save/load over a longer playthrough.

@@ -127,7 +127,7 @@ uint64_t vk_replay_ns(void) { return g_vkst.ns_exec; }   // the replay time so f
 // flicker experiments (DM_CTL env lines, read every submission): DM_VK_X_NOSETC no descriptor set reuse, DM_VK_X_NODRVC no driver segment reuse, DM_VK_X_LANDCUT deferred
 // uniform updates land at each cut, DM_VK_X_NOKEEP no pass kept for the same targets, DM_VK_X_NOSHC no shadow reuse
 static int g_fdz = 1;  // DM_VK_FDZ (live): fragment-depth variants for draws on depth written by fragment shaders (pipeline key fdz)
-enum { LRZ_LOAD = 1, LRZ_SWITCH = 2, LRZ_CUT = 4, LRZ_ALL = 7 };
+enum { LRZ_LOAD = 1, LRZ_SWITCH = 2, LRZ_CUT = 4, LRZ_CLEAR = 8, LRZ_ALL = 15 };
 static int g_x_nosetc, g_x_nodrvc, g_x_landcut, g_x_nokeep, g_x_nobc, g_x_cutany, g_lrz_touch_mask, g_xfb_on = 1, g_x_nogs, g_spv_alt; int g_x_noshc;   // g_xfb_on: DM_VK_XFB=0 captures no transform feedback (A/B)
 // DM_VK_X_CSBAR (live, a cost measurement): the full barrier before and after every compute dispatch. 1: the one after names the compute stage as its source, which
 // promises the same (the one before has covered everything earlier); 2: none after, may draw wrong; 3: none before either, draws wrong. Measured on the Adreno 840 with
@@ -575,11 +575,15 @@ static void lrz_touch(vkimg_t *im, int write) {
 // read above), or writing it back, did not help; writing back every depth buffer before every pass that loads one did (0 broken frames of 53 against 17 of 46,
 // GPU +1 ms), as did writing back only the one a pass switches away from (0 genuine drops in about 140 frames, GPU +0.6-0.8 ms of 13-18)
 static vkimg_t *g_lrz_prev;
+// The depth image whose last pass only cleared it (vk_end_pass). The pass that goes on with it gets the texel written back, not only read: Valkyria Chronicles
+// clears its scene's 1600x1600 D24S8 in a pass of its own and then draws its HUD on it. In 35-43 of 230 recorded frames whole 32x32 squares of the HUD were
+// rejected, as if the scene's depth were still there (none with the depth test off); with the write, 0 of 692. The read alone did not help.
+static vkimg_t *g_lrz_cleared;
 static FILE *g_geometry_census;
 static void geometry_census_pass(vkimg_t *depth);
 static void geometry_census_clear(VkImageAspectFlags aspect, unsigned slot, VkRect2D rect);
 static void geometry_census_sample(vkimg_t *image, VkImageView view, int stage, unsigned binding);
-void vk_lrz_forget(vkimg_t *im) { if (g_lrz_prev == im) g_lrz_prev = NULL; }   // an image dropped (gfx_vk_tex.c img_drop)
+void vk_lrz_forget(vkimg_t *im) { if (g_lrz_prev == im) g_lrz_prev = NULL; if (g_lrz_cleared == im) g_lrz_cleared = NULL; }   // an image dropped (gfx_vk_tex.c img_drop)
 // 0: no pass could be begun (no render pass or framebuffer, and no dynamic rendering to fall back on): the caller records nothing that needs one
 static int pass_commit(void) {
     if (S.pass_open != 2) return S.pass_open == 1;
@@ -589,7 +593,9 @@ static int pass_commit(void) {
     vkimg_t *dim = S.daspect ? P_att[8].im : NULL;
     if ((g_lrz_touch_mask & LRZ_SWITCH) && dim && g_lrz_prev && g_lrz_prev != dim) lrz_touch(g_lrz_prev, 1);
     if (dim) g_lrz_prev = dim;
-    if ((g_lrz_touch_mask & LRZ_LOAD) && dim && P_da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) lrz_touch(dim, 0);
+    int cleared = (g_lrz_touch_mask & LRZ_CLEAR) && dim && dim == g_lrz_cleared;
+    if (dim == g_lrz_cleared) g_lrz_cleared = NULL;
+    if (((g_lrz_touch_mask & LRZ_LOAD) || cleared) && dim && P_da.loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) lrz_touch(dim, cleared);
     S.rp_pass = 0;
     if (rp_on()) {
         rpkey k; memset(&k, 0, sizeof k); k.ncol = P_ri.colorAttachmentCount; k.samples = S.samples ? S.samples : 1;
@@ -1207,7 +1213,7 @@ void vk_crumbs_report(void) {
 }
 void vk_end_pass(void) {
     if (g_x_listpasses && S.pass_open == 1) { Dl_info di; void *ra = __builtin_return_address(0); uintptr_t base = dladdr((void *)vk_end_pass, &di) ? (uintptr_t)di.dli_fbase : 0; VKLOG("    ended from %#llx (%llu draws)", (unsigned long long)((uintptr_t)ra - base), (unsigned long long)g_pass_draws); }   // (DM_VK_TRACE_PASS=-2: who ends each pass)
-    if (S.pass_open == 2 && P_cleared) (void)pass_commit();   // only clears: the pass still runs, for its load ops
+    if (S.pass_open == 2 && P_cleared && pass_commit() && S.daspect && P_da.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) g_lrz_cleared = P_att[8].im;   // only clears: the pass still runs, for its load ops
     if (S.pass_open == 1) { if (S.rp_pass) vkCmdEndRenderPass(vk_cmd()); else vkCmdEndRendering(vk_cmd()); vk_pass_ts(1, S.pass_w, S.pass_h, (uint32_t)S.cfmt[0], (uint32_t)g_pass_draws | (g_pass_draws ? (uint32_t)((g_pass_bb[2] - g_pass_bb[0]) & 0xffff) << 16 : 0), P_scissor_divisor);  pass_dump_samples(); pass_dump(); g_pd_draw_setups = 0; if (g_x_tracepass >= 0 && g_sub_pass - 1 == g_x_tracepass) { setenv("DM_VK_TRACE_PASS", "-1", 1); g_x_tracepass = -1; } }
     if (S.pass_open == 1 && P_linear_written) {
         for (int i = 0; i < S.ncol; i++)
