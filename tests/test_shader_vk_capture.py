@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'nxnative/dm/android/tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'porttools/android'))
 import shader_vk  # noqa: E402
 
 CONTROL = bytes.fromhex('34127698') + bytes(0x60)

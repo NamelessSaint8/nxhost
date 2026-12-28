@@ -8,7 +8,7 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
-#include "../nxnative/dm/android/gfx_vk_image_usage.h"
+#include "../engine/android/gfx_vk_image_usage.h"
 #define VK(call) do{VkResult r=(call);if(r){fprintf(stderr,"%s: %d\n",#call,r);exit(2);}}while(0)
 static uint32_t memory_type(VkPhysicalDevice pd,uint32_t bits,VkMemoryPropertyFlags flags){
     VkPhysicalDeviceMemoryProperties p;vkGetPhysicalDeviceMemoryProperties(pd,&p);

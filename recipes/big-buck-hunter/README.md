@@ -1,6 +1,6 @@
 # Big Buck Hunter: Ultimate Trophy on Android
 
-This recipe rebuilds the Android port of version 0.1.2 (title `0100DC802164A000`, update v131072) from your own Switch dump. The normal `porter port` command builds it, so there is no script. The game is also in the recipe list of nxhost's Games tab, which builds the same files. The [profile](../../nxnative/dm/games/0100DC802164A000/README.md) has the measured speed, the cheats and the known limits.
+This recipe rebuilds the Android port of version 0.1.2 (title `0100DC802164A000`, update v131072) from your own Switch dump. The normal `porter port` command builds it, so there is no script. The game is also in the recipe list of nxhost's Games tab, which builds the same files. The [profile](../../games/0100DC802164A000/README.md) has the measured speed, the cheats and the known limits.
 
 ## What you need
 
@@ -91,7 +91,7 @@ Always install the app and its data from the same build. After an update of the 
 
 - The game runs at 60 FPS, twice the Switch's rate at the same game speed. The pause menu can hold it at 30.
 - The left stick moves the crosshair, ZR fires, A reloads, ZL helps you aim and Plus pauses.
-- The pause menu's **Cheats** page has 11 cheats, all off at first. The [cheat list](../../nxnative/dm/games/0100DC802164A000/README.md#cheats) says what each one does.
+- The pause menu's **Cheats** page has 11 cheats, all off at first. The [cheat list](../../games/0100DC802164A000/README.md#cheats) says what each one does.
 
 ## Tested so far
 
@@ -102,4 +102,4 @@ On 2026-12-28, on macOS with an Apple M4 Max, and on the Lenovo Legion Y700 (TB3
 - `porter install --microsd` put the app on the card's adopted part and the data on the shared part in 8 minutes.
 - That app started from the card, held 60.0 FPS on the title screen for 12 seconds and showed all cheats. The hunts were measured before that, with a test build of the same code and data.
 
-One crash is known, and its cause is not. The [profile](../../nxnative/dm/games/0100DC802164A000/README.md#speed) says what is known about it. Two-player mode and the paid hunting pack have not been tested.
+One crash is known, and its cause is not. The [profile](../../games/0100DC802164A000/README.md#speed) says what is known about it. Two-player mode and the paid hunting pack have not been tested.

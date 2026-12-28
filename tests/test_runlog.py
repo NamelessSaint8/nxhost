@@ -174,7 +174,7 @@ class Stand:   # a stand-in Progress: _wrap replaces these per instance, and _js
     def _json(self, obj): self.got.append(obj)
 
 
-class Rate(unittest.TestCase):   # D-26: porter adds `rate` (bytes/s) to byte progress events, outside the engine subtree
+class Rate(unittest.TestCase):   # D-26: porter adds `rate` (bytes/s) to byte progress events, outside the engine's code
     def emit(self, **kw):
         from porter import runlog
         runlog.reset(); prog = Stand(); unwrap = runlog._wrap(prog, None); self.addCleanup(unwrap)

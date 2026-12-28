@@ -10,11 +10,11 @@ On the **Games** tab, select a title and click **Use build recipe…**. Choose t
 python -m porter port "$game_dir" --recipe 0100A4301AA0C001 -o "$output"
 ```
 
-The [recipe catalog](../nxnative/dm/games/android_recipes.tsv) records the selected update, build options and required DLC. The matching profile holds the executable build IDs, shader metadata and runtime defaults. `porter profiles --json` includes the recipe details. The build checks executable IDs, including when it deliberately regenerates shader tables for a different version than the shared profile uses. Some shader builds require Apple silicon and Xcode. When a recipe uses external FPSLocker data, it requires the repository's pinned configuration.
+The [recipe catalog](../games/android_recipes.tsv) records the selected update, build options and required DLC. The matching profile holds the executable build IDs, shader metadata and runtime defaults. `porter profiles --json` includes the recipe details. The build checks executable IDs, including when it deliberately regenerates shader tables for a different version than the shared profile uses. Some shader builds require Apple silicon and Xcode. When a recipe uses external FPSLocker data, it requires the repository's pinned configuration.
 
 Recipe builds use their own Android work directory and ignore supplemental shaders and cheat files from earlier development builds. For clean verification, start with a folder containing only the packages. Record the source revision, APK and data-pack result, and the furthest verified checkpoint on the reference device. For a benchmark also record the save or route, settings, and cache state. A successful build establishes that the artifacts can be regenerated. Verify boot, rendering and gameplay separately on the device.
 
-The catalog has 52 recipes for Switch 1 games. The Games tab offers a recipe only when the checkout also has the profile of its game. The [Metal Gear Solid 4 recipe](../nxnative/dm/games/0100D0B01C4F4002/README.md#build-on-android) uses the current reader to recover the startup shader from the registered executable. The Xenoblade Chronicles 3 recipe uses the newer 2.2.1 first-field result in its [Android profile](../nxnative/dm/games/010074F013262000/android.tsv). The 2.2.0 results included a separate shader-capture session.
+The catalog has 52 recipes for Switch 1 games. The Games tab offers a recipe only when the checkout also has the profile of its game. The [Metal Gear Solid 4 recipe](../games/0100D0B01C4F4002/README.md#build-on-android) uses the current reader to recover the startup shader from the registered executable. The Xenoblade Chronicles 3 recipe uses the newer 2.2.1 first-field result in its [Android profile](../games/010074F013262000/android.tsv). The 2.2.0 results included a separate shader-capture session.
 
 ### Clean recipe checks
 
@@ -26,25 +26,25 @@ The catalog has 52 recipes for Switch 1 games. The Games tab offers a recipe onl
 | Tomb Raider: Definitive Edition 1.0.3 | Base and update NSP | APK and data pack. The shader bundle, 256-state pipeline seed and cheat definitions matched the reference hashes. | Pending for this rebuild |
 | Metal Gear Solid 4: Guns of the Patriots 1.4.1 | Base, update and multilingual add-on NSP | Program 2 selected automatically. APK and data pack with 998 shaders, including all 986 reference shader keys. The recipe reused the extraction made from these dumps during verification. | Pending for this rebuild |
 
-These checks ran on 2026-12-22 from the `38567a79` development checkout with local changes and NDK r27c. For Nintendo World Championships, the RomFS and both cheat files matched the earlier [reference hashes](../nxnative/dm/games/0100AD10185F8000/README.md#build-on-android). The shader bundle had the same translated count and a different fingerprint. The installed test package used adopted microSD for the APK and saves and portable microSD for the game data, logs and screenshots.
+These checks ran on 2026-12-22 from the `38567a79` development checkout with local changes and NDK r27c. For Nintendo World Championships, the RomFS and both cheat files matched the earlier [reference hashes](../games/0100AD10185F8000/README.md#build-on-android). The shader bundle had the same translated count and a different fingerprint. The installed test package used adopted microSD for the APK and saves and portable microSD for the game data, logs and screenshots.
 
 ## Game-specific recipes
 
-Phoenix Wright: Ace Attorney Trilogy 1.1.0 has its own recipe for the opening defendant lobby, including the dual-volume microSD install, controller layout and cheats. [Phoenix Wright Android recipe](../nxnative/dm/games/0100CB000A142000/README.md#build-and-install-on-android)
+Phoenix Wright: Ace Attorney Trilogy 1.1.0 has its own recipe for the opening defendant lobby, including the dual-volume microSD install, controller layout and cheats. [Phoenix Wright Android recipe](../games/0100CB000A142000/README.md#build-and-install-on-android)
 
-Resident Evil 6 1.0.2 has a recipe for its 60 FPS Prelude profile, dual-volume microSD installation and controller and cheat controls. [Resident Evil 6 Android recipe](../nxnative/dm/games/01002A000CD48000/README.md#build-for-android)
+Resident Evil 6 1.0.2 has a recipe for its 60 FPS Prelude profile, dual-volume microSD installation and controller and cheat controls. [Resident Evil 6 Android recipe](../games/01002A000CD48000/README.md#build-for-android)
 
-Nintendo World Championships: NES Edition 1.1.0 has a recipe for the Mushzoom challenge, dual-volume microSD installation, controller controls and the 1,000-coin toggle. [Nintendo World Championships Android recipe](../nxnative/dm/games/0100AD10185F8000/README.md#build-on-android)
+Nintendo World Championships: NES Edition 1.1.0 has a recipe for the Mushzoom challenge, dual-volume microSD installation, controller controls and the 1,000-coin toggle. [Nintendo World Championships Android recipe](../games/0100AD10185F8000/README.md#build-on-android)
 
-Octopath Traveler 0 1.0.5 has a recipe for the 60 FPS build, dual-volume microSD installation, controller layout and three battle cheats. [Octopath Traveler 0 Android recipe](../nxnative/dm/games/01005270232F2000/README.md#build-on-android)
+Octopath Traveler 0 1.0.5 has a recipe for the 60 FPS build, dual-volume microSD installation, controller layout and three battle cheats. [Octopath Traveler 0 Android recipe](../games/01005270232F2000/README.md#build-on-android)
 
-Monster Hunter Stories 1.2.2 has a Secret Path benchmark, dual-volume microSD installation, controller controls, and money and kinship cheats. [Monster Hunter Stories Android recipe](../nxnative/dm/games/010069301B1D4000/README.md#build-for-android)
+Monster Hunter Stories 1.2.2 has a Secret Path benchmark, dual-volume microSD installation, controller controls, and money and kinship cheats. [Monster Hunter Stories Android recipe](../games/010069301B1D4000/README.md#build-for-android)
 
-Mario + Rabbids Kingdom Battle 1.9.589692 has a World 1-1 benchmark, dual-volume microSD installation, controller controls, and campaign cheats. [Kingdom Battle Android recipe](../nxnative/dm/games/010067300059A000/README.md#build-for-android)
+Mario + Rabbids Kingdom Battle 1.9.589692 has a World 1-1 benchmark, dual-volume microSD installation, controller controls, and campaign cheats. [Kingdom Battle Android recipe](../games/010067300059A000/README.md#build-for-android)
 
-Persona 4 Golden 1.0.1 has a from-scratch recipe with the hash of every large file. [Persona 4 Golden Android recipe](../nxnative/dm/games/010062B01525C000/README.md#build-on-android)
+Persona 4 Golden 1.0.1 has a from-scratch recipe with the hash of every large file. [Persona 4 Golden Android recipe](../games/010062B01525C000/README.md#build-on-android)
 
-Persona 5 Royal 1.0.2 has a from-scratch recipe with the hash of every large file. [Persona 5 Royal Android recipe](../nxnative/dm/games/01005CA01580E000/README.md#build-on-android)
+Persona 5 Royal 1.0.2 has a from-scratch recipe with the hash of every large file. [Persona 5 Royal Android recipe](../games/01005CA01580E000/README.md#build-on-android)
 
 Stellar Blade Complete Edition 1.0.0, a Switch 2 game, has its own build script for a `.nup` snapshot. [Stellar Blade Android recipe](../recipes/stellar-blade/README.md)
 
@@ -80,7 +80,7 @@ python -m porter port "$game_dir" -k "$keys" \
   --benchmark shipwreck --fps60 -o "$release_dir"
 ```
 
-The benchmark selects Switch update `v196608` (main build ID `F5C3661E4631499D`). Expect `TombRaiderDefinitiveEdition.apk` and `TombRaiderDefinitiveEdition-data/` in the output, with all 15,957 Vulkan shaders translated. Use the three artifact hashes to check the build independently of device performance. Each player signs their own APK. [Reference hashes](../nxnative/dm/games/0100092021C80000/README.md#build-for-android)
+The benchmark selects Switch update `v196608` (main build ID `F5C3661E4631499D`). Expect `TombRaiderDefinitiveEdition.apk` and `TombRaiderDefinitiveEdition-data/` in the output, with all 15,957 Vulkan shaders translated. Use the three artifact hashes to check the build independently of device performance. Each player signs their own APK. [Reference hashes](../games/0100092021C80000/README.md#build-for-android)
 
 ```sh
 (
@@ -140,7 +140,7 @@ python devtools/frame_pacing.py --package "$package" --seconds 20 \
   --samples "$release_dir/$run-cave-presents.tsv" > "$release_dir/$run-cave.json"
 ```
 
-With multiple ADB devices connected, add `--device <serial>` to the recorder commands. The JSON and timestamps are written to the desktop output folder. The reference 1080p run held 30.00 displayed FPS in both scenes, with a 33.34 ms longest interval. The 720p run targeted 60 FPS and the shipwreck ran below that target. Cave lighting still showed hard edges. [Full results](../nxnative/dm/games/0100092021C80000/README.md#tablet-verification)
+With multiple ADB devices connected, add `--device <serial>` to the recorder commands. The JSON and timestamps are written to the desktop output folder. The reference 1080p run held 30.00 displayed FPS in both scenes, with a 33.34 ms longest interval. The 720p run targeted 60 FPS and the shipwreck ran below that target. Cave lighting still showed hard edges. [Full results](../games/0100092021C80000/README.md#tablet-verification)
 
 For the GUI equivalent of the named shipwreck capture, choose the game folder, click **Run benchmark**, and pick **Shipwreck**. Click **Start capture** at the cue and **Save benchmark report** when it finishes.
 

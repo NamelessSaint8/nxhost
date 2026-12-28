@@ -396,7 +396,7 @@ with every call executed once per invocation. `--original --instrument` traces
 the scalar reference. Compare nonzero synthetic matrices as well as captured
 traces, and measure uninstrumented shaders. The OOT experiment rejected the
 shuffle candidate as slower and found an [open Android global-memory binding
-defect](../nxnative/docs/reference/shaders.md#android-reserved-global-memory-descriptors-bind-zero-buffers).
+defect](../docs/engine/reference/shaders.md#android-reserved-global-memory-descriptors-bind-zero-buffers).
 
 The production replay also has `--global-memory` (build using
 `make_nvn2_replay.py` below). Its synthetic shader loads guest pointers from
@@ -525,8 +525,8 @@ The production replay and separate storage prototype are checked below.
 Host shader-generation regression:
 
 ```sh
-DMSH_TEST_XLATE="$PWD/nxnative/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate" \
-    python3 -m unittest nxnative/dm/gfx/tests/test_android_nvn2_mesh.py
+DMSH_TEST_XLATE="$PWD/porttools/shaders/dmsh_xlate_bin/dmsh_xlate" \
+    python3 -m unittest engine/gfx/tests/test_android_nvn2_mesh.py
 ```
 
 
@@ -588,7 +588,7 @@ live ancestry, loop/depth fallback and submission invalidation:
 
 ```sh
 clang -std=c11 -O1 -g -fsanitize=address,undefined -Wall -Wextra -Werror \
-  -I nxnative/dm/gfx/nvn -I nxnative/dm/gfx/nvn/include \
+  -I engine/gfx/nvn -I engine/gfx/nvn/include \
   probes/mesh_batch_plan.c -o "$REPLAY_OUT/mesh_batch_plan"
 "$REPLAY_OUT/mesh_batch_plan"
 ```
@@ -707,7 +707,7 @@ processes with `/system/bin/time -v`; peak RSS is not a gameplay working set.
 No game texture data or sampling operation is discarded.
 
 The complete evidence and reproduction scripts live externally in
-`android-implicit-20261110/`; see [results and limits](../nxnative/dm/games/0400C3F00006E000/README.md#android-implicit-atlas-sampling-2026-11-10).
+`android-implicit-20261110/`; see [results and limits](../games/0400C3F00006E000/README.md#android-implicit-atlas-sampling-2026-11-10).
 
 ## Real Android shader and pipeline audit
 
@@ -749,7 +749,7 @@ checks, adding missing float/signed/unsigned inputs and repeated output types.
 An isolated shader control restoring only the wrong vec2/vec3 defaults must fail
 the `padded-inputs` case with a literal red pixel; the corrected output is green.
 Host checks: `test_android_pad.py` and `test_android_sampling_audit.py`, alongside
-the existing Android mesh/atlas tests. See [results and limits](../nxnative/dm/games/0400C3F00006E000/README.md#android-shader-and-interface-coverage-2026-11-10).
+the existing Android mesh/atlas tests. See [results and limits](../games/0400C3F00006E000/README.md#android-shader-and-interface-coverage-2026-11-10).
 
 ## Android driver-state replay
 
@@ -786,7 +786,7 @@ module creation alone is insufficient. This does not claim an API-layer pass.
 Run atlas, terrain, ordinary draw and restoration regressions on the same final
 binary. Repeat `--measure` in alternate fresh processes and preserve first use
 separately. Evidence and controls are archived externally under
-`android-driver-state-20261109/`; see [results and limits](../nxnative/dm/games/0400C3F00006E000/README.md#android-driver-state-parity-2026-11-09).
+`android-driver-state-20261109/`; see [results and limits](../games/0400C3F00006E000/README.md#android-driver-state-parity-2026-11-09).
 
 ## Measured Android atlas refresh
 
@@ -829,7 +829,7 @@ It retains per-run medians and p95 instead of treating all rows as independent
 experiments. First ten unchanged jobs are excluded; first use is kept separately.
 The accepted baseline/candidate/candidate/baseline comparison and the exact
 control builder are archived in the external game work folder's
-`android-measure-20261109/`. See [results and limits](../nxnative/dm/games/0400C3F00006E000/README.md#android-atlas-measurements-2026-11-09).
+`android-measure-20261109/`. See [results and limits](../games/0400C3F00006E000/README.md#android-atlas-measurements-2026-11-09).
 No gameplay FPS or full-game RAM is inferred from these samples.
 
 `--restore-check` additionally verifies CPU patterns and GPU writes across five
@@ -889,7 +889,7 @@ is an error; without the environment variable only synthetic checks run.
 Latest tested device: Lenovo TB323FU / Adreno840. The same final binary passes
 the nine draw checks and 856 mapped-atlas checks. These offscreen upload/sampling
 results do not establish full Android game rendering, RAM or FPS. See the
-[game checkpoint](../nxnative/dm/games/0400C3F00006E000/README.md#android-terrain-upload-parity-2026-11-09).
+[game checkpoint](../games/0400C3F00006E000/README.md#android-terrain-upload-parity-2026-11-09).
 
 ## Production mapped compressed atlases
 
@@ -953,8 +953,8 @@ dispatching real game buffers. Exact shader selection/build arguments are saved
 in that folder's `build-argv.json`; keep derived bundles on the game drive.
 
 ```sh
-DMSH_TEST_XLATE="$PWD/nxnative/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate" \
-    make -C nxnative/dm/gfx/tests GAME=0400C3F00006E000 check_test_android_shaders
+DMSH_TEST_XLATE="$PWD/porttools/shaders/dmsh_xlate_bin/dmsh_xlate" \
+    make -C engine/gfx/tests GAME=0400C3F00006E000 check_test_android_shaders
 ```
 
 The eight Python tests check native task/mesh generation and atlas compiler
@@ -1071,7 +1071,7 @@ draw, indirect, sparse, implicit and fragment-output regressions with zero API
 errors. Earlier pixel-only passes that logged API errors are retained as failed
 validation evidence.
 
-`dm/android/tools/dmsv_workgroup.py SOURCE DEST --work EXTERNAL_DIR --limit 32768`
+`devtools/dmsv_workgroup.py SOURCE DEST --work EXTERNAL_DIR --limit 32768`
 lowers compute uint arrays exceeding the selected shared-memory limit into
 separate storage for each workgroup. It retains execution scopes, retargets
 memory barriers and checks descriptor interfaces and every changed SPIR-V
@@ -1084,7 +1084,7 @@ runtime transform: two paths prune distance declarations; one path prints
 logical workgroup bytes. The runtime rejects a known oversized compute module
 before pipeline creation and names this rebuild tool.
 
-`dm/android/tools/dmsv_atlas.py` can upgrade plain 2D samplers in an existing DMSV without translating guest code again. It preserves constant banks, stage metadata and native mesh trailers, and adds checked sampling metadata. It validates every changed SPIR-V module and leaves the destination untouched on any failure. `--reuse` accepts validated outputs with identical generated GLSL in that build folder. The regular `shader_vk.py --virtual-atlas` path also covers plain 2D samplers.
+`devtools/dmsv_atlas.py` can upgrade plain 2D samplers in an existing DMSV without translating guest code again. It preserves constant banks, stage metadata and native mesh trailers, and adds checked sampling metadata. It validates every changed SPIR-V module and leaves the destination untouched on any failure. `--reuse` accepts validated outputs with identical generated GLSL in that build folder. The regular `shader_vk.py --virtual-atlas` path also covers plain 2D samplers.
 
 
 ## Atlas mode specialization
@@ -1148,7 +1148,7 @@ the production shader translator does not select this experimental kernel.
 
 Full-game measurements remain necessary: direct-buffer layout, raw pointers,
 launch grid and guard instrumentation can change the measured performance.
-See the [OOT experiment](../nxnative/dm/games/0400486024DEC000/README.md#follow-up-2026-11-16-native-cooperative-convolution-experiment).
+See the [OOT experiment](../games/0400486024DEC000/README.md#follow-up-2026-11-16-native-cooperative-convolution-experiment).
 
 `cooperative_arithmetic.py OUT` builds three independent matrix probes: native
 K16, scalar float32 FMA with explicit half conversion, and scalar FMA with direct
@@ -1174,7 +1174,7 @@ function-control experiments test compiler effects while retaining logging.
 `OMIT_WRITE_LOG`, `MINIMAL_ATOMIC_LOG`, `NON_ATOMIC_LOG` and `FIXED_MAP_ENTRY`
 are controlled diagnostics, not production policies. Omit or simplify logging
 only for a destination independently proved coherent; copied pools require page
-publication. The [follow-up findings](../nxnative/dm/games/0400486024DEC000/README.md#follow-up-2026-11-16-native-arithmetic-and-inactive-write-logs)
+publication. The [follow-up findings](../games/0400486024DEC000/README.md#follow-up-2026-11-16-native-arithmetic-and-inactive-write-logs)
 record the numerical model and the ordinary-game cost of inactive logging code.
 
 The runtime's coherent-log transform is restricted to cooperative-matrix compute
@@ -1353,7 +1353,7 @@ It reports packed RGB10A2 component differences in quantization units and checks
 trace canaries. `--arithmetic fma-k16-rne` and `fma-k16-rtz` make the rounding model
 explicit. Compare whole output images and captured pools as well: sampled model
 agreement alone cannot establish full-image equality or original guest arithmetic.
-See the [OOT output-image findings](../nxnative/dm/games/0400486024DEC000/README.md#follow-up-2026-11-17-output-image-convolution-reaches-1137-fps).
+See the [OOT output-image findings](../games/0400486024DEC000/README.md#follow-up-2026-11-17-output-image-convolution-reaches-1137-fps).
 
 ## Reconstruction arithmetic and scheduling probes
 

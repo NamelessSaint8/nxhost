@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include "../nxnative/dm/android/gfx_vk_spv_interface.inc"
+#include "../engine/android/gfx_vk_spv_interface.inc"
 int main(int argc,char **argv) {
     if(argc!=4)return 1;FILE *file=fopen(argv[1],"rb");if(!file)return 2;
     fseek(file,0,SEEK_END);long bytes=ftell(file);rewind(file);if(bytes<20 || bytes%4){fclose(file);return 3;}

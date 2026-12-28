@@ -20,7 +20,7 @@ unset DM_GAMES_DIR DM_GAMES_FIRST   # the repository's own profile
 cd "$checkout"
 touch "$work/.valkyria-chronicles"
 mkdir -p "$work/logs"
-profile="nxnative/dm/games/$DM_GAME"
+profile="games/$DM_GAME"
 
 step() { printf '%s  %s\n' "$(date +%T)" "$*"; }
 
@@ -29,7 +29,7 @@ step '1/5 unpack the game'
 import contextlib, sys
 from pathlib import Path
 from porter import childenv, config, toolchain
-from porter.paths import NXNATIVE
+from porter.paths import SRC
 from porter.pipeline import Options, Port
 from porter.upstream import nsp
 
@@ -41,7 +41,7 @@ port = Port(Options(folder=work))
 port.tools, port.logs = {'dotnet': dotnet}, work / 'logs'
 port.env = childenv.dotnet(dotnet, port.o.jobs)
 with contextlib.redirect_stdout(sys.stderr):
-    extractor = nsp.build_nx_extract(NXNATIVE, work, port.logs, port.env)
+    extractor = nsp.build_nx_extract(SRC, work, port.logs, port.env)
     translator, _ = port.translator()
 print(ndk, dotnet, extractor.with_suffix('.dll'), translator, sep='\n')
 PY
@@ -60,7 +60,7 @@ PY
 
 step '2/5 split the shaders'
 rm -rf "$work/shader"; mkdir "$work/shader"
-"$python" nxnative/dm/gfx/tools/shader_split.py "$work/extract/RomFS.img" "$work/extract/ExeFS/main" "$work/shader/pkg" \
+"$python" porttools/shaders/shader_split.py "$work/extract/RomFS.img" "$work/extract/ExeFS/main" "$work/shader/pkg" \
     "$work/shader/"{shader_map,shader_facts,shader_pairs,pso_pairs}.tsv > "$work/logs/split.log" 2>&1 || { tail -5 "$work/logs/split.log" >&2; exit 1; }
 for table in shader_map shader_facts shader_pairs pso_pairs; do
     cmp -s "$work/shader/$table.tsv" "$profile/$table.tsv" ||
@@ -69,13 +69,13 @@ done
 
 step '3/5 translate the shaders'
 rm -rf "$work/tmp"; mkdir "$work/tmp"
-WORK="$work/tmp" "$python" nxnative/dm/android/tools/shader_vk.py "$work/shader/pkg" "$work/shaders.dmsv" \
+WORK="$work/tmp" "$python" porttools/android/shader_vk.py "$work/shader/pkg" "$work/shaders.dmsv" \
     --dotnet "$dotnet" --xlate "$translator" > "$work/logs/shaders.log" 2>&1 || { tail -5 "$work/logs/shaders.log" >&2; exit 1; }
 # shader_vk.py ends without an error when a batch of shaders dies; its last line has the count.
 grep '^762 of 762 shaders ' "$work/logs/shaders.log" || { printf 'not every shader was translated: see %s\n' "$work/logs/shaders.log" >&2; exit 1; }
 
 step '4/5 build the processor translator (Dynarmic)'
-"$python" nxnative/dm/android/tools/build_dynarmic.py --ndk "$ndk" --out "$work/dynarmic" --coalesce-vld1 > "$work/logs/dynarmic.log" 2>&1 ||
+"$python" devtools/build_dynarmic.py --ndk "$ndk" --out "$work/dynarmic" --coalesce-vld1 > "$work/logs/dynarmic.log" 2>&1 ||
     { tail -5 "$work/logs/dynarmic.log" >&2; exit 1; }
 
 step '5/5 the app and its data pack'

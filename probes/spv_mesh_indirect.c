@@ -1,6 +1,6 @@
 // Offline validator entry for the production device-argument module transform.
 #include <stdio.h>
-#include "../nxnative/dm/android/gfx_vk_spv_mesh_indirect.inc"
+#include "../engine/android/gfx_vk_spv_mesh_indirect.inc"
 int main(int argc,char **argv) {
     if(argc!=3){fprintf(stderr,"usage: spv_mesh_indirect input.spv output.spv\n");return 2;}
     FILE *file=fopen(argv[1],"rb");if(!file)return 2;

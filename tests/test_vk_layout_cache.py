@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DM = ROOT / 'nxnative/dm'
+DM = ROOT / 'engine'
 sys.path.insert(0, str(ROOT))
 from porter.toolchain import find_ndk
 

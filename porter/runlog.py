@@ -117,10 +117,10 @@ def _wrap(prog, nsp):
 
     def _json(obj):
         if obj.get('ev') == 'result': obj = {**obj, 'log': str(S['path'])}
-        # D-08: the target rides on the stage events, never on the result (targets[] names the targets there); added here, not in the engine subtree
+        # D-08: the target rides on the stage events, never on the result (targets[] names the targets there); added here, not in the engine's code
         if S.get('platform') and obj.get('ev') in ('stage', 'step', 'progress', 'stage_end'):
             obj = {**obj, 'platform': S['platform']}
-        # D-26: bytes per second at upstream's last-minute rate, added here so the engine subtree's emitter is not edited
+        # D-26: bytes per second at upstream's last-minute rate, added here so the engine's emitter is not edited
         if obj.get('ev') == 'progress' and obj.get('unit') == 'B' and obj.get('eta') and obj.get('total') and obj.get('done') is not None:
             obj = {**obj, 'rate': round((obj['total'] - obj['done']) / obj['eta'])}
         orig['_json'](obj)

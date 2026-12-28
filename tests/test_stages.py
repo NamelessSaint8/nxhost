@@ -44,7 +44,7 @@ class CutOff(unittest.TestCase):
         import shutil; shutil.rmtree(self.t, ignore_errors=True)
 
     def child(self, kill):
-        code = CHILD.format(repo=str(REPO), calls=str(self.calls), kill=kill, nxnative=str(REPO / 'nxnative'), work=str(self.work), dlc=str(self.dlc))
+        code = CHILD.format(repo=str(REPO), calls=str(self.calls), kill=kill, nxnative=str(REPO), work=str(self.work), dlc=str(self.dlc))
         return subprocess.run([sys.executable, '-c', code], cwd=REPO, env=dict(os.environ, NX2A_HOME=HOME), capture_output=True, text=True, timeout=120)
 
     def ran(self): return self.calls.read_text().count('run') if self.calls.exists() else 0
@@ -91,7 +91,7 @@ class CutOff(unittest.TestCase):
 
     def test_all_key_writes_whole(self):   # every reuse key, upstream's and porter's, goes through write_whole
         code = lambda p: '\n'.join(ln for ln in (REPO / p).read_text(encoding='utf-8').splitlines() if not ln.lstrip().startswith('#'))
-        script, pipe = code('nxnative/scripts/build_ipa_from_nsp.py'), code('porter/pipeline.py')
+        script, pipe = code('porttools/build_ipa_from_nsp.py'), code('porter/pipeline.py')
         import re
         self.assertEqual(re.findall(r'.*\b(?:kf|k)\.write_text.*', script) + re.findall(r'.*\b(?:kf|k)\.write_text.*', pipe), [])
         self.assertGreaterEqual(script.count('write_whole(') - 1, 8)   # less its def

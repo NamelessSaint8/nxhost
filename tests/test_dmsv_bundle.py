@@ -8,8 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ANDROID = Path(__file__).resolve().parents[1] / 'nxnative/dm/android'
-sys.path.insert(0, str(ANDROID / 'tools'))
+ANDROID = Path(__file__).resolve().parents[1] / 'engine/android'
+sys.path.insert(0, str(ANDROID.parents[1] / 'porttools/android'))
 import shader_vk as shader
 
 SPV = b'shader blob' + bytes(9)

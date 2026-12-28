@@ -32,11 +32,11 @@ Vulkan/GL replay (other plan), Switch 2 (deferred in the other plan).
 | The shader stage is **already parallel at core count**: `--jobs` defaults to `os.cpu_count() or 8`, exported as `J`, consumed by `dmsh_build.py`'s `ThreadPoolExecutor(NJ)` | `porter/cli.py:36`, `porter/childenv.py:12`, `dmsh_build.py:1274`, `build_ipa_from_nsp.py:2565` | Thread count is **not** the lever. My earlier "hardcoded 8" note was wrong for the porter path; it only bites direct invocation. |
 | A cold Mac pack spent **~40 min of 1h50 on 23,133 shaders, 22,680 uncached** | `docs/` pack run, 2026-11-03 | The cold cache is the cost centre. Warm reuse is the only real lever, and it already works. |
 | Rewriting `main` + `sdk` takes **seconds** (454k / 596k patch bytes) | same run | The rewriter is not a cost centre. Leave it in Python. |
-| `porter` has **no Mac target**: `pipeline.py:297` pins `DM_TARGET='android'`; the Mac app exists only through `nxnative/scripts/build_ipa_from_nsp.py --platform mac-app` | `porter/pipeline.py`, `docs/ARCHITECTURE.md` | Two entry points, two stage/reuse models. This is the structural gap that matters most. |
+| `porter` has **no Mac target**: `pipeline.py:297` pins `DM_TARGET='android'`; the Mac app exists only through `porttools/build_ipa_from_nsp.py --platform mac-app` | `porter/pipeline.py`, `docs/ARCHITECTURE.md` | Two entry points, two stage/reuse models. This is the structural gap that matters most. |
 | `porter` has **no save export/import** (no match for `save.*export|export.*save`) | `porter/*.py` | The one parity feature a player of the same title on phone and Mac actually wants does not exist. |
 | **CI never compiles the C host**: `fork-ci.yml` runs the Python suite on 4 hosts; no NDK, no `compile_check` | `.github/workflows/fork-ci.yml` | Apple clang 21's implicit-declaration break was invisible until someone built on a Mac. A whole class of regression lives here. |
-| `dm/host/Makefile` lists sources by hand (`SRC=main.c … text_store.c thread.c save_sync.c … $(wildcard hle_*.c)`); Android globs `host/*.c` | `nxnative/dm/host/Makefile:20`, `dm/android/build.py` | A new non-`hle_*` host source links on Android and fails on Mac. Another invisible-until-Mac class. |
-| 450 test methods under `tests/`; 158 C/ObjC test files driven by Makefiles | `tests/`, `nxnative/dm/*/tests` | Verification exists, but the two halves are gated differently: one in CI, one only on a developer's machine. |
+| `engine/host/Makefile` lists sources by hand (`SRC=main.c … text_store.c thread.c save_sync.c … $(wildcard hle_*.c)`); Android globs `host/*.c` | `engine/host/Makefile:20`, `engine/android/build.py` | A new non-`hle_*` host source links on Android and fails on Mac. Another invisible-until-Mac class. |
+| 450 test methods under `tests/`; 158 C/ObjC test files driven by Makefiles | `tests/`, `engine/*/tests` | Verification exists, but the two halves are gated differently: one in CI, one only on a developer's machine. |
 | Phase 3 UAT: 2 passed, 5 pending, 0 issues | `.planning/phases/03-…/03-UAT.md` | The GUI milestone is ahead of this axis; nothing here blocks it. |
 | M2 of the support plan has begun (`--tool-device`, `DM_TOOL_DEVICE`) | `porter/cli.py:35`, `pipeline.py:102` | Do not restart it; this plan only measures what it costs. |
 
@@ -47,8 +47,8 @@ Vulkan/GL replay (other plan), Switch 2 (deferred in the other plan).
 2. **One pipeline, two targets.** A target is a parameter and a stage list, never a second script.
 3. **A guard per incident.** Every bug that cost a device session becomes a test, not a paragraph.
    The tree already does this in `tests/arch_rules.py`; this plan extends the habit.
-4. **Upstream-first.** Anything under `nxnative/` is shared with the iOS host: fix there, offer
-   upstream, keep the fork's delta to `porter/` glue.
+4. **One engine.** `engine/` and `porttools/` are shared with the iOS host: fix there, not in
+   `porter/` glue. (Until 2026-12 this rule was "upstream-first"; the engine is now our own.)
 5. **Cheap and reversible.** Each phase must be shippable alone, and droppable after its own
    measurement if the numbers don't justify it.
 
@@ -94,7 +94,7 @@ upstream script produces today, with the same stage reuse, logging and JSON even
 
 Tasks: a target descriptor (stage list, `DM_TARGET` value, packer, data layout) behind the existing
 stage functions; reuse keys namespaced by target so an Android build never poisons a Mac one (the
-modules are host-specific — `read_layout` refuses the wrong one); route to `dm/mac/pack_app.py`
+modules are host-specific — `read_layout` refuses the wrong one); route to `engine/mac/pack_app.py`
 for `mac-app`; `porter inspect` and the run log name the target; the GUI's Port view gains the
 choice (coordinate with roadmap Phase 4, `PORT-01`/`PORT-02`).
 
@@ -127,10 +127,10 @@ reason); Mac import copies into Application Support.
 
 Goal: the C host cannot break on a host we ship to without CI saying so.
 
-Tasks: (a) build `dm/host` for Apple and Android in CI on every PR — reuse
-`nxnative/dm/ios/tools/compile_check.py` for the Apple side and the NDK path for the other;
+Tasks: (a) build `engine/host` for Apple and Android in CI on every PR — reuse
+`engine/ios/tools/compile_check.py` for the Apple side and the NDK path for the other;
 (b) kill the Makefile drift: derive Mac `SRC` from the directory like Android does, or add a test
-that compares `SRC` against `dm/host/*.c` and fails with the missing file named; (c) turn the
+that compares `SRC` against `engine/host/*.c` and fails with the missing file named; (c) turn the
 implicit-declaration class into a hard error for the host (clang 21 already does; pin
 `-Werror=implicit-function-declaration` so older toolchains agree); (d) exercise the
 `dmsh_chain.lock` refusal with a synthetic mismatch in a test, so the remedy text cannot rot.
@@ -152,7 +152,7 @@ log-pull scripts); make each gate skippable and loud about skipping; never inven
 path (the one-port lock and `device.json` already exist).
 
 - Minimum: it runs on this Mac with the Y700 attached and takes under ~20 minutes warm.
-- Complete: it is what runs before a `dm/host` or `dm/gfx` commit, and its output is quoted in
+- Complete: it is what runs before a `engine/host` or `engine/gfx` commit, and its output is quoted in
   commit bodies.
 - Not in scope: device-loop classification (support plan M3, item 2).
 
@@ -162,12 +162,15 @@ Each is small and each closes a class this repo has already paid for:
 
 | Guard | Incident it locks out |
 |---|---|
-| A static rule in `tests/arch_rules.py`: every signal handler installed in `dm/host`/`dm/android` must pass `SA_ONSTACK` | The `DM_VK_PROF` frame landing on guest registers — two Skyrim crashes, one 30 minutes into a session |
+| A static rule in `tests/arch_rules.py`: every signal handler installed in `engine/host`/`engine/android` must pass `SA_ONSTACK` | The `DM_VK_PROF` frame landing on guest registers — two Skyrim crashes, one 30 minutes into a session |
 | Android stubs must log "unimplemented" once instead of returning a plausible `0` (start with `mtl_pkg_stats`) | "packaged textures: first uploads 0" read as a failure and pursued as a lead |
 | `android.tsv` with space-separated rows: parse it, and if the key contains whitespace say *"rows are tab-separated"* instead of `unknown key 'status  playable'` | Three suite failures from one `cat`-invisible tab |
-| A test that every `dm/android` `gfx_vk_*` counter either is implemented or is named in a stub list | A zero counter is not evidence; make that structural, not folklore |
+| A test that every `engine/android` `gfx_vk_*` counter either is implemented or is named in a stub list | A zero counter is not evidence; make that structural, not folklore |
 
 ### T7 — Upstream cadence, kept cheap (S, continuous)
+
+Dropped 2026-12-28: the engine is no longer merged with nxnative. Games and large tool updates are
+taken with `devtools/from_nxnative.py`. The text below is the earlier plan.
 
 Goal: the 417-commit wall never happens again.
 

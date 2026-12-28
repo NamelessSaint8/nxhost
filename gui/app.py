@@ -335,7 +335,7 @@ class PortTab(QWidget):
         cue = QLabel(); cue.setTextFormat(Qt.PlainText); cue.setWordWrap(True)
         form.addRow(cue)
         title = self.info['title_id']
-        link = QLabel(f'<a href="https://github.com/NamelessSaint8/nxhost/tree/main/nxnative/dm/games/{title}">Game setup and reference results</a>')
+        link = QLabel(f'<a href="https://github.com/NamelessSaint8/nxhost/tree/main/games/{title}">Game setup and reference results</a>')
         link.setOpenExternalLinks(True); form.addRow(link)
 
         def update_cue():

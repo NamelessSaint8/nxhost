@@ -1,5 +1,5 @@
 # Build the player's bundle on the host it runs on: the app (one executable that is the GUI and the Python the pipeline runs the engine's tools with),
-# the committed nxnative/ tree in its resource root (the engine the port builds from), and the install guide, archived as
+# the committed engine/, games/ and porttools/ in its resource root's src/ (what the port builds from), and the install guide, archived as
 #   dist/nx2android-<version>-windows-x64.zip       Windows: dist/nx2android/ with nx2android.exe, unsigned
 #   dist/nx2android-<version>-macos-arm64.dmg       macOS: nx2android.app (resources in Contents/Resources), signed with MACOS_SIGN_IDENTITY or ad hoc
 #   dist/nx2android-<version>-linux-x64.tar.gz      Linux: dist/nx2android/ with nx2android
@@ -14,11 +14,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST, WORK = ROOT / 'dist', ROOT / 'build/pyinstaller'
-SKIP = 'nxnative/dm/gfx/tools/dmsh_xlate_bin/'   # a Mach-O shader translator the Android port never runs; unsigned code in Contents/Resources fails codesign
+SKIP = 'porttools/shaders/dmsh_xlate_bin/'   # a Mach-O shader translator the Android port never runs; unsigned code in Contents/Resources fails codesign
 
 
-def tracked(prefix):
-    return [p for p in subprocess.run(['git', '-C', str(ROOT), 'ls-files', '-z', prefix], capture_output=True, text=True, check=True).stdout.split('\0') if p]
+def tracked(*prefixes):
+    return [p for p in subprocess.run(['git', '-C', str(ROOT), 'ls-files', '-z', *prefixes], capture_output=True, text=True, check=True).stdout.split('\0') if p]
 
 
 def version():   # fork tags are v<upstream>-ns.<n>, which never clash with upstream's v0.1.x
@@ -61,22 +61,22 @@ def main():
                    check=True, env=env)
     app = DIST / ('nx2android.app' if os_ == 'macos' else 'nx2android')
     res = app / 'Contents/Resources' if os_ == 'macos' else app   # porter/paths.py REPO
-    files = bundled(tracked('nxnative'))   # the committed engine and profiles only: no local builds, keys or game files
+    files = bundled(tracked('engine', 'games', 'porttools'))   # the committed engine and profiles only: no local builds, keys or game files
     for f in files:
-        d = res / f; d.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / f, d)
+        d = res / 'src' / f; d.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / f, d)
     guides = ('README.md', 'packaging/INSTALL.md', 'docs/ARCHITECTURE.md', 'docs/PORT_STATUS.md',
               'docs/ANDROID_PORT_RECIPE.md', 'docs/RELEASE_CHECK.md')
-    for src, dst in [(p, p) for p in guides] + [('packaging/INSTALL.md', 'INSTALL.md'), ('nxnative/LICENSE', 'LICENSE')]:
+    for src, dst in [(p, p) for p in guides] + [('packaging/INSTALL.md', 'INSTALL.md'), ('engine/LICENSE', 'LICENSE')]:
         (res / dst).parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / src, res / dst)
     shutil.copytree(ROOT / 'docs/images', res / 'docs/images', dirs_exist_ok=True)   # PORT_STATUS.md's screenshots
     if os_ == 'macos':
         signing = (sign, '--options', 'runtime', '--timestamp') if sign else ('-',)
         # SPIRV-Cross is copied into Resources after PyInstaller signs its own binaries.
-        spirv_cross = res / 'nxnative/dm/gfx/tools/spirv_cross_bin/spirv-cross'
+        spirv_cross = res / 'src/porttools/shaders/spirv_cross_bin/spirv-cross'
         run('codesign', '--force', '--sign', *signing, spirv_cross)
         run('codesign', '--verify', '--strict', '--all-architectures', spirv_cross)
     (res / 'VERSION').write_text(ver + '\n', encoding='utf-8')   # the release check (devtools/port_check.py) records it
-    (res / 'ENGINE').write_text(engine_id(res, files) + '\n', encoding='utf-8')   # porter/paths.py _engine(): the player's engine copy is keyed by it
+    (res / 'ENGINE').write_text(engine_id(res / 'src', files) + '\n', encoding='utf-8')   # porter/paths.py _engine(): the player's engine copy is keyed by it
     out = DIST / asset_name(ver, os_, arch)
     if os_ == 'macos':
         # the copied resources broke the seal PyInstaller made: sign the outer bundle again, then check it as Gatekeeper will
@@ -91,7 +91,7 @@ def main():
         out = Path(shutil.make_archive(str(out).removesuffix('.zip'), 'zip', DIST, 'nx2android'))
     else:   # tar keeps PyInstaller 6's symlinks, which zip would turn into copies or drop (never zip on Linux or macOS)
         out = Path(shutil.make_archive(str(out).removesuffix('.tar.gz'), 'gztar', DIST, 'nx2android'))
-    print(f'{app} ({len(files)} nxnative files)\n{out} ({out.stat().st_size / 2**20:.0f} MB)')
+    print(f'{app} ({len(files)} engine files)\n{out} ({out.stat().st_size / 2**20:.0f} MB)')
 
 
 if __name__ == '__main__':

@@ -400,4 +400,12 @@ Plans:
   5. One command copies a new game profile from seedds/nxnative and names any setting this engine does not know; another applies one of their commits onto the new folders and lists its conflicts.
   6. No rule in the repository tells an agent to commit under another author's name.
 
-**Plans**: TBD (run `/gsd-plan-phase 15`)
+**Plans**: 5/5 plans executed
+
+Plans:
+
+- [x] 15-01-PLAN.md — `nxnative/` to the root: `engine/`, `docs/engine/`, the port scripts (wave 1)
+- [x] 15-02-PLAN.md — `games/` out of the engine (wave 2)
+- [x] 15-03-PLAN.md — `porttools/` and `devtools/`, and the check that keeps them apart (wave 3)
+- [x] 15-04-PLAN.md — README, architecture and agent rules; the probes list (wave 4)
+- [x] 15-05-PLAN.md — `from_nxnative.py`: copy a game, pick a commit; phase close (wave 5)

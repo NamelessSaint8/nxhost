@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
-#include "../nxnative/dm/android/gfx_vk_texture_expr_eval.inc"
+#include "../engine/android/gfx_vk_texture_expr_eval.inc"
 typedef struct {uint8_t *data;uint64_t base;size_t bytes;} captured_buffer;
 typedef struct {captured_buffer buffers[2][16];uint8_t driver[4096];} capture_context;
 static uint8_t *read_file(const char *path,size_t *bytes){FILE *f=fopen(path,"rb");if(!f)return NULL;if(fseek(f,0,SEEK_END)){fclose(f);return NULL;}long n=ftell(f);if(n<0 || n>64*1024*1024){fclose(f);return NULL;}rewind(f);uint8_t *p=malloc((size_t)n+1);if(!p || fread(p,1,(size_t)n,f)!=(size_t)n){free(p);fclose(f);return NULL;}fclose(f);*bytes=(size_t)n;return p;}

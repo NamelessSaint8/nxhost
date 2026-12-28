@@ -1,6 +1,6 @@
 # Valkyria Chronicles 4 on Android
 
-This recipe rebuilds the Android port of version 1.0.0 (title `01005C600AC68000`, v0, the only version) with its DLC from your own Switch dump. The normal `porter port` command builds it, so there is no script. The [profile](../../nxnative/dm/games/01005C600AC68000/README.md) has the measured speed, the cheats and the known limits.
+This recipe rebuilds the Android port of version 1.0.0 (title `01005C600AC68000`, v0, the only version) with its DLC from your own Switch dump. The normal `porter port` command builds it, so there is no script. The [profile](../../games/01005C600AC68000/README.md) has the measured speed, the cheats and the known limits.
 
 ## What you need
 
@@ -93,7 +93,7 @@ Always install the app and its data from the same build. After an update of the 
 
 - The game runs at 60 FPS, twice the Switch's rate at the same game speed. The pause menu can hold it at 30.
 - Movies and loading between scenes still have a few late frames.
-- The pause menu's **Cheats** page has 16 cheats, all off at first. The [cheat list](../../nxnative/dm/games/01005C600AC68000/README.md#cheats) says which ones are proven.
+- The pause menu's **Cheats** page has 16 cheats, all off at first. The [cheat list](../../games/01005C600AC68000/README.md#cheats) says which ones are proven.
 - The Japanese voices of DLC pack 7 are in the title screen's options.
 
 ## Tested so far

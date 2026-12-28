@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ANDROID = Path(__file__).resolve().parents[1] / 'nxnative/dm/android'
+ANDROID = Path(__file__).resolve().parents[1] / 'engine/android'
 
 
 def function(source, signature):

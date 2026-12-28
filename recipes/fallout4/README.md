@@ -14,7 +14,7 @@ python3 -m venv .venv
 bash recipes/fallout4/build.sh /path/to/Fallout4.nup ../fallout4-work ../fallout4-release
 ```
 
-The snapshot reader validates the package index and the SHA-256 of each extracted or packed file. The build extracts ExeFS, creates the RomFS image with the updated data, translates 2,064 shaders, rewrites `main` and `sdk`, and signs the APK. The [Android profile](../../nxnative/dm/games/0400B7A02454A000/android.tsv) sets 40 FPS, handheld mode, texture and shader cache options, and the frame-pacing settings. The recipe overlays `Fallout4.ini` to disable DLSS and god rays. Fallout's own scaler and anti-aliasing remain available.
+The snapshot reader validates the package index and the SHA-256 of each extracted or packed file. The build extracts ExeFS, creates the RomFS image with the updated data, translates 2,064 shaders, rewrites `main` and `sdk`, and signs the APK. The [Android profile](../../games/0400B7A02454A000/android.tsv) sets 40 FPS, handheld mode, texture and shader cache options, and the frame-pacing settings. The recipe overlays `Fallout4.ini` to disable DLSS and god rays. Fallout's own scaler and anti-aliasing remain available.
 
 The output contains `Fallout4AnniversaryEdition.apk` and `Fallout4AnniversaryEdition-data/`. Keep the local signing key for future reinstalls. To rebuild the APK against an existing data pack, use:
 
@@ -75,4 +75,4 @@ To measure displayed frames, open the requested checkpoint and run the benchmark
 .venv/bin/python recipes/fallout4/benchmark.py . ./diamond-city-run --route diamond-city-market
 ```
 
-See the [game profile notes](../../nxnative/dm/games/0400B7A02454A000/README.md) for renderer fixes, benchmark settings, and known limits. Artifacts and uneven pacing can still appear in some scenes. A heavily built Sanctuary settlement and sustained 1080p gameplay at 60 FPS remain unverified.
+See the [game profile notes](../../games/0400B7A02454A000/README.md) for renderer fixes, benchmark settings, and known limits. Artifacts and uneven pacing can still appear in some scenes. A heavily built Sanctuary settlement and sustained 1080p gameplay at 60 FPS remain unverified.

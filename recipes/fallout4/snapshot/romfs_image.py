@@ -171,7 +171,7 @@ def _clean(text):   # one token of the identity line: no spaces, no newlines
 
 
 def identity(img, title='', version='', build=''):
-    """The identity line of a complete image (dm/host/romfs_identity.h defines the format and the C reader): its size and an FNV-1a 64 hash of its header and index
+    """The identity line of a complete image (engine/host/romfs_identity.h defines the format and the C reader): its size and an FNV-1a 64 hash of its header and index
     (the file data is not read, so a 14 GB image takes a moment). Raises ValueError for a cut off or invalid image."""
     size = os.path.getsize(img)
     with open(img, 'rb') as f:

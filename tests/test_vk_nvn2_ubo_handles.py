@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 
 
-TOOLS = Path(__file__).resolve().parents[1] / 'nxnative/dm/android/tools'
+TOOLS = Path(__file__).resolve().parents[1] / 'porttools/android'
 sys.path.insert(0, str(TOOLS))
 import nvn2_ubo_handles
 import shader_vk

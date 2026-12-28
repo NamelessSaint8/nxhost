@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'nxnative/dm/android/tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'porttools/android'))
 from shader_vk import vertex_base_instance  # noqa: E402
 
 

@@ -11,12 +11,12 @@
 # shader_split's own scan does: Pack/ZsDic.pack.zs holds them and every frame names one, so without that table such a dump reads as no shader at all.
 # Ampere instructions are 16 bytes and their opcode is the low 12 bits of the low word
 # (AmpereOp.Opcode); a graphics code area holds the 0x80-byte SPH in front of them, a compute one does not. Both facts are the engine's: see
-# dm/gfx/tools/dmsh_ampere.py and dm/third_party/ryujinx/.../Decoders/AmpereOp.cs.
+# porttools/shaders/dmsh_ampere.py and engine/third_party/ryujinx/.../Decoders/AmpereOp.cs.
 import argparse, collections, concurrent.futures as cf, json, os, re, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-TOOLS = REPO / 'nxnative/dm/gfx/tools'
+TOOLS = REPO / 'porttools/shaders'
 sys.path.insert(0, str(TOOLS))
 # shader_split loads a game profile at import for its grouping and key rules; the BNSH reader used here reads none of them, and DM_GAME already set wins
 os.environ.setdefault('DM_GAME', '0100152000022000')
@@ -25,8 +25,8 @@ import dmsh_ampere   # noqa: E402
 
 ZSTD_MAGIC = b'\x28\xb5\x2f\xfd'
 SPH = 0x80           # a graphics code area's SPH, in front of the instructions
-NAMES_CS = REPO / 'nxnative/dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpere.cs'
-CARRIERS = ('.bfsha', '.bfres', '.esetb', '.blarc', '.bnsh', '.ptcl', '.sarc')   # Nintendo's containers a BNSH hides in (dm/gfx/tools/shader_split.py)
+NAMES_CS = REPO / 'engine/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Instructions/InstEmitAmpere.cs'
+CARRIERS = ('.bfsha', '.bfres', '.esetb', '.blarc', '.bnsh', '.ptcl', '.sarc')   # Nintendo's containers a BNSH hides in (porttools/shaders/shader_split.py)
 
 
 def candidates(folder, any_file):
@@ -151,7 +151,7 @@ def translate(programs, exe):
 def main():
     ap = argparse.ArgumentParser(description='Census a Switch 2 game\'s NVN2 shaders.')
     ap.add_argument('folder', help='the game folder: a loose dump (romfs/, or the folder holding it)')
-    ap.add_argument('--xlate', help='the offline translator (dmsh_xlate, or its .dll with dotnet); default: the built one in nxnative/dm/gfx/tools/dmsh_xlate_bin')
+    ap.add_argument('--xlate', help='the offline translator (dmsh_xlate, or its .dll with dotnet); default: the built one in porttools/shaders/dmsh_xlate_bin')
     ap.add_argument('--json', help='write the census here')
     ap.add_argument('--top', type=int, default=12, help='opcodes to list (default 12)')
     ap.add_argument('--any', action='store_true', help='decompress every file of the folder, not only the shader archives by name')
@@ -188,7 +188,7 @@ def main():
         for msg, c in why.most_common(10): print(f'  {c:5,}  {msg}')
         for p in failed[:5]: print(f'  e.g. {p["where"]} {p["stage"]}: {res[p["key"]][1][:150]}')
         result = {p['key']: res[p['key']][0] for p in uniq}
-    elif a.xlate: sys.exit(f'[RED] no translator at {exe} (build it with dm/gfx/tools/dmsh_build.py, or pass --xlate)')
+    elif a.xlate: sys.exit(f'[RED] no translator at {exe} (build it with porttools/shaders/dmsh_build.py, or pass --xlate)')
 
     if a.json:
         Path(a.json).write_text(json.dumps(dict(

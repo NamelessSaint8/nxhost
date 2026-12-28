@@ -21,7 +21,7 @@ work=$(cd "$2" && pwd)
 output=$(cd "$3" && pwd)
 [[ $work != "$output" ]] || usage
 python="${NX2A_PYTHON:-$checkout/.venv/bin/python}"
-export DM_GAME=0400B7A02454A000 DM_TARGET=android DM_GAMES_DIR="$checkout/nxnative/dm/games" DM_GAMES_FIRST=1
+export DM_GAME=0400B7A02454A000 DM_TARGET=android DM_GAMES_DIR="$checkout/games" DM_GAMES_FIRST=1
 cd "$checkout"
 
 build_apk() {
@@ -37,12 +37,12 @@ build_apk() {
     fi
     mkdir -p "$work/host/java" "$work/host/dex"
     javac --release 11 -classpath "$platform" -d "$work/host/java" \
-        nxnative/dm/android/apk/java/org/nx2a/NativeTextInput.java
+        engine/android/apk/java/org/nx2a/NativeTextInput.java
     "$d8" --min-api 29 --lib "$platform" --output "$work/host/dex" \
         "$work/host/java/org/nx2a/NativeTextInput.class"
-    "$python" nxnative/dm/android/build.py --game "$DM_GAME" --ndk "$ndk" --out "$work/host" --lib
+    "$python" engine/android/build.py --game "$DM_GAME" --ndk "$ndk" --out "$work/host" --lib
     signing_path=$("$python" -c 'from porter.paths import signing_key; print(signing_key())')
-    "$python" nxnative/dm/android/apk/mkapk.py "$work/host/libdmhost.so" \
+    "$python" engine/android/apk/mkapk.py "$work/host/libdmhost.so" \
         "$apk" "$signing_path" --dex "$work/host/dex/classes.dex" --package org.nx2a.fallout4.test \
         --label 'Fallout 4 Anniversary Edition' --version-name 1.11.290.0 --version-code 1 --lib dmhost --landscape
 }
@@ -74,7 +74,7 @@ fi
 mkdir -p "$work/logs" "$work/shader" "$output"
 "$python" "$recipe/snapshot/read_snapshot.py" "$archive" "$work"
 "$python" "$recipe/snapshot/read_snapshot.py" "$archive" "$work" --pack-image
-"$python" nxnative/dm/gfx/tools/shader_split.py "$work/shader-inputs" "$work/extract/v0/ExeFS/main" \
+"$python" porttools/shaders/shader_split.py "$work/shader-inputs" "$work/extract/v0/ExeFS/main" \
     "$work/shader/pkg" "$work/shader/shader_map.tsv" "$work/shader/shader_facts.tsv" "$work/shader/shader_pairs.tsv"
 
 translator="${NX2A_TRANSLATOR_DLL:-}"
@@ -99,14 +99,14 @@ print(translator)
 PY
 )
 fi
-"$python" nxnative/dm/android/tools/shader_vk.py "$work/shader/pkg" "$work/shaders.dmsv" --xlate "$translator"
+"$python" porttools/android/shader_vk.py "$work/shader/pkg" "$work/shaders.dmsv" --xlate "$translator"
 build_apk "$output/Fallout4AnniversaryEdition.apk"
 
 "$python" - "$work" "$output" <<'PY'
 from pathlib import Path
 import os, sys
 from porter import datapack
-from porter.paths import NXNATIVE
+from porter.paths import SRC
 from porter.upstream import android_profile, game, nsp
 
 work, output = (Path(value) for value in sys.argv[1:])
@@ -114,7 +114,7 @@ title = os.environ['DM_GAME']
 profile = android_profile.load(title)
 g = game.load(title)
 patched = work / 'patched_v0'
-nsp.rewrite(sys.executable, NXNATIVE, work / 'extract/v0/ExeFS', patched, dict(os.environ), work / 'logs', g)
+nsp.rewrite(sys.executable, SRC, work / 'extract/v0/ExeFS', patched, dict(os.environ), work / 'logs', g)
 cheat = g.dir / 'cheats/310e4d1bee72165b.txt'
 ini = work / 'Fallout4.ini'
 overlay = work / 'romfs-overlay' / ini.name

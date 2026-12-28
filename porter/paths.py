@@ -1,11 +1,11 @@
-# Where things are: the repository (and the nxnative subtree in it), the player's own folder (settings, the APK signing key).
+# Where things are: the repository (SRC: what a port builds from, engine/ and porttools/), the player's own folder (settings, the APK signing key).
 # When frozen the bundle's resource root is read-only (a signed .app, a DMG, Program Files): the port builds from a copy of its engine in the player's folder.
 import os, shutil, stat, sys, time
 from pathlib import Path
 
 FROZEN = getattr(sys, 'frozen', False)
 if FROZEN and sys.platform == 'darwin': REPO = Path(sys.executable).parent.parent / 'Resources'   # inside a .app the data files are in Contents/Resources
-elif FROZEN: REPO = Path(sys.executable).parent   # the bundle: nxnative/ beside nx2android.exe
+elif FROZEN: REPO = Path(sys.executable).parent   # the bundle: src/ beside nx2android.exe
 else: REPO = Path(__file__).resolve().parent.parent
 LOCAL_TOOLS = REPO / 'tools'   # a developer's toolchains next to the repository (not committed); the player installs their own
 
@@ -29,22 +29,22 @@ def _writable(root):   # copystat carries a DMG's or a chmod a-w bundle's read-o
 
 
 def _engine():
-    """The engine a frozen port builds from: <user dir>/engine/<ENGINE id>/nxnative, a writable copy of the bundle's nxnative/ made on first use
+    """The engine a frozen port builds from: <user dir>/engine/<ENGINE id>/src, a writable copy of the bundle's src/ made on first use
     (dotnet build writes obj/ into the engine's projects, and nothing may be written into the bundle)"""
     try: eid = (REPO / 'ENGINE').read_text(encoding='utf-8').strip()
     except OSError: eid = ''
-    if not eid.isalnum(): return REPO / 'nxnative'   # a bundle built before the copy existed
+    if not eid.isalnum(): return REPO / 'src'   # a bundle built before the copy existed
     base = user_dir() / 'engine'; dst = base / eid
-    if (dst / 'nxnative').is_dir(): return dst / 'nxnative'
+    if (dst / 'src').is_dir(): return dst / 'src'
     tmp = base / f'{eid}.tmp-{os.getpid()}'   # copy aside, then one rename: a racing porter (the GUI starts three at once) never sees half a copy
     try:
-        shutil.copytree(REPO / 'nxnative', tmp / 'nxnative', symlinks=True); _writable(tmp)
+        shutil.copytree(REPO / 'src', tmp / 'src', symlinks=True); _writable(tmp)
         for n in range(5):   # WR-03: on Windows the rename fails for a moment while an antivirus scans the ~1,450 files just written
             try: os.rename(tmp, dst); break
             except OSError:
-                if (dst / 'nxnative').is_dir(): shutil.rmtree(tmp, ignore_errors=True); break   # another porter got there first
+                if (dst / 'src').is_dir(): shutil.rmtree(tmp, ignore_errors=True); break   # another porter got there first
                 if n == 4: raise
-                # WR-03: a dst without nxnative (part-deleted, quarantined) blocks every rename into it: move it aside, the prune below removes it
+                # WR-03: a dst without src (part-deleted, quarantined) blocks every rename into it: move it aside, the prune below removes it
                 try: os.rename(dst, base / f'{eid}.old-{os.getpid()}')
                 except OSError: pass
                 time.sleep(0.5)
@@ -55,11 +55,11 @@ def _engine():
     # shortcut: a same-id temp folder left by a copy that was killed stays until the next version, upgrade if disk use is reported
     for p in base.iterdir():
         if p.name != eid and not p.name.startswith(f'{eid}.tmp-'): shutil.rmtree(p, ignore_errors=True)
-    return dst / 'nxnative'
+    return dst / 'src'
 
 
-NXNATIVE = _engine() if FROZEN else REPO / 'nxnative'
-DM = NXNATIVE / 'dm'
+SRC = _engine() if FROZEN else REPO
+ENGINE = SRC / 'engine'
 
 
 def player_tools():   # the toolchains `porter tools --download` fetched for the player: android-ndk-r27c/, dotnet/, platform-tools/

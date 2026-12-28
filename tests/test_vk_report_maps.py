@@ -11,10 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 class ReportMaps(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_map_matches_scanned_set(self):
-        src = (ROOT / 'nxnative/dm/android/gfx_vk_exec.c').read_text()
+        src = (ROOT / 'engine/android/gfx_vk_exec.c').read_text()
         start = src.index('static uint64_t g_rc_occ[4096];')
         sets = src[start:src.index('static void rc_note(', start)]
-        code = ('#include <assert.h>\n#include <stdint.h>\n#include <stdlib.h>\n#include "' + str(ROOT / 'nxnative/dm/gfx/nvn/nvn_hmap.h') + '"\n'
+        code = ('#include <assert.h>\n#include <stdint.h>\n#include <stdlib.h>\n#include "' + str(ROOT / 'engine/gfx/nvn/nvn_hmap.h') + '"\n'
                 + sets + r'''
 static uint64_t next(void) { static uint64_t s = 88172645463325252ull; s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s; }
 int main(void) {

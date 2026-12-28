@@ -13,7 +13,7 @@ TIMEOUT = 60   # the official r27c links it in 0.16 s on the developer's Mac; a 
 
 
 def host_folder(ndk):
-    """The NDK's prebuilt host folder, the rule nxnative/dm/android/build.py copies (tests/test_probe.py HostFolder keeps them equal). Never a glob of prebuilt/*:
+    """The NDK's prebuilt host folder, the rule engine/android/build.py copies (tests/test_probe.py HostFolder keeps them equal). Never a glob of prebuilt/*:
     the community tarball also holds a linux-x86_64 link to linux-arm64 (RESEARCH Pattern 6)"""
     host = 'windows-x86_64' if os.name == 'nt' else 'linux-x86_64' if sys.platform.startswith('linux') else 'darwin-x86_64'
     if hosttools.linux_arm64(): host = next((h for h in ARM_HOSTS if (Path(ndk) / 'toolchains/llvm/prebuilt' / h).is_dir()), host)

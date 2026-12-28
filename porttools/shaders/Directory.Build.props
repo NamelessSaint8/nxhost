@@ -1,0 +1,6 @@
+<!-- dmsh_xlate.csproj finds the translator source from the folder it was in before 2026-12 unless RyuSrc is set. The csproj itself must not change: its hash is in the committed translator. -->
+<Project>
+  <PropertyGroup>
+    <RyuSrc Condition="'$(RyuSrc)' == ''">$(MSBuildThisFileDirectory)../../engine/third_party/ryujinx</RyuSrc>
+  </PropertyGroup>
+</Project>
