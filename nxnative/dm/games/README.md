@@ -190,6 +190,7 @@ One row per profile; the notes are each profile's `README.md`.
 
 | Game | Title ID | Build | Runtime | Graphics |
 |---|---|---|---|---|
+| [Big Buck Hunter: Ultimate Trophy](0100DC802164A000/README.md) | `0100DC802164A000` | 0.1.2 | Native AArch64 | NVN |
 | [Dr Kawashima’s Brain Training for Nintendo Switch](0100ED000D390000/README.md) | `0100ED000D390000` | 1.2.0 | Native AArch64 | NVN |
 | [INAZUMA ELEVEN: Victory Road](0100B36008F90000/README.md) | `0100B36008F90000` | 5.0.0 | Native AArch64 | NVN |
 | [L.A. Noire](0100830004FB6000/README.md) | `0100830004FB6000` | 1.2 | Native AArch64 | NVN |

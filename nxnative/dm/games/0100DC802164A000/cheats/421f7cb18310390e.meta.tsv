@@ -1,0 +1,23 @@
+name	kind	once	pair	note
+Auto reload	patch-on		Reload by hand	The gun pumps itself after every shot.
+Reload by hand	patch-off		Auto reload	
+Rapid fire	patch-on		Normal fire rate	Hold the trigger. Use it with Auto reload.
+Normal fire rate	patch-off		Rapid fire	
+One-hit kills	patch-on		Normal damage	Any hit brings an animal down.
+Normal damage	patch-off		One-hit kills	
+Shooting a doe is allowed	patch-on		A doe ends the site	The site goes on after you hit a female.
+A doe ends the site	patch-off		Shooting a doe is allowed	
+Perfect accuracy score	patch-on		Normal accuracy score	Every site counts as 100% accuracy.
+Normal accuracy score	patch-off		Perfect accuracy score	
+Distance score x3	patch-on		Normal distance score	Points for the yards beyond 10.
+Normal distance score	patch-off		Distance score x3	
+Trophy animal at every site	patch-on		Normal trophy animals	Set it before you choose an adventure.
+Normal trophy animals	patch-off		Trophy animal at every site	
+Big critter at every site	patch-on		Normal critters	Gemsbok and Irish Elk. Set it before you choose.
+Normal critters	patch-off		Big critter at every site	
+Bonus timer stopped	patch-on		Normal bonus timer	Turn it off to let a bonus game run out.
+Normal bonus timer	patch-off		Bonus timer stopped	
+All bonus games open	patch-on		Only unlocked bonus games	In the bonus game list. Not saved.
+Only unlocked bonus games	patch-off		All bonus games open	
+Slow motion	patch-on		Normal speed	Half speed, aiming stays fast. Pause and resume once to apply.
+Normal speed	patch-off		Slow motion	

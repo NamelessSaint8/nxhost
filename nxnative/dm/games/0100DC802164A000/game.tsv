@@ -1,0 +1,40 @@
+# Game profile of Big Buck Hunter: Ultimate Trophy (Switch, update 0.1.2 = v131072). Brought up on Android
+# Format: see dm/games/README.md
+# Unity 2022.3.51f1 IL2CPP with URP, SDK 18.3.2, NVN. Assets are UnityFS bundles under Data/StreamingAssets/aa; 13,806 shaders
+
+# ---- Identity ----
+title_id	0100DC802164A000
+program_id	0100DC802164A000
+
+# ---- App ----
+name	Big Buck Hunter: Ultimate Trophy
+ipa	BigBuckHunterUltimateTrophy.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	0.1.2	main=421f7cb18310390e1f7f31157b19f481	subsdk0=ca1378cdd05a63438ef12ee7fbd5ca9c	sdk=f118ae1c2e7728471aaf1a0d58484968
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	Data/StreamingAssets/aa/Switch/39a59b2bf268c9d50fe1572f74335d5e.bundle
+zip_store	.bundle:.dat:.ress:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0x40000000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/Data/=data
+shader_note	Big Buck Hunter: Ultimate Trophy shaders
+
+# ---- Rendering ----
+# Platform.Switch.Initialize sets vSyncCount 2 (30 fps); the game steps by Unity's frame time, so every display tick may carry a frame.
+present_interval	display
