@@ -121,7 +121,7 @@ static void mesh_indirect_add(const mesh_indirect_stat *s) {
 static int g_x_nobar, g_x_depth, g_x_color, g_x_cbdraws, g_x_tracepass = -1, g_sub_pass;   // DM_VK_TRACE_PASS=n: log every draw of the submission's pass n (once)
 static int g_depth_render_area;
 static struct { unsigned width, height, divisor; unsigned long long vs, fs; } g_pass_scissor_probe;
-static int g_x_listpasses;
+static int g_x_listpasses, g_shbar_ends;
 static int g_x_keep_dup_col;   // diagnostic A/B: attach identical colour views to each of their slots
 uint64_t vk_replay_ns(void) { return g_vkst.ns_exec; }   // the replay time so far (gfx_vk_present.c: a frame's cost for the adaptive rate)
 // flicker experiments (DM_CTL env lines, read every submission): DM_VK_X_NOSETC no descriptor set reuse, DM_VK_X_NODRVC no driver segment reuse, DM_VK_X_LANDCUT deferred
@@ -353,7 +353,7 @@ static void x_read(void) { const char *c = getenv("DM_VK_CB_DRAWS"); g_x_cbdraws
     g_psplit = (e = getenv("DM_VK_PASS_SPLIT")) ? atoi(e) : 0; g_setsplit = (e = getenv("DM_VK_SETSPLIT")) && atoi(e); g_psplit_depth = (e = getenv("DM_VK_PASS_SPLIT_DEPTH")) && atoi(e);
     g_x_zalways = (e = getenv("DM_VK_X_ZALWAYS")) && atoi(e); g_x_clamp = (e = getenv("DM_VK_X_CLAMP")) && atoi(e); g_x_clearpass = (e = getenv("DM_VK_X_CLEARPASS")) && *e ? atoi(e) : -1;
     g_x_rdkeep = (e = getenv("DM_VK_X_RDKEEP")) && atoi(e); g_x_nosetmemo = (e = getenv("DM_VK_X_NOSETMEMO")) && atoi(e); g_x_setverify = (e = getenv("DM_VK_X_SETVERIFY")) && atoi(e);
-    g_desc_profile = (e = getenv("DM_VK_DESC_PROFILE")) && atoi(e);
+    g_desc_profile = (e = getenv("DM_VK_DESC_PROFILE")) && atoi(e); g_shbar_ends = (e = getenv("DM_VK_SHADER_BARRIER_ENDS_PASS")) && atoi(e);
     g_x_csbar = (e = getenv("DM_VK_X_CSBAR")) ? atoi(e) : 0;
     g_setmemo_used_bindings = (e = getenv("DM_VK_SETMEMO_USED_BINDINGS")) && atoi(e);
     g_drv_c2_reuse = (e = getenv("DM_VK_DRV_C2_REUSE")) && atoi(e);
@@ -3450,6 +3450,12 @@ static int pass_dump_readonly_shader(const vkshader_t *shader) {
     }
     return 1;
 }
+// A barrier of only INVALIDATE_SHADER (0x20) drops the shader caches and orders nothing (the ORDER_* bits do), so it leaves the render pass open unless a draw since the last
+// full barrier could have written memory a later draw reads. Uniform updates need no pass end (draws read their shadows, vk_ubd_shadow) and dispatches and copies have barriers
+// of their own. Unity 2022.3 invalidates before nearly every material: Big Buck Hunter's hunt had 1,220 of them in a frame, so 1,224 passes at 1920x1080 for 4,700 draws, each a
+// store and load of the whole tile memory. DM_VK_SHADER_BARRIER_ENDS_PASS=1 (live, A/B): every barrier ends the pass, as before
+static int g_draw_wrote;
+static int barrier_keeps_pass(int32_t bits, int pass_open, int draw_wrote) { return bits == 0x20 && pass_open && !draw_wrote; }
 static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw, const p_draw_idx *elements) {
     g_pd_sample_collecting = 0; g_pd_sample_collect_n = 0;
     const int tessellated = !mesh && prim == NVN_DRAW_PRIMITIVE_PATCHES;
@@ -3558,6 +3564,7 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
     if (!begin_pass()) { g_vkst.skip_rt++; return 0; }
     if (isolate_request) isolate_try_open();
     if (!pass_commit()) { g_vkst.skip_rt++; return 0; }
+    for (int st = 0; st < stage_count && !g_draw_wrote; st++) g_draw_wrote = !pass_dump_readonly_shader(draw_sh[st]);
     if (g_x_tracepass >= 0 && g_sub_pass - 1 == g_x_tracepass) g_tracing = 1;
     uint64_t t0 = tick();
     VkCommandBuffer cb = vk_cmd();
@@ -5454,9 +5461,10 @@ static void exec_ops(const uint8_t *p) {
         case OP_DRAW_MESH_INDIRECT: if (!g_rc_skip) { g_material_indirect_args=((const p_draw_mesh_indirect *)a)->args;draw_mesh_indirect((const p_draw_mesh_indirect *)a,p);g_material_indirect_args=0;pixel_history(1,"mesh-indirect",0); } break;
         case OP_DRAW_TEX: if(!g_rc_skip)vk_occ_unknown();draw_tex((const p_draw_tex *)a);break;
         case OP_DISPATCH: dispatch((const p_dispatch *)a); break;
-        case OP_BARRIER:   // the pass ends at every barrier: kept across XC3's fragment- and primitive-order barriers (0x1 0x2 0x4) its characters drew torn in some frames
+        case OP_BARRIER:   // the pass ends at every barrier that orders work: kept across XC3's fragment- and primitive-order barriers (0x1 0x2 0x4) its characters drew torn in some frames
             if (g_x_listpasses) VKLOG("    barrier %#x", *(const int32_t *)a);
-            vk_end_pass(); vk_img_barrier_all(vk_cmd()); break;
+            if (!g_shbar_ends && barrier_keeps_pass(*(const int32_t *)a, S.pass_open, g_draw_wrote)) break;
+            vk_end_pass(); vk_img_barrier_all(vk_cmd()); g_draw_wrote = 0; break;
         case OP_SET_TEX_POOL: case OP_SET_SAMP_POOL: {const dpool_t *pool=((const p_set_pool*)a)->pool;extern int nvn_dpool_base(const void*,int);
             if(h.op==OP_SET_TEX_POOL){S.tex_pool=pool;S.tex_base=pool?nvn_dpool_base(pool,1):0;}else{S.samp_pool=pool;S.samp_base=pool?nvn_dpool_base(pool,0):0;}break;}
         case OP_COPY_STRIDE: { const p_copy_stride *c = (const p_copy_stride *)a; if (c->image) S.image_stride = c->stride; else S.row_stride = c->stride; break; }
