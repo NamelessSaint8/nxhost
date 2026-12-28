@@ -991,4 +991,7 @@ int mtl_has_window(void) { return dm_front_window() != NULL; }
 int mtl_display_hz(void) { return 60; }
 int mtl_fps_target(void) { return DM_GAME_FPS_TARGET > 0 ? DM_GAME_FPS_TARGET : 60; }
 void mtl_xv_window_tex(uint64_t serial) { (void)serial; }
+// The window textures get their images when the window is made, in their own format. An image takes the format of the texture that touches its memory first, and Kingdoms of Amalur
+// draws into its RGBA8_SRGB window through UNORM textures over the same memory: two of its three images came out SRGB and one UNORM, so two presents in three built a new swapchain
+void vk_window_tex(const tex_t *t) { vk_init(); vk_tex(t); }
 void mtl_prog_release(prog_t *p) { (void)p; }

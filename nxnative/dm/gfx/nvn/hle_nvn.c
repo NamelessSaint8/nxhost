@@ -823,11 +823,11 @@ static _Atomic uint64_t g_sync_ns;
 NVN(nvnSyncWait, NVNsyncWaitResult, const NVNsync *s, uint64_t timeout) {
     const sync_t *o = (const sync_t *)s;
     if (!o->fenced) { SEQ("syncwait %p unfenced", (void *)s); return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED; }
-    if (nvn_fence_wait(o->fence, 0)) { SEQ("syncwait %p kind %u already", (void *)s, o->fenced); return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED; }
+    if (nvn_fence_wait(o->fence, 0)) { SEQ("syncwait %p kind %u fence %llu already", (void *)s, o->fenced, (unsigned long long)o->fence); return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED; }
     uint64_t t0 = now_ns(); int r = nvn_fence_wait(o->fence, timeout);
     uint64_t waited = now_ns() - t0;
     atomic_fetch_add_explicit(&g_sync_ns, waited, memory_order_relaxed);
-    SEQ("syncwait %p kind %u timeout %llu waited %.2f ms -> %d", (void *)s, o->fenced, (unsigned long long)timeout, waited / 1e6, r);
+    SEQ("syncwait %p kind %u fence %llu timeout %llu waited %.2f ms -> %d", (void *)s, o->fenced, (unsigned long long)o->fence, (unsigned long long)timeout, waited / 1e6, r);
     return r ? NVN_SYNC_WAIT_RESULT_CONDITION_SATISFIED : NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED;
 }
 NVN(nvnEventBuilderSetDefaults, void, NVNeventBuilder *b) { memset(b, 0, sizeof(ev_builder_t)); }
@@ -1587,7 +1587,7 @@ NVN(nvnQueueSubmitCommands, void, NVNqueue *q, int n, const NVNcommandHandle *h)
     submit_now(q, n, h);
 }
 static void submit_now(NVNqueue *q, int n, const NVNcommandHandle *h) {
-    SEQ("submit %d handles", n);
+    SEQ("submit %d handles after fence %llu", n, (unsigned long long)nvn_fence_now());
     // One submission at a time, and in the asynchronous case the lock the replay thread holds for its job. It is taken before the graphics gate, so a
     // submission queued behind another is not in-flight graphics work and a suspend does not wait for it, and the whole submission is host work from
     // here: the prepare step below can wait on a native shader compile while it holds the lock (nvn_mtl.h: mtl_prepare runs outside the gate).
@@ -1674,6 +1674,9 @@ NVN(nvnWindowInitialize, NVNboolean, NVNwindow *w, const NVNwindowBuilder *b) {
     memset(o, 0, sizeof *o); o->magic = MAGIC('W', 'I', 'N', 'D'); o->native = s->native; o->ntex = s->ntex; o->interval = s->interval;
     memcpy(o->tex, s->tex, sizeof o->tex);
     for (int i = 0; i < o->ntex; i++) if (o->tex[i]) mtl_xv_window_tex(CTX(o->tex[i])->serial);
+#ifdef __ANDROID__
+    { void vk_window_tex(const tex_t *t); gfx_enter(); for (int i = 0; i < o->ntex; i++) if (o->tex[i]) vk_window_tex(CTX(o->tex[i])); gfx_leave(); }
+#endif
     LOG("[nvn] WindowInitialize swap chain %d textures, interval %d, first %dx%d format %#x", o->ntex, o->interval,
         o->ntex && o->tex[0] ? (int)CTX(o->tex[0])->d.width : 0, o->ntex && o->tex[0] ? (int)CTX(o->tex[0])->d.height : 0, o->ntex && o->tex[0] ? CTX(o->tex[0])->d.format : 0);
     return 1;
