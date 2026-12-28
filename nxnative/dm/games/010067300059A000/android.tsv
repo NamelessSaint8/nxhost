@@ -1,0 +1,12 @@
+# Mario + Rabbids Kingdom Battle 1.9.589692 on Android.
+status	wip
+tested	1.9.589692 World 1-1 on Lenovo Legion Y700 TB323FU (Adreno 840, Android 16)
+package	org.nx2a.t010067300059a000
+orientation	landscape
+requires	bcn
+setting	docked=1
+env	DM_PRESENT_INTERVAL=display
+env	DM_FPS_PIN=60
+env	DM_PIN_REPLAY=prime
+env	DM_VK_RP=0
+benchmark	world-1-1 v589824 30 Start after Beep-0 finishes the opening dialogue and the party can move in World 1-1.
