@@ -105,6 +105,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [Hyrule Warriors: Definitive Edition](0100AE00096EA000/README.md) | `0100AE00096EA000` | 1.0.1 | 3.5.1 | Koei Tecmo's KTGL | NVN |
 | [INAZUMA ELEVEN: Victory Road](0100B36008F90000/README.md) | `0100B36008F90000` | 5.0.0 | 20.5.15 | Level-5's engine, CRIWARE | NVN |
 | [Kingdom Hearts Final Mix](010090C022978001/README.md) | `010090C022978001` | 1.0.0 (collection program 1) | 20.5.24 | Square Enix | Vulkan |
+| [Kingdoms of Amalur: Re-Reckoning](0100EF50132BE000/README.md) | `0100EF50132BE000` | 1.0.7 | 10.8.0 | KAIKO's port of Big Huge Games' engine | NVN |
 | [Kirby and the Forgotten Land](01004D300C5AE000/README.md) | `01004D300C5AE000` | 1.1.0 | 11.4.0 | HAL Laboratory's engine (NintendoWare) | NVN |
 | [Luigi's Mansion 3](0100DCA0064A6000/README.md) | `0100DCA0064A6000` | 1.4.0 | 7.3.2 | Next Level Games' engine | NVN |
 | [Mario & Luigi: Brothership](01006D0017F7A000/README.md) | `01006D0017F7A000` | 1.0.0 | 12.3.2 | Unreal Engine 4.27.2, Wwise | NVN |

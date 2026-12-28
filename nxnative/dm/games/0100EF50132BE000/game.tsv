@@ -1,0 +1,46 @@
+# Game profile of Kingdoms of Amalur: Re-Reckoning (Switch, update 1.0.7 = v458752, the newest). Brought up on Android
+# Format: see dm/games/README.md
+# KAIKO's port of Big Huge Games' engine, SDK 10.8.0, NVN. The files are in KAIKO's own paks (KARl: aPLib blocks of 4 KB); all 1,441 shader files are in a pak inside main (kpk_shaders)
+
+# ---- Identity ----
+title_id	0100EF50132BE000
+program_id	0100EF50132BE000
+
+# ---- App ----
+name	Kingdoms of Amalur: Re-Reckoning
+ipa	KingdomsOfAmalurReReckoning.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v458752	1.0.7	main=fa48b344ed72f24d04d6e68aac012f76	sdk=2f08862a30911f87a13b11f7dd0f509d
+package	v458752
+shader_versions	v458752
+
+# ---- Files ----
+# every module main imports from
+modules	main sdk
+romfs_marker	data_0.pak
+zip_store	.bik:.pak:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Frame rate ----
+# 30 fps on the Switch only because the game asks for present interval 2, once, at start (main+0x3c1df4). Its main loop hands every update the milliseconds that really passed (main+0x8bbd50, at most
+# 0.1 s: main+0x8bc1ec), so its speed is right at any rate and no frame step is needed
+present_interval	display
+
+# ---- Textures ----
+# The font's glyphs: the CPU writes them into a 512x512 R8 texture in pool memory with no flush, copy or WriteTexels, so nothing uploaded it and no text was drawn (menus, prompts)
+tex_flush_upload	on
+tex_dirty_upload	on
+
+# ---- Shader split ----
+shader_groups	/=romfs
+shader_note	Kingdoms of Amalur: Re-Reckoning shaders
