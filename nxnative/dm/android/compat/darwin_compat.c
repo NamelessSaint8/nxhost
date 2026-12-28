@@ -168,6 +168,7 @@ static void on_park(int sig, siginfo_t *si, void *uc_) {
         ucontext_t *uc = uc_; memcpy(&p->regs, &uc->uc_mcontext.regs[0], sizeof p->regs);   // x0..x28, fp, lr, sp, pc, pstate: Darwin's order (see dm_uc.h)
         atomic_store(&p->state, 2); futex(&p->state, FUTEX_WAKE_PRIVATE, 1, NULL);
         while (atomic_load(&p->state) == 2) futex(&p->state, FUTEX_WAIT_PRIVATE, 2, NULL);
+        atomic_store(&p->tid, 0);   // the slot is free only now: freed by thread_resume, the next suspend set it to 2 again before this thread had looked, and it slept on
     }
     errno = e;
 }
@@ -196,8 +197,7 @@ kern_return_t thread_get_state(thread_act_t t, thread_flavor_t flavor, thread_st
 }
 kern_return_t thread_resume(thread_act_t t) {
     park_t *p = park_of(t); if (!p) return KERN_INVALID_ARGUMENT;
-    atomic_store(&p->state, 3); futex(&p->state, FUTEX_WAKE_PRIVATE, 1, NULL);
-    atomic_store(&p->tid, 0); return KERN_SUCCESS;
+    atomic_store(&p->state, 3); futex(&p->state, FUTEX_WAKE_PRIVATE, 1, NULL); return KERN_SUCCESS;
 }
 
 // ---------------- QoS classes → nice values ----------------
