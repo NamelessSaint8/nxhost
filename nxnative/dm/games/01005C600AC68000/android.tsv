@@ -1,0 +1,13 @@
+# Valkyria Chronicles 4 1.0.0 on Android.
+status	wip
+tested	1.0.0 Lenovo Legion Y700 TB323FU
+package	org.nx2a.valkyria4
+orientation	landscape
+requires	bcn
+setting	docked=0
+setting	rate60=1
+# the frame step (patches.py) picks 60 or 30 fps by itself; the adaptive rate's 40 fps step would sit between its whole vsyncs
+env	DM_ADAPTIVE_FPS=0
+# The game submits about 30 times a frame. With the 6 submission slots every game gets, its thread waited 9 ms a frame for the GPU to give one back: the first battle ran at 43.9 fps, with 12 or 24
+# slots at 60.0 without a late frame (the same view in one session, Legion Y700, 2026-12-27)
+env	DM_VK_INFLIGHT=24

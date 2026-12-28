@@ -209,6 +209,7 @@ One row per profile; the notes are each profile's `README.md`.
 | [Resident Evil 5](010018100CD46000/README.md) | `010018100CD46000` | 1.0.0 | Native AArch64 | NVN |
 | [Resident Evil 6](01002A000CD48000/README.md) | `01002A000CD48000` | 1.0.2 | Native AArch64 | NVN |
 | [Valkyria Chronicles](0100CAF00B744000/README.md) | `0100CAF00B744000` | 1.0.1 | AArch32 translated by Dynarmic | NVN |
+| [Valkyria Chronicles 4](01005C600AC68000/README.md) | `01005C600AC68000` | 1.0.0 | Native AArch64 | NVN |
 
 ## Keys
 
