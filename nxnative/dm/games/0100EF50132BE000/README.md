@@ -78,4 +78,4 @@ The dump's one pack, Fatesworn, is in the build, and the game reports "Mounted F
 
 ## Build
 
-`python -m porter port <folder>` with the base game, the update and the DLC in one folder. The app's data takes 15.3 GB.
+`python -m porter port <folder>` with the base game, the update and the DLC in one folder. The app's data takes about 16.5 GB. The [recipe](../../../../recipes/kingdoms-of-amalur/README.md) has every step, the expected hashes and the microSD install.

@@ -56,6 +56,8 @@ Valkyria Chronicles 4 1.0.0 with its DLC builds with `porter port`, and installs
 
 Big Buck Hunter: Ultimate Trophy 0.1.2 builds with `porter port`, and installs on a microSD card with one command. [Big Buck Hunter: Ultimate Trophy Android recipe](../recipes/big-buck-hunter/README.md)
 
+Kingdoms of Amalur: Re-Reckoning 1.0.7 with its DLC builds with `porter port`, and installs on a microSD card with one command. [Kingdoms of Amalur: Re-Reckoning Android recipe](../recipes/kingdoms-of-amalur/README.md)
+
 Ocarina of Time 1.1.1 has an experimental Hexagon reconstruction and Vulkan FSR comparison. The [cross-game upscaling pipeline](UPSCALING_PIPELINE.md) links to the reference measurements, optional NPU runtime build, and validation procedure for additional titles.
 
 ## Tomb Raider Definitive Edition 1.0.3
