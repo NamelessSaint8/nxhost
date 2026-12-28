@@ -31,6 +31,7 @@
 #       game's own decoder in the Mac host), see pkz_entries, pgdat_members and pg_shader
 #   · CPK (CRI's file system, Bayonetta 2): BNSH files ('.vso' / '.pso') in the PlatinumGames DAT archives of the CPK entries (CRILAYLA entries, cpk.py), see cpk_jobs
 #       NieR:Automata's DAT members instead prefix length-delimited NVN code and control sections with a binding table (pg_sized_shader)
+#   · HSG (Sega's Valkyria Chronicles 4): BNSH files of one stage each, gzip-compressed one by one in the shader package inside its CPK, see nsgz_shaders
 #   · HNSHV002 (Needle, Persona 5 Royal): NVN section descriptors in the shader containers embedded in main and the GSC files of its CPK archives, see needle_shaders
 #   · GFPAK (Game Freak, Pokémon Sword, Pokémon Legends: Arceus): BNSH entries of the archives under bin/archive (Sword's LZ4; Arceus's Oodle Kraken, decoded by the game's own decoder in the Mac host), see gfpak_members
 #   · .tfxo (Silicon Studio's YEBIS post effects, Pokémon Sword): control sections each followed by its code area, in a zlib stream in main, see tfxo_streams and tfxo_shaders
@@ -878,6 +879,27 @@ def cpk_shaders(path, rel, ents, out):
         scan_blob(d, f'/{rel}/{e[0]}', out)
 
 DXDHSC = b'NNDXDHSC'
+NSGZ = b'NSGZ    '   # then the gzip stream's length (u64) and the stream
+
+
+def nsgz_shaders(d, label):
+    """BNSH files of one stage each, gzip-compressed one by one in a shader package (Valkyria Chronicles 4: 6,712 in FENRIR_SHADER_NEW_NX64_.HSG). A group stores its vertex
+    shaders and then as many pixel shaders, in the same order: the nth of each make a program, so they share a label and pair (var_pairs). In that game every vertex
+    shader of a group writes all that any pixel shader of the group reads, so a program of another index pair of the group needs no padding either"""
+    out, group, stage, nth = [], -1, None, 0
+    count = collections.Counter()
+    for m in re.finditer(re.escape(NSGZ), d):
+        at = m.start(); where = f'{label} NSGZ @{at:#x}'
+        n, = field(d, '<Q', at + 8, where)
+        try: b = zlib.decompress(span(d, at + 0x10, n, where), 31)
+        except zlib.error as e: red(f'{where}: damaged gzip stream ({e})')
+        if b[:8] != b'BNSH\0\0\0\0': continue   # other data in the same wrapper
+        for _, st, ctl, code in bnsh_shaders(b, 0, where):
+            if st != stage: group += st == 'vs' or group < 0; stage, nth = st, 0   # a run of vertex shaders starts a group
+            out.append((f'{label}#NSGZ@{group}#var{nth}', st, ctl, code)); nth += 1; count[group, st] += 1
+    for g in range(group + 1):
+        if count[g, 'vs'] != count[g, 'ps']: red(f'{label}: NSGZ group {g} has {count[g, "vs"]} vertex and {count[g, "ps"]} pixel shaders, not as many of each')
+    return out
 
 
 def dxdhsc_shaders(d, label):
@@ -3090,6 +3112,7 @@ def scan_blob(d, label, out, depth=0, left=None):
         if m.start() + size <= len(d) and d[m.start() + 0x60:m.start() + 0x64] == b'grsc': out.extend(bnsh_shaders(d, m.start(), label))
     if MGFX in d: out.extend(mgfx_shaders(d, label))
     if NEEDLE in d: out.extend(needle_shaders(d, label))
+    if NSGZ in d: out.extend(nsgz_shaders(d, label))
     if SUMO_NX in d or NVNSH in d: out.extend(sumo_shaders(d, label))
 
 def group(label):

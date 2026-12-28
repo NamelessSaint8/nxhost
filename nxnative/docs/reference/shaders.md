@@ -303,6 +303,14 @@ ARC version 7 archives use `0x50`-byte entries in Resident Evil 5 and `0x90`-byt
 - **Found on:** [INAZUMA ELEVEN: Victory Road](../../dm/games/0100B36008F90000/README.md).
 - **Check:** `test_dxdhsc.py` covers loose files, archive members, NVN2 companions and invalid ranges.
 
+### Gzip-compressed BNSH files in an HSG shader package
+
+- **Symptom:** The shader split stops with "found no shaders in main or the RomFS".
+- **Cause:** The package (`HSPK`, sections `KSPK` and `KSPP`) holds each BNSH file as its own gzip stream: `NSGZ` and four spaces, the stream's length (u64), the stream. Each BNSH holds one stage, so no variation pairs a vertex with a pixel shader.
+- **Fix:** `nsgz_shaders` in `shader_split.py` inflates each stream and reads it with the BNSH reader. A group stores its vertex shaders, then as many pixel shaders in the same order, and the nth of each are entered as a pair.
+- **Found on:** Valkyria Chronicles 4 (`01005C600AC68000`), whose `FENRIR_SHADER_NEW_NX64_.HSG` holds 3,356 vertex and 3,356 pixel shaders. By the program headers, every vertex shader writes all that any pixel shader of its group reads.
+- **Check:** `test_nsgz.py` covers the pairing over two groups, other data in the same wrapper, an uneven group and a cut stream.
+
 ### Needle shader containers in main and GFD archives
 
 - **Symptom:** the split finds no shaders, although `main` contains NVN control sections; it reports that no data record or code-address pair identifies their code areas.
