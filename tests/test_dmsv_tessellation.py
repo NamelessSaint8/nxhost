@@ -4,7 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'nxnative/dm/android/tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'engine/android/tools'))
 from shader_vk import set_tessellation_modes, tessellation_modes
 
 

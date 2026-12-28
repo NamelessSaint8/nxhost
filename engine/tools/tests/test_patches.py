@@ -1,4 +1,4 @@
-"""The rewriter's per-build patch files (dm/tools/sdk_patches.py, dm/games/<id>/patches.py, loaded by dm/tools/patch_nso.py): no build ID is claimed twice, every entry has
+"""The rewriter's per-build patch files (engine/tools/sdk_patches.py, engine/games/<id>/patches.py, loaded by engine/tools/patch_nso.py): no build ID is claimed twice, every entry has
 the form patch_nso.py expects, a game's file names only builds of its own profile's non-sdk modules, sdk_patches.py only sdk modules some profile ships; and the NSP script's
 rewrite step keys its reuse on the patch files of the game's builds only. No game files needed (temporary files only in a temporary folder)."""
 import ast
@@ -14,11 +14,11 @@ import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'engine/tools')); sys.path.insert(0, str(REPO / 'engine/games'))
 import game   # noqa: E402
 import docs_patches   # noqa: E402
 
-FILES = [REPO / 'dm/tools/sdk_patches.py'] + sorted((REPO / 'dm/games').glob('*/patches.py'))
+FILES = [REPO / 'engine/tools/sdk_patches.py'] + sorted((REPO / 'engine/games').glob('*/patches.py'))
 
 
 def load(path, n):
@@ -30,7 +30,7 @@ MODS = {p: load(p, n) for n, p in enumerate(FILES)}
 HEX = re.compile(r'[0-9a-f]+$')
 
 # Execute the driver's actual file discovery and registry without loading a game image.
-source = REPO / 'dm/tools/patch_nso.py'; tree = ast.parse(source.read_text())
+source = REPO / 'engine/tools/patch_nso.py'; tree = ast.parse(source.read_text())
 start = next(i for i, n in enumerate(tree.body) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'PATCH_FILES')
 end = next(i for i, n in enumerate(tree.body[start:], start) if isinstance(n, ast.Assign) and ast.unparse(n.targets[0]) == 'BUILD_ID')
 REGISTRY_CODE = compile(ast.Module(body=tree.body[start:end], type_ignores=[]), str(source), 'exec')
@@ -69,7 +69,7 @@ class Registry(unittest.TestCase):
             self.assertFalse({k for k in vars(m) if k.isupper() and k not in ('CUTS', 'OBS', 'FRAME_STEP', 'CAPABILITIES', 'MATCH_CUTS', 'BINDING')} - set(dir(__import__('nso_asm'))),
                              f'{p}: a table patch_nso.py does not read')
             # every patch file states each patch's binding (docs_patches.py "Binding"), and no goal is tighter than the binding now
-            self.assertTrue(getattr(m, 'BINDING', None), f'{p}: no BINDING (docs/agents/game-patches.md, "Binding")')
+            self.assertTrue(getattr(m, 'BINDING', None), f'{p}: no BINDING (docs/engine/agents/game-patches.md, "Binding")')
             for e in m.BINDING: self.assertIsNone(docs_patches.binding_error(e, own=p.name == 'patches.py'), f'{p}')
 
     def test_unreviewed_goals_stay_in_a_games_own_build_bound_patches(self):
@@ -98,7 +98,7 @@ class Registry(unittest.TestCase):
     def test_sdk_wide_rules_change_what_their_names_say(self):
         # the rules were taken from registered SDK cuts, and the builds they reproduce exactly have no row any more: each cut replaces the constant its rule names (0x3fe00000, the node
         # area; 0x400000, 0x2000000 and 0x40000000, the alignments of the 4 MB, 32 MB and 1 GB classes; as movz or orr from wzr) with the reviewed one (62 MB; SDK 20's 2 MB) in the same register
-        m = MODS[REPO / 'dm/tools/sdk_patches.py']
+        m = MODS[REPO / 'engine/tools/sdk_patches.py']
         words = {m.node_area: ({'08fca752', '09fca752', 'e8230b32', 'e9230b32'}, {'087ca052', '097ca052'}),
                  m.alignment: ({'0808a052', 'e8030a32', '0b40a052', 'eb030732', '0a00a852', 'ea030232'}, {'0804a052', '0b04a052', '0a04a052'})}
         for rule in m.MATCH_CUTS['sdk']:
@@ -114,11 +114,11 @@ class Registry(unittest.TestCase):
             for kind in ('CUTS', 'OBS', 'FRAME_STEP', 'CAPABILITIES'):
                 for bid in getattr(m, kind, {}):
                     self.assertIn(bid, own, f'{p}: {kind} of {bid}, which is no build of profile {p.parent.name}')
-                    self.assertNotEqual(own[bid], 'sdk', f'{p}: {bid} is an sdk build; its patches go in dm/tools/sdk_patches.py')
+                    self.assertNotEqual(own[bid], 'sdk', f'{p}: {bid} is an sdk build; its patches go in engine/tools/sdk_patches.py')
 
     def test_sdk_file_names_sdk_builds(self):
         sdk = {bid for g in game.all_games() for bid, m in builds_of(g).items() if m == 'sdk'}
-        m = MODS[REPO / 'dm/tools/sdk_patches.py']
+        m = MODS[REPO / 'engine/tools/sdk_patches.py']
         self.assertFalse(getattr(m, 'FRAME_STEP', {}))
         for kind in ('CUTS', 'OBS'):
             for bid in getattr(m, kind, {}): self.assertIn(bid, sdk, f'sdk_patches.py: {bid} is no sdk build of any profile')
@@ -192,23 +192,23 @@ class ExternalRegistry(unittest.TestCase):
 
 class RewriteKey(unittest.TestCase):
     def test_patch_files_of_the_games_builds(self):
-        spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'scripts/build_ipa_from_nsp.py')
+        spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
         nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
         tmp = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, tmp)
         gid = '0100ECD018EBE000'   # Paper Mario: The Thousand-Year Door: a main in its own patches.py, an sdk build in sdk_patches.py
         for bid, m in builds_of(gid).items():
             if m in ('main', 'sdk'): (tmp / m).write_bytes(b'NSO0' + bytes(0x3c) + bytes.fromhex(bid))
         got = nsp.patch_files(REPO, tmp, ['main', 'sdk'])
-        self.assertEqual(got, [REPO / 'dm/tools/sdk_patches.py', REPO / 'dm/games' / gid / 'patches.py'])
+        self.assertEqual(got, [REPO / 'engine/tools/sdk_patches.py', REPO / 'engine/games' / gid / 'patches.py'])
         (tmp / 'main').write_bytes(b'NSO0' + bytes(0x3c) + bytes(16)); (tmp / 'sdk').write_bytes(b'NSO0' + bytes(0x3c) + bytes(16))
-        sdk_wide = REPO / 'dm/tools/sdk_patches.py'   # its SDK-wide MATCH_CUTS apply to any build, so it always counts
+        sdk_wide = REPO / 'engine/tools/sdk_patches.py'   # its SDK-wide MATCH_CUTS apply to any build, so it always counts
         self.assertEqual(nsp.patch_files(REPO, tmp, ['main', 'sdk']), [sdk_wide])   # an unregistered build: no game's patch file counts
-        self.assertEqual(nsp.patch_files(REPO, tmp, ['main', 'sdk'], gid), [sdk_wide, REPO / 'dm/games' / gid / 'patches.py'])
+        self.assertEqual(nsp.patch_files(REPO, tmp, ['main', 'sdk'], gid), [sdk_wide, REPO / 'engine/games' / gid / 'patches.py'])
         g = game.load(gid)
-        self.assertNotIn(REPO / 'dm/games' / gid / 'patches.py', nsp.profile_files(g))   # only the rewrite step reads it
+        self.assertNotIn(REPO / 'engine/games' / gid / 'patches.py', nsp.profile_files(g))   # only the rewrite step reads it
 
     def test_patch_files_of_a_provisional_profile(self):
-        spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'scripts/build_ipa_from_nsp.py')
+        spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
         nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
         tmp = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, tmp)
         bid = '5e' * 16   # a build that no repository profile knows
@@ -216,7 +216,7 @@ class RewriteKey(unittest.TestCase):
         mine, other = tmp / 'profiles/0100000000000000/patches.py', tmp / 'profiles/0100000000000001/patches.py'
         for f, text in ((mine, f"CUTS = {{'{bid}': []}}\n"), (other, "CUTS = {'" + '6f' * 16 + "': []}\n")):
             f.parent.mkdir(parents=True); f.write_text(text)
-        sdk_wide = REPO / 'dm/tools/sdk_patches.py'
+        sdk_wide = REPO / 'engine/tools/sdk_patches.py'
         with mock.patch.dict(os.environ, {'DM_GAMES_DIR': str(tmp / 'profiles')}):
             self.assertEqual(nsp.patch_files(REPO, tmp / 'exe', ['main']), [sdk_wide, mine])   # of the games' files, only the one that names the module's build
             self.assertEqual(nsp.patch_files(REPO, tmp / 'exe', ['main'], '0100000000000001'), [sdk_wide, mine, other])   # the selected game's file counts for any build

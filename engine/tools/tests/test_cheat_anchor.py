@@ -1,4 +1,4 @@
-"""scripts/cheat_anchor.py: Atmosphère cheats anchored on one build and compiled for another, on synthetic NSO files built
+"""devtools/cheat_anchor.py: Atmosphère cheats anchored on one build and compiled for another, on synthetic NSO files built
 from real AArch64 encodings (no game files). Relocated code and data, a changed callee, a resized function, pointer
 slots (RELA and RELR) and code caves are carried over; changed or relocated words, ambiguous or disagreeing evidence and
 outputs this tool did not write are refused, and the emitted words are checked against the VM's encodings. The rules on
@@ -15,10 +15,10 @@ import unittest
 import warnings
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/tools'))
+sys.path.insert(0, str(REPO / 'engine/tools'))
 from nso_asm import ADRP, ADDI, B, NOP
 
-spec = importlib.util.spec_from_file_location('cheat_anchor', REPO / 'scripts/cheat_anchor.py')
+spec = importlib.util.spec_from_file_location('cheat_anchor', REPO / 'devtools/cheat_anchor.py')
 assert spec and spec.loader   # a path that exists: narrows the Optional for the type checker
 ca = importlib.util.module_from_spec(spec); spec.loader.exec_module(ca)
 

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 MAIN = '''
 #include <stdio.h>
 #include "%s"
@@ -16,7 +16,7 @@ int main(int c, char **v) {
     fclose(f); o = spv_alpha_test(w, (uint32_t)n / 4, (uint32_t)atoi(v[3]), &k); free(w); if (!o) return 3;
     f = fopen(v[2], "wb"); fwrite(o, 4, k, f); fclose(f); free(o); return 0;
 }
-''' % (ROOT / 'nxnative/dm/android/gfx_vk_spv_alpha.inc')
+''' % (ROOT / 'engine/android/gfx_vk_spv_alpha.inc')
 COMPARE = {1: 184, 2: 184, 3: 180, 4: 188, 5: 186, 6: 183, 7: 190}
 
 

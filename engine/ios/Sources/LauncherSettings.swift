@@ -1,4 +1,4 @@
-// Launcher settings, validation and persistence. Shared by the iOS UI, the Mac app's settings window (dm/mac/Launcher.swift) and the native storage regression test.
+// Launcher settings, validation and persistence. Shared by the iOS UI, the Mac app's settings window (engine/mac/Launcher.swift) and the native storage regression test.
 import Foundation
 import Combine
 

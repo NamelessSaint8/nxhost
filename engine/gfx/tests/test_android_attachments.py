@@ -3,7 +3,7 @@ import sys
 import unittest
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[4]/'probes'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3]/'probes'))
 from extract_nvn2_attachments import extract, fixture_rows
 
 

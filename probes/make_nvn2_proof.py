@@ -10,10 +10,10 @@ repo=Path(__file__).resolve().parent.parent
 ap=argparse.ArgumentParser(description=__doc__)
 ap.add_argument('out',type=Path)
 ap.add_argument('--real-mesh',type=Path,help='external folder of .ctl/.area and translated/<key>.spv')
-ap.add_argument('--xlate',type=Path,default=repo/'nxnative/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate')
+ap.add_argument('--xlate',type=Path,default=repo/'engine/gfx/tools/dmsh_xlate_bin/dmsh_xlate')
 a=ap.parse_args()
-sys.path.insert(0,str(repo/'nxnative/dm/gfx/tools'))
-sys.path.insert(0,str(repo/'nxnative/dm/android/tools'))
+sys.path.insert(0,str(repo/'engine/gfx/tools'))
+sys.path.insert(0,str(repo/'engine/android/tools'))
 import dmsh_nvn2_mesh,nvn2_mesh
 def instruction(hi,lo): return struct.pack('<QQ',lo,hi)
 def mov(value): return instruction(0x000fc60000000f00,value<<32|0x7802)
@@ -21,7 +21,7 @@ def write(offset,region=3,word=True):
  return instruction(0x000fe20000000000|1<<15|region<<12|int(word)<<11,offset<<40|255<<24|0x7927)
 def read(offset): return instruction(0x000fe20000007800,offset<<40|255<<24|0x7923)
 out=a.out.resolve();out.mkdir(parents=True,exist_ok=True)
-cross=repo/'nxnative/dm/gfx/tools/spirv_cross_bin/spirv-cross'
+cross=repo/'engine/gfx/tools/spirv_cross_bin/spirv-cross'
 old=a.real_mesh
 infos={p.stem:dmsh_nvn2_mesh.metadata(p.read_bytes(),p.with_suffix('.area').read_bytes()) for p in old.glob('*.ctl')} if old else {}
 synthetic=[]

@@ -1,5 +1,5 @@
 // Cheat engine unit test (hle_cheats.c): the Atmosphère opcodes against hand-computed results held to
-// docs/reference/cheats.md (the memory and key conditionals, else, loops, the four load forms and the narrow load that
+// docs/engine/reference/cheats.md (the memory and key conditionals, else, loops, the four load forms and the narrow load that
 // keeps a register's upper bytes, the register-address store, legacy arithmetic, nested skipping, the 8-byte word order,
 // a truncated instruction, 9 register arithmetic in every math type and width with the shifts and the float forms, A
 // store register, C0 register conditional, C1 / C2 save and restore across cheats and their reset between passes, C3
@@ -8,7 +8,7 @@
 // module's data but not its code, a mapped page of the guest block but not an unmapped one) and that a failed access is
 // ignored and counted, never turning the cheat off; and the host's own layer over the format: labels and EdiZon
 // sections, a header glued to a code line, duplicate names in <build>.enabled, on / off pairs as one switch, the meta
-// file of scripts/cheat_anchor.py (typed "ask" values kept in <build>.values, "set" cheats that run once, never-decrease,
+// file of devtools/cheat_anchor.py (typed "ask" values kept in <build>.values, "set" cheats that run once, never-decrease,
 // the compiler's left-outs, the display version), the dry run, the master switch, safe mode after an unclean exit, toggles
 // carried over to a new build, DM_CHEATS_ANY_BUILD's count of build-named files, and the load report. A synthetic main
 // image (text, data, key page), a second module, a heap and a guest block (one mapped page, one PROT_NONE page) live in
@@ -366,7 +366,7 @@ int main(void) {
     heap_open = 0x10000; cheats_pass();
     CHECK(heap[0x10] == 0x2A, "and writes once the heap is open");
 
-    // ---- the VM held to docs/reference/cheats.md: opcodes 1 (both forms), 2 (else), nesting, 8 ----
+    // ---- the VM held to docs/engine/reference/cheats.md: opcodes 1 (both forms), 2 (else), nesting, 8 ----
     fresh("vm", "[Cond]\n"
           "14050000 00004200 00000007\n" "04000000 00004204 00000001\n" "20000000\n"   // [main+0x4200] == 7: met
           "40010000 00000000 00000004\n"                                             // r1 = 4

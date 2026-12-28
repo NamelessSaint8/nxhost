@@ -1,4 +1,4 @@
-"""NSP script with a dump folder (scripts/pack_dump.py): the folder's layout is read and packed into what the script's later steps read, and the script asks for no keys.
+"""NSP script with a dump folder (porttools/pack_dump.py): the folder's layout is read and packed into what the script's later steps read, and the script asks for no keys.
 The run stops at the prerequisite check; no game files, keys or Xcode needed."""
 import importlib.util
 from pathlib import Path
@@ -9,14 +9,14 @@ import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/tools'))
+sys.path.insert(0, str(REPO / 'engine/tools'))
 import romfs_image
-spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'scripts/build_ipa_from_nsp.py')
-if spec is None or spec.loader is None: raise ImportError('scripts/build_ipa_from_nsp.py')
+spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
+if spec is None or spec.loader is None: raise ImportError('porttools/build_ipa_from_nsp.py')
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
 pack_dump = nsp.pack_dump
 
-TID = 0x040074A01BF12000   # a game with a profile in dm/games, whose registered version is an update
+TID = 0x040074A01BF12000   # a game with a profile in engine/games, whose registered version is an update
 VER = 458752
 
 

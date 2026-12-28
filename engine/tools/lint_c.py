@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-# C and Objective-C lint of dm/host and dm/gfx, as CI runs it (.github/workflows/lint-c.yml). Two commands:
-#   compdb  writes the compile database dm/host/gen/compile_commands.json from dry runs of the Makefiles (make -n -B): the host (dm/host), the texture tests (dm/gfx/tex/tests),
-#           every graphics test (dm/gfx/tests), the host tests (dm/host/tests) and the Metal sample (dm/gfx/metal), all for one profile (--game, default GAME or Super Mario Bros. Wonder).
-#           A source compiled by several of them keeps the first command (the host's). Third-party sources (dm/third_party) are left out.
+# C and Objective-C lint of engine/host and engine/gfx, as CI runs it (.github/workflows/lint-c.yml). Two commands:
+#   compdb  writes the compile database engine/host/gen/compile_commands.json from dry runs of the Makefiles (make -n -B): the host (engine/host), the texture tests (engine/gfx/tex/tests),
+#           every graphics test (engine/gfx/tests), the host tests (engine/host/tests) and the Metal sample (engine/gfx/metal), all for one profile (--game, default GAME or Super Mario Bros. Wonder).
+#           A source compiled by several of them keeps the first command (the host's). Third-party sources (engine/third_party) are left out.
 #   tidy    runs clang-tidy (the checks in .clang-tidy) on every source of the database and counts its findings per file and check, without line numbers, so that moving code does not
-#           change them. The counts are a ratchet, as dm/tools/lint_python.py's: more findings than dm/tools/lint_c_baseline.tsv lists for a file and check fail (a new one), and so
+#           change them. The counts are a ratchet, as engine/tools/lint_python.py's: more findings than engine/tools/lint_c_baseline.tsv lists for a file and check fail (a new one), and so
 #           do fewer (a fixed finding still listed: run --update). So the baseline only shrinks:
 #             --update      lowers counts to what the code has now and drops fixed entries; it never adds one (a new finding is fixed, or, when it is a false positive, silenced
 #                           on its line with `// NOLINT(<check>)` and a reason)
@@ -20,11 +20,11 @@
 import argparse, collections, concurrent.futures, json, os, pathlib, re, shlex, shutil, subprocess, sys
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-DB_DIR = REPO / 'dm' / 'host' / 'gen'
-BASELINE = REPO / 'dm' / 'tools' / 'lint_c_baseline.tsv'
+DB_DIR = REPO / 'engine' / 'host' / 'gen'
+BASELINE = REPO / 'engine' / 'tools' / 'lint_c_baseline.tsv'
 WORKFLOW = '.github/workflows/lint-c.yml'
-LINT_DIRS = ('dm/host', 'dm/gfx')
-SKIP = ('dm/third_party/', 'dm/host/gen/', 'dm/gfx/nvn/include/')   # third-party code, generated headers, the NVN API header
+LINT_DIRS = ('engine/host', 'engine/gfx')
+SKIP = ('engine/third_party/', 'engine/host/gen/', 'engine/gfx/nvn/include/')   # third-party code, generated headers, the NVN API header
 SOURCES = ('.c', '.m', '.mm', '.cpp')
 DEFAULT_GAME = '010015100B514000'
 
@@ -84,10 +84,10 @@ def entries(cwd, line, sysroot):
 
 def compdb(game):
     # the profile header, the host's shaders (host_msl_gen.h) and dmsh_chain.h must exist for the sources to parse: make writes the first two (game_profile, host_msl), the third is committed
-    subprocess.run(['make', '-s', '-C', str(REPO / 'dm/host'), f'GAME={game}', 'game_profile', 'host_msl'], check=True)
+    subprocess.run(['make', '-s', '-C', str(REPO / 'engine/host'), f'GAME={game}', 'game_profile', 'host_msl'], check=True)
     sysroot = subprocess.run(['xcrun', '--show-sdk-path'], capture_output=True, text=True).stdout.strip() if sys.platform == 'darwin' else ''
-    runs = [('dm/host', ['dmhost']), ('dm/gfx/tex/tests', make_targets('dm/gfx/tex/tests')), ('dm/gfx/tests', make_targets('dm/gfx/tests')),
-            ('dm/host/tests', make_targets('dm/host/tests')), ('dm/gfx/metal', ['all'])]
+    runs = [('engine/host', ['dmhost']), ('engine/gfx/tex/tests', make_targets('engine/gfx/tex/tests')), ('engine/gfx/tests', make_targets('engine/gfx/tests')),
+            ('engine/host/tests', make_targets('engine/host/tests')), ('engine/gfx/metal', ['all'])]
     db = merge_entries(e for d, targets in runs for cwd, line in dry_run(d, targets, game) for e in entries(cwd, line, sysroot))
     DB_DIR.mkdir(parents=True, exist_ok=True)
     (DB_DIR / 'compile_commands.json').write_text(json.dumps(db, indent=1) + '\n')
@@ -112,7 +112,7 @@ def tidy_one(tool, f):
     return f, parse_diags(r.stdout)
 
 def parse_diags(text):
-    # clang-tidy's findings in dm/host and dm/gfx as (file, line, column, check, message); a finding of several checks counts for each
+    # clang-tidy's findings in engine/host and engine/gfx as (file, line, column, check, message); a finding of several checks counts for each
     out = []
     for line in text.split('\n'):
         m = DIAG.match(line)
@@ -158,8 +158,8 @@ def summary(text):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f: f.write(text + '\n')
 
 def write_baseline(counts, version):
-    lines = ['# clang-tidy findings of dm/host and dm/gfx per file and check (dm/tools/lint_c.py tidy; checks in .clang-tidy), the ratchet CI holds pull requests to. It only',
-             '# shrinks: after fixing findings, python3 dm/tools/lint_c.py compdb && python3 dm/tools/lint_c.py tidy --update; a new finding is fixed, or silenced on its line with',
+    lines = ['# clang-tidy findings of engine/host and engine/gfx per file and check (engine/tools/lint_c.py tidy; checks in .clang-tidy), the ratchet CI holds pull requests to. It only',
+             '# shrinks: after fixing findings, python3 engine/tools/lint_c.py compdb && python3 engine/tools/lint_c.py tidy --update; a new finding is fixed, or silenced on its line with',
              f'# // NOLINT(<check>) and a reason. Never edit by hand to add. Made with {version}.',
              '# file\tcheck\tfindings']
     lines += [f'{f}\t{c}\t{n}' for (f, c), n in sorted(counts.items()) if n > 0]
@@ -222,18 +222,18 @@ def tidy(args):
         for ff, l, col, cc, msg in found:   # each finding of the pair, annotated on its line: which of them is new, counts cannot tell
             if ff == f and cc == c: print(f'::error file={f},line={l},col={col}::{msg} [{c}] ({n} in this file, the baseline has {b})'); md.append(f'  - line {l}: {msg}')
     for (f, c), n, b in better:
-        print(f'::error file={f}::{c}: {n} findings, the baseline still has {b}: shrink it (python3 dm/tools/lint_c.py tidy --update)')
+        print(f'::error file={f}::{c}: {n} findings, the baseline still has {b}: shrink it (python3 engine/tools/lint_c.py tidy --update)')
     line = f'baseline {sum(base.values())} findings; {len(worse)} file/check pairs above it, {len(better)} below it'
     print(line)
     summary(f'### clang-tidy ({version})\n\n{len(found)} findings, {line}.'
             + ('\n\nNew findings (fix them, or silence a false positive on its line with `// NOLINT(<check>)` and a reason):\n\n' + '\n'.join(md) if worse else '')
-            + (f'\n\n{len(better)} file/check pairs are below the baseline: `python3 dm/tools/lint_c.py tidy --update` shrinks it.' if better else ''))
+            + (f'\n\n{len(better)} file/check pairs are below the baseline: `python3 engine/tools/lint_c.py tidy --update` shrinks it.' if better else ''))
     rc = 1 if worse or better else 0
     if args.against: rc |= against(args.against, base)
     return rc
 
 def main():
-    ap = argparse.ArgumentParser(description='C and Objective-C lint of dm/host and dm/gfx (clang-tidy with a ratchet baseline)')
+    ap = argparse.ArgumentParser(description='C and Objective-C lint of engine/host and engine/gfx (clang-tidy with a ratchet baseline)')
     sub = ap.add_subparsers(dest='cmd', required=True)
     p = sub.add_parser('compdb'); p.add_argument('--game', default=os.environ.get('GAME') or DEFAULT_GAME)
     p = sub.add_parser('tidy')

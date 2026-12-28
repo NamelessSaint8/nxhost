@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-# Android build of the host (the counterpart of dm/host/Makefile): the same host and graphics sources, the Darwin compatibility layer (dm/android/compat)
-# and the Android front end / graphics backend (dm/android/*.c), built with the NDK's clang for arm64.
+# Android build of the host (the counterpart of engine/host/Makefile): the same host and graphics sources, the Darwin compatibility layer (engine/android/compat)
+# and the Android front end / graphics backend (engine/android/*.c), built with the NDK's clang for arm64.
 #   build.py --game <title ID> [--ndk <NDK dir>] [--out <dir>] [--jobs N] [--exe] [--lib] [--only-compile] [--release]
-# --release: no debug information, the library stripped, DM_RELEASE defined (the app ignores DM_CTL), outputs in dm/android/out/<title ID>-release.
-# Outputs in <out> (default dm/android/out/<title ID>): dmhost (an executable for adb shell runs: headless, no window) and libdmhost.so (the app's NativeActivity).
+# --release: no debug information, the library stripped, DM_RELEASE defined (the app ignores DM_CTL), outputs in engine/android/out/<title ID>-release.
+# Outputs in <out> (default engine/android/out/<title ID>): dmhost (an executable for adb shell runs: headless, no window) and libdmhost.so (the app's NativeActivity).
 # Objects are rebuilt when a source or a header it includes changed (clang -MMD dependency files).
 import argparse, concurrent.futures as cf, os, platform, re, shutil, subprocess, sys
 from pathlib import Path
 
-DM = Path(__file__).resolve().parent.parent          # dm/
+DM = Path(__file__).resolve().parent.parent          # engine/
 ap = argparse.ArgumentParser()
 ap.add_argument('--game', required=True)
-ap.add_argument('--ndk', default=os.environ.get('ANDROID_NDK_HOME') or str(DM.parent.parent / 'tools/android-ndk-r27c'))
+ap.add_argument('--ndk', default=os.environ.get('ANDROID_NDK_HOME') or str(DM.parent / 'tools/android-ndk-r27c'))
 ap.add_argument('--out')
 ap.add_argument('--api', default='31')
 ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
@@ -45,7 +45,7 @@ subprocess.run([sys.executable, str(DM / 'games/game.py'), 'header', a.game, str
 # and its Android keys (android.tsv): the on-screen gamepad's layout
 subprocess.run([sys.executable, str(DM / 'android/tools/android_profile.py'), 'header', a.game, str(gen / a.game / 'android_profile.h')], check=True)
 
-# the backend's own small shaders (dm/android/shaders): compiled with the NDK's glslc, embedded as gen/<name>_<stage>.spv.h
+# the backend's own small shaders (engine/android/shaders): compiled with the NDK's glslc, embedded as gen/<name>_<stage>.spv.h
 GLSLC = Path(a.ndk) / 'shader-tools' / host / ('glslc.exe' if os.name == 'nt' else 'glslc')
 if not GLSLC.is_file() and shutil.which('glslc'):   # a player-built arm64 NDK may lack shader-tools: the distro's shaderc
     print(f'[RED] no glslc in the NDK ({GLSLC}): using the system one, {shutil.which("glslc")}', file=sys.stderr); GLSLC = Path(shutil.which('glslc'))
@@ -57,10 +57,10 @@ for sh in sorted((DM / 'android/shaders').glob('*.*')):
     words = spv.read_bytes(); n = len(words) // 4
     import struct as _st
     body = ', '.join(f'{w:#010x}' for w in _st.unpack(f'<{n}I', words))
-    hdr.write_text(f'// generated from dm/android/shaders/{sh.name} by build.py (glslc)\nstatic const uint32_t {sh.stem}_{sh.suffix[1:]}_spv[] = {{{body}}};\n')
+    hdr.write_text(f'// generated from engine/android/shaders/{sh.name} by build.py (glslc)\nstatic const uint32_t {sh.stem}_{sh.suffix[1:]}_spv[] = {{{body}}};\n')
 
 def srcs(*globs): return [p for g in globs for p in sorted(DM.glob(g))]
-HOST = [p for p in srcs('host/*.c') if p.name not in ('hle_movie_avc.c', 'hle_movie_av1.c')]   # VideoToolbox: dm/android/movie_avc.c / movie_av1.c instead
+HOST = [p for p in srcs('host/*.c') if p.name not in ('hle_movie_avc.c', 'hle_movie_av1.c')]   # VideoToolbox: engine/android/movie_avc.c / movie_av1.c instead
 if a.aarch32_dynarmic:
     HOST += srcs('host/aarch32/*.c', 'host/aarch32/*.cpp')
 GFX = srcs('gfx/*.c', 'gfx/nvn/*.c', 'gfx/tex/*.c')
@@ -69,7 +69,7 @@ if not a.guest_vulkan: PORT = [p for p in PORT if p.name != 'guest_vk.c']
 elif a.gfx == 'vk': PORT += srcs('android/guest_*.cpp')  # NDK surface_control.h uses C++ references
 ASM = srcs('host/entry.S', 'gfx/nvn/nvn_entry.S', 'gfx/nvn/nvn_thunks.S')
 VPX = srcs('third_party/libvpx/**/*.c')
-# dav1d (dm/third_party/dav1d): the AV1 movie decoder (android/movie_av1.c). The same source list and arm64 assembly the Mac host builds.
+# dav1d (engine/third_party/dav1d): the AV1 movie decoder (android/movie_av1.c). The same source list and arm64 assembly the Mac host builds.
 DAV1D = ([p for p in srcs('third_party/dav1d/src/*.c') if not p.name.endswith('_tmpl.c')] + [DM / 'third_party/dav1d/src/arm/cpu.c'] +
          srcs('third_party/dav1d/config/tmpl/*.c') + [p for p in srcs('third_party/dav1d/src/arm/64/*.S') if not p.name.endswith('_tmpl.S') and p.name != 'util.S'])
 DAV1D_INC = [f'-I{DM / "android/dav1d"}', f'-I{DM / "third_party/dav1d"}', f'-I{DM / "third_party/dav1d/include"}', f'-I{DM / "third_party/dav1d/config"}']

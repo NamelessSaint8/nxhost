@@ -18,7 +18,7 @@ id<MTLLibrary> host_msl_lib(id<MTLDevice> dev, id<MTL4Compiler> comp, const char
     if (lib) return lib;
     int i = 0, n = (int)(sizeof k_host_msl / sizeof *k_host_msl);
     while (i < n && strcmp(k_host_msl[i].name, name)) i++;
-    if (i == n) { HLOG("[RED] no host shader library %s (dm/gfx/msl/%s.metal)", name, name); return nil; }
+    if (i == n) { HLOG("[RED] no host shader library %s (engine/gfx/msl/%s.metal)", name, name); return nil; }
     NSError *le = nil;
     if (k_host_msl[i].lib_len) {
         dispatch_data_t d = dispatch_data_create(k_host_msl[i].lib, k_host_msl[i].lib_len, NULL, ^{});   // static bytes: nothing to free

@@ -1,5 +1,5 @@
-"""The launcher's settings (dm/games/settings.tsv through dm/games/settings.py): rows by graphics API and profile, single-screen sections, toggle values and the strict format;
-the meta column's optional fields, and the written list against docs/launcher.schema.json, the contract front ends read."""
+"""The launcher's settings (engine/games/settings.tsv through engine/games/settings.py): rows by graphics API and profile, single-screen sections, toggle values and the strict format;
+the meta column's optional fields, and the written list against docs/engine/launcher.schema.json, the contract front ends read."""
 import importlib.util
 import json
 import os
@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('launcher_settings', ROOT / 'dm/games/settings.py')
+spec = importlib.util.spec_from_file_location('launcher_settings', ROOT / 'engine/games/settings.py')
 settings = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(settings)
 
@@ -109,10 +109,10 @@ class LauncherSettingsTests(unittest.TestCase):
             self.assertIn(why, str(e.exception))
 
     def test_meta_keys_agree_with_the_docs_and_the_schema(self):
-        """A key is added in settings.py's META, docs/frontends.md and docs/launcher.schema.json together"""
-        schema = json.loads((ROOT / 'docs/launcher.schema.json').read_text(encoding='utf-8'))
+        """A key is added in settings.py's META, docs/engine/frontends.md and docs/engine/launcher.schema.json together"""
+        schema = json.loads((ROOT / 'docs/engine/launcher.schema.json').read_text(encoding='utf-8'))
         fields = schema['$defs']['setting']['properties']
-        docs = (ROOT / 'docs/frontends.md').read_text(encoding='utf-8')
+        docs = (ROOT / 'docs/engine/frontends.md').read_text(encoding='utf-8')
         for key in settings.META:
             with self.subTest(key=key):
                 self.assertIn(key, fields)
@@ -121,7 +121,7 @@ class LauncherSettingsTests(unittest.TestCase):
         self.assertEqual(schema['properties']['schema']['const'], settings.SCHEMA)
 
     def test_written_lists_follow_the_schema(self):
-        schema = json.loads((ROOT / 'docs/launcher.schema.json').read_text(encoding='utf-8'))
+        schema = json.loads((ROOT / 'docs/engine/launcher.schema.json').read_text(encoding='utf-8'))
         for gid, api, platform in [(BOTW, 'nvn', None), (BOTW, 'nvn', 'mac'), (WONDER, 'nvn', None), ('0100535012974000', 'vulkan', 'mac')]:
             with self.subTest(gid=gid, platform=platform), tempfile.TemporaryDirectory() as tmp, \
                     patch.object(settings.nacp, 'languages', return_value=['en-US']), patch.dict(os.environ, {'GFXAPI': api, **({'SETTINGS_PLATFORM': platform} if platform else {})}):
@@ -129,13 +129,13 @@ class LauncherSettingsTests(unittest.TestCase):
 
     def test_schema_1_takes_new_sections_but_not_new_kinds(self):
         """A section is a heading a reader draws by its name, so a new one stays schema 1; a new kind would not"""
-        schema = json.loads((ROOT / 'docs/launcher.schema.json').read_text(encoding='utf-8'))
+        schema = json.loads((ROOT / 'docs/engine/launcher.schema.json').read_text(encoding='utf-8'))
         row = {'env': 'DM_X', 'kind': 'toggle', 'section': 'Picture', 'label': 'X', 'note': '', 'default': '1', 'on': '1', 'off': '0'}
         self.assertEqual(conforms({'schema': 1, 'game': BOTW, 'settings': [row]}, schema, schema), [])
         self.assertNotEqual(conforms({'schema': 1, 'game': BOTW, 'settings': [{**row, 'kind': 'slider'}]}, schema, schema), [])
 
     def test_render_base_goes_into_the_render_scale_row(self):
-        schema = json.loads((ROOT / 'docs/launcher.schema.json').read_text(encoding='utf-8'))
+        schema = json.loads((ROOT / 'docs/engine/launcher.schema.json').read_text(encoding='utf-8'))
         for gid, base in [(BOTW, {'docked': [1600, 900], 'handheld': [1280, 720]}), (WONDER, None)]:   # Breath of the Wild's note; Wonder's profile has none
             with self.subTest(gid=gid), tempfile.TemporaryDirectory() as tmp, \
                     patch.object(settings.nacp, 'languages', return_value=['en-US']), patch.dict(os.environ, {'GFXAPI': 'nvn'}):

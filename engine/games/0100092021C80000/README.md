@@ -4,9 +4,9 @@ The Android profile builds update 1.0.3 (`v196608`) from the base and update NSP
 
 ## Build for Android
 
-For a pinned source build and a step-by-step replay of the tablet benchmark, use the [Android reproduction recipe](../../../../docs/ANDROID_PORT_RECIPE.md#tomb-raider-definitive-edition-103).
+For a pinned source build and a step-by-step replay of the tablet benchmark, use the [Android reproduction recipe](../../../docs/ANDROID_PORT_RECIPE.md#tomb-raider-definitive-edition-103).
 
-Place the base NSP and the 1.0.3 update NSP in one folder. From the repository root, run the porter with your own keys. The named benchmark selects update `v196608`. [Repository setup](../../../../README.md#setup-from-the-repository)
+Place the base NSP and the 1.0.3 update NSP in one folder. From the repository root, run the porter with your own keys. The named benchmark selects update `v196608`. [Repository setup](../../../README.md#setup-from-the-repository)
 
 ```sh
 game_dir="/path/to/Tomb Raider Definitive Edition"
@@ -14,7 +14,7 @@ python -m porter port "$game_dir" -k "/path/to/prod.keys" \
   --benchmark shipwreck --fps60 -o "$game_dir/Android/Release"
 ```
 
-The output contains `TombRaiderDefinitiveEdition.apk` and `TombRaiderDefinitiveEdition-data/`. The package is `org.nx2a.t0100092021c80000`. Install the APK, then place the contents of the data folder under the package's external `files` directory. The tablet verification used adopted microSD for the app and portable microSD for game data. [Installation guide](../../../../packaging/INSTALL.md)
+The output contains `TombRaiderDefinitiveEdition.apk` and `TombRaiderDefinitiveEdition-data/`. The package is `org.nx2a.t0100092021c80000`. Install the APK, then place the contents of the data folder under the package's external `files` directory. The tablet verification used adopted microSD for the app and portable microSD for game data. [Installation guide](../../../packaging/INSTALL.md)
 
 The `--fps60` build enables the Frame Rate control and imports the build-matched dynamic-resolution budget. In the on-screen pause menu, choose **Resolution** (docked) and **30 FPS** for the fidelity configuration, or choose **60 FPS** to switch the target. The display mode and frame-rate choices are saved separately. [FPSLocker Warehouse configuration](https://raw.githubusercontent.com/masagrator/FPSLocker-Warehouse/575eef0824e3519e6567c3fdb27707136448923a/SaltySD/plugins/FPSLocker/patches/0100092021C80000/F5C3661E4631499D.yaml)
 
@@ -98,8 +98,8 @@ The release with the texture fix displayed 1,320 frames at the swing prompt over
 
 ## Found on this game
 
-- The game ships the Nintendo SDK in `subsdk1`. The [survey and host lookups search the numbered modules](../../../docs/reference/services.md#sdk-code-in-a-numbered-exefs-module).
-- After calibration, profile loading opens [the offline friend service](../../../docs/reference/services.md#an-offline-friend-service-over-hipc).
-- The split found 15,957 unique shaders and translated every one to Vulkan. The [Tiger archive reader](../../../docs/reference/shaders.md#foundation-engine-tiger-shader-libraries) supplied 15,846 keys. The executable supplies 98, including the five [unaligned programs](../../../docs/reference/shaders.md#unaligned-nvn-code-and-control-in-an-executable) exercised by the menu. The NROs supply 13.
-- The menu's post-processing needs [Vulkan colour feedback snapshots](../../../docs/reference/rendering.md#vulkan-colour-feedback-reads-a-snapshot) and [the first upload of a CPU-written 3D colour LUT](../../../docs/reference/rendering.md#vulkan-uploads-cpu-written-colour-volumes-at-first-sampling).
-- The opening needs [first-use uploads of CPU-written RGBA8 mip chains](../../../docs/reference/rendering.md#vulkan-uploads-cpu-written-rgba8-mip-chains-at-first-sampling).
+- The game ships the Nintendo SDK in `subsdk1`. The [survey and host lookups search the numbered modules](../../../docs/engine/reference/services.md#sdk-code-in-a-numbered-exefs-module).
+- After calibration, profile loading opens [the offline friend service](../../../docs/engine/reference/services.md#an-offline-friend-service-over-hipc).
+- The split found 15,957 unique shaders and translated every one to Vulkan. The [Tiger archive reader](../../../docs/engine/reference/shaders.md#foundation-engine-tiger-shader-libraries) supplied 15,846 keys. The executable supplies 98, including the five [unaligned programs](../../../docs/engine/reference/shaders.md#unaligned-nvn-code-and-control-in-an-executable) exercised by the menu. The NROs supply 13.
+- The menu's post-processing needs [Vulkan colour feedback snapshots](../../../docs/engine/reference/rendering.md#vulkan-colour-feedback-reads-a-snapshot) and [the first upload of a CPU-written 3D colour LUT](../../../docs/engine/reference/rendering.md#vulkan-uploads-cpu-written-colour-volumes-at-first-sampling).
+- The opening needs [first-use uploads of CPU-written RGBA8 mip chains](../../../docs/engine/reference/rendering.md#vulkan-uploads-cpu-written-rgba8-mip-chains-at-first-sampling).

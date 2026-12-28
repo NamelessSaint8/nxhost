@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 # Android shader build: a game's Switch shaders (the package directory shader_split.py writes) → Vulkan SPIR-V + replay reflection, packed into one bundle.
-# The same translator as the Apple chain (dm/gfx/tools/dmsh_xlate_bin, Ryujinx's translator with TargetApi.Vulkan) and the same jobs as dmsh_build.py
+# The same translator as the Apple chain (engine/gfx/tools/dmsh_xlate_bin, Ryujinx's translator with TargetApi.Vulkan) and the same jobs as dmsh_build.py
 # (control section / code area / c1 split, the VertexA + VertexB merge, the profile's answer table), but no MSL: Vulkan takes the SPIR-V as it is.
 # Geometry shaders are translated as Vulkan geometry shaders (the Apple chain emulates them in compute kernels).
 #   DM_GAME=<id> shader_vk.py <package dir> <out bundle> [--jobs N] [--keys k1,k2] [--xlate <dmsh_xlate.dll>] [--capture <dir>]
 # --capture: shaders whose code no game file holds, saved on the device by the Vulkan backend (gfx_vk_shader.c vk_shader_missing: <key>.bin = "DMSC", u32 control length, u32 code length,
 #   control section, code area), translated beside the package's; a file whose content does not hash to its name, or whose key the package has, is left out
-# Bundle (read by dm/android/gfx_vk_shader.c): "DMSV", u32 version, u32 count, then the key-sorted index and payloads.
+# Bundle (read by engine/android/gfx_vk_shader.c): "DMSV", u32 version, u32 count, then the key-sorted index and payloads.
 # Each entry holds a u64 key, u32 stage, SPIR-V offset and u32 length, reflection offset and u32 length, and u32 flags.
 # Version 1 has u32 offsets. Version 2 has u64 offsets for bundles of 4 GiB or more.
 import argparse, collections, collections.abc, concurrent.futures as cf, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
@@ -35,7 +35,7 @@ ap.add_argument('--jobs', type=int, default=os.cpu_count() or 8)
 ap.add_argument('--keys', default='')
 ap.add_argument('--dotnet', default=os.environ.get('DOTNET', 'dotnet'))
 ap.add_argument('--capture', help='a folder of shaders captured at run time on the device (<key>.bin)')
-ap.add_argument('--xlate', help="the translator (dmsh_xlate.dll) to run (default: the iOS chain's dm/gfx/tools/dmsh_xlate_bin; the porter builds one from the in-repo source)")
+ap.add_argument('--xlate', help="the translator (dmsh_xlate.dll) to run (default: the iOS chain's engine/gfx/tools/dmsh_xlate_bin; the porter builds one from the in-repo source)")
 ap.add_argument('--virtual-atlas', action='store_true', help='opt-in checked 2D-array atlas sampling, including fragment implicit LOD and queries; unsupported accesses fail')
 ap.add_argument('--ampere-attribute-bridge', action='store_true', help='carry NVN2 raw per-vertex attributes through a Vulkan geometry stage')
 ap.add_argument('--nvn2-ubo-handles', action='store_true', help='NVN2: resolve fixed compute-pool handles through their uniform-buffer bindings, and read the 1D fetches of graphics handles in the uniform buffer as texel buffers')
@@ -469,7 +469,7 @@ def classify(stage, b, res):
             return e
     e.update(kind='?'); return e
 
-# Binary reflection (dm/android/gfx_vk.h dmsv_refl / dmsv_bind): header {u32 nbind, u32 c1_len, u32 local[3]}, nbind × 20-byte bindings, then c1.
+# Binary reflection (engine/android/gfx_vk.h dmsv_refl / dmsv_bind): header {u32 nbind, u32 c1_len, u32 local[3]}, nbind × 20-byte bindings, then c1.
 # binding: u8 kind, u8 desc (descriptor type), u8 dim (SPIR-V Dim, 0xff none), u8 flags (1 arrayed, 2 multisampled, 4 written), u16 binding, u16 count,
 #          i16 reg, u8 samp (sampler source), u8 fmt (SPIR-V image format), i32 off, i32 samp_arg
 KIND = {'support': 0, 'cbuf': 1, 'c1': 2, 'drvcb': 3, 'sbuf': 4, 'ubo_ptr': 5, 'sbuf_ubo': 6, 'tex': 7, 'tbuf': 8, 'img': 9, 'img_tbuf': 10, 'tex_c2a': 11,
@@ -719,7 +719,7 @@ def main():
                 spvs[k] = optimized;hmma_modules += 1;hmma_calls += count
     if hmma_modules: print(f'HMMA vector gathers: {hmma_calls} calls in {hmma_modules} compute modules (two retained tiles)',flush=True)
     # A vertex shader gets the outputs its paired pixel shaders read but it does not write: NVN lets the pixel stage read an unwritten attribute (it reads
-    # 0,0,0,1), Vulkan refuses to link the pair. dmsh_build.py vs_pad does the same for the Mac chain on MSL text; here it is the SPIR-V (dm/android/tools/
+    # 0,0,0,1), Vulkan refuses to link the pair. dmsh_build.py vs_pad does the same for the Mac chain on MSL text; here it is the SPIR-V (engine/android/tools/
     # dmsv_pad.py). The pairs are the profile's shader_pairs.tsv, which the split writes from each BNSH variation.
     pairs = collections.defaultdict(list)
     if GAME.table('shader_pairs.tsv').exists():

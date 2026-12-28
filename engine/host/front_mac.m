@@ -488,7 +488,7 @@ static NSString *cheat_row_title(int i) {
     return n;
 }
 
-// The row's tooltip: the title, the meta file's note (how scripts/cheat_anchor.py compiled it), what a host-only or a
+// The row's tooltip: the title, the meta file's note (how devtools/cheat_anchor.py compiled it), what a host-only or a
 // one-pass cheat does
 static NSString *cheat_row_tip(int i) {
     NSMutableString *t = [cheat_row_title(i) mutableCopy];
@@ -1144,11 +1144,11 @@ static NSArray<NSURL *> *found_cheat_files(NSString *build) {
     });
 }
 
-// Copy Command: the command that compiles an anchored source for this build (scripts/cheat_anchor.py, run from the
+// Copy Command: the command that compiles an anchored source for this build (devtools/cheat_anchor.py, run from the
 // nxnative repository's folder; the build's ExeFS/main is the one the NSP script extracted), paths quoted for the shell
 - (void)copyCompile:(NSButton *)b {
     NSString *dir = engine_str(dm_cheats_dir_path());
-    NSString *cmd = [NSString stringWithFormat:@"python3 scripts/cheat_anchor.py compile %@ --nso '<the ExeFS/main of build %@>' -o %@",
+    NSString *cmd = [NSString stringWithFormat:@"python3 devtools/cheat_anchor.py compile %@ --nso '<the ExeFS/main of build %@>' -o %@",
                      shell_quote([dir stringByAppendingPathComponent:engine_str(dm_cheats_source((int)b.tag))]), engine_str(dm_cheats_build()), shell_quote(dir)];
     [NSPasteboard.generalPasteboard clearContents];
     [NSPasteboard.generalPasteboard setString:cmd forType:NSPasteboardTypeString];
@@ -1322,7 +1322,7 @@ void front_run(void (*guest)(void)) {
               LOG("front end: mouse look (DM_MOUSE=look): relative motion is the right stick, left/right/middle = R/ZL/ZR, Esc releases the pointer");
           } }
         [NSApp activateIgnoringOtherApps:YES];
-        // A host another process starts (scripts/regress.py) is not activated (its focus state stays 2), so its window opened wherever it landed in the window order, and behind
+        // A host another process starts (devtools/regress.py) is not activated (its focus state stays 2), so its window opened wherever it landed in the window order, and behind
         // another app's window macOS fires its display link about once a second: Breath of the Wild stepped up to 3 vsyncs at boot and never came back (20 fps runs).
         // DM_WINDOW_TOP=1 orders it in front without activation and keeps it above other apps' windows; the log names every change of the window's visibility either way
         if (getenv("DM_WINDOW_TOP") && atoi(getenv("DM_WINDOW_TOP"))) { win.level = NSFloatingWindowLevel; [win orderFrontRegardless]; LOG("front end: window kept in front (DM_WINDOW_TOP)"); }

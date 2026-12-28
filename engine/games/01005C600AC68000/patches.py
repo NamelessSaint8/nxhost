@@ -1,5 +1,5 @@
-# Valkyria Chronicles 4 (01005C600AC68000): the rewriter's patches of this game's own builds. dm/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
-# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in dm/tools/sdk_patches.py
+# Valkyria Chronicles 4 (01005C600AC68000): the rewriter's patches of this game's own builds. engine/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
+# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in engine/tools/sdk_patches.py
 from nso_asm import ADRP, B
 
 # Valkyria Chronicles 4 1.0.0: threads that have to do their work. The game's own thread layer (a Win32 _beginthreadex look-alike, main+0x591590) keeps a state per thread: 1 created, 2 started, 3 closed.
@@ -60,7 +60,7 @@ def frame_step(ctx):
 
 FRAME_STEP = {'3758602aa47add37a4a44b2ec770adce': frame_step}
 
-# How general each patch is and could be (dm/tools/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'thread entry: the check that skips a thread already joined', 'now': 'build', 'goal': 'game', 'purpose': 'race',

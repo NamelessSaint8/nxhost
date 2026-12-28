@@ -9,14 +9,14 @@
 # (Donkey Kong Bananza 458752 drops 42 base files, among them the Product.100 tables its Product.200 ones replace).
 # Writes, under the build folder (<dump folder>/<title ID>_build unless --work-dir names another):
 #   extract/v<version>/ExeFS/   the newest version's code modules (APFS clones, or copies on another volume)
-#   extract/v<version>/RomFS.img   its RomFS as one image (dm/tools/romfs_image.py: the host's DM_ROMFS, the IPA's romfs.img)
+#   extract/v<version>/RomFS.img   its RomFS as one image (engine/tools/romfs_image.py: the host's DM_ROMFS, the IPA's romfs.img)
 #   aoc/<index>.img   each DLC's RomFS (index = DLC title ID − base title ID − 0x1000), the host's DM_AOC_DIR
 # A dump has no control data, so there is no control.nacp or icon.jpg beside them, as there is after nx_extract.
 # The title ID is the program ID in main.npdm. A repeat run keeps code modules that are the same and an image whose source tree, packer and image are unchanged (romfs_image.py --reuse).
 # Usage: pack_dump.py <dump folder> [--version N] [--work-dir DIR]   (exit 1 on error)
 import argparse, filecmp, shutil, struct, subprocess, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'dm/tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'engine/tools'))
 import romfs_image
 
 

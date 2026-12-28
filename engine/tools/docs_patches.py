@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-# Writes docs/agents/game-patches.md, the index of game-specific code: per game, the rewriter's patches of its builds (CUTS, OBS, FRAME_STEP sites, MATCH_CUTS and CAPABILITIES of its
-# dm/games/<id>/patches.py, with each patch's reason), the host's rows keyed by its build IDs (32-hex string literals in dm/host and dm/gfx), and each patch's binding (below); then the SDK
-# cuts of dm/tools/sdk_patches.py by sdk build and the games that ship it, the SDK-wide function-matched rules, translator rules keyed by a shader's code hash, and the profile keys that switch
+# Writes docs/engine/agents/game-patches.md, the index of game-specific code: per game, the rewriter's patches of its builds (CUTS, OBS, FRAME_STEP sites, MATCH_CUTS and CAPABILITIES of its
+# engine/games/<id>/patches.py, with each patch's reason), the host's rows keyed by its build IDs (32-hex string literals in engine/host and engine/gfx), and each patch's binding (below); then the SDK
+# cuts of engine/tools/sdk_patches.py by sdk build and the games that ship it, the SDK-wide function-matched rules, translator rules keyed by a shader's code hash, and the profile keys that switch
 # host behaviour away from their default, with the games that set them. The gaps (patches bound tighter than they could be) are listed first: the work list. Frame-step sites are found by running each
 # FRAME_STEP function against a recording context (no game files). Run it after changing a patch file, a build-keyed host table or a profile key; --check only reports whether the page is
-# current (dm/tools/tests/test_docs.py runs it).
+# current (engine/tools/tests/test_docs.py runs it).
 # Usage: docs_patches.py [--check]
 import importlib.util, re, subprocess, sys, pathlib, types
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(REPO / 'dm/tools')); sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'engine/tools')); sys.path.insert(0, str(REPO / 'engine/games'))
 import game   # noqa: E402
 
-OUT = REPO / 'docs' / 'agents' / 'game-patches.md'
-SDK = REPO / 'dm/tools/sdk_patches.py'
-HOST = ['dm/host', 'dm/gfx', 'dm/ios']   # tracked files only: dm/host/gen and other build output are git-ignored
+OUT = REPO / 'docs/engine/agents' / 'game-patches.md'
+SDK = REPO / 'engine/tools/sdk_patches.py'
+HOST = ['engine/host', 'engine/gfx', 'engine/ios']   # tracked files only: engine/host/gen and other build output are git-ignored
 HOST_EXT = ('.c', '.m', '.mm', '.h', '.swift')
 # What a build-keyed host table does (the table's name in the source; a row of another table is listed under its own name)
 TABLES = {'k_locks': 'engine frame limit set to fps_target', 'k_ue': "Unreal's allocator on a host malloc zone", 'k_nier_dr': 'frame interval and dynamic-resolution floor'}
@@ -137,7 +137,7 @@ def classify(table, *keys):   # the entry of the first row whose keys each match
 
 
 def rel(p): return p.relative_to(REPO).as_posix()
-def link(p, line=None): return f'[{p.name}{f":{line}" if line else ""}](../../{rel(p)}{f"#L{line}" if line else ""})'
+def link(p, line=None): return f'[{p.name}{f":{line}" if line else ""}](../../../{rel(p)}{f"#L{line}" if line else ""})'
 def short(bid): return f'`{bid[:8]}…`'
 def lineno(text, needle): i = text.find(needle); return text.count('\n', 0, i) + 1 if i >= 0 else None
 
@@ -150,7 +150,7 @@ def load(path, n):
 
 
 def games():
-    return [game.Game(d) for d in sorted((REPO / 'dm/games').iterdir()) if (d / 'game.tsv').is_file()]
+    return [game.Game(d) for d in sorted((REPO / 'engine/games').iterdir()) if (d / 'game.tsv').is_file()]
 
 
 def build_rows(gs):   # {build ID: [(game, display version, module)]}
@@ -193,7 +193,7 @@ def host_rows(builds):   # {build ID: [(file, line, what)]}: rows and checks of 
 
 def shader_rules():   # (file, line, comment) of translator rules keyed by a shader's code hash (64-hex literals in the C# tools)
     out = []
-    for p in sorted((REPO / 'dm/gfx/tools').rglob('*.cs')):
+    for p in sorted((REPO / 'engine/gfx/tools').rglob('*.cs')):
         lines = p.read_text(errors='replace').split('\n')
         for n, line in enumerate(lines, 1):
             if not re.search(r'"[0-9A-Fa-f]{64}"', line): continue
@@ -210,7 +210,7 @@ def shader_rules():   # (file, line, comment) of translator rules keyed by a sha
 
 
 def switches(gs):   # [(key, value, [games])] of every profile key set away from its default in game.py
-    src = (REPO / 'dm/games/game.py').read_text(); src = src[src.find('def header('):]; src = re.split(r'\n(?=\S)', src)[0]   # the keys the host's header takes (to the next top-level line)
+    src = (REPO / 'engine/games/game.py').read_text(); src = src[src.find('def header('):]; src = re.split(r'\n(?=\S)', src)[0]   # the keys the host's header takes (to the next top-level line)
     defaults = {}
     for k, d in re.findall(r'g\.(?:get|words)\(\s*[\'"](\w+)[\'"]\s*,\s*[\'"]([^\'"]*)[\'"]\s*\)', src): defaults.setdefault(k, d)
     out = {}
@@ -225,7 +225,7 @@ def switches(gs):   # [(key, value, [games])] of every profile key set away from
 
 DUP = set()
 def name(g): return g.get('name', g.id) + (f' ({g.id})' if g.id in DUP else '')
-def note(g): return f'[{name(g)}](../../dm/games/{g.id}/README.md)'
+def note(g): return f'[{name(g)}](../../../engine/games/{g.id}/README.md)'
 
 
 def version(builds, bid, owner=None):   # "1.4.3 main" from the build rows (of the owning profile first)
@@ -236,7 +236,7 @@ def version(builds, bid, owner=None):   # "1.4.3 main" from the build rows (of t
 def page():
     gs = games(); names = [g.get('name', g.id) for g in gs]; DUP.update(g.id for g in gs if names.count(g.get('name', g.id)) > 1)
     gs.sort(key=lambda g: name(g).casefold()); builds = build_rows(gs); host = host_rows(builds)
-    files = {p.parent.name: p for p in sorted((REPO / 'dm/games').glob('*/patches.py'))}
+    files = {p.parent.name: p for p in sorted((REPO / 'engine/games').glob('*/patches.py'))}
     mods = {gid: load(p, n) for n, (gid, p) in enumerate(files.items())}
     sdk = load(SDK, 'sdk'); sdk_text = SDK.read_text()
     host_games = {}
@@ -335,11 +335,11 @@ def page():
     assert len(rule_lines) == n_rules, f'sdk_patches.py MATCH_CUTS: {len(rule_lines)} commented rules of {n_rules}'
 
     L = ['# Game-specific patches', '',
-         'Every piece of code that runs for one game and not the others: the rewriter\'s patches of a game\'s builds (`dm/games/<id>/patches.py`, keyed by NSO build ID: '
+         'Every piece of code that runs for one game and not the others: the rewriter\'s patches of a game\'s builds (`engine/games/<id>/patches.py`, keyed by NSO build ID: '
          '[rewriter](../reference/rewriter.md)), the host\'s rows keyed by a game\'s build ID, the SDK cuts of the Nintendo SDK builds the games ship, translator rules keyed by one '
          'shader\'s code, and the profile keys that switch host behaviour. Each patch\'s reason is the one in its source; why it is needed, and what was measured, is in the game\'s note. '
          'Each patch states its binding: what it depends on now, the loosest it could depend on (its goal), its purpose and why ([Binding](#binding)); the [gaps](#gaps) are the work list. '
-         'Offsets are from the module\'s start. Generated by `dm/tools/docs_patches.py` from those sources (a patch file\'s `BINDING`; the host rows\', translator rules\' and profile '
+         'Offsets are from the module\'s start. Generated by `engine/tools/docs_patches.py` from those sources (a patch file\'s `BINDING`; the host rows\', translator rules\' and profile '
          'switches\' entries in `docs_patches.py`): change the source, then run it.', '',
          '## Binding', '',
          'A patch\'s binding is what its correctness is anchored to, from the loosest. A patch is good design when its binding is the loosest that is correct (AGENTS.md prefers general '
@@ -374,7 +374,7 @@ def page():
          '## Translator rules keyed by a shader\'s code', '',
          *[f'- {link(p, n)}: {c} (**{arrow(e)}**, {status(e)}: {e["why"]})' for p, n, c, e in shaders], '',
          '## Profile switches', '',
-         'Profile keys (`game.tsv`) whose value changes what the host does, set away from their default ([keys](../../dm/games/README.md)); the rarest first. Sizes, layouts and the '
+         'Profile keys (`game.tsv`) whose value changes what the host does, set away from their default ([keys](../../../engine/games/README.md)); the rarest first. Sizes, layouts and the '
          'controller layout are left out.', '',
          '| Key and value | Games | Binding | Why |', '|---|---|---|---|',
          *[f'| `{k} {v}` | {", ".join(note(g) for g in gl)} | {arrow(e)}, {status(e)} | {e["why"]} |' for k, v, gl, e in sw], '']
@@ -389,7 +389,7 @@ def slug(h):
 if __name__ == '__main__':
     text = page()
     if '--check' in sys.argv[1:]:
-        if OUT.read_text() != text: sys.exit(f'{rel(OUT)} is out of date: run dm/tools/docs_patches.py')
+        if OUT.read_text() != text: sys.exit(f'{rel(OUT)} is out of date: run engine/tools/docs_patches.py')
         print(f'{rel(OUT)} is current')
     else:
         OUT.write_text(text)

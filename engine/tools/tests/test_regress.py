@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# scripts/regress.py: the parts that need no game, GPU or git revision: the MSL interface reader (GitHub issue #283), the [RED] normalization, the routes, and the comparisons
+# devtools/regress.py: the parts that need no game, GPU or git revision: the MSL interface reader (GitHub issue #283), the [RED] normalization, the routes, and the comparisons
 import importlib.util, json, tempfile, unittest
 from contextlib import ExitStack
 from pathlib import Path
@@ -7,7 +7,7 @@ from types import SimpleNamespace as NS
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('regress', REPO / 'scripts/regress.py')
+spec = importlib.util.spec_from_file_location('regress', REPO / 'devtools/regress.py')
 assert spec is not None and spec.loader is not None
 regress = importlib.util.module_from_spec(spec); spec.loader.exec_module(regress)
 
@@ -54,7 +54,7 @@ class Regress(unittest.TestCase):
         env = {k: v for k, v in regress.os.environ.items() if k not in ('REGRESS_ROOT', 'REGRESS_GAMES')}
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            command = [regress.sys.executable, REPO / 'scripts/regress.py']
+            command = [regress.sys.executable, REPO / 'devtools/regress.py']
             result = regress.sh([*command, 'impact', 'HEAD..HEAD'], cwd=root, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('## regress.py impact', result.stdout)
@@ -72,7 +72,7 @@ class Regress(unittest.TestCase):
     def test_game_commands_require_machine_paths(self):
         env = dict(regress.os.environ, REGRESS_ROOT='', REGRESS_GAMES='')
         with tempfile.TemporaryDirectory() as td:
-            command = [regress.sys.executable, REPO / 'scripts/regress.py']
+            command = [regress.sys.executable, REPO / 'devtools/regress.py']
             for cmd in ('baseline', 'check', 'chain', 'usage', 'list'):
                 with self.subTest(cmd=cmd):
                     result = regress.sh([*command, cmd], cwd=td, env=env)
@@ -109,7 +109,7 @@ class Regress(unittest.TestCase):
                  f'[dm] [nvn-mtl] [RED] failed to load shader 3470b30952386168_b: cannot open {lib}/3470b30952386168_b.metallib')
         self.assertEqual([regress.normalize_red(m) for m in regress.red_messages(fused)], [M, M])   # two threads' messages on one line (LOG before the stream lock)
         self.assertEqual(regress.normalize_red('[dm] [nvn-mtl] [RED] failed to load shader 7ae4bdc2749fd127_b: no reflection json'), M)
-        self.assertEqual(regress.normalize_red('[dm] [nvn-mtl] [RED] shader 607bd409ec4ee6e4 (pixel) failed to load: build the shaders with dm/gfx/tools/dmsh_build.py first'), M)
+        self.assertEqual(regress.normalize_red('[dm] [nvn-mtl] [RED] shader 607bd409ec4ee6e4 (pixel) failed to load: build the shaders with engine/gfx/tools/dmsh_build.py first'), M)
         # a library Metal could not load is not a missing one; a key with a suffix is still a key
         self.assertEqual(regress.normalize_red('[dm] [nvn-mtl] [RED] failed to load shader 7ae4bdc2749fd127_b: Function main0 has a deserialization error'),
                          'failed to load shader <key>_b: Function main# has a deserialization error')
@@ -148,7 +148,7 @@ class Regress(unittest.TestCase):
                 self.assertIsNone(regress.hang_evidence(NS(pid=4242), cwd))
 
     def test_routes(self):   # every profile's smoke.tsv reads
-        for f in (REPO / 'dm/games').glob('*/smoke.tsv'):
+        for f in (REPO / 'engine/games').glob('*/smoke.tsv'):
             r = regress.read_route(f)
             self.assertTrue(r['secs'] > 0 and r['quick'] > 0, f)
             self.assertIsInstance(r['keys'], str, f)   # title-screen routes need no input
@@ -385,18 +385,18 @@ class Regress(unittest.TestCase):
             self.assertEqual(regress.heavy_jobs(), [f'{pid} {cmd}' for pid, _, _, _, cmd in jobs[1:]])
 
     def test_heavy_jobs_recognizes_harness_descendants_outside_shared_root(self):
-        processes = '100 1 S 0.0 python3 /source/scripts/regress.py check\n101 100 S 0.0 python3 /trees/dmsh_build.py\n102 101 R 90.0 metal /games/title-work/regress/tmp/shader.metal\n103 1 R 90.0 metal /another/build.metal\n104 100 R 90.0 make dmhost\n'
+        processes = '100 1 S 0.0 python3 /source/devtools/regress.py check\n101 100 S 0.0 python3 /trees/dmsh_build.py\n102 101 R 90.0 metal /games/title-work/regress/tmp/shader.metal\n103 1 R 90.0 metal /another/build.metal\n104 100 R 90.0 make dmhost\n'
         with patch.object(regress, 'sh', return_value=NS(stdout=processes)), patch.object(regress.os, 'getpid', return_value=200):
             self.assertEqual(regress.heavy_jobs(), ['103 metal /another/build.metal', '104 make dmhost'])
 
     def test_build_profile_runs_only_when_derived_or_unported(self):
-        # A provisional profile the NSP script left from before the game's profile was added must not shadow dm/games' (it lacked OCTOPATH TRAVELER 0's tex_dyn_slots and fps_target)
+        # A provisional profile the NSP script left from before the game's profile was added must not shadow engine/games' (it lacked OCTOPATH TRAVELER 0's tex_dyn_slots and fps_target)
         with tempfile.TemporaryDirectory() as td, patch.object(regress, 'REPO', Path(td) / 'repo'):
             root, gid = Path(td), '0123456789ABCDEF'
             build = root / f'{gid}_build'; (build / 'profile' / gid).mkdir(parents=True); (build / 'profile' / gid / 'game.tsv').write_text('# Provisional game profile\n')
-            self.assertTrue(regress.Game(root, build).derived)                       # no profile in dm/games: the provisional one
-            (root / 'repo/dm/games' / gid).mkdir(parents=True); (root / 'repo/dm/games' / gid / 'game.tsv').write_text('title_id\t' + gid + '\n')
-            self.assertFalse(regress.Game(root, build).derived)                      # a profile in dm/games: it runs, not the leftover guesses
+            self.assertTrue(regress.Game(root, build).derived)                       # no profile in engine/games: the provisional one
+            (root / 'repo/engine/games' / gid).mkdir(parents=True); (root / 'repo/engine/games' / gid / 'game.tsv').write_text('title_id\t' + gid + '\n')
+            self.assertFalse(regress.Game(root, build).derived)                      # a profile in engine/games: it runs, not the leftover guesses
             (build / 'profile' / f'{gid}.derived.key').write_text('key\n')
             self.assertTrue(regress.Game(root, build).derived)                       # derived from it for another version
 
@@ -419,7 +419,7 @@ class Regress(unittest.TestCase):
 
     def test_vk_chain_key_tracks_selected_converter_content(self):
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td); tools = root / 'dm/gfx/tools'; tools.mkdir(parents=True)
+            root = Path(td); tools = root / 'engine/gfx/tools'; tools.mkdir(parents=True)
             bundled = tools / 'spirv_cross_bin/spirv-cross'; bundled.parent.mkdir()
             bundled.write_bytes(b'bundled converter')
             selected = root / 'override'; selected.write_bytes(b'converter A'); selected.chmod(0o755)
@@ -477,7 +477,7 @@ class Regress(unittest.TestCase):
             root = Path(td); folder = root / 'nsp'; folder.mkdir()
             build = folder / ('0' * 16 + '_build'); build.mkdir()
             tree = NS(path=root / 'tree', id='tree')
-            source = tree.path / 'dm/games' / ('0' * 16); source.mkdir(parents=True)
+            source = tree.path / 'engine/games' / ('0' * 16); source.mkdir(parents=True)
             (source / 'game.tsv').write_text('depth_mode\tgl\n')
             g = regress.Game(folder, build)
             prof = g.profile_dir(tree)
@@ -521,7 +521,7 @@ class Regress(unittest.TestCase):
 
     def test_vk_build_records_failure_even_without_generated_shaders(self):
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td); tool = root / 'dm/gfx/tools/vk_shaders.py'; tool.parent.mkdir(parents=True)
+            root = Path(td); tool = root / 'engine/gfx/tools/vk_shaders.py'; tool.parent.mkdir(parents=True)
             tool.write_text('raise SystemExit(1)\n')
             g = NS(id='game', folder=root, build=root, kind='vk', env=lambda tree: dict(regress.os.environ), shader_roots=list)
             with patch.object(regress, 'chain_key', return_value=('version', 'inputs', 'key')):
@@ -548,10 +548,10 @@ class Regress(unittest.TestCase):
 
 
 class Validated(unittest.TestCase):
-    """--record: dm/games/<id>/validated.tsv, the chain a game was last green on"""
+    """--record: engine/games/<id>/validated.tsv, the chain a game was last green on"""
     def run_record(self, td, status, record=True, dirty=False, mode='quick', smoke=True, chain='aaaa11112222', runs=None, command='check', derived=False):
-        games = Path(td) / 'dm/games'; (games / 'g1').mkdir(parents=True, exist_ok=True)
-        head = Path(td) / 'dm/gfx/nvn'; head.mkdir(parents=True, exist_ok=True)
+        games = Path(td) / 'engine/games'; (games / 'g1').mkdir(parents=True, exist_ok=True)
+        head = Path(td) / 'engine/gfx/nvn'; head.mkdir(parents=True, exist_ok=True)
         (head / 'dmsh_chain.h').write_text(f'#define DMSH_CHAIN "{chain}"\n')
         route = {'reach': (120, 5), 'shots': [4]}
         green = {'exit': None, 'max_frame': 180, 'reached': True, 'secs': 6, 'shots': {'4': {'dhash': '0123456789abcdef', 'rgb16': '00' * 768}}}
@@ -658,7 +658,7 @@ class Validated(unittest.TestCase):
     def test_validation_metadata_does_not_change_profile_inputs(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            prof = root / 'dm/games/g1'; prof.mkdir(parents=True)
+            prof = root / 'engine/games/g1'; prof.mkdir(parents=True)
             (prof / 'game.tsv').write_text('name\tgame\n')
             g = NS(id='g1', folder=root / 'nsp', derived=False)
             first = regress.Game.profile_dir(g, NS(path=root))
@@ -676,7 +676,7 @@ class Validated(unittest.TestCase):
             with patch.object(regress, 'REPO', Path(td)):
                 self.assertIn('quick chain aaaa11112222 (current)', regress.validated_text('g1'))
                 self.assertEqual(regress.validated_text('nobody'), 'never recorded')
-                (Path(td) / 'dm/gfx/nvn/dmsh_chain.h').write_text('#define DMSH_CHAIN "dddd77778888"\n')
+                (Path(td) / 'engine/gfx/nvn/dmsh_chain.h').write_text('#define DMSH_CHAIN "dddd77778888"\n')
                 self.assertIn('(old, now dddd77778888)', regress.validated_text('g1'))
                 g = NS(id='g1', name='n', kind='nvn', ver='1', folder=Path(td), route=lambda: None)
                 with patch.object(regress, 'find_games', return_value=[g]), patch.object(regress, 'say') as say:
@@ -684,7 +684,7 @@ class Validated(unittest.TestCase):
                 self.assertIn('green: quick chain aaaa11112222 (old', say.call_args.args[0])
 
     def test_profiles_validated_files_read(self):
-        for f in (REPO / 'dm/games').glob('*/validated.tsv'):
+        for f in (REPO / 'engine/games').glob('*/validated.tsv'):
             for mode, row in regress.read_validated(f).items():
                 self.assertIn(mode, ('quick', 'full'), f)
                 self.assertTrue(row.get('chain') and row.get('commit') and row.get('date'), f)

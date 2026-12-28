@@ -1957,7 +1957,7 @@ static int texture_id(const dmsv_bind *b, uint64_t handle) {
     return (int)id;
 }
 static uint32_t g_dispatch[3], g_draw_binst;static uint64_t g_dispatch_ind;
-#define SB_ALIGN 256   // storage buffers are bound from this boundary below their address (dm/android/tools/shader_vk.py SB_ALIGN, which the shaders were translated for)
+#define SB_ALIGN 256   // storage buffers are bound from this boundary below their address (engine/android/tools/shader_vk.py SB_ALIGN, which the shaders were translated for)
 static void drv_segment(int st, int bank, uint8_t *d) {
     memset(d, 0, 0x1000);
     if(((unsigned)bank - DMSH_PUSH_BANK < DMSH_PUSH_BANKS)){memcpy(d,S.push[bank-DMSH_PUSH_BANK][st==5],DMSH_PUSH_SIZE);return;}

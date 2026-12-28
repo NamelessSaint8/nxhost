@@ -340,10 +340,10 @@ class Patches(unittest.TestCase):
         # the NSP script's summary of what modules of unregistered builds kept (report_fix_coverage)
         import importlib.util as iu
         repo = TOOLS.parents[1]
-        sys.path.insert(0, str(repo / 'dm/games'))
-        spec = iu.spec_from_file_location('build_ipa_from_nsp', repo / 'scripts/build_ipa_from_nsp.py'); assert spec and spec.loader
+        sys.path.insert(0, str(repo / 'engine/games'))
+        spec = iu.spec_from_file_location('build_ipa_from_nsp', repo / 'porttools/build_ipa_from_nsp.py'); assert spec and spec.loader
         nsp = iu.module_from_spec(spec); spec.loader.exec_module(nsp)
-        reg = type('Reg', (), {'dir': Path('/repo/dm/games/0100000000000001')})()
+        reg = type('Reg', (), {'dir': Path('/repo/engine/games/0100000000000001')})()
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
             (out / 'main.match.tsv').write_text('# main\nregistered\t' + 'ab' * 16 + '\t13.0.5\t11\n')

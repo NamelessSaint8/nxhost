@@ -1,6 +1,6 @@
 // Geometry assembly, GPU strip compaction, and production capture/compute/raster replay.
 #include "../nvn/nvn_mtl.m"
-#include "host_msl_gen.h"   // the geometry packing source (dm/gfx/msl/geo_pack.metal), which these tests extend
+#include "host_msl_gen.h"   // the geometry packing source (engine/gfx/msl/geo_pack.metal), which these tests extend
 void *front_metal_layer(void) { return NULL; }
 module_t *module_of(const void *p) { (void)p; return NULL; }
 module_t *g_mod; int g_nmod;

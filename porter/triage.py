@@ -11,7 +11,7 @@ from porter.upstream import BuildError, PROG, nsp
 
 
 def _game_of(work, title_id):
-    sys.path.insert(0, str(paths.NXNATIVE / 'dm/games'))
+    sys.path.insert(0, str(paths.SRC / 'engine/games'))
     import game as gamemod
     for cand in (work / 'profile' / title_id, work / f'{title_id}_survey' / 'provisional' / title_id):
         if (cand / 'game.tsv').is_file(): return gamemod.Game(cand)
@@ -76,7 +76,7 @@ def triage(folder, device='', runs=3, secs=45, title_id=''):
     for i in range(runs):
         log = logs / f'triage_{i}.log'
         t0 = time.time()
-        rc = nsp.boot_android(paths.NXNATIVE, build / 'extract' / ver, patched, build, env, logs, g, secs, lambda: False, log)
+        rc = nsp.boot_android(paths.SRC, build / 'extract' / ver, patched, build, env, logs, g, secs, lambda: False, log)
         text = log.read_text(errors='replace')
         one, key = _outcome(text)
         hist[key] += 1

@@ -10,9 +10,9 @@ Status: brought up on the Mac on 2026-10-31: the logos and the opening movie, th
 |---|---|---|
 | `depth_mode zero` | `game.tsv` | the game selects near-zero NVN depth; offline pipeline bases must use the matching vertex entry |
 | `fps_target 60` | [`game.tsv`](game.tsv), `hle_fpslock.c` | the host writes 1 into `rhi.SyncInterval`; see [Frame rate](#frame-rate) |
-| FMallocBinned3 constructor call cut, with gate `OBS_UE_MALLOC` | the rewriter's engine-wide rule (`dm/tools/ue_malloc.py`), no build ID | its pools take 37 GB of the engine region; the host's allocator runs Unreal's heap (`hle_uemalloc.c`); see [Memory](#memory) |
-| Engine region given what the alias region has room for, 2.81 GB: gate `OBS_UE_REGION` on the store of its size | the rewriter's engine-wide rule (`dm/tools/ue_region.py`), no build ID; the host's room (`hle_svc.c`) | Unreal's `nninitStartup` reserves 62 GB by default |
-| Node area cut 1 GB → 62 MB, regions aligned to 2 MB | `dm/tools/sdk_patches.py` function-matched cuts (`MATCH_CUTS`), `sdk` build `a5cb2175…` | the same AddressRegionManager as the other Unreal games' SDKs; matched by the code, no fixed address |
+| FMallocBinned3 constructor call cut, with gate `OBS_UE_MALLOC` | the rewriter's engine-wide rule (`engine/tools/ue_malloc.py`), no build ID | its pools take 37 GB of the engine region; the host's allocator runs Unreal's heap (`hle_uemalloc.c`); see [Memory](#memory) |
+| Engine region given what the alias region has room for, 2.81 GB: gate `OBS_UE_REGION` on the store of its size | the rewriter's engine-wide rule (`engine/tools/ue_region.py`), no build ID; the host's room (`hle_svc.c`) | Unreal's `nninitStartup` reserves 62 GB by default |
+| Node area cut 1 GB → 62 MB, regions aligned to 2 MB | `engine/tools/sdk_patches.py` function-matched cuts (`MATCH_CUTS`), `sdk` build `a5cb2175…` | the same AddressRegionManager as the other Unreal games' SDKs; matched by the code, no fixed address |
 | 3.75 GB guest block: `mem_reserve 0xF0000000`, `mem_alias 0xC8000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | DRAGON QUEST VII Reimagined's layout: alias region = node area + the engine region + 256 MB for regions made later; 256 MB stacks, 384 MB heap region |
 | `sys_resource 0x5000000` | `game.tsv` | the NPDM declares 80 MB of system resource |
 | `pad_layout full` | `game.tsv` | the 3D layout (a D-pad and a right stick), as Octopath Traveler II and DRAGON QUEST VII Reimagined. It plays with the controller, so it stays docked (1920x1080) |
@@ -31,9 +31,9 @@ Status: brought up on the Mac on 2026-10-31: the logos and the opening movie, th
 
 ## Files and shaders
 
-- **Resolved: offline depth metadata.** Update 1.1.2 selects near-zero NVN depth in `run/final.log` (through frame 4,500), with no later GL switch. A short isolated boot reproduced the call with matching registered module IDs; evidence is in `01003E601E324000-work/depth-mode-audit/boot-20261031/` beside the NSPs. The profile now declares `depth_mode zero` for the [shared archive mechanism](../../../docs/reference/shaders.md#offline-pipeline-archive-and-profile-depth-disagree). This confirms the input; rebuilt archive acceptance and performance were not retested.
+- **Resolved: offline depth metadata.** Update 1.1.2 selects near-zero NVN depth in `run/final.log` (through frame 4,500), with no later GL switch. A short isolated boot reproduced the call with matching registered module IDs; evidence is in `01003E601E324000-work/depth-mode-audit/boot-20261031/` beside the NSPs. The profile now declares `depth_mode zero` for the [shared archive mechanism](../../../docs/engine/reference/shaders.md#offline-pipeline-archive-and-profile-depth-disagree). This confirms the input; rebuilt archive acceptance and performance were not retested.
 - One pak, `Nicola/Content/Paks/Nicola-Switch_0_P.pak` (7.4 GB, 172,665 files, version 11 with the magic 0xcc from the end, Oodle and Zlib blocks; the profile's `romfs_marker`): the cooked packages, CRIWARE `.awb` banks (BGM, English and Japanese voices) and `.usm` movies, and the two shader code archives. The index is AES-256 encrypted, and so are 41 config files.
-- **Resolved: no window of `main` holds the pak key.** The callback that hands the key to the engine loads two 16-byte literals from separate places and stores them as one; `uepak.py` now reads such keys from the code: [An Unreal pak key split into two 16-byte literals](../../../docs/reference/shaders.md#an-unreal-pak-key-split-into-two-16-byte-literals).
+- **Resolved: no window of `main` holds the pak key.** The callback that hands the key to the engine loads two 16-byte literals from separate places and stores them as one; `uepak.py` now reads such keys from the code: [An Unreal pak key split into two 16-byte literals](../../../docs/engine/reference/shaders.md#an-unreal-pak-key-split-into-two-16-byte-literals).
 - Shaders: `ShaderArchive-Global-SF_GLSL_SWITCH.ushaderbytecode` (1,554 shaders) and `ShaderArchive-Nicola-SF_GLSL_SWITCH.ushaderbytecode` (46,743), stored in the pak, every shader an LZ4 block (`uepak.py` `lz4_shaders`, no host run). 47,298 unique shaders (3,823 vertex, 40,605 pixel, 2,831 compute, 39 geometry); the Mac libraries took 2 h 12 min to compile on the first build.
 - One geometry shader seen in play writes only the layer, and its vertex shader draws with its layer entry points instead (the host's general rule).
 
@@ -43,14 +43,14 @@ Status: brought up on the Mac on 2026-10-31: the logos and the opening movie, th
 
 ## Mac routes
 
-- The work folder's `run/ctl.sh` drives a run started with `DM_CTL` (`wait S` / `snap NAME`), and `run/ab.sh <tag> [VAR=value…]` boots, continues from the autosave in the first slot, presses the stick left for 0.6 s and takes shots before and after (the frame-rate check above): [05, Scripted input](../../../docs/agents/05-debugging.md#scripted-input-and-thread-scheduling).
+- The work folder's `run/ctl.sh` drives a run started with `DM_CTL` (`wait S` / `snap NAME`), and `run/ab.sh <tag> [VAR=value…]` boots, continues from the autosave in the first slot, presses the stick left for 0.6 s and takes shots before and after (the frame-rate check above): [05, Scripted input](../../../docs/engine/agents/05-debugging.md#scripted-input-and-thread-scheduling).
 
 ## Found on this game
 
 General mechanisms used here:
 
-- **An Unreal pak key split into two 16-byte literals in `main`'s code** (`uepak.py` `code_keys`): [An Unreal pak key split into two 16-byte literals](../../../docs/reference/shaders.md#an-unreal-pak-key-split-into-two-16-byte-literals), [01, Compressed RomFS content](../../../docs/agents/01-extract.md#compressed-romfs-content).
-- **Offline depth metadata:** [Offline pipeline archive and profile depth disagree](../../../docs/reference/shaders.md#offline-pipeline-archive-and-profile-depth-disagree).
+- **An Unreal pak key split into two 16-byte literals in `main`'s code** (`uepak.py` `code_keys`): [An Unreal pak key split into two 16-byte literals](../../../docs/engine/reference/shaders.md#an-unreal-pak-key-split-into-two-16-byte-literals), [01, Compressed RomFS content](../../../docs/engine/agents/01-extract.md#compressed-romfs-content).
+- **Offline depth metadata:** [Offline pipeline archive and profile depth disagree](../../../docs/engine/reference/shaders.md#offline-pipeline-archive-and-profile-depth-disagree).
 
 ## Open
 

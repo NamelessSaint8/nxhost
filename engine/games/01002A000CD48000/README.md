@@ -4,7 +4,7 @@ The Android profile uses the Switch 1.0.2 update (`v131072`, main build `061D2A0
 
 ## Build for Android
 
-Put the base NSP (`01002A000CD48000`, `v0`) and the update NSP (`01002A000CD48800`, `v131072`) in one game folder. Use your own `prod.keys` and the Android toolchain from the repository setup. [Repository setup](../../../../README.md#setup-from-the-repository)
+Put the base NSP (`01002A000CD48000`, `v0`) and the update NSP (`01002A000CD48800`, `v131072`) in one game folder. Use your own `prod.keys` and the Android toolchain from the repository setup. [Repository setup](../../../README.md#setup-from-the-repository)
 
 ```sh
 game_dir="/path/to/Resident Evil 6"
@@ -45,7 +45,7 @@ adb shell am start -W -n "$package/android.app.NativeActivity"
 adb shell "grep -m 1 'NX2A host on Android:' '$files/log.txt'"
 ```
 
-The expected version code is `131073`. The APK and private path should start with `/mnt/expand/<adopted UUID>/`. The startup line should give the portable `files` path and the adopted save path. For very large USB transfers you can use the chunked copy procedure. [Dual-volume install procedure](../../../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile)
+The expected version code is `131073`. The APK and private path should start with `/mnt/expand/<adopted UUID>/`. The startup line should give the portable `files` path and the adopted save path. For very large USB transfers you can use the chunked copy procedure. [Dual-volume install procedure](../../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile)
 
 ## Controller and cheats
 
@@ -99,5 +99,5 @@ The port uses the default format handling. Color compression reduced median GPU 
 
 ## Found on this game
 
-- The rewriter now handles the four-way MT Framework dispatch at `main+0x7a352c`. [Offset jump tables with instructions scheduled around the guard](../../../docs/reference/rewriter.md#offset-jump-tables-with-instructions-scheduled-around-the-guard)
-- The rewritten modules occupy 74 MiB. The default 64 MiB used-memory value made startup request a heap larger than the remaining pool. Reporting 78 MiB leaves room for the modules and lets the SDK set its 3.13 GiB heap. [Heap sized from the application pool less used memory](../../../docs/reference/memory.md#heap-sized-from-the-application-pool-less-used-memory)
+- The rewriter now handles the four-way MT Framework dispatch at `main+0x7a352c`. [Offset jump tables with instructions scheduled around the guard](../../../docs/engine/reference/rewriter.md#offset-jump-tables-with-instructions-scheduled-around-the-guard)
+- The rewritten modules occupy 74 MiB. The default 64 MiB used-memory value made startup request a heap larger than the remaining pool. Reporting 78 MiB leaves room for the modules and lets the SDK set its 3.13 GiB heap. [Heap sized from the application pool less used memory](../../../docs/engine/reference/memory.md#heap-sized-from-the-application-pool-less-used-memory)

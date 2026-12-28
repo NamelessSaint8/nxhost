@@ -1,4 +1,4 @@
-# The shader library ABI for the chain's Python tools: the values of dm/gfx/nvn/dmsh_abi.h, the one place the driver segment layout and the binding kinds are written down,
+# The shader library ABI for the chain's Python tools: the values of engine/gfx/nvn/dmsh_abi.h, the one place the driver segment layout and the binding kinds are written down,
 # which the host compiles in. Each "#define DMSH_<NAME> <value>" becomes the attribute <NAME> of this module (dmsh_abi.C2_TEX, dmsh_abi.KIND_CBUF), an int or a str; VALUES holds them all.
 # The reader takes only the form the header's top comment describes and stops on any other line, so a value it cannot read never silently goes missing.
 # Part of the translation chain (dmsh_chain.py FILES), with the header.

@@ -7,10 +7,10 @@ Update 13.0.5 (`v2031616`) over the base game, with its 99 DLC licences; SDK 8.2
 | Setting | Where | Why |
 |---|---|---|
 | Engine region 62 GB → 4 GB (11 instructions) | [`patches.py`](patches.py), `main` `21450c64…`; for other builds the same cuts as one function-matched patch of four functions (`MATCH_CUTS`) | the game aborts in its static initialisers when its 62 GB address region fails; see [Memory](#memory) |
-| Node area 1 GB → 62 MB, regions of 4 MB and more aligned to 2 MB (SDK 20's) | `dm/tools/sdk_patches.py` SDK-wide rules, `sdk` build `5fd4f531…` (`sdk+0x336b50` / `+0x336bf0`, `+0x336d54` / `+0x336d5c` / `+0x336d60`) | with them the cut region starts 64 MB into the alias region instead of 1.95 GB |
+| Node area 1 GB → 62 MB, regions of 4 MB and more aligned to 2 MB (SDK 20's) | `engine/tools/sdk_patches.py` SDK-wide rules, `sdk` build `5fd4f531…` (`sdk+0x336b50` / `+0x336bf0`, `+0x336d54` / `+0x336d5c` / `+0x336d60`) | with them the cut region starts 64 MB into the alias region instead of 1.95 GB |
 | 5 GB guest layout: `mem_reserve 0x140000000`, `mem_alias 0x118000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | [`game.tsv`](game.tsv) | a 4.375 GB alias region, where the game maps its memory itself |
 | `sys_resource 0x1000000` | `game.tsv` | the NPDM declares 16 MB of system resource (virtual address memory); `main` never sets a heap |
-| NRO modules | `dm/tools/nro_collect.py` (`nro.tsv`), `loader.c` "NRO modules", `hle_ro.c`, `gen_embed.py` | the fighter, item and common scripts; see [Fighter code at run time](#fighter-code-at-run-time) |
+| NRO modules | `engine/tools/nro_collect.py` (`nro.tsv`), `loader.c` "NRO modules", `hle_ro.c`, `gen_embed.py` | the fighter, item and common scripts; see [Fighter code at run time](#fighter-code-at-run-time) |
 
 No `pad_layout` key (the iPhone pad starts in the 3D layout).
 
@@ -24,7 +24,7 @@ No `pad_layout` key (the iPhone pad starts in the 3D layout).
 ## Fighter code at run time
 
 - **Resolved: the frame loop ran, but the game waited for code it loads itself** (`ro::RegisterModuleInfo` / `ro::GetBufferSize` red lines). `main` imports 1,045 `lua2cpp::create_agent_*` functions, global, that no ExeFS module defines, bound to stubs at start. The fighter, item and common scripts are 98 NRO modules in `data.arc` (`prebuilt:/nro/release/lua2cpp_<name>.nro`, 193 MB), registered by `.nrr/cross2_*.nrr`. The game loads them with `nn::ro::LoadModule` as fighters appear (common and item at boot, the opening movie's fighters, each battle's) and unloads them after.
-- **Current:** they are collected at pack time by the SHA-256s the NRRs list (`dm/tools/nro_collect.py`, among `data.arc`'s current files; the NRRs of older releases also register 666 superseded copies, which `data.arc` still holds and which are left out), rewritten like any module and loaded by the host, which binds `main`'s `lua2cpp` stubs to them. 87 need no rewrite at all, 11 have one `x18` site each. The game loads six NROs in its first 30 s and calls none of the stubs.
+- **Current:** they are collected at pack time by the SHA-256s the NRRs list (`engine/tools/nro_collect.py`, among `data.arc`'s current files; the NRRs of older releases also register 666 superseded copies, which `data.arc` still holds and which are left out), rewritten like any module and loaded by the host, which binds `main`'s `lua2cpp` stubs to them. 87 need no rewrite at all, 11 have one `x18` site each. The game loads six NROs in its first 30 s and calls none of the stubs.
 - On iOS they are packed into three sections of the executable (`gen_embed.py`: `__dm_nro_x0`, `__DM_NRO_W`, `__dm_nro_x1`, and a table of their pieces, `__dm_nro_tab`), 157 MB of code; a Mach-O file has at most 255 sections, and three per NRO would pass it (`loader.c` `nro_pieces`). Played on an iPhone.
 
 ## Rewriter
@@ -33,7 +33,7 @@ No `pad_layout` key (the iPhone pad starts in the 3D layout).
 
 ## Services
 
-- **Resolved: a jump to pc=0 right after the NVN bootstrap loader** (`lr=main+0x37fe930`, `[RED] NVN address lookup of an unknown name: nvnSetExternalDebuggerEnabledNVX`). The game fetches an NVX extension of the SDK 8 driver by name and calls it without checking the pointer. The real driver has it, so it joins `dm/gfx/nvn/names.txt` as a no-op (thunks regenerated with `gen_protos.py`; no prototype in `nvn.h`, so `NVN_NOPROTO`).
+- **Resolved: a jump to pc=0 right after the NVN bootstrap loader** (`lr=main+0x37fe930`, `[RED] NVN address lookup of an unknown name: nvnSetExternalDebuggerEnabledNVX`). The game fetches an NVX extension of the SDK 8 driver by name and calls it without checking the pointer. The real driver has it, so it joins `engine/gfx/nvn/names.txt` as a no-op (thunks regenerated with `gen_protos.py`; no prototype in `nvn.h`, so `NVN_NOPROTO`).
 - **Resolved: only 64 of the 99 DLC licences were reported** (PR #441). Challenger Packs 1-4 and 11 (indices 2-5 and 12: Joker, Hero, Banjo & Kazooie, Terry and Sora), plus costume and spirit packs, were among the omissions. The contributor rebuilt the Mac app and confirmed all 99 indices in its startup log; the general fix is linked below. Integration also checked the actual 99 DLC folders with the host's count/list hooks under ASan/UBSan: the baseline returned 64, the candidate all 99 in order, including paginated queries. **Open:** DLC fighter availability in character select and an iOS rebuild with this fix have not been verified.
 
 ## Rendering
@@ -42,7 +42,7 @@ No `pad_layout` key (the iPhone pad starts in the 3D layout).
 
 ### Build on Android
 
-The [Android profile](android.tsv) was tested with 13.0.2 (`v1835008`) on a Lenovo Legion Y700 TB323FU with Adreno 840 and Android 16. Put your base game, the 13.0.2 update, and any DLC you own in one folder. After following the [porter setup](../../../../README.md#setup-from-the-repository), build from the repository root.
+The [Android profile](android.tsv) was tested with 13.0.2 (`v1835008`) on a Lenovo Legion Y700 TB323FU with Adreno 840 and Android 16. Put your base game, the 13.0.2 update, and any DLC you own in one folder. After following the [porter setup](../../../README.md#setup-from-the-repository), build from the repository root.
 
 ```sh
 python -m porter port "/path/to/SSBU" -k "/path/to/prod.keys" --benchmark garreg-mach
@@ -84,14 +84,14 @@ With that setting, the regular Android APK averaged 59.81 displayed FPS on Garre
 
 1. Set the Y700 to 120 Hz. Record and save a one-minute Smash match on Garreg Mach Monastery with Link versus Joker. Use a one-minute Midgar replay with Link versus Banjo & Kazooie as a control. For the 2:30 Final Destination run, use Sora, Piranha Plant, Enderman, and Byleth. These matchups require the corresponding owned DLC. Open your recordings through **Vault → Replays → Replay Data**.
 2. Train the Vulkan caches by playing each exact replay through on the device under test. Relaunch and wait for `log.txt` to report that prewarm finished. Check for pipeline creation during a practice replay with `DM_VK_PIPE_TIMING=1`. The 1080p reference runs built zero pipelines during Garreg Mach and Final Destination, and one 0.85 ms pipeline during Midgar. Before each A/B run, restore the same warm copies of `vk_pipelines.bin` and `vk_pipeline_cache.bin` while the app is stopped.
-3. From the repository root, start the [frame pacing recorder](../../../../devtools/frame_pacing.py). Press Enter when the replay clock starts counting down. Keep the app in the foreground and take screenshots after timing ends. Switch the benchmark name to `midgar` or `final-destination` for those replays. With multiple devices, add `--device` followed by the ADB serial.
+3. From the repository root, start the [frame pacing recorder](../../../devtools/frame_pacing.py). Press Enter when the replay clock starts counting down. Keep the app in the foreground and take screenshots after timing ends. Switch the benchmark name to `midgar` or `final-destination` for those replays. With multiple devices, add `--device` followed by the ADB serial.
 
 ```sh
 python devtools/frame_pacing.py --profile 01006A800016E000 --benchmark garreg-mach > garreg-1080p.json
 ```
 
 4. For the 1080p comparison, run once with `DM_VK_UBWC=0` and once with `DM_VK_UBWC=1` in `env.txt`. Relaunch after each change. Compare displayed FPS, p99 and the 33 ms gap count. Check the same scenes for visual differences. Use a first run with empty caches to measure cold-start behavior.
-5. For GPU attribution, run a separate capture with `DM_VK_PASS_TIMES=1` and `DM_VK_PASS_KEYS=16`. Vulkan timestamps around each pass can change Adreno binning, so use the SurfaceFlinger recorder with these probes off for the final FPS comparison. The [Android diagnostics reference](../../../../.claude/skills/switch-android-port/references/switches.md) lists the presentation trace and cache timing switches.
+5. For GPU attribution, run a separate capture with `DM_VK_PASS_TIMES=1` and `DM_VK_PASS_KEYS=16`. Vulkan timestamps around each pass can change Adreno binning, so use the SurfaceFlinger recorder with these probes off for the final FPS comparison. The [Android diagnostics reference](../../../.claude/skills/switch-android-port/references/switches.md) lists the presentation trace and cache timing switches.
 
 To verify the active image, set `DM_VK_PRESENT_TIMES=1` and point `DM_VK_PRESENT_TIMES_OUT` at a writable TSV in the app's files folder. In docked mode the `crop_w` and `crop_h` columns should read 1920 and 1080. The `present_w` and `present_h` columns describe the device's output surface.
 
@@ -99,7 +99,7 @@ The stage sweep visited 115 entries and collected 12,537 distinct pipeline recip
 
 ## Files and shaders
 
-- The RomFS is one `data.arc` (17.6 GB; the profile's `romfs_marker`) beside 14 NRRs. Its header (magic `0xABCDEF9876543210`) gives the offsets of the music, file and shared-file sections and of the file system table (one zstd frame of 50 MB); paths are Hash40s (CRC-32 of the path, its length in the top byte). A path leads to its current file through its info index, file info, info-to-data entry and file data, at file section + directory offset + 4 × its offset, zstd or stored (`dm/gfx/tools/smash_arc.py` documents the layout) ([01, Compressed RomFS content](../../../docs/agents/01-extract.md#compressed-romfs-content)).
+- The RomFS is one `data.arc` (17.6 GB; the profile's `romfs_marker`) beside 14 NRRs. Its header (magic `0xABCDEF9876543210`) gives the offsets of the music, file and shared-file sections and of the file system table (one zstd frame of 50 MB); paths are Hash40s (CRC-32 of the path, its length in the top byte). A path leads to its current file through its info index, file info, info-to-data entry and file data, at file section + directory offset + 4 × its offset, zstd or stored (`engine/gfx/tools/smash_arc.py` documents the layout) ([01, Compressed RomFS content](../../../docs/engine/agents/01-extract.md#compressed-romfs-content)).
 - The archive also keeps every earlier version of updated files, which no path leads to any more: 183,882 data blobs, 169,939 of them current (the 98 fighter NROs, 764 with their old versions, which the NRRs of older releases still list). A file's first bytes name its format: SSBH `HBSS` resources (`RDHS` shader databases, `XFUN` effect libraries, `LDOM` / `HSEM` / `LTAM` / `MINA` / `LEKS` models, meshes, materials, animations, skeletons), `EFFN` effects, `SARC` UI layouts, `BNTX`, `NUS3` sound and the NROs (`NRO0` at +0x10).
 - Shaders: 35,012 (22,197 vertex, 12,761 pixel, 53 compute, 1 geometry): GLSLC outputs in the 41 SSBH shader databases (`.nushdb`, 7,764), BNSH in the effects (`EFFN`, 26,419) and UI layouts (SARC, 752), and 77 in `main`. The split reads `data.arc`'s current files (`shader_split.py` `smash_arc_jobs`).
 
@@ -114,21 +114,21 @@ For a Mac build from the same game folder, use `python -m porter port "/path/to/
 
 General host changes first needed here; each applies to every game:
 
-- **Elapsed time between two snapshots read as unknown** (the Spirit Board, reported by MacNativeGames): [Hooks whose return type did not match the SDK](../../../docs/reference/services.md#hooks-whose-return-type-did-not-match-the-sdk).
-- **The complete owned DLC list:** [Owned add-on content lists beyond 64 entries](../../../docs/reference/services.md#owned-add-on-content-lists-beyond-64-entries).
-- **Replay Data aborted while listing exported album movies:** [Album calls fail with no album](../../../docs/reference/services.md#album-calls-fail-with-no-album). The saved match replay opens and plays on Android in 13.0.2.
-- **Four-fighter Final Destination replay crashed in the render worker** (Android 13.0.2, `main+0x385166c`): [Stable command memory capacity](../../../docs/reference/nvn-objects.md#stable-command-memory-capacity). The saved replay completed twice in the same process on the Legion Y700 after the fix.
-- **Movie crackle:** [Vorbis output lengths at a window change](../../../docs/reference/movies.md#vorbis-output-lengths-at-a-window-change). Of about 7,300 packets in the first movie, some 420 were affected; `DM_AUDIO_DUMP` had 124 and 287 silent 512-sample blocks in the two opening movies before the fix and none after.
-- **The opening movie's sound ended at its first Flush:** [Vorbis sound stops for good after a Flush](../../../docs/reference/movies.md#vorbis-sound-stops-for-good-after-a-flush).
-- **NRO modules loaded at run time:** collected by the NRRs' SHA-256s (`nro_collect.py`, `nro.tsv`), rewritten (`patch_nso.py` reads NROs), mapped at start and activated by `nn::ro::LoadModule` / `UnloadModule` (`loader.c` "NRO modules", `hle_ro.c`; `DM_NRO=0` turns it off), embedded on iOS (`gen_embed.py`, `nro_pieces`): [Loading NROs with `ro::LoadModule`](../../../docs/reference/services.md#loading-nros-with-roloadmodule), [development.md, The packing script in detail](../../../docs/development.md#the-packing-script-in-detail).
-- **Register copies followed back to a jump table's base** (`copied_base`): [Far table base passed through other registers](../../../docs/reference/rewriter.md#far-table-base-passed-through-other-registers).
-- **`nvnSetExternalDebuggerEnabledNVX`** as a no-op (`names.txt`, `NVN_NOPROTO`): [Extensions fetched by name and called unchecked](../../../docs/reference/nvn-objects.md#extensions-fetched-by-name-and-called-unchecked).
-- **The residency set committed at present** (`present_now` → `res_commit`): [The residency set committed before a present](../../../docs/reference/rendering.md#the-residency-set-committed-before-a-present).
-- **The indexed archive reader** (`smash_arc.py`, `smash_arc_jobs`): [01, Compressed RomFS content](../../../docs/agents/01-extract.md#compressed-romfs-content).
-- **Function-matched patches of several functions, and the pack-time report of what an unregistered build kept** (`nso_match.py` `match_patch`, `<module>.match.tsv`, `report_fix_coverage`): [Function-matched cuts for unregistered builds](../../../docs/reference/rewriter.md#function-matched-cuts-for-unregistered-builds).
-- **The address region table and the NSP script's region check** (`patch_nso.py` "Address regions", `hle_svc.c`, `DM_REGIONS`): its engine region, 4 GB through `nn::os::AllocateAddressRegion`, returning to `main+0x37c9a64` (its constructor's call), opened up to 14 MB below its end: [Measuring address regions and commits](../../../docs/reference/memory.md#measuring-address-regions-and-commits).
+- **Elapsed time between two snapshots read as unknown** (the Spirit Board, reported by MacNativeGames): [Hooks whose return type did not match the SDK](../../../docs/engine/reference/services.md#hooks-whose-return-type-did-not-match-the-sdk).
+- **The complete owned DLC list:** [Owned add-on content lists beyond 64 entries](../../../docs/engine/reference/services.md#owned-add-on-content-lists-beyond-64-entries).
+- **Replay Data aborted while listing exported album movies:** [Album calls fail with no album](../../../docs/engine/reference/services.md#album-calls-fail-with-no-album). The saved match replay opens and plays on Android in 13.0.2.
+- **Four-fighter Final Destination replay crashed in the render worker** (Android 13.0.2, `main+0x385166c`): [Stable command memory capacity](../../../docs/engine/reference/nvn-objects.md#stable-command-memory-capacity). The saved replay completed twice in the same process on the Legion Y700 after the fix.
+- **Movie crackle:** [Vorbis output lengths at a window change](../../../docs/engine/reference/movies.md#vorbis-output-lengths-at-a-window-change). Of about 7,300 packets in the first movie, some 420 were affected; `DM_AUDIO_DUMP` had 124 and 287 silent 512-sample blocks in the two opening movies before the fix and none after.
+- **The opening movie's sound ended at its first Flush:** [Vorbis sound stops for good after a Flush](../../../docs/engine/reference/movies.md#vorbis-sound-stops-for-good-after-a-flush).
+- **NRO modules loaded at run time:** collected by the NRRs' SHA-256s (`nro_collect.py`, `nro.tsv`), rewritten (`patch_nso.py` reads NROs), mapped at start and activated by `nn::ro::LoadModule` / `UnloadModule` (`loader.c` "NRO modules", `hle_ro.c`; `DM_NRO=0` turns it off), embedded on iOS (`gen_embed.py`, `nro_pieces`): [Loading NROs with `ro::LoadModule`](../../../docs/engine/reference/services.md#loading-nros-with-roloadmodule), [development.md, The packing script in detail](../../../docs/engine/development.md#the-packing-script-in-detail).
+- **Register copies followed back to a jump table's base** (`copied_base`): [Far table base passed through other registers](../../../docs/engine/reference/rewriter.md#far-table-base-passed-through-other-registers).
+- **`nvnSetExternalDebuggerEnabledNVX`** as a no-op (`names.txt`, `NVN_NOPROTO`): [Extensions fetched by name and called unchecked](../../../docs/engine/reference/nvn-objects.md#extensions-fetched-by-name-and-called-unchecked).
+- **The residency set committed at present** (`present_now` → `res_commit`): [The residency set committed before a present](../../../docs/engine/reference/rendering.md#the-residency-set-committed-before-a-present).
+- **The indexed archive reader** (`smash_arc.py`, `smash_arc_jobs`): [01, Compressed RomFS content](../../../docs/engine/agents/01-extract.md#compressed-romfs-content).
+- **Function-matched patches of several functions, and the pack-time report of what an unregistered build kept** (`nso_match.py` `match_patch`, `<module>.match.tsv`, `report_fix_coverage`): [Function-matched cuts for unregistered builds](../../../docs/engine/reference/rewriter.md#function-matched-cuts-for-unregistered-builds).
+- **The address region table and the NSP script's region check** (`patch_nso.py` "Address regions", `hle_svc.c`, `DM_REGIONS`): its engine region, 4 GB through `nn::os::AllocateAddressRegion`, returning to `main+0x37c9a64` (its constructor's call), opened up to 14 MB below its end: [Measuring address regions and commits](../../../docs/engine/reference/memory.md#measuring-address-regions-and-commits).
 
 ## Open
 
 - The one geometry shader among the 35,012: whether it builds is not recorded.
-- The base game 1.0.0 (v0) packed alone (a derived profile) stops before the address region check: the NRO collection's `data.arc` reader (`dm/gfx/tools/smash_arc.py`) knows only 13.x's file system table, and 1.0.0's is not one zstd frame (`ZstdError: Unknown frame descriptor`); with the NROs skipped, the rewrite of its `main` (`fd471eb4…`) stops at a jump table it cannot resolve (`patch_nso.py`, `jump table f5c9cc`). Its engine region is not measured.
+- The base game 1.0.0 (v0) packed alone (a derived profile) stops before the address region check: the NRO collection's `data.arc` reader (`engine/gfx/tools/smash_arc.py`) knows only 13.x's file system table, and 1.0.0's is not one zstd frame (`ZstdError: Unknown frame descriptor`); with the NROs skipped, the rewrite of its `main` (`fd471eb4…`) stops at a jump table it cannot resolve (`patch_nso.py`, `jump table f5c9cc`). Its engine region is not measured.

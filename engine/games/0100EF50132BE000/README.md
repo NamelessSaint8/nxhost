@@ -46,7 +46,7 @@ The pause menu's **Resolution** mode draws at 1920x1080, as the docked Switch do
 
 The first two are general rules in the shared code, the other two are patches of this game's own code (`patches.py`).
 
-- **No shaders found.** All 1,441 are in an aPLib-packed pak inside `main`. See [shaders](../../../docs/reference/shaders.md#bnsh-files-in-an-aplib-packed-pak-inside-main).
+- **No shaders found.** All 1,441 are in an aPLib-packed pak inside `main`. See [shaders](../../../docs/engine/reference/shaders.md#bnsh-files-in-an-aplib-packed-pak-inside-main).
 - **The Vulkan swapchain was rebuilt 37 times a second.** The game draws into its window through textures of another colour format over the same memory, so the window's three pictures got mixed formats and most frames built a new swapchain. The host now makes a window's pictures in their own format when the window is made.
 - **52 to 56 FPS in the first area.** The game waited for the graphics chip to finish the frame before, and only then handed it the next one, so the chip stood idle in every frame. The patch swaps the two waits.
 - **Red, yellow and black patches on the ground in Reckoning mode.** The glow under the player is drawn into two pictures, and the game set "colour only" for the first one alone. In the second, the alpha channel says which material a pixel is, so the glow turned the ground into other materials with other tints. The patch gives the setting to every picture. Whether a Switch shows the patches too is not known.
@@ -78,4 +78,4 @@ The dump's one pack, Fatesworn, is in the build, and the game reports "Mounted F
 
 ## Build
 
-`python -m porter port <folder>` with the base game, the update and the DLC in one folder. The app's data takes about 16.5 GB. The [recipe](../../../../recipes/kingdoms-of-amalur/README.md) has every step, the expected hashes and the microSD install.
+`python -m porter port <folder>` with the base game, the update and the DLC in one folder. The app's data takes about 16.5 GB. The [recipe](../../../recipes/kingdoms-of-amalur/README.md) has every step, the expected hashes and the microSD install.

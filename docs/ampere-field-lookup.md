@@ -1,6 +1,6 @@
 # Looking up an Ampere field when our emitted MSL looks wrong
 
-The translator decodes Ampere SASS and emits Metal MSL (`nxnative/dm/gfx/tools/dmsh_build.py`). When a program
+The translator decodes Ampere SASS and emits Metal MSL (`engine/gfx/tools/dmsh_build.py`). When a program
 builds, links and runs but draws the wrong thing, the fault is usually a **field read at the wrong offset or
 width** — an operand, a component size, a source format — not an unsupported instruction. This is the procedure for
 that case.
@@ -10,7 +10,7 @@ programs, a pipeline gap rather than a decode gap, and their refusal is loud. Th
 
 ## Where the words come from
 
-1. `nxnative/dm/tools/shader_view.py <chain> <key>` first: the reflection says what the program is (`pc_paired` is
+1. `engine/tools/shader_view.py <chain> <key>` first: the reflection says what the program is (`pc_paired` is
    the game's own shader name), what it is bound and what the translator already noted about it. A note such as
    `Attribute offset 0x5C is not valid` or `not in the answer table, queries use defaults` is often the answer
    before any disassembly.

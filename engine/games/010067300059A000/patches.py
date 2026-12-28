@@ -18,7 +18,7 @@ CUTS = {
     ],
 }
 
-# How general each patch is and could be (dm/tools/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'Snowdrop three-pool allocator: 12 GB of ranges → 3 GB', 'now': 'build', 'goal': 'game', 'purpose': 'address space',

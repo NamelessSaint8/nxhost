@@ -13,7 +13,7 @@ from unittest.mock import patch
 import zipfile
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO / 'dm/tools'), str(REPO / 'dm/gfx/tools')]
+sys.path[:0] = [str(REPO / 'engine/tools'), str(REPO / 'engine/gfx/tools')]
 import romfs
 import romfs_image
 
@@ -88,7 +88,7 @@ class ReadImage(unittest.TestCase):
 
     def test_ipa_packer_keeps_image_as_one_file_and_reuses_it(self):
         out = self.root / 'game.ipa'
-        cmd = [sys.executable, str(REPO / 'dm/ios/tools/pack_ipa.py'), str(out), f'Payload/Game.app/romfs.img={self.image}']
+        cmd = [sys.executable, str(REPO / 'engine/ios/tools/pack_ipa.py'), str(out), f'Payload/Game.app/romfs.img={self.image}']
         for _ in range(2):
             subprocess.run(cmd, check=True, capture_output=True)
             with zipfile.ZipFile(out) as z:
@@ -162,7 +162,7 @@ class ExtractImage(unittest.TestCase):
             project = root / 'fixture.csproj'
             project.write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>'
                                '<StartupObject>Fixture</StartupObject><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup><ItemGroup>'
-                               f'<Compile Include="{REPO}/dm/tools/nx_extract/Program.cs" Link="Extractor.cs" />'
+                               f'<Compile Include="{REPO}/engine/tools/nx_extract/Program.cs" Link="Extractor.cs" />'
                                '<PackageReference Include="LibHac" Version="0.19.0" /></ItemGroup></Project>')
             (root / 'Fixture.cs').write_text(DAMAGED_FIXTURE)
             result = subprocess.run(['dotnet', 'run', '--project', str(project), '--', str(src), str(out)], capture_output=True, text=True, timeout=240)
@@ -193,7 +193,7 @@ class ExtractImage(unittest.TestCase):
             project = root / 'fixture.csproj'
             project.write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework>'
                                '<StartupObject>Fixture</StartupObject><AllowUnsafeBlocks>true</AllowUnsafeBlocks></PropertyGroup><ItemGroup>'
-                               f'<Compile Include="{REPO}/dm/tools/nx_extract/Program.cs" Link="Extractor.cs" />'
+                               f'<Compile Include="{REPO}/engine/tools/nx_extract/Program.cs" Link="Extractor.cs" />'
                                '<PackageReference Include="LibHac" Version="0.19.0" /></ItemGroup></Project>')
             (root / 'Fixture.cs').write_text('using System.Reflection; using LibHac.FsSystem; class Fixture { static void Main(string[] a) {'
                 'var write = typeof(P).GetMethod("WriteImage", BindingFlags.NonPublic | BindingFlags.Static);'

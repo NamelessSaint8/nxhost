@@ -1,4 +1,4 @@
-# ASan and UBSan ignorelist (clang -fsanitize-ignorelist), used by the asan targets of dm/host/tests and dm/gfx/tex/tests.
+# ASan and UBSan ignorelist (clang -fsanitize-ignorelist), used by the asan targets of engine/host/tests and engine/gfx/tex/tests.
 # Each exception names its reason. Real host findings are fixed rather than added here.
 [address]
 # Not a finding: the HLE tables (hle.h) are walked as arrays of their sections (__DATA,swhle and __DATA,swforce); redzones between the entries would break the walk

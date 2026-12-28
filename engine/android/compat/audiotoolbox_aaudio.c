@@ -1,4 +1,4 @@
-// Android port: an AudioUnit output unit on AAudio (dm/android/compat/include/AudioToolbox/AudioToolbox.h).
+// Android port: an AudioUnit output unit on AAudio (engine/android/compat/include/AudioToolbox/AudioToolbox.h).
 // The stream asks for low latency and the unit's own format (interleaved 16-bit or float PCM at its rate and channel count); AAudio's data callback
 // calls the unit's render callback with one AudioBuffer over AAudio's buffer, so the host's pull code (hle_audio.c pull_device) is unchanged.
 // A stream that disconnects (headphones unplugged, another app taking exclusive audio) stops calling back; the host's watchdog then retries the start,
@@ -219,7 +219,7 @@ OSStatus AudioOutputUnitStart(AudioUnit u) {
     AAudioStreamBuilder_setSharingMode(b, AAUDIO_SHARING_MODE_SHARED);
     AAudioStreamBuilder_setUsage(b, AAUDIO_USAGE_GAME);
     AAudioStreamBuilder_setContentType(b, AAUDIO_CONTENT_TYPE_MUSIC);
-    // 5 ms callbacks unless the host asks otherwise, as the iOS front end sets its I/O buffer (docs/agents/03-bringup.md "Crackling on iOS only"): left to itself AAudio
+    // 5 ms callbacks unless the host asks otherwise, as the iOS front end sets its I/O buffer (docs/engine/agents/03-bringup.md "Crackling on iOS only"): left to itself AAudio
     // on the Legion Y700 called back with 6-960 frames, more than Tales of Eternia Remastered's CRI output keeps queued (about 2 blocks), so 2600 of 2000 callbacks
     // underran and 11% of the sound was zero padding; with 240 frames, 0 underruns. A title that hands its audio over in lumps (Persona 4 Golden's 6-channel CRI output
     // arrived about two blocks at a time, so every other 5 ms callback found an empty queue: 1.5 blocks queued, 1000 underruns of 2000) wants a callback as long as
@@ -266,4 +266,4 @@ OSStatus AudioOutputUnitStop(AudioUnit u) {
 }
 OSStatus AudioUnitUninitialize(AudioUnit u) { stop_stream(u); close_stream(u); return noErr; }
 OSStatus AudioComponentInstanceDispose(AudioComponentInstance u) { if (u) { stop_stream(u); close_stream(u); free(u->ring); free(u); } return noErr; }
-// AudioConverter (AAC → PCM) is on MediaCodec: dm/android/compat/audioconverter_mediacodec.c
+// AudioConverter (AAC → PCM) is on MediaCodec: engine/android/compat/audioconverter_mediacodec.c

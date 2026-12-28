@@ -31,7 +31,7 @@ def selected_xcode():   # ' (selected: Xcode 27.3 in /Applications/Xcode.app/Con
 def other_metal_message(metal):
     """The stop message for the Metal compilers that differ from the lock: [(lock key, tested, actual)]. Each Xcode downloads and uses its own Metal toolchain (a system asset),
     whatever the macOS version, so with a newer Xcode selected -downloadComponent fetches that Xcode's compiler again: the tested Xcode must be selected first (GitHub issue #717)"""
-    return ('[RED] this Mac\'s Metal compiler is not the one the shaders were tested with (dm/gfx/tools/dmsh_chain.lock): ' +
+    return ('[RED] this Mac\'s Metal compiler is not the one the shaders were tested with (engine/gfx/tools/dmsh_chain.lock): ' +
             '; '.join(f'{k} {now} (tested: {want})' for k, want, now in metal) +
             f'. Untested compilers are unsupported (GitHub issue #242). The Metal compiler is the selected Xcode\'s{selected_xcode()}: install {XCODE} '
             f'from https://developer.apple.com/download/all/ (beside a newer Xcode, as {XCODE_APP}), select it (sudo xcode-select -s {XCODE_APP}, '

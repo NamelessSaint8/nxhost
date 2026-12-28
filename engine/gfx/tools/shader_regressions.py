@@ -41,7 +41,7 @@ def compare(lib_dir, chain):
 
 
 def lost(prev_rows, now_rows):
-    """[(key, status, reason)] for the shaders ok in prev_rows and not in now_rows (two build reports' rows); scripts/regress.py compares two revisions' builds with this too"""
+    """[(key, status, reason)] for the shaders ok in prev_rows and not in now_rows (two build reports' rows); devtools/regress.py compares two revisions' builds with this too"""
     was_ok = {r['key'] for r in prev_rows if r['st'] == 'ok'}
     return [(r['key'], r['st'], r['err']) for r in now_rows if r['st'] != 'ok' and r['key'] in was_ok]
 

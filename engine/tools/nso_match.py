@@ -261,7 +261,7 @@ def resolve(image, text_end, rules, report=print, outcomes=None, red=True):
 
 
 def registered_cuts(build_id):
-    """The CUTS the patch files register for a build ID (dm/tools/sdk_patches.py, dm/games/*/patches.py), or None"""
+    """The CUTS the patch files register for a build ID (engine/tools/sdk_patches.py, engine/games/*/patches.py), or None"""
     import glob, os, runpy
     here = os.path.dirname(os.path.abspath(__file__))
     for path in [os.path.join(here, 'sdk_patches.py')] + sorted(glob.glob(os.path.join(here, '../games/*/patches.py'))):

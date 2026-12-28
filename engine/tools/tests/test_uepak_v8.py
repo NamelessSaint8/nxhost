@@ -12,7 +12,7 @@ except ImportError:
     from backports import zstd
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
 import uepak
 
 

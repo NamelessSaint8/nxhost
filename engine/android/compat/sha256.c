@@ -1,4 +1,4 @@
-// Android port: SHA-256 (FIPS 180-4) under CommonCrypto's names (dm/android/compat/include/CommonCrypto/CommonDigest.h)
+// Android port: SHA-256 (FIPS 180-4) under CommonCrypto's names (engine/android/compat/include/CommonCrypto/CommonDigest.h)
 #include <CommonCrypto/CommonDigest.h>
 #include <string.h>
 

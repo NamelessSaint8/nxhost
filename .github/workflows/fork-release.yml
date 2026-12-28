@@ -171,11 +171,11 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: nxnative/ against upstream main since the merge base
+      - name: the engine against upstream main since the merge base
         run: |
           git fetch --no-tags https://github.com/shirai91/nx2android.git main
-          { echo '## nxnative/ against shirai91/nx2android main (since the merge base)'; echo '```'
-            git diff --stat FETCH_HEAD...HEAD -- nxnative/; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          { echo '## The engine against shirai91/nx2android main (since the merge base)'; echo '```'
+            git diff --stat -M FETCH_HEAD...HEAD -- nxnative engine porttools docs/engine; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   release:
     needs: [build, macos, upstream-diff]

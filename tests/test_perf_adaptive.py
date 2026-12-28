@@ -7,7 +7,7 @@ import os
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'nxnative/dm/android/perf_android.c'
+SOURCE = Path(__file__).resolve().parents[1] / 'engine/android/perf_android.c'
 
 
 class AdaptiveFrameRate(unittest.TestCase):

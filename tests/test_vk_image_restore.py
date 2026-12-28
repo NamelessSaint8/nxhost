@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ImageRestore(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_whole_depth_clear_replay_guard(self):
-        src = (ROOT / 'nxnative/dm/android/gfx_vk_exec.c').read_text()
+        src = (ROOT / 'engine/android/gfx_vk_exec.c').read_text()
         begin = src.index('    if (!S.pass_open && S.rt_set && S.rt_has_dep', src.index('static void clear_ds('))
         guard = src[begin:src.index('    if (!begin_pass_for_clear(', begin)]
         code = r'''
@@ -64,7 +64,7 @@ int main(void){
     @unittest.skipIf(os.name == 'nt', 'the harness is POSIX-only (pread, setenv)')
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_queued_restore_data_fences_and_fallback(self):
-        src = (ROOT / 'nxnative/dm/android/gfx_vk_image_file.inc').read_text()
+        src = (ROOT / 'engine/android/gfx_vk_image_file.inc').read_text()
         io = src[src.index('static void image_file_io_at('):src.index('static void image_file_io(')]
         size = src[src.index('static unsigned image_file_bpp('):src.index('static void image_file_transfer(')]
         complete = src[src.index('static int image_restore_complete('):src.index('static void image_restore_slot_release(')]
@@ -273,7 +273,7 @@ int main(void) {
 
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_saved_image_waits_longer_each_time(self):
-        src = (ROOT / 'nxnative/dm/android/gfx_vk_image_file.inc').read_text()
+        src = (ROOT / 'engine/android/gfx_vk_image_file.inc').read_text()
         idle = src[src.index('static int image_file_idle('):src.index('static void image_file_trim(')]
         self.assertIn('if (im->file_saves < 3) im->file_saves++;', src)   # the shifts below stay in range
         code = r'''
@@ -303,7 +303,7 @@ int main(void){
 
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_image_written_over_later_is_superseded(self):
-        src = (ROOT / 'nxnative/dm/android/gfx_vk_tex.c').read_text()
+        src = (ROOT / 'engine/android/gfx_vk_tex.c').read_text()
         at = src.index('static int image_superseded(')
         rule = src[at:src.index('extern uint64_t g_tex_frame;', at)]
         self.assertIn('if(im)im->wseq=++g_wseq;', src)   # every GPU write is ordered, not only attachments

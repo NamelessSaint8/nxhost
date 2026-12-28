@@ -14,7 +14,7 @@ import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from porter import datapack, lock  # noqa: E402
-from porter.paths import DM, signing_key  # noqa: E402
+from porter.paths import ENGINE, signing_key  # noqa: E402
 from porter.upstream import BuildError, android_profile, game, nacp, nsp, profile_guess  # noqa: E402
 
 from pack_aarch32 import pack  # noqa: E402
@@ -57,7 +57,7 @@ def build(args, staging):
     print(f'Packed {count} original AArch32 segments', flush=True)
     hooks = mods / 'aarch32-hooks.tsv'
     if android or args.sdk_init_hooks:
-        subprocess.run([sys.executable, DM / 'tools/aarch32_sdk_hooks.py', exefs, hooks], check=True)
+        subprocess.run([sys.executable, ENGINE / 'tools/aarch32_sdk_hooks.py', exefs, hooks], check=True)
     settings = list(android.env) if android else []
     if args.trace_svc:
         settings.append('DM_A32_TRACE_SVC=1')
@@ -96,7 +96,7 @@ def build(args, staging):
     env = dict(os.environ, DM_GAMES_DIR=str(profiles), DM_GAMES_FIRST='1')
     release_flags = ['--release'] if args.release else []
     host = out / ('android-host-release' if args.release else 'android-host')
-    subprocess.run([sys.executable, DM / 'android/build.py', '--game', title,
+    subprocess.run([sys.executable, ENGINE / 'android/build.py', '--game', title,
                     '--ndk', args.ndk, '--out', host, '--lib', '--jobs', str(args.jobs),
                     '--aarch32-dynarmic', args.dynarmic, *release_flags], env=env, check=True)
     apk = staging / 'AArch32Boot.apk'
@@ -108,7 +108,7 @@ def build(args, staging):
     label = name if android else f'{name} AArch32 Boot Test'
     version = android.game.get('package') if android else 'v0'
     display = android.game.builds()[version]['display'] if android else nacp.version(control) or '1.0'
-    subprocess.run([sys.executable, DM / 'android/apk/mkapk.py', host / 'libdmhost.so', apk,
+    subprocess.run([sys.executable, ENGINE / 'android/apk/mkapk.py', host / 'libdmhost.so', apk,
                     signing_key(), '--package', package, '--label', label, '--version-name', display,
                     '--version-code', str(nsp.vnum(version) + 1), '--lib', 'dmhost',
                     *(['--landscape'] if not android or android.landscape else []), *icon, *release_flags], check=True)

@@ -1,4 +1,4 @@
-"""Unreal's engine region found without a build ID (dm/tools/ue_region.py) on synthetic images, no game files: the option's name, nninitStartup (a b to the engine's function, or
+"""Unreal's engine region found without a build ID (engine/tools/ue_region.py) on synthetic images, no game files: the option's name, nninitStartup (a b to the engine's function, or
 a bl to it), its call of nn::os::AllocateAddressRegion through the PLT and the store of the size beside the base variable before it, in the forms the Unreal mains have; a broken
 link gates nothing, with a [RED] reason once the option is there."""
 import struct

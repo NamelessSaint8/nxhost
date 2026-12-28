@@ -1,6 +1,6 @@
 // Host-side entry to the exact Android atlas-header specialization transform.
 #include <stdio.h>
-#include "../nxnative/dm/android/gfx_vk_spv_atlas.inc"
+#include "../engine/android/gfx_vk_spv_atlas.inc"
 int main(int argc,char **argv){
     if(argc<5 || (argc-3)%2 || argc>131)return 2;
     uint32_t bindings[64],slots[64];unsigned count=(unsigned)(argc-3)/2;

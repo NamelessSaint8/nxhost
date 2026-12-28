@@ -8,4 +8,4 @@ typedef struct {
     uint32_t requested, primitive; uint64_t reserved2;
 } nvn_tf_job;
 _Static_assert(offsetof(nvn_tf_job, state) == 64 && sizeof(nvn_tf_job) == 128, "feedback capture ABI");
-// The kernel tf_prepare: dm/gfx/msl/tf.metal (host_msl_lib "tf")
+// The kernel tf_prepare: engine/gfx/msl/tf.metal (host_msl_lib "tf")

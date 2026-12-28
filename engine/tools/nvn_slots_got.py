@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """NVN fetch table and static use surface for a main that reaches its function-pointer slots through the GOT
-(Mario Wonder v0 pattern; d2r-mobile dm/gfx/tools/nvn_slots.py handles direct adrp-to-slot code instead).
+(Mario Wonder v0 pattern; d2r-mobile engine/gfx/tools/nvn_slots.py handles direct adrp-to-slot code instead).
 Loader pattern per name:  adrp/add x1 = name ; blr x19 (GetProcAddress) ; adrp x8 + ldr x8,[x8,#g] = GOT entry ; str x0,[x8] = slot.
 GOT entries hold no value in the image: the slot address comes from the module's R_AARCH64_RELATIVE relocations.
 Uses: every 'ldr xT,[xN,#imm]' whose base was last written by an adrp, giving one of those GOT entries (backward trace, as in nvn_slots.py),
 outside the loader itself; plus direct adrp-to-slot reads.
-Usage: nvn_slots_got.py <main raw image (dm/tools/nso.py)> <loader addr> <text end> <out tsv> [names out]"""
+Usage: nvn_slots_got.py <main raw image (engine/tools/nso.py)> <loader addr> <text end> <out tsv> [names out]"""
 import struct, sys
 
 img_path, LOADER, TEXT_END, out = sys.argv[1], int(sys.argv[2], 0), int(sys.argv[3], 0), sys.argv[4]

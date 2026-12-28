@@ -143,7 +143,7 @@ class ComponentOutputs(unittest.TestCase):
             port.extract()
         extract.assert_called_once_with('nx', None, port.work / 'extract', 'v0', self.family['base'], None, None,
                                         port.logs, port.g, self.app + 2, env=port.env, parent_app=self.app)
-        dlc.assert_called_once_with('nx', None, pipeline.NXNATIVE, port.work, self.app, self.family, port.logs,
+        dlc.assert_called_once_with('nx', None, pipeline.SRC, port.work, self.app, self.family, port.logs,
                                     env=port.env, game=port.work / 'extract/v0')
 
 

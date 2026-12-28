@@ -5,7 +5,7 @@
 // The host applies the enabled cheats once per presented frame (hle_nvn.c dump_frame -> dm_cheats_present) and at a fixed
 // ~60 Hz from its own thread when the game is not presenting (window minimized, graphics suspended, start-up).
 // The cheat VM follows the reference implementation (Atmosphère stratosphere/dmnt/source/cheat/impl/dmnt_cheat_vm.cpp and
-// docs/features/cheats.md; the semantics are written down in docs/reference/cheats.md) in word order, conditions, loops
+// docs/features/cheats.md; the semantics are written down in docs/engine/reference/cheats.md) in word order, conditions, loops
 // (jump-back counters) and register semantics. A pass resets the registers once, then runs the masters and the enabled
 // cheats in file order sharing them, as the reference's ResetState over its one concatenated program does; one
 // deliberate difference: each cheat runs as its own program (the reference concatenates them into one), so an unclosed
@@ -33,7 +33,7 @@
 //   - an entry without code words is a label, never a cheat: a credits line, or EdiZon's [--SectionStart:Name--] /
 //     [--SectionEnd:Name--] markers, which give the entries between them a section; a header glued to the previous line's
 //     last code word ("00000008[Next]", a sloppy site file) still starts a new entry
-//   - <build>.meta.tsv beside the file (scripts/cheat_anchor.py compiles one with it): per entry its section, note, type,
+//   - <build>.meta.tsv beside the file (devtools/cheat_anchor.py compiles one with it): per entry its section, note, type,
 //     on / off pair, a value the panel may set ("ask", kept in <build>.values), "set" cheats that run one pass and turn
 //     themselves off, and never-decrease, a host action on a typed address that keeps the highest value seen (Atmosphère's
 //     VM keeps no state of a cheat between passes, so its .txt entry is empty and other engines show an inert label)
@@ -115,7 +115,7 @@ typedef struct {
     int junk_line;             // the first line under it that was not code words (an entry left without code is broken, not a label)
     uint8_t nd;                // meta never-decrease: the host keeps the highest value of (nd_region, nd_off), no program
     uint8_t ask;               // meta "ask": the panel may set the value held in the program words vw[]
-    uint8_t weak;              // meta: scripts/cheat_anchor.py resolved one of its anchors weakly
+    uint8_t weak;              // meta: devtools/cheat_anchor.py resolved one of its anchors weakly
     uint8_t pair_off;          // the off (restore) half of an on / off pair
     int pair;                  // the other half of an on / off pair, -1 none
     int dup;                   // how many earlier entries carry the same name (its <build>.enabled key is "Name #dup+1")
@@ -156,7 +156,7 @@ static _Atomic uint64_t g_present_ns;   // the last present: the ~60 Hz thread s
 static _Atomic int g_dbg;      // DM_CHEATS_DEBUG
 static int g_any;              // DM_CHEATS_ANY_BUILD
 
-// Region 0: the guest main NSO as the loader mapped it (dm/host/loader.c map_image: text pages and the patch area
+// Region 0: the guest main NSO as the loader mapped it (engine/host/loader.c map_image: text pages and the patch area
 // read+execute, data and bss read+write, the host's key page read-only at the image's end); region 1: the heap,
 // whose opened extent grows and shrinks as the game's heap does (hle_svc.c); regions 2 (alias) and 3 (aslr) from the
 // same file's layout (region_base)
@@ -265,7 +265,7 @@ static void cheat_kill(cheat_t *c, const char *fmt, ...) {
 }
 
 // A memory access of a cheat failed (what: "read" / "write", at the guest address the VM computed; why: the page's state).
-// The reference discards the failure and goes on (docs/reference/cheats.md, "Behaviour on failure": "The cheat stays
+// The reference discards the failure and goes on (docs/engine/reference/cheats.md, "Behaviour on failure": "The cheat stays
 // enabled and the pass goes on. It is retried on the next pass"), and so does this: the caller leaves its destination
 // as it was. The cheat is never turned off, since the usual cause is a pointer the game has not set yet (start-up, a
 // loading screen) and the cheat must start working once it is. The first failure of a cheat logs one [RED] line, every
@@ -513,7 +513,7 @@ static int ins_dec(cheat_t *c, const uint32_t *p, int n, ins_t *o) {
 //   WH_UNREAL  Android Unreal malloc blocks, checked against their live allocation range again during the kernel copy.
 //   -1         none of these (the host's own memory, a null pointer): refused without touching it. The reference reads
 //              any mapped page of the process, but the host process maps far more than the game's, none of it a cheat's
-// This is the reference's "What a read or write can reach is the kernel's rule, not the region" (docs/reference/cheats.md,
+// This is the reference's "What a read or write can reach is the kernel's rule, not the region" (docs/engine/reference/cheats.md,
 // Memory regions), restricted to the game's own memory. base is the kind's base for the player-facing name (addr_name)
 enum { WH_MAIN = 0, WH_HEAP = 1, WH_MODULE = 2, WH_GUEST = 3, WH_UNREAL = 4 };
 #if defined(__ANDROID__)
@@ -604,7 +604,7 @@ static void changed_load(void) {
     g_changed_state = -1;
     char p[1100]; snprintf(p, sizeof p, "%s/main.changed.tsv", dm_module_dir());
     FILE *f = fopen(p, "r");
-    if (!f) { LOG("[RED] cheats: no %s (the modules come from an older rewriter): code writes are refused; rewrite them with dm/tools/patch_nso.py", p); return; }
+    if (!f) { LOG("[RED] cheats: no %s (the modules come from an older rewriter): code writes are refused; rewrite them with engine/tools/patch_nso.py", p); return; }
     char line[256], bid[40] = ""; int cap = 0; unsigned long off, len;
     while (fgets(line, sizeof line, f)) {   // NOLINT(clang-analyzer-unix.BlockInCriticalSection): a file load under the cheats lock; the per-frame pass only trylocks it, so a load never stalls a frame
         if (sscanf(line, "# BUILD_ID %39s", bid) == 1) continue;
@@ -810,7 +810,7 @@ static uint64_t g_looptop[16]; // the reference's loop tops, word indexes into t
                                // its start jumps to word 0 of its own cheat, never to an index inside another cheat's words
 static uint64_t g_static[256];              // the reference's static registers (C3): kept across passes, cleared on load
 
-// Region base for the memory-type nybble m, the reference's GetCheatProcessAddress table (docs/reference/cheats.md,
+// Region base for the memory-type nybble m, the reference's GetCheatProcessAddress table (docs/engine/reference/cheats.md,
 // Memory regions): 0 main NSO, 1 heap, 2 alias, 3 aslr, 4 non-relative (the offset is an absolute address), 5..F main
 // (the reference's default case). The bases come from the host's own layout: main from the loader, the heap and the
 // block from hle_svc.c (dm_guest_heap_range, svc_guest_range), and the alias region from that file's fixed partition
@@ -938,7 +938,7 @@ static int vm_run(cheat_t *c) {
                 } else {
                     if (!region_ready(c, in.m)) return -1;   // the conditional reads the region it names
                     // The reference reads into a zeroed value and compares whatever is there afterwards: a failed read
-                    // (counted by cheat_read) compares against 0, as docs/reference/cheats.md has it ("opcodes 1 and C0
+                    // (counted by cheat_read) compares against 0, as docs/engine/reference/cheats.md has it ("opcodes 1 and C0
                     // compare against 0")
                     uint64_t src = 0;
                     cheat_read(c, region_base(in.m) + in.rel + (in.flags ? g_reg[in.x] : 0), in.t, &src);
@@ -988,7 +988,7 @@ static int vm_run(cheat_t *c) {
                 }
                 // The reference reads the T bytes straight into the register's storage (little-endian): a load narrower
                 // than 8 bytes replaces the low T bytes and keeps the upper ones, it does not zero-extend
-                // (docs/reference/cheats.md, opcode 5). A failed read leaves the register as it was (counted by cheat_read)
+                // (docs/engine/reference/cheats.md, opcode 5). A failed read leaves the register as it was (counted by cheat_read)
                 if (cheat_read(c, addr, in.t, &v0) == 0) g_reg[in.r] = (g_reg[in.r] & ~width_mask(in.t)) | (v0 & width_mask(in.t));
             } break;
             case 6: {   // store the value at reg[r] (+ reg[x] for o=1); reg[r] gains the width for I=1, like the reference
@@ -1119,7 +1119,7 @@ static void note_settle(cheat_t *c) {
 // One pass: the masters first, then the enabled cheats in file order, as the reference's LoadProgram orders them. The
 // keys are read once, then the registers and the saved values are reset, before the first cheat, and shared by every
 // cheat of the pass: the reference's Execute (one GetKeysHeld, then ResetState) over its one concatenated program
-// (docs/reference/cheats.md, "One program per pass"), which cheat_anchor.py's pointer chains rely on when they zero
+// (docs/engine/reference/cheats.md, "One program per pass"), which cheat_anchor.py's pointer chains rely on when they zero
 // register 15 behind themselves. Each cheat is still its own program (vm_run): the conditional depth starts at 0 and the
 // loop tops are reset for each (they index the cheat's own words), so an unclosed block cannot swallow the next cheat
 // and a stray loop end stays inside its own cheat. The static registers stay, and so does the previous-keys value of C4,
@@ -1411,7 +1411,7 @@ static void states_load(void) {
 // ---------- typed values the panel may set ("ask") ----------
 
 // The number base of a typed value: 16 for a "0x" prefix (after an optional sign), else 10 ("010" is ten, as
-// scripts/cheat_anchor.py reads it, never C's octal)
+// devtools/cheat_anchor.py reads it, never C's octal)
 static int value_base(const char *t) {
     while (isspace((unsigned char)*t)) t++;
     if (*t == '-' || *t == '+') t++;
@@ -1643,7 +1643,7 @@ static void parse_file(const char *path) {
         }
         if (!cur) continue;   // words before any [Name] / {Name} header belong to nothing: the line is ignored (site files carry prose)
         // The words of the line. dmnt accumulates hex digits and cuts a word every 8, whitespace only separating
-        // (docs/reference/cheats.md, "The file"), so a token of hex digits whose length is a multiple of 8 is that many
+        // (docs/engine/reference/cheats.md, "The file"), so a token of hex digits whose length is a multiple of 8 is that many
         // words, glued ("0400000000123456"). A token of hex digits of any other length is not code on a Switch either
         // (the file fails there) and here makes the line malformed: a 7-digit word is a typo, never prose. A token with
         // a non-hex character is prose: alone it makes the line one to ignore, beside words it makes the line malformed.
@@ -1750,7 +1750,7 @@ static int value_word(const cheat_t *c, int k) {
     return 0;
 }
 
-// <txt>.meta.tsv: the companion scripts/cheat_anchor.py writes beside a compiled <build>.txt. Its rows go to the
+// <txt>.meta.tsv: the companion devtools/cheat_anchor.py writes beside a compiled <build>.txt. Its rows go to the
 // entries of the same name in file order (a duplicate name's rows to its entries in turn); "unresolved" rows (cheats the
 // compiler left out) are listed for the panel. Columns are read by their header names
 static void meta_load(const char *txt_path) {

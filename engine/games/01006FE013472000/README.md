@@ -18,8 +18,8 @@ Everything else needed was general: see [Found on this game](#found-on-this-game
 ## Rendering
 
 - 82,790 shaders (30,514 vertex, 52,241 pixel, 23 compute, 12 geometry, among them 1,936 of the engine's in `System.nx.bea` and 71 in `main`), all in Bezel Engine archives' `.bnbshpk` / `.bnsh` entries; 140,036 shader pairs. All build for the Mac. Window origin upper left, depth mode near = 0, swapchain 1920×1080 RGBA8 sRGB, present interval 1.
-- **Resolved: characters and NPCs drawn as flat grey silhouettes** (Mario, Luigi, Peach and Daisy in a party, the Koopa host, the Toads, Shy Guys and Kamek in the plaza, the pipe in the opening scene). Their pixel shaders read each light's shadow-map and cube-map handles from the game's storage buffer at a computed offset, which Ryujinx turns into arrays indexed by texture ID; 6,370 shaders (every `_chara/pc` and `_chara/npc` material, some `hsmn_bg` variants) did not load ([Texture handles from game memory index the pools](../../../docs/reference/shaders.md#texture-handles-from-game-memory-index-the-pools)). The texture pool has 2,304 IDs (about 1,300 2D textures and 60 cubes registered on the board), the sampler pool 512.
-- **Resolved: the host stopped on the way into a party** (`FATAL shader 56071a5cf62dccc3_b has an unexpected argument buffer layout: encodedLength=88 maxAid=8`): the engine's clustered point lights (`light_primitive_point_cluster.bnsh`) write a storage buffer and images inside a fragment interlock ([Argument buffer members with attributes after their id](../../../docs/reference/shaders.md#argument-buffer-members-with-attributes-after-their-id)).
+- **Resolved: characters and NPCs drawn as flat grey silhouettes** (Mario, Luigi, Peach and Daisy in a party, the Koopa host, the Toads, Shy Guys and Kamek in the plaza, the pipe in the opening scene). Their pixel shaders read each light's shadow-map and cube-map handles from the game's storage buffer at a computed offset, which Ryujinx turns into arrays indexed by texture ID; 6,370 shaders (every `_chara/pc` and `_chara/npc` material, some `hsmn_bg` variants) did not load ([Texture handles from game memory index the pools](../../../docs/engine/reference/shaders.md#texture-handles-from-game-memory-index-the-pools)). The texture pool has 2,304 IDs (about 1,300 2D textures and 60 cubes registered on the board), the sampler pool 512.
+- **Resolved: the host stopped on the way into a party** (`FATAL shader 56071a5cf62dccc3_b has an unexpected argument buffer layout: encodedLength=88 maxAid=8`): the engine's clustered point lights (`light_primitive_point_cluster.bnsh`) write a storage buffer and images inside a fragment interlock ([Argument buffer members with attributes after their id](../../../docs/engine/reference/shaders.md#argument-buffer-members-with-attributes-after-their-id)).
 - `[RED] sampler ID 4095 not registered`, once at boot: nothing visible depends on it.
 - The pipeline prebuild of all 140,036 pairs (the NSP script's last step) ran for 50 minutes on the Mac without finishing; the game builds its pipelines as it draws instead (open: whether an archive of that size is worth making).
 
@@ -36,7 +36,7 @@ Everything else needed was general: see [Found on this game](#found-on-this-game
 
 ## Mac routes
 
-- Work folder `<NSP folder>/01006FE013472000-work`: `run/boot.sh <log> [secs] VAR=…` runs `build/mpshost` (a renamed copy of `dm/host/dmhost`) on the NSP script's build; `run/ctl.sh`, `step.sh`, `see.sh` press and take shots.
+- Work folder `<NSP folder>/01006FE013472000-work`: `run/boot.sh <log> [secs] VAR=…` runs `build/mpshost` (a renamed copy of `engine/host/dmhost`) on the NSP script's build; `run/ctl.sh`, `step.sh`, `see.sh` press and take shots.
 - `run/route.sh <log> [secs]` with `TO=plaza | party | board | minigame`: from the play-style menu (A, A, A: Offline Play, one player, OK), −/+ through the opening scene, L+R at the title into the plaza, the stick left and up to the pipe and A into Mario Party, A through the host's talk and the settings onto Yoshi's Tropical Island, and A through turn 1 to the first minigame's rules (the minigame is random). A press in the plaza within about 4 s of its fade-in is lost.
 - `run/save_board`: a save made by the game at the start of turn 2 on Yoshi's Tropical Island.
 
@@ -44,9 +44,9 @@ Everything else needed was general: see [Found on this game](#found-on-this-game
 
 General changes first needed here; each applies to every game:
 
-- **Texture and sampler pools for handles traced to no slot** (`Program.cs`, vendored `BindlessElimination.cs`, `dmsh_build.py` `pool_arrays`, `nvn_mtl.m` `pool_gpu`): [Texture handles from game memory index the pools](../../../docs/reference/shaders.md#texture-handles-from-game-memory-index-the-pools).
-- **A texture read after its memory pool object was freed** (`nvn_mtl.m` `tex_mtl_`, `tex_by_id`; `hle_nvn.c` `nvnMemoryPoolFinalize`): the first pool walk here crashed once in `nvn_sparse_protect`, the same fault FINAL FANTASY RESONANCE met later: [A texture read after its memory pool object was freed](../../../docs/reference/nvn-objects.md#a-texture-read-after-its-memory-pool-object-was-freed).
-- **Argument buffer members with attributes after their id** (`dmsh_build.py` `reflect`): [Argument buffer members with attributes after their id](../../../docs/reference/shaders.md#argument-buffer-members-with-attributes-after-their-id).
+- **Texture and sampler pools for handles traced to no slot** (`Program.cs`, vendored `BindlessElimination.cs`, `dmsh_build.py` `pool_arrays`, `nvn_mtl.m` `pool_gpu`): [Texture handles from game memory index the pools](../../../docs/engine/reference/shaders.md#texture-handles-from-game-memory-index-the-pools).
+- **A texture read after its memory pool object was freed** (`nvn_mtl.m` `tex_mtl_`, `tex_by_id`; `hle_nvn.c` `nvnMemoryPoolFinalize`): the first pool walk here crashed once in `nvn_sparse_protect`, the same fault FINAL FANTASY RESONANCE met later: [A texture read after its memory pool object was freed](../../../docs/engine/reference/nvn-objects.md#a-texture-read-after-its-memory-pool-object-was-freed).
+- **Argument buffer members with attributes after their id** (`dmsh_build.py` `reflect`): [Argument buffer members with attributes after their id](../../../docs/engine/reference/shaders.md#argument-buffer-members-with-attributes-after-their-id).
 
 ## Open
 

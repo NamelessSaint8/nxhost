@@ -13,7 +13,7 @@ the opening, the Paldea flyover, getting up in the bedroom, walking, camera
 control, the main menu and autosave, and reloading that save. iPhone testing
 is pending; no IPA has been built yet.
 Only 1.0.0 is registered. The NSP folder also holds update 4.0.0
-(`v786432`), so build with `scripts/build_ipa_from_nsp.py <NSP folder> -k
+(`v786432`), so build with `porttools/build_ipa_from_nsp.py <NSP folder> -k
 <prod.keys> -p v0` (add `--platform mac` for a Mac build); without `-p` the
 builder takes the newest version and derives a profile without these checks.
 
@@ -24,7 +24,7 @@ The same keys as Scarlet's profile, for the same reasons
 for the host's StandardAllocator cap, `mem_map_limit on` for the startup
 probe of all allocatable memory, `depth_mode zero` for the game's
 near = 0 depth mode, and `pad_layout full`. The 62 MB node-area cut and the
-alignment of large regions come with the `sdk` build (`dm/tools/sdk_patches.py`
+alignment of large regions come with the `sdk` build (`engine/tools/sdk_patches.py`
 and the SDK-wide rule). No host code is keyed to either game's `main`.
 
 No `patches.py`.
@@ -94,7 +94,7 @@ No `patches.py`.
   4.0.0 copy was damaged ([Scarlet, Files and builds](../0100A3D008C5C000/README.md#files-and-builds));
   whether Violet's is intact has not been checked.
 - Outdoor exploration and battles have not been validated, as on Scarlet.
-- [Conservative rasterization](../../../docs/reference/rendering.md#conservative-rasterization-remains-unimplemented)
+- [Conservative rasterization](../../../docs/engine/reference/rendering.md#conservative-rasterization-remains-unimplemented)
   is unimplemented, as on Scarlet.
 
 ## Found on this game

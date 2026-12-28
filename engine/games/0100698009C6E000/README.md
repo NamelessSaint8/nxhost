@@ -28,12 +28,12 @@ No game-specific rewriter cut or host change. The general forward-initialized ju
 - The first room presents at the game's 60 fps target. Settled 300-frame windows report frame-time p50 about 16.67 ms and GPU p50 about 0.8–1.7 ms. Other builds were active, so these are diagnostic observations rather than an isolated benchmark.
 - Resident memory settles around 1,936–1,938 MB in the opening room, with Metal allocations around 2,054–2,055 MB; no sustained growth in the checked interval. This is a brief check, not a long-session leak test.
 - FMOD opens one AudioOut. Settled callback windows report zero underruns. The movie module produces visible H.264 pictures and subtitles.
-- The Python tool suite and `make -C dm/gfx/tests GAME=0100698009C6E000 run` pass. The rewriter's new fallback has synthetic tests for bounds, base clobbers, incoming branches, invalid targets and table extent. The IPA passes `unzip -tq`; its six shipped profile tables match the repository copies.
+- The Python tool suite and `make -C engine/gfx/tests GAME=0100698009C6E000 run` pass. The rewriter's new fallback has synthetic tests for bounds, base clobbers, incoming branches, invalid targets and table extent. The IPA passes `unzip -tq`; its six shipped profile tables match the repository copies.
 - `regress.py check --quick` checked Return of the Obra Dinn (the closest Unity 2017.4 compiler) and Super Mario Bros. Wonder (an established x18 rewrite route). Two games are sufficient for this narrow fallback: every previously recognized site takes its old path, and all five rewritten modules of these games are byte-identical to the baseline. All 17,540 shader outputs and pipeline interfaces are unchanged; both routes reach their frame targets with zero new `[RED]` kinds. Wonder reports **PASS**. Obra Dinn reports **REGRESSION** for FPS 59.8 → 53.4 in the measured window; both runs are marked busy with concurrent jobs, so the performance comparison is inconclusive. Its screenshot changes (RGB 8.5 and 7.97) show a different rowing-animation phase on visual review. The earlier full Obra Dinn run measured 59.9 → 59.1 fps with no runtime errors. The final report is in the NSP work folder's `regress-quick-report/report.md`; other games were not checked.
 
 ## Mac route
 
-Build with `scripts/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform mac` and use its printed command. At the title press A, dismiss the first-run patch notes with B, press A on Pilgrimage, then A on the first empty slot. Let the opening advance; B can skip a cinematic segment when enabled.
+Build with `porttools/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform mac` and use its printed command. At the title press A, dismiss the first-run patch notes with B, press A on Pilgrimage, then A on the first empty slot. Let the opening advance; B can skip a cinematic segment when enabled.
 
 The opening room initially requires **L to heal** before movement is available. Dismiss the Biliary Flasks tutorial with B. Left stick moves, B jumps and Y swings the sword. The default 2D touch-pad layout exposes these controls.
 
@@ -43,8 +43,8 @@ The checked route used a windowless diagnostic run (`DM_PRESENT_LINK=0`, omit `D
 
 ## Found on this game
 
-- [Offset table base initialized after the dispatch](../../../docs/reference/rewriter.md#offset-table-base-initialized-after-the-dispatch): the general rewriter fix, found at `main+0xae95f8`.
-- Existing [Unity 2017.4 shader containers](../../../docs/reference/shaders.md#containers-by-engine) and [Unity video planes](../../../docs/reference/movies.md#unitys-video-planes-and-checking-the-movie-path) work without another change.
+- [Offset table base initialized after the dispatch](../../../docs/engine/reference/rewriter.md#offset-table-base-initialized-after-the-dispatch): the general rewriter fix, found at `main+0xae95f8`.
+- Existing [Unity 2017.4 shader containers](../../../docs/engine/reference/shaders.md#containers-by-engine) and [Unity video planes](../../../docs/engine/reference/movies.md#unitys-video-planes-and-checking-the-movie-path) work without another change.
 
 ## Open
 

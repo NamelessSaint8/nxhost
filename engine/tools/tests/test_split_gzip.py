@@ -12,7 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/tools/fuzz'))
+sys.path.insert(0, str(REPO / 'engine/tools/fuzz'))
 import fuzz_shader_split as fz
 ss = fz.ss
 
@@ -90,7 +90,7 @@ class GzipSources(unittest.TestCase):
             for label, data in [('plain', archive()), ('gzip', gzip.compress(archive()))]:
                 source.write_bytes(data); dest = root / label; dest.mkdir()
                 out = [dest / n for n in ('pkg', 'map.tsv', 'facts.tsv', 'pairs.tsv', 'pso.tsv')]
-                proc = subprocess.run([sys.executable, REPO / 'dm/gfx/tools/shader_split.py', rom, main, *out], capture_output=True, text=True,
+                proc = subprocess.run([sys.executable, REPO / 'engine/gfx/tools/shader_split.py', rom, main, *out], capture_output=True, text=True,
                                       env=dict(os.environ, DM_GAME='0100C1F0051B6000', J='2'))
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr); self.assertNotIn('[RED]', proc.stdout + proc.stderr)
                 self.assertIn('shaders: 2 (', proc.stdout)

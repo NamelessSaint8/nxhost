@@ -19,7 +19,7 @@ The profile packages 160 Vulkan pipeline states learned from the title screen th
 | `shaders.dmsv` SHA-256 | `ceb1bd07f39a1cf23230dddfd8b660728ad7ee1483f1ce07e1168939d840b003` |
 | `vk_pipeline_seed.ppe` SHA-256 | `ce353f18e48cbb6cd362aedf4b0182567cd32998b141dd3eef6f3a4e774f8e9a` |
 
-To regenerate the seed, replay the opening through the riverbank on the matching build and copy the tablet's `vk_pipelines.bin` in first-use order. The measured cache has an 8-byte PPE3 header and 160 unique 1,016-byte records. [Profile seed format and lookup](../../../../docs/ARCHITECTURE.md#game-profiles-on-android)
+To regenerate the seed, replay the opening through the riverbank on the matching build and copy the tablet's `vk_pipelines.bin` in first-use order. The measured cache has an 8-byte PPE3 header and 160 unique 1,016-byte records. [Profile seed format and lookup](../../../docs/ARCHITECTURE.md#game-profiles-on-android)
 
 For this update, the porter picks up `cheats/0f1169aa7d0fa452.txt` from the game folder. The local build uses pspmaster's health and mana codes. Both start off. Open **Cheats** from **Pause** to toggle them. [Build-matched codes](https://github.com/sthetix/nx-cheats-db/blob/87fed51597b053eb0d5fcea84d470d79350916e3/cheats/0100BA4026E94000.json)
 
@@ -35,7 +35,7 @@ The port reached the Bank of the River Seine. A virtual Xbox-style gamepad advan
 
 A cold launch retained the first-run setup. Resume from the opening save returned to the prologue, where holding B at the skip prompt advanced to the dock sequence.
 
-The first 45-second release run averaged 57.80 displayed FPS at 1920×1080, with a 16.67 ms 99th-percentile interval and an 825.06 ms maximum. One stall coincided with the NVN report at frame 9,900. The profile sends periodic reports to a background writer for the portable log. [Deferred Android frame reports](../../../docs/reference/rendering.md#android-periodic-reports-can-wait-on-microsd)
+The first 45-second release run averaged 57.80 displayed FPS at 1920×1080, with a 16.67 ms 99th-percentile interval and an 825.06 ms maximum. One stall coincided with the NVN report at frame 9,900. The profile sends periodic reports to a background writer for the portable log. [Deferred Android frame reports](../../../docs/engine/reference/rendering.md#android-periodic-reports-can-wait-on-microsd)
 
 The unseeded release repeat with deferred reports displayed 2,700 frames at an average of 60.00 FPS. Its 99th-percentile and longest intervals both rounded to 16.67 ms. The 45-second route included walking, jumps, and whip attacks.
 
@@ -66,7 +66,7 @@ python devtools/frame_pacing.py --profile 0100BA4026E94000 --benchmark riverbank
 
 - `nninitStartup` hands application pool − used memory to `StandardAllocator::Initialize(nullptr, size)` as one address region (0.93 GB at alias +0.06 GB, returning to `main+0xca8c0c`) and never calls `SetMemoryHeapSize`.
 - The hardware pool would not leave Unity room: the heap check reached alias +4.25 GB of 4.38 GB within two seconds, before the game's own regions. It was not played with that pool; the NSP script's heap check chose 1 GB and every run below used it.
-- The node area takes the SDK-wide function-matched cut (`sdk+0x1423fc` / `+0x142468`, [implementation 5](../../../dm/tools/sdk_patches.py)). The SDK-wide alignment rule reports no match, correctly: this `sdk` aligns regions to 64 KB or 2 MB only (`sdk+0x142544`), as [Cult of the Lamb](../01002E7016C46000/README.md#memory)'s does.
+- The node area takes the SDK-wide function-matched cut (`sdk+0x1423fc` / `+0x142468`, [implementation 5](../../tools/sdk_patches.py)). The SDK-wide alignment rule reports no match, correctly: this `sdk` aligns regions to 64 KB or 2 MB only (`sdk+0x142544`), as [Cult of the Lamb](../01002E7016C46000/README.md#memory)'s does.
 - **Current:** alias region high-water mark +3.50 to +3.51 GB of 4.38 GB with at most 1.76 GB mapped, the same at the end of every run that reached play. Resident about 2.5 GB (peak 2.62 GB) and at most 0.78 GB of GPU memory over a 15-minute windowless run through the first areas, a death and a respawn; 2.95 GB resident at most in a windowed run from a fresh save. Later areas are not measured: with about 0.87 GB of the alias region left, they are the first place to look if a later area fails.
 
 ## Files and shaders
@@ -80,7 +80,7 @@ python devtools/frame_pacing.py --profile 0100BA4026E94000 --benchmark riverbank
 
 ## Mac routes
 
-- Build with `scripts/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform mac` and use its printed command.
+- Build with `porttools/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform mac` and use its printed command.
 - From a fresh save, the first-run language screen is up by about 40 s. Its **Continue takes a long hold of A**: `A~3` was always enough, `A~1.5` only sometimes, and short presses never. Then A on the confirm button screen, a held A on the brightness screen, A on Start, A on New Game.
 - The opening movie takes about 3.5 minutes, and neither a held A nor Plus skipped it. About 30 presses of A go through the dock dialogue that follows. **Stop pressing A when the HUD appears:** A dashes, and Rose starts at the left edge of the pier facing left, so each press drops her in the water, which costs about 6% of her health and fades to black with only the HUD showing before she respawns on the pier. That is the game, not a rendering fault: frames right after a press show the dash, the fall and the red respawn burst, and A on solid ground costs nothing.
 - L heals only when held (`L~2.5` worked, a 0.3 s tap did nothing).
@@ -89,7 +89,7 @@ python devtools/frame_pacing.py --profile 0100BA4026E94000 --benchmark riverbank
 
 ## Found on this game
 
-- Existing [Function-matched cuts](../../../docs/reference/rewriter.md#function-matched-cuts-for-unregistered-builds) work on this `sdk` build without a row of its own.
+- Existing [Function-matched cuts](../../../docs/engine/reference/rewriter.md#function-matched-cuts-for-unregistered-builds) work on this `sdk` build without a row of its own.
 
 ## Open
 

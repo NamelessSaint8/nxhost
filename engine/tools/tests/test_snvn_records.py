@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO / 'dm/gfx/tools'), str(REPO / 'dm/tools')]
+sys.path[:0] = [str(REPO / 'engine/gfx/tools'), str(REPO / 'engine/tools')]
 with patch.dict(os.environ, DM_GAME='010012101468C000'):
     import shader_split as ss
 import romfs

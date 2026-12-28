@@ -41,7 +41,7 @@ The development build reached controllable gameplay and committed the first New 
 
 The first walking attempt stopped presenting while the Android pause overlay still responded. A state dump showed the guest main thread polling for a Level-5 job to complete while its worker threads and dispatcher waited. A cold relaunch restored the same autosave. In a separate test save, the development build completed 180 seconds of movement in the same corridor with the corrected shaders. The earlier shader bundle completed 120 seconds after a cold reload. Both runs measured 60.00 displayed FPS with a 16.67 ms longest interval. The cause of the earlier stalled job remains open.
 
-The corrected Android shader bundle restored teal water around the castle bridge and gray cloud detail around the blue dome in the opening cutscenes. Both scenes were replayed on the tablet and compared with the previous Vulkan build, Switch footage, and a local Metal build. The host still reports that it draws unconditionally when the game requests NVN conditional rendering. [Sky on Switch](https://www.youtube.com/watch?v=mi5v5HEUouk&t=100s) · [Water on Switch](https://www.youtube.com/watch?v=dLPRe6Qn2_A&t=180s) · [NVN conditional rendering](../../../docs/reference/rendering.md#conditional-rendering-evaluated-at-replay)
+The corrected Android shader bundle restored teal water around the castle bridge and gray cloud detail around the blue dome in the opening cutscenes. Both scenes were replayed on the tablet and compared with the previous Vulkan build, Switch footage, and a local Metal build. The host still reports that it draws unconditionally when the game requests NVN conditional rendering. [Sky on Switch](https://www.youtube.com/watch?v=mi5v5HEUouk&t=100s) · [Water on Switch](https://www.youtube.com/watch?v=dLPRe6Qn2_A&t=180s) · [NVN conditional rendering](../../../docs/engine/reference/rendering.md#conditional-rendering-evaluated-at-replay)
 
 ### First guard fight
 
@@ -53,5 +53,5 @@ The release candidate also restored that autosave. Its uninterrupted 45-second w
 
 ## Found on this game
 
-- The VFS3 archive stores shader members as raw data or stripped zstd blocks. The Vulkan build translated all 902 stages. [Level-5 VFS3 shader archives](../../../docs/reference/shaders.md#level-5-vfs3-shader-archives)
-- Eleven of the 463 vertex shaders place c1 constants before the second vertex program. The Vulkan cooker now merges both programs for that layout, restoring the outputs used by the sky and water pixel shaders. [VertexA and VertexB](../../../docs/reference/shaders.md#vertexa-and-vertexb-parts-merged-into-one-vertex-shader)
+- The VFS3 archive stores shader members as raw data or stripped zstd blocks. The Vulkan build translated all 902 stages. [Level-5 VFS3 shader archives](../../../docs/engine/reference/shaders.md#level-5-vfs3-shader-archives)
+- Eleven of the 463 vertex shaders place c1 constants before the second vertex program. The Vulkan cooker now merges both programs for that layout, restoring the outputs used by the sky and water pixel shaders. [VertexA and VertexB](../../../docs/engine/reference/shaders.md#vertexa-and-vertexb-parts-merged-into-one-vertex-shader)

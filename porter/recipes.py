@@ -2,7 +2,7 @@
 import re
 from dataclasses import dataclass
 
-from porter.paths import DM
+from porter.paths import ENGINE
 from porter.upstream import BuildError
 
 
@@ -27,7 +27,7 @@ class Recipe:
 
 
 def load():
-    path = DM / 'games/android_recipes.tsv'
+    path = ENGINE / 'games/android_recipes.tsv'
     recipes = {}
     for n, line in enumerate(path.read_text(encoding='utf-8').splitlines(), 1):
         if not line.strip() or line.startswith('#'):

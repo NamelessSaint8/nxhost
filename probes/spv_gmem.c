@@ -1,6 +1,6 @@
 // Host entry to the exact runtime coherent-write-log transform.
 #include <stdio.h>
-#include "../nxnative/dm/android/gfx_vk_spv_gmem.inc"
+#include "../engine/android/gfx_vk_spv_gmem.inc"
 int main(int argc,char **argv){
     if(argc!=4)return 2;uint32_t binding=(uint32_t)strtoul(argv[3],NULL,0),nw=0;
     FILE *f=fopen(argv[1],"rb");if(!f)return 2;if(fseek(f,0,SEEK_END))return 2;long bytes=ftell(f);rewind(f);if(bytes<20 || bytes%4)return 2;

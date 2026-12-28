@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 
-SCRIPT = Path(__file__).resolve().parents[3] / 'scripts/re5_unlock_save.py'
+SCRIPT = Path(__file__).resolve().parents[3] / 'devtools/re5_unlock_save.py'
 TOOL = runpy.run_path(str(SCRIPT))
 
 

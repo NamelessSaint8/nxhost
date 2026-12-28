@@ -7,8 +7,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0,str(ROOT/'nxnative/dm/android/tools'))
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0,str(ROOT/'engine/android/tools'))
 import atlas_glsl
 import shader_vk
 import dmsv_atlas

@@ -21,12 +21,12 @@ import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-TOOLS = REPO / 'dm/gfx/tools'
+TOOLS = REPO / 'engine/gfx/tools'
 sys.path.insert(0, str(TOOLS))
 import dmsh_chain  # noqa: E402
 import dmsh_mtlcache  # noqa: E402
 
-spec = importlib.util.spec_from_file_location('nsp_toolchain_cache', REPO / 'scripts/build_ipa_from_nsp.py')
+spec = importlib.util.spec_from_file_location('nsp_toolchain_cache', REPO / 'porttools/build_ipa_from_nsp.py')
 assert spec and spec.loader
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
 

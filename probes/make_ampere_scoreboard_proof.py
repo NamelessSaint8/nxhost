@@ -8,7 +8,7 @@ import re
 import struct
 import subprocess
 
-TOOLS = Path(__file__).resolve().parents[1] / "nxnative/dm/gfx/tools"
+TOOLS = Path(__file__).resolve().parents[1] / "engine/gfx/tools"
 
 
 def inst(hi, lo):

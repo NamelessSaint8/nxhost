@@ -1,4 +1,4 @@
-"""dm/tools/nso.py, the one loader of code modules: a damaged NSO or NRO is an nso.Error before anything its header claims is allocated (GitHub issue #451), never a short image"""
+"""engine/tools/nso.py, the one loader of code modules: a damaged NSO or NRO is an nso.Error before anything its header claims is allocated (GitHub issue #451), never a short image"""
 import hashlib
 import os
 from pathlib import Path
@@ -13,7 +13,7 @@ from unittest.mock import patch
 import lz4.block
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/tools'))
+sys.path.insert(0, str(REPO / 'engine/tools'))
 import nso
 import nso_code
 
@@ -150,8 +150,8 @@ class Tools(unittest.TestCase):
     def test_red_line(self):
         with tempfile.TemporaryDirectory() as tmp:
             bad = Path(tmp) / 'main'; bad.write_bytes(seg(make_nso(), 2, sz=len(DATA) + 0x100))
-            for argv in (['dm/tools/patch_nso.py', bad, tmp, 'main'], ['dm/tools/nso.py', bad, Path(tmp) / 'main.bin'], ['dm/tools/insn_census.py', bad],
-                         ['dm/tools/nso2elf.py', bad, Path(tmp) / 'main.elf'], ['dm/tools/loader_census.py', bad], ['dm/tools/nso_code.py', bad]):
+            for argv in (['engine/tools/patch_nso.py', bad, tmp, 'main'], ['engine/tools/nso.py', bad, Path(tmp) / 'main.bin'], ['engine/tools/insn_census.py', bad],
+                         ['engine/tools/nso2elf.py', bad, Path(tmp) / 'main.elf'], ['engine/tools/loader_census.py', bad], ['engine/tools/nso_code.py', bad]):
                 r = subprocess.run([sys.executable, *argv], cwd=REPO, capture_output=True, text=True, env=dict(os.environ, DM_GAME=''))
                 self.assertNotEqual(r.returncode, 0, argv[0])
                 self.assertNotIn('Traceback', r.stderr, argv[0]); self.assertTrue(r.stderr.startswith('[RED] '), (argv[0], r.stderr))
@@ -159,7 +159,7 @@ class Tools(unittest.TestCase):
     def test_image_with_sparse_bss(self):   # nso.py's output file: the whole memory image, bss as a zero tail it never allocates
         with tempfile.TemporaryDirectory() as tmp:
             src, out = Path(tmp) / 'main', Path(tmp) / 'main.bin'; src.write_bytes(make_nso())
-            subprocess.run([sys.executable, 'dm/tools/nso.py', src, out], cwd=REPO, check=True, capture_output=True)
+            subprocess.run([sys.executable, 'engine/tools/nso.py', src, out], cwd=REPO, check=True, capture_output=True)
             img = out.read_bytes(); m = nso.read(src)
             self.assertEqual(len(img), len(m.image) + 0x5000); self.assertEqual(img[:len(m.image)], m.image); self.assertFalse(any(img[len(m.image):]))
 

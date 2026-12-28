@@ -1,4 +1,4 @@
-// vksh: compile a DMSV shader bundle (dm/android/tools/shader_vk.py) on the device's own Vulkan driver — the step a translator check cannot make, and the
+// vksh: compile a DMSV shader bundle (engine/android/tools/shader_vk.py) on the device's own Vulkan driver — the step a translator check cannot make, and the
 // one a port lives or dies by. Every entry gets a shader module; a compute program (stage 5) also gets a compute pipeline, and with --pairs
 // <shader_pairs.tsv> each vertex/pixel pair gets a graphics pipeline, which is where Adreno's compiler does the real work. The graphics pipeline is a
 // bare one: dynamic rendering with one R8G8B8A8 colour attachment and a D32 depth attachment, no vertex buffers (the port's vertex stage reads its

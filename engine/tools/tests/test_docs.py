@@ -1,7 +1,7 @@
 """The repository's own Markdown stays navigable: every relative link and #anchor resolves (GitHub's heading anchors), every game profile has its note
-(dm/games/<id>/README.md) and a row in the games table of dm/games/README.md, the symptom index (docs/agents/symptoms.md) is the one dm/tools/docs_symptoms.py writes from
-docs/reference, the patch index (docs/agents/game-patches.md) is the one dm/tools/docs_patches.py writes from the patch files, host tables and profiles, and the entry points stay short: AGENTS.md at most 1,500 words, each numbered guide in docs/agents at most 6,000 (a new finding goes into a game note or a
-reference, not into these), and README's games gallery is the one dm/tools/docs_gallery.py writes from docs/images/gallery.tsv. Third-party trees are left out. No game files needed."""
+(engine/games/<id>/README.md) and a row in the games table of engine/games/README.md, the symptom index (docs/engine/agents/symptoms.md) is the one engine/tools/docs_symptoms.py writes from
+docs/engine/reference, the patch index (docs/engine/agents/game-patches.md) is the one engine/tools/docs_patches.py writes from the patch files, host tables and profiles, and the entry points stay short: AGENTS.md at most 1,500 words, each numbered guide in docs/engine/agents at most 6,000 (a new finding goes into a game note or a
+reference, not into these), and README's games gallery is the one engine/tools/docs_gallery.py writes from docs/engine/images/gallery.tsv. Third-party trees are left out. No game files needed."""
 from pathlib import Path
 import re
 import subprocess
@@ -12,7 +12,7 @@ from unittest.mock import patch
 from urllib.parse import unquote
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/tools'))
+sys.path.insert(0, str(REPO / 'engine/tools'))
 import docs_symptoms   # noqa: E402
 import docs_gallery   # noqa: E402
 import docs_patches   # noqa: E402
@@ -24,7 +24,7 @@ AGENTS_WORDS, GUIDE_WORDS = 1500, 6000
 def md_files():
     # tracked and new (not ignored) Markdown files; without git, a walk of the tree
     try:
-        out = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard', '*.md'], cwd=REPO, capture_output=True, text=True, check=True).stdout.split('\n')
+        out = subprocess.run(['git', 'ls-files', '-co', '--exclude-standard', '*.md', ':!.planning'], cwd=REPO, capture_output=True, text=True, check=True).stdout.split('\n')
         files = [REPO / p for p in out if p]
     except (OSError, subprocess.CalledProcessError):
         files = [p for p in REPO.rglob('*.md') if '.git' not in p.relative_to(REPO).parts]
@@ -72,30 +72,30 @@ class Links(unittest.TestCase):
 
 class GameNotes(unittest.TestCase):
     def test_every_profile_has_a_note_and_a_row(self):
-        games = REPO / 'dm/games'
+        games = REPO / 'engine/games'
         profiles = sorted(d.name for d in games.iterdir() if (d / 'game.tsv').is_file())
         rows = set(re.findall(r'^\| \[[^\]]+\]\(([0-9A-F]{16})/README\.md\) \| `([0-9A-F]{16})`', (games / 'README.md').read_text(), re.M))
         self.assertTrue(profiles)
         for g in profiles:
-            self.assertTrue((games / g / 'README.md').is_file(), f'dm/games/{g} has no README.md (its game note)')
-            self.assertIn((g, g), rows, f'dm/games/{g} has no row in the games table of dm/games/README.md')
+            self.assertTrue((games / g / 'README.md').is_file(), f'engine/games/{g} has no README.md (its game note)')
+            self.assertIn((g, g), rows, f'engine/games/{g} has no row in the games table of engine/games/README.md')
         for g, _ in rows:
             self.assertIn(g, profiles, f'the games table lists {g}, which has no profile')
 
 
 class SymptomIndex(unittest.TestCase):
     def test_index_is_current(self):
-        self.assertEqual(docs_symptoms.OUT.read_text(), docs_symptoms.index(), 'docs/agents/symptoms.md is out of date: run dm/tools/docs_symptoms.py')
+        self.assertEqual(docs_symptoms.OUT.read_text(), docs_symptoms.index(), 'docs/engine/agents/symptoms.md is out of date: run engine/tools/docs_symptoms.py')
 
 
 class PatchIndex(unittest.TestCase):
     def test_index_is_current(self):
-        self.assertEqual(docs_patches.OUT.read_text(), docs_patches.page(), 'docs/agents/game-patches.md is out of date: run dm/tools/docs_patches.py')
+        self.assertEqual(docs_patches.OUT.read_text(), docs_patches.page(), 'docs/engine/agents/game-patches.md is out of date: run engine/tools/docs_patches.py')
 
 
 class Gallery(unittest.TestCase):
     def test_gallery_is_current(self):
-        self.assertEqual(docs_gallery.OUT.read_text(encoding='utf-8'), docs_gallery.readme(), 'README.md: the gallery is out of date: run dm/tools/docs_gallery.py')
+        self.assertEqual(docs_gallery.OUT.read_text(encoding='utf-8'), docs_gallery.readme(), 'README.md: the gallery is out of date: run engine/tools/docs_gallery.py')
 
     def test_plain_text_captions_and_no_remark(self):
         image, tid = docs_gallery.rows()[0][::3]
@@ -105,7 +105,7 @@ class Gallery(unittest.TestCase):
             with patch.object(docs_gallery, 'TABLE', table):
                 text = docs_gallery.gallery()
                 self.assertIn('alt="A &amp; B: &quot;Adventure&quot; &lt;2&gt;"', text)
-                self.assertIn(f'<br><small><b><a href="dm/games/{tid}/README.md">A &amp; B: &quot;Adventure&quot; &lt;2&gt;</a></b></small></td>', text)
+                self.assertIn(f'<br><small><b><a href="../../engine/games/{tid}/README.md">A &amp; B: &quot;Adventure&quot; &lt;2&gt;</a></b></small></td>', text)
             self.assertIn('Game</a></b><br>60 fps &amp; more</small></td>', docs_gallery.cell(image, 'Game', '60 fps & more', tid))
 
     def test_reversed_markers_fail_before_writing(self):
@@ -121,7 +121,7 @@ class Gallery(unittest.TestCase):
         games = docs_gallery.rows()[:5]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            table, out = root / 'docs/images/gallery.tsv', root / 'README.md'
+            table, out = root / 'docs/engine/images/gallery.tsv', root / 'README.md'
             table.parent.mkdir(parents=True)
             (root / '.gitattributes').write_bytes((REPO / '.gitattributes').read_bytes())
 
@@ -177,12 +177,12 @@ class Gallery(unittest.TestCase):
 class Length(unittest.TestCase):
     def test_entry_points_stay_short(self):
         words = lambda p: len(p.read_text().split())
-        self.assertLessEqual(words(REPO / 'AGENTS.md'), AGENTS_WORDS, 'AGENTS.md: put game facts in the game note, mechanisms in docs/reference')
-        for p in sorted((REPO / 'docs/agents').glob('0*.md')):
-            self.assertLessEqual(words(p), GUIDE_WORDS, f'{p.relative_to(REPO)}: put findings in docs/reference or the game notes')
+        self.assertLessEqual(words(REPO / 'engine/AGENTS.md'), AGENTS_WORDS, 'AGENTS.md: put game facts in the game note, mechanisms in docs/engine/reference')
+        for p in sorted((REPO / 'docs/engine/agents').glob('0*.md')):
+            self.assertLessEqual(words(p), GUIDE_WORDS, f'{p.relative_to(REPO)}: put findings in docs/engine/reference or the game notes')
 
     def test_agents_states_no_game_count(self):   # a count there was edited by most commits that touched the file, and conflicted between pull requests; the games table is the count
-        count = re.search(r'\b(\d+|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|one hundred)(?:-\w+)?)\s+(?:\w+\s+)?games\b', (REPO / 'AGENTS.md').read_text(), re.I)
+        count = re.search(r'\b(\d+|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|one hundred)(?:-\w+)?)\s+(?:\w+\s+)?games\b', (REPO / 'engine/AGENTS.md').read_text(), re.I)
         self.assertIsNone(count, f'AGENTS.md: {count and count.group(0)!r}: say "the games in the games table" instead of a number')
 
 

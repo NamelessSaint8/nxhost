@@ -5,7 +5,7 @@
 #include "dm_input.h"
 enum { OV_STICK_L, OV_STICK_R, OV_BUTTON, OV_DPAD, OV_MENU };   // OV_MENU: the menu button (always shown, 70%): pauses the game and opens the settings
 typedef struct { int kind; float x, y, r; uint64_t btn; const char *label; } ov_ctl;
-// The layout: dm/android/overlay_default.tsv with the game profile's moves (android.tsv overlay rows), compiled by build.py into android_profile.h
+// The layout: engine/android/overlay_default.tsv with the game profile's moves (android.tsv overlay rows), compiled by build.py into android_profile.h
 #include "android_profile.h"
 static const ov_ctl OV_CTLS[] = {DM_AOV_TABLE};
 #define OV_N ((int)(sizeof OV_CTLS / sizeof *OV_CTLS))

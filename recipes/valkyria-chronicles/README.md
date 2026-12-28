@@ -1,6 +1,6 @@
 # Valkyria Chronicles on Android
 
-This recipe rebuilds the Android port of version 1.0.1 (title `0100CAF00B744000`, update v65536) from your own Switch dump. It is a 32-bit game, which `porter port` does not take, so the recipe has its own script. The [profile](../../nxnative/dm/games/0100CAF00B744000/README.md) has the measured speed, the cheats and the known limits.
+This recipe rebuilds the Android port of version 1.0.1 (title `0100CAF00B744000`, update v65536) from your own Switch dump. It is a 32-bit game, which `porter port` does not take, so the recipe has its own script. The [profile](../../engine/games/0100CAF00B744000/README.md) has the measured speed, the cheats and the known limits.
 
 ## What you need
 
@@ -94,7 +94,7 @@ Always install the app and its data from the same build. After an update of the 
 ## Playing
 
 - The game runs at 30 FPS, its own speed on the Switch. There is no 60 FPS setting: the game moves one fixed step per picture, so a faster rate plays it too fast.
-- The pause menu's **Cheats** page has five cheats, all off at first. The [cheat list](../../nxnative/dm/games/0100CAF00B744000/README.md#cheats) says which ones are proven.
+- The pause menu's **Cheats** page has five cheats, all off at first. The [cheat list](../../engine/games/0100CAF00B744000/README.md#cheats) says which ones are proven.
 - The first time something happens after a start, such as the first shot, a few frames come late. The second time is smooth.
 
 ## Tested so far

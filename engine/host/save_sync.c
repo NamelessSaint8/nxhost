@@ -1,4 +1,4 @@
-// Saves through a cloud folder (iCloud Drive): see save_sync.h. Plain C on system calls and CommonCrypto only, so the Mac launcher links it as the host does (dm/mac/pack_app.py).
+// Saves through a cloud folder (iCloud Drive): see save_sync.h. Plain C on system calls and CommonCrypto only, so the Mac launcher links it as the host does (engine/mac/pack_app.py).
 // A packed save (<folder>/<title ID>/save.dmsync), little-endian:
 //   header  "DMSYNC1\n", u32 version (1), u32 entries, 32 hex digits of the hash, i64 saved, char title[24], char device[64]
 //   entry   u8 type (1 folder, 2 file), u8 0, u16 path length, u16 guest-name length, u16 0, u64 size, i64 mtime; the path (save/... or save_device/...), the guest name, the contents
@@ -287,7 +287,7 @@ static void write_base(const char *save, const char *hash) {   // written beside
     FILE *f = fopen(t, "w");
     int err = f ? 0 : errno;
     if (f) {
-        if (fprintf(f, "# save sync (dm/host/save_sync.h): the save last known to be the same here and in the cloud\nbase\t%s\n", hash) < 0) err = errno;
+        if (fprintf(f, "# save sync (engine/host/save_sync.h): the save last known to be the same here and in the cloud\nbase\t%s\n", hash) < 0) err = errno;
         // Close even after a write error, and keep that error if close or cleanup fails too.
         if (fclose(f) && !err) err = errno;
         if (!err && rename(t, p)) err = errno;

@@ -11,9 +11,9 @@ sys.path.insert(0, str(HERE)); sys.path.insert(0, str(HERE.parent / 'tools'))
 import game, nacp
 
 SECTIONS = ('Game', 'Controls', 'Performance')   # headings on the single settings screen
-SCHEMA = 1   # launcher.json's version (docs/launcher.schema.json); it grows only by optional fields, so a reader of 1 reads every 1
-# The meta column's keys, each with the pattern its value must match. A key is added here, in docs/frontends.md and in
-# docs/launcher.schema.json together (test_launcher_settings.py checks that the three agree); a reader ignores keys it does not know
+SCHEMA = 1   # launcher.json's version (docs/engine/launcher.schema.json); it grows only by optional fields, so a reader of 1 reads every 1
+# The meta column's keys, each with the pattern its value must match. A key is added here, in docs/engine/frontends.md and in
+# docs/engine/launcher.schema.json together (test_launcher_settings.py checks that the three agree); a reader ignores keys it does not know
 META = {
     'level': r'basic',                       # a setting a front end shows first; without it, the front end decides
     'needs': r'DM_[A-Z0-9_]+=[^;=]+',        # <VAR>=<value>: a sub-setting, drawn only while the row that sets <VAR> has that value

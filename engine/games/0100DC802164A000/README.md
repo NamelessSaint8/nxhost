@@ -74,4 +74,4 @@ One pack exists, the Mythic Hunting Pack. It was not in the dump, so it has not 
 
 ## Build
 
-`python -m porter port <folder>` with the base game and the update in one folder. The build needs about 7 GB for the app's data. The [recipe](../../../../recipes/big-buck-hunter/README.md) has every step, the expected hashes and the microSD install.
+`python -m porter port <folder>` with the base game and the update in one folder. The build needs about 7 GB for the app's data. The [recipe](../../../recipes/big-buck-hunter/README.md) has every step, the expected hashes and the microSD install.

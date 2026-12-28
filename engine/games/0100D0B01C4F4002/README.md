@@ -39,5 +39,5 @@ RC3 measured 29.99 displayed FPS in Resolution mode and 60.00 in Performance mod
 
 ### Found on this game
 
-- [The PCM smoothing ring batches AudioRenderer wake-ups](../../../docs/reference/audio.md#the-pcm-smoothing-ring-batches-audiorenderer-wake-ups) describes the opening movie's stalls and the host audio fix.
-- [Android returns to a black screen while the pause menu is open](../../../docs/reference/frame-rate.md#android-returns-to-a-black-screen-while-the-pause-menu-is-open) covers the fix verified on both the pause and cheats panels.
+- [The PCM smoothing ring batches AudioRenderer wake-ups](../../../docs/engine/reference/audio.md#the-pcm-smoothing-ring-batches-audiorenderer-wake-ups) describes the opening movie's stalls and the host audio fix.
+- [Android returns to a black screen while the pause menu is open](../../../docs/engine/reference/frame-rate.md#android-returns-to-a-black-screen-while-the-pause-menu-is-open) covers the fix verified on both the pause and cheats panels.

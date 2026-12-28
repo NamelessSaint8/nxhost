@@ -1,12 +1,12 @@
-# nxnative's own tools, used as libraries: the NSP script's steps (scripts/build_ipa_from_nsp.py: NSP scan, extraction, rewrite, shader split, stage reuse, progress), the game profiles
-# (dm/games/game.py), the guesses from game files (dm/games/profile_guess.py), the control data reader (dm/tools/nacp.py) and the Android profile (dm/android/tools/android_profile.py).
+# The engine's own tools, used as libraries: the NSP script's steps (porttools/build_ipa_from_nsp.py: NSP scan, extraction, rewrite, shader split, stage reuse, progress), the game profiles
+# (engine/games/game.py), the guesses from game files (engine/games/profile_guess.py), the control data reader (engine/tools/nacp.py) and the Android profile (engine/android/tools/android_profile.py).
 # Importing them instead of copying keeps one implementation of each step for iOS and Android; what differs on Android (the rewrite target, the Vulkan shaders, the host, the APK)
 # is in porter.pipeline. What porter overrides in the NSP script is in _overrides, and an upstream rename of it fails at import, naming the attribute.
 import importlib.util, sys
 
-from porter.paths import DM, NXNATIVE
+from porter.paths import ENGINE, SRC
 
-for d in (DM / 'gfx/tools', DM / 'games', DM / 'tools', DM / 'android/tools'):
+for d in (ENGINE / 'gfx/tools', ENGINE / 'games', ENGINE / 'tools', ENGINE / 'android/tools'):
     if str(d) not in sys.path: sys.path.insert(0, str(d))
 
 import android_profile   # noqa: E402
@@ -16,7 +16,7 @@ import profile_guess     # noqa: E402
 
 
 def _load_nsp():
-    spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', NXNATIVE / 'scripts/build_ipa_from_nsp.py')
+    spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', SRC / 'porttools/build_ipa_from_nsp.py')
     m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     _overrides(m)
     return m

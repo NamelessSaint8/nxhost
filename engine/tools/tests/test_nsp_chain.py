@@ -1,4 +1,4 @@
-"""NSP script chain files (scripts/build_ipa_from_nsp.py chain_header, chain_tables): the one chain version header (dm/gfx/nvn/dmsh_chain.h) is written again when stale and left
+"""NSP script chain files (porttools/build_ipa_from_nsp.py chain_header, chain_tables): the one chain version header (engine/gfx/nvn/dmsh_chain.h) is written again when stale and left
 alone when current, and the committed one is current; only the c1 / uniform extent tables that are missing (they are not committed) or do not name the library's stamp (its chain version
 and profile inputs) are made (GitHub issue #78), none without a stamped library, and no step's reuse key counts them; the tools that make them read only the shader build's outputs
 (an exFAT drive's AppleDouble `._<name>` beside each, PR #555); no game files, keys or Xcode needed (temporary files only in a
@@ -16,7 +16,7 @@ import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-SCRIPT = REPO / 'scripts/build_ipa_from_nsp.py'
+SCRIPT = REPO / 'porttools/build_ipa_from_nsp.py'
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', SCRIPT)
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
 
@@ -33,11 +33,11 @@ class Header(Base):
     def setUp(self):   # a repository whose chain tools are the real ones (linked) and whose header is its own
         super().setUp()
         self.repo = self.tmp / 'repo'
-        (self.repo / 'dm/gfx/nvn').mkdir(parents=True)
-        (self.repo / 'dm/gfx/tools').symlink_to(REPO / 'dm/gfx/tools'); (self.repo / 'dm/ios').symlink_to(REPO / 'dm/ios')
-        (self.repo / 'dm/third_party').symlink_to(REPO / 'dm/third_party')
-        (self.repo / 'dm/android').symlink_to(REPO / 'dm/android')
-        (self.repo / 'dm/gfx/nvn/dmsh_abi.h').symlink_to(REPO / 'dm/gfx/nvn/dmsh_abi.h')   # the shader library ABI, a chain input beside the header
+        (self.repo / 'engine/gfx/nvn').mkdir(parents=True)
+        (self.repo / 'engine/gfx/tools').symlink_to(REPO / 'engine/gfx/tools'); (self.repo / 'engine/ios').symlink_to(REPO / 'engine/ios')
+        (self.repo / 'engine/third_party').symlink_to(REPO / 'engine/third_party')
+        (self.repo / 'engine/android').symlink_to(REPO / 'engine/android')
+        (self.repo / 'engine/gfx/nvn/dmsh_abi.h').symlink_to(REPO / 'engine/gfx/nvn/dmsh_abi.h')   # the shader library ABI, a chain input beside the header
         self.h = self.repo / nsp.CHAIN_H
         shutil.copy(REPO / nsp.CHAIN_H, self.h)
         self.env = {k: v for k, v in os.environ.items() if k != 'DM_GAME'}   # the version needs no game
@@ -46,8 +46,8 @@ class Header(Base):
         nsp.chain_header(sys.executable, self.repo, self.env, self.tmp / 'logs')
 
     def test_committed_current(self):   # a chain change committed without dmsh_chain.py --header
-        r = subprocess.run([sys.executable, str(REPO / 'dm/gfx/tools/dmsh_chain.py')], env=self.env, capture_output=True, text=True, check=True)
-        self.assertEqual(nsp.chain_of(REPO), r.stdout.split()[-1], 'dm/gfx/nvn/dmsh_chain.h is stale: run dm/gfx/tools/dmsh_chain.py --header and commit it')
+        r = subprocess.run([sys.executable, str(REPO / 'engine/gfx/tools/dmsh_chain.py')], env=self.env, capture_output=True, text=True, check=True)
+        self.assertEqual(nsp.chain_of(REPO), r.stdout.split()[-1], 'engine/gfx/nvn/dmsh_chain.h is stale: run engine/gfx/tools/dmsh_chain.py --header and commit it')
 
     def test_stale_rewritten(self):
         want = nsp.chain_of(REPO)
@@ -131,7 +131,7 @@ class TableTools(unittest.TestCase):
         for n in (f'{key}_b.metal', f'{key}_b.json', 'inputs.tsv'): (lib / ('._' + n)).write_bytes(b'\0\x05\x16\x07\0\x02\0\0' + b'\xa0' * 4088)   # not UTF-8, not JSON
         for tool, table in (('c1_guard.py', 'c1_full.tsv'), ('cb_extent.py', 'cb_extent.tsv')):
             with self.subTest(tool=tool):
-                r = subprocess.run([sys.executable, REPO / 'dm/gfx/tools' / tool, lib, lib.parent / table], capture_output=True, text=True)
+                r = subprocess.run([sys.executable, REPO / 'engine/gfx/tools' / tool, lib, lib.parent / table], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((lib.parent / 'c1_full.tsv').read_text().splitlines()[1:], [key])   # the shader itself is still checked
 

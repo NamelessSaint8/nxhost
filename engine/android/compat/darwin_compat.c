@@ -1,4 +1,4 @@
-// Android port: the Darwin / Mach calls the host makes, on Linux and bionic (headers in dm/android/compat/include).
+// Android port: the Darwin / Mach calls the host makes, on Linux and bionic (headers in engine/android/compat/include).
 #include <mach/mach.h>
 #include <mach-o/getsect.h>
 #include <pthread/qos.h>

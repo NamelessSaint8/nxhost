@@ -9,8 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[4]
-CROSS = ROOT / "nxnative/dm/gfx/tools/spirv_cross_bin/spirv-cross"
+ROOT = Path(__file__).resolve().parents[3]
+CROSS = ROOT / "engine/gfx/tools/spirv_cross_bin/spirv-cross"
 
 
 @unittest.skipUnless(

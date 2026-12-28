@@ -1,5 +1,5 @@
-# Batman: Arkham Knight (0100ACD0163D0000): the rewriter's patches of this game's own builds. dm/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
-# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in dm/tools/sdk_patches.py
+# Batman: Arkham Knight (0100ACD0163D0000): the rewriter's patches of this game's own builds. engine/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
+# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in engine/tools/sdk_patches.py
 CUTS = {
   # Batman: Arkham Knight 1.0.5 (v327680) main: the engine (Unreal Engine 3 with a backported binned allocator) makes its allocator once, under a static guard, in place in the bss
   # (main+0x51818c0, vtable main+0x329a408, 25 slots, UE3's 32-bit sizes) in the function behind GMalloc (main+0x192eb30, called by malloc main+0xb2e3d0 and free main+0xb2e388 while GMalloc,
@@ -25,7 +25,7 @@ CUTS = {
   ],
 }
 
-# How general each patch is and could be (dm/tools/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'task ring push and pop barriers', 'now': 'build', 'goal': 'game', 'purpose': 'race',

@@ -2,7 +2,7 @@
 
 For the December 2026 Ocarina of Time reconstruction experiment and plans to detect and select DLSS, NDSR and other upscaling backends across both Switch generations, see the [cross-game upscaling pipeline](UPSCALING_PIPELINE.md).
 
-**Current checkpoint (2026-11-10):** Mario Kart World's Android atlas now covers the offset/gather operations found in its shader census: 15,750 GPU checks pass and all 21 real programs convert, validate and load. A Mac attachment trace exposed a missing integer fragment-output adaptation, now fixed and checked with 88 GPU readbacks. Fourteen pipeline checks cover twelve observed attachment contexts, including both possible original depth precisions. See [results and limits](../nxnative/dm/games/0400C3F00006E000/README.md#android-offsetgather-and-attachment-parity-2026-11-10).
+**Current checkpoint (2026-11-10):** Mario Kart World's Android atlas now covers the offset/gather operations found in its shader census: 15,750 GPU checks pass and all 21 real programs convert, validate and load. A Mac attachment trace exposed a missing integer fragment-output adaptation, now fixed and checked with 88 GPU readbacks. Fourteen pipeline checks cover twelve observed attachment contexts, including both possible original depth precisions. See [results and limits](../engine/games/0400C3F00006E000/README.md#android-offsetgather-and-attachment-parity-2026-11-10).
 
 The preceding shader storage change saved about 1.26 GiB in a complete shader-subset loading benchmark. Sampling, driver, atlas, captured-terrain and draw regressions still pass. Next build the Android profile and attempt a bounded scene with the overlay. Full-game RAM/FPS and the **9–10 GB target remain open**; the complete Mac renderer is preserved. [Reproduction](../probes/README.md#offset-gather-and-typed-attachments). The shader census and emulator measurements below are historical snapshots.
 
@@ -27,14 +27,14 @@ GPLv3 Switch 2 fork of Eden/Yuzu that runs a title on a PC by lowering Ampere co
 ## What already works here: the shaders
 
 A Switch 2 game ships its shaders as `.bfsha` archives — `FSHA` wrapping a `BNSH` (`grsc` block), the same container as Switch 1 games, which
-`dm/gfx/tools/shader_split.py` has read for years (Mario Kart 8 Deluxe: 29,650 shaders out of the same archives). Only two things differ:
+`engine/gfx/tools/shader_split.py` has read for years (Mario Kart 8 Deluxe: 29,650 shaders out of the same archives). Only two things differ:
 
 - the program's stage slots are 0x20 bytes apart instead of 8, and the stage is named by the control section (`+0x56`) and the code area's SPH
   rather than by the slot's index (`bnsh_program_slots`);
-- the code inside is Ampere, which `dmsh_xlate` already decodes (`arch: sm86`, `dm/third_party/ryujinx/.../Decoders/DecoderAmpere.cs`) and turns
+- the code inside is Ampere, which `dmsh_xlate` already decodes (`arch: sm86`, `engine/third_party/ryujinx/.../Decoders/DecoderAmpere.cs`) and turns
   into SPIR-V or MSL like any other shader.
 
-`dm/games/0400C3F00006E000/` is this dump's game profile: `shader_split.py` over its RomFS and then the Android chain's `shader_vk.py`, so the numbers
+`engine/games/0400C3F00006E000/` is this dump's game profile: `shader_split.py` over its RomFS and then the Android chain's `shader_vk.py`, so the numbers
 below are the ones a port would carry, not a sample. On Mario Kart World 1.8.0 (2026-11-05, one machine):
 
 | | |
@@ -48,11 +48,11 @@ below are the ones a port would carry, not a sample. On Mario Kart World 1.8.0 (
 Two instructions the decoder lacked were added on the way: `UP2UR` (`0x883`, 29 of the pixel programs) and `SURED.D.2D.ADD.U32` (`0x59f`, one race
 compute). The third pair, `ISBERD`/`ISBEWR`, is refused by name rather than decoded: it only appears in task/mesh programs, and reading it as a store
 would have made those programs "build" into shaders the host cannot dispatch. Changing the translator moves the chain version (`dmsh_chain.lock`,
-`dm/gfx/nvn/dmsh_chain.h`), so the next port rebuilds every shader it packs.
+`engine/gfx/nvn/dmsh_chain.h`), so the next port rebuilds every shader it packs.
 
 Naming the files after shaders is not enough: the effect set (`Effect/static.Nin_Ounce_NVN2.esetb.byml.zs`) alone holds 1,017 compute programs, and
 `Lib/agl`'s resource pack 3,924 shaders that a pass over `Shader/` alone reports as nothing. Three Switch 2 titles already have split shader tables in
-this tree (`dm/games/040074A01BF12000` Donkey Kong Bananza, `04007EF01F8AE000` Fire Emblem Fortune's Weave, `0400380020056000` Splatoon Raiders).
+this tree (`engine/games/040074A01BF12000` Donkey Kong Bananza, `04007EF01F8AE000` Fire Emblem Fortune's Weave, `0400380020056000` Splatoon Raiders).
 
 An agl `sharcb` pack is read by walking its 16-byte entry records at a 4-byte stride, which can pair one entry's control section with another's code
 area; one such window in `DrivePassShaderDefault.sharcb` named a compute stage over a code area that opens with a vertex SPH. That pairing is now
@@ -87,7 +87,7 @@ python devtools/nvn2_shader_census.py <folder> --any                            
 ```
 
 It needs `compression.zstd` (Python 3.14+, or `backports.zstd`) and, for the last section, the built translator
-(`nxnative/dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate`; build it with `dm/gfx/tools/dmsh_build.py`). A failure there is an Ampere instruction the
+(`engine/gfx/tools/dmsh_xlate_bin/dmsh_xlate`; build it with `engine/gfx/tools/dmsh_build.py`). A failure there is an Ampere instruction the
 translator cannot decode or emit yet, and it names it.
 
 ## On a device: does the driver compile it?
@@ -161,7 +161,7 @@ a 9 GB guest — a 16 GB device stays marginal and a 24 GB one is comfortable. T
 ## A second title: Ocarina of Time (0400486024DEC000, 2026-11-09)
 
 The Mac host now has a profile for *The Legend of Zelda: Ocarina of Time* (Switch 2, dump of update 1.1.1) beside Mario Kart World's: its shader set is
-measured and the host boots it to `nnMain` and its first NVN2 setup. The full record is the [profile's README](../nxnative/dm/games/0400486024DEC000/README.md).
+measured and the host boots it to `nnMain` and its first NVN2 setup. The full record is the [profile's README](../engine/games/0400486024DEC000/README.md).
 
 **Ocarina of Time's RomFS is compressed with zstd dictionaries, and the first census found no shader at all because of it.** Every `.zs` names one of
 four dictionaries in `Pack/ZsDic.pack.zs` (IDs: 1 `zs.zsdic`, 2 `bkprb.zsdic`, 3 `bcett.byml.zsdic`, 4 `pack.zsdic` — the ID is in each dictionary's
@@ -194,11 +194,11 @@ close moves the failure one step on: `auddmg:u` command 0 returns an object, the
 client dereferences null (`SIGSEGV at sdk+0x2ace08`). The manager's command set is recorded in the profile note; the title still has not drawn a frame.
 
 The census is `devtools/nvn2_shader_census.py "/Volumes/Data/Switch/Zelda Ocarina of Time/dump" --json .gamedump/OcarinaOfTime/census.json` (8m37s on
-this Mac), and `dm/tools/tests/test_zs_dict.py` covers the dictionary path with a synthetic pack.
+this Mac), and `engine/tools/tests/test_zs_dict.py` covers the dictionary path with a synthetic pack.
 
 ## On the native host: where Mario Kart World's port stands
 
-The Mac host is built per profile — `make GAME=<id>` generates `game_profile.h` from `dm/games/<id>/game.tsv` — and a Switch 2 profile needs four keys a
+The Mac host is built per profile — `make GAME=<id>` generates `game_profile.h` from `engine/games/<id>/game.tsv` — and a Switch 2 profile needs four keys a
 split-only one does not carry: `mem_reserve`, `mem_alias`, `mem_stack`, `app_pool`. They are host address-space reservations rather than values the title
 reports, so Mario Kart World's are first-pass numbers read off the 12 GiB layout: a 20 GB reserve (12 GiB plus the graphics server's 8 GiB), a 16 GB
 alias, a 256 MB stack and a ~9.5 GiB application pool. Nothing has been measured against them yet; the profile says so where they are defined.
@@ -252,7 +252,7 @@ because the two things this page blamed next were both fixable:
 
 | | |
 |---|---|
-| the shader cache the host asked for | it was never built, because `dmsh_build.py` opens `shader_map.tsv.conflicts.tsv` and digests it, so a profile without that table both fails and computes a different chain version than the header carries (`0bfb…` against `5f4f…`). With the empty table every profile from `scripts/build_ipa_from_nsp.py` gets, the Mac chain builds **11,577 of 11,603** — the 26 are the task/mesh programs, the same count the Android chain reaches — plus 7,213 alpha-test, 570 logic-operation and 3,485 pulling libraries, none failing to compile. The host then misses **no** shader, where it previously reported five on a single screen |
+| the shader cache the host asked for | it was never built, because `dmsh_build.py` opens `shader_map.tsv.conflicts.tsv` and digests it, so a profile without that table both fails and computes a different chain version than the header carries (`0bfb…` against `5f4f…`). With the empty table every profile from `porttools/build_ipa_from_nsp.py` gets, the Mac chain builds **11,577 of 11,603** — the 26 are the task/mesh programs, the same count the Android chain reaches — plus 7,213 alpha-test, 570 logic-operation and 3,485 pulling libraries, none failing to compile. The host then misses **no** shader, where it previously reported five on a single screen |
 | `chat:u` | served by the host session mechanism, and its first command answered with an out object rather than zeros, which clears the null dereference in `nn::chat::detail::InitializeUserService` |
 
 What stops it now is the port's own surface rather than plumbing:
@@ -326,7 +326,7 @@ One region further settles it the same way. At the syscall, `tls[0..0x7f]` is th
 the same slot whose `0x20` was mistaken for the abort's message. Two of the three slots are bookkeeping; the region itself is the kernel's message buffer,
 which simply holds no message.
 
-The `'S'` that looked like the discriminator is not one, and the search for its writer ends in this host rather than in the guest: `dm/host/thread.c`'s
+The `'S'` that looked like the discriminator is not one, and the search for its writer ends in this host rather than in the guest: `engine/host/thread.c`'s
 `guest_thread_set_id` stores the 32-bit thread id at `tlr + 0x110`, and Mario Kart World's `Prepare Thread` is thread 83 — `0x53`, which is `'S'` by
 coincidence. The region is the guest's own TLRegion (state tag at `[0]`, outcome at `[8]`) plus host bookkeeping at `+0x110` (thread id) and `+0x1f8`
 (thread object).
@@ -433,7 +433,7 @@ is the difference between this host's ~29 GB and the console's budget. Metal's o
 ### Native sparse textures: Mario Kart World's probe corrected, its game integration experimental
 
 The original probe for Mario Kart World's arrays used `newTextureWithDescriptor:offset:` on an `MTLHeapTypeSparse` heap. That overload is for placement
-heaps; its failure did not establish that sparse textures were unavailable. The corrected `nxnative/dm/tools/mtl_sparse_probe.m` uses
+heaps; its failure did not establish that sparse textures were unavailable. The corrected `engine/tools/mtl_sparse_probe.m` uses
 `newTextureWithDescriptor:` and an explicit 64 KB sparse page size. On the M4 Max with macOS 27.0.1 it creates genuinely sparse arrays of Mario Kart
 World's own shapes, 8192×8192×68 ASTC and BC6H. Their tile geometry matches the guest's 64 KB tiles (512×512 texels for ASTC 8×8, 256×256 for BC6H).
 Sparse resources use their mappings for residency and cannot be added to a Metal residency set.
@@ -443,7 +443,7 @@ pass 112 checks for coloured mapped tiles, holes, partially mapped ASTC tiles, m
 The first full-game Mario Kart World run reduced the early footprint to about 12–13 GiB but encountered a GPU address page fault around frame 206. This
 is not a validated gameplay improvement: the experiment stays off by default, and the restored POC uses the dense path. Bindless use, sampling, copies,
 views and lifetime differences from the direct-read test still need to be isolated. The
-[game note](../nxnative/dm/games/0400C3F00006E000/README.md) tracks the current result.
+[game note](../engine/games/0400C3F00006E000/README.md) tracks the current result.
 
 ### The 48 KB compute kernels are one threadgroup each
 
@@ -457,7 +457,7 @@ one threadgroup per dispatch. So the array can be spilled to an ordinary device 
 extra buffer argument, with `threadgroup spvUnsafeArray<T, N> x;` rewritten to `device spvUnsafeArray<T, N>* x [[buffer(K)]]` (the type is kept, so `x[i]` still means what it
 meant). A dispatch in flight could overlap the next, so the host wants a small ring of these buffers rather than one.
 
-That is the next piece of work: the rewrite in `dm/gfx/tools/dmsh_build.py`, the binding and ring in `nvn_mtl.m`'s dispatch path, and the 168 kernels as the test.
+That is the next piece of work: the rewrite in `engine/gfx/tools/dmsh_build.py`, the binding and ring in `nvn_mtl.m`'s dispatch path, and the 168 kernels as the test.
 
 The rewrite was compiled before any of it was built into the tool. On one of the 168 (`7caf175d0e2ada58_b.metal`, kernel `main0`), in `.gamedump/MarioKartWorld/spike/`, the
 declaration `threadgroup spvUnsafeArray<uint, 12288> _37;` is dropped and the kernel gains one parameter:
@@ -932,7 +932,7 @@ The `vdraw` probe also summarises all 16 slots over the whole block and, with `D
 **Run recipe** (all data on the external volume):
 
 ```
-cd nxnative/dm/host
+cd engine/host
 make GAME=0400C3F00006E000 -j8 dmhost
 W=/Volumes/Data/Dev/nxhost/.gamedump/MarioKartWorld
 DM_WINDOW=1 DM_MEM_CAP_GB=48 DM_MSL_DIR=$W/root/build/cache/metal_shader_cache \
@@ -960,7 +960,7 @@ As floats that reads `2.3e-41, 0, 5.4e-43, 0, 1.2e-38, 0 ...` -- integers as flo
 
 Slot 0's sizes in the 400-draw sample: **384 B (29), 512 B (28), 128 B (21), 768 B (7), 576 B (7), 256 B (3)** -- so a size alone names no draw, and "the 768-byte block" is one of six shapes.
 
-**Two independent cross-checks on the same build agree.** `nxnative/dm/tools/vdraw_slots.py` over the per-pass row log -- 637 blocks in 628 full-mask passes -- reports **0/637 matrix-shaped 4x4 in every one of the 16 slots**. A flat-stream test that reconstructs each block's floats and searches for an orthonormal 4x4 at every 1-float offset finds **0 of 7,014 blocks**. So "no matrix" is not an artefact of looking at the wrong slots or the wrong row alignment.
+**Two independent cross-checks on the same build agree.** `engine/tools/vdraw_slots.py` over the per-pass row log -- 637 blocks in 628 full-mask passes -- reports **0/637 matrix-shaped 4x4 in every one of the 16 slots**. A flat-stream test that reconstructs each block's floats and searches for an orthonormal 4x4 at every 1-float offset finds **0 of 7,014 blocks**. So "no matrix" is not an artefact of looking at the wrong slots or the wrong row alignment.
 
 **And the colour pass's shader does not read slot 0.** The pass runs **7 distinct vertex shaders** -- `50a275e9d32af1c7_b` in 64 of 372 full-mask colour passes, then `a032c25f0e940a2f_b`, `8c4284bece28616f_b`, `8b9900cb243803d8_b`, `0bd62f72ce386929_b`, `6773916ae36fd3ef_b`, `fdef50a1c55bdde3_b` -- each with its own descriptor set. The dominant one declares:
 
@@ -997,13 +997,13 @@ Every one disagrees. `pool_find` was checked and returned the correct pool with 
 
 **What the corrected read says about slot 0** (the `support_buffer` and the `vp_c3` neighbouring shader): a 384-byte block whose row 0 is `0.0078125, 128, 0.0078125, 1` -- reciprocals and a resolution, a viewport, not a record table. The 64 KB `st0 reg0` binding that the write watch reported is the same kind of block.
 
-**The three fixes** are at `nvn_mtl.m` 7498 (the `B` line), 10015 (`vdraw_read_gpu`) and 10093 (the slot summary), all now `[(__bridge id<MTLBuffer>)mb contents]`. `nxnative/dm/tools/vdraw_blocks.py` decodes a per-draw log and judges a block by three tests -- all-zero, an affine 4x4 at the shader's read window, and a unit/perpendicular row pair -- with `--target 2048x1152` to keep a key's shadow pass (128x128) out of the world pass's rows.
+**The three fixes** are at `nvn_mtl.m` 7498 (the `B` line), 10015 (`vdraw_read_gpu`) and 10093 (the slot summary), all now `[(__bridge id<MTLBuffer>)mb contents]`. `engine/tools/vdraw_blocks.py` decodes a per-draw log and judges a block by three tests -- all-zero, an affine 4x4 at the shader's read window, and a unit/perpendicular row pair -- with `--target 2048x1152` to keep a key's shadow pass (128x128) out of the world pass's rows.
 
 **The next question is no longer "are the uniforms right".** They are: a unit basis and a plausible world-space translation reach the vertex shader on the colour pass. Whatever empties the world target is downstream of that.
 
 ### The screen has a sky; the pass called "the world" still writes an empty, unregistered target
 
-**A clean run -- every probe off -- is lit, but the 27.6 % frame is a 2D loading map, not sky over ground.** 2026-11-07, `DM_WINDOW=1`, no `DM_VDRAW_*`, no `DM_VATTR_VALS`: `nxnative/dm/tools/pngstat.py` measures `shots/clean1.png` at **27.6 % lit pixels over 1,647 coarse colours**, histogram-topped by `#006688`, `#005588`, `#004477` above `#aa6644`, `#999944`, `#aa9955`. That was read as sky over ground; scanning the frame in 128-row bands shows **no horizon at all** -- every band mixes blue (23-79 %) with tan (6-61 %), the bottom band alone reaching 79 % blue -- which is an illustrated map's ocean and islands, not a sky line. The driven runs settle it: `drive-1..3.png` carry the same 27.6 % / 1,600-colour histogram and are the World Map loading screen (logo and loading wheel), while the title/attract frames are the darker `#ffffff`-topped ones. So the frame is *lit* (the conclusion that matters), but it is a loading screen: it cannot be evidence about the 3D sky, and it precedes the shader work entirely.
+**A clean run -- every probe off -- is lit, but the 27.6 % frame is a 2D loading map, not sky over ground.** 2026-11-07, `DM_WINDOW=1`, no `DM_VDRAW_*`, no `DM_VATTR_VALS`: `engine/tools/pngstat.py` measures `shots/clean1.png` at **27.6 % lit pixels over 1,647 coarse colours**, histogram-topped by `#006688`, `#005588`, `#004477` above `#aa6644`, `#999944`, `#aa9955`. That was read as sky over ground; scanning the frame in 128-row bands shows **no horizon at all** -- every band mixes blue (23-79 %) with tan (6-61 %), the bottom band alone reaching 79 % blue -- which is an illustrated map's ocean and islands, not a sky line. The driven runs settle it: `drive-1..3.png` carry the same 27.6 % / 1,600-colour histogram and are the World Map loading screen (logo and loading wheel), while the title/attract frames are the darker `#ffffff`-topped ones. So the frame is *lit* (the conclusion that matters), but it is a loading screen: it cannot be evidence about the 3D sky, and it precedes the shader work entirely.
 
 **Two things the same runs measure.** The content occupies only the **top-left 53 %** of the 3840x2160 window -- 2048/3840 and 1152/2160 -- so the present path is placing the 2048x1152 image 1:1 instead of scaling it; the rest of the window is black, which is why a single eyeball can read "black screen" from a frame that has a picture in it. And a `texdump` frame contains a 2048x1152 colour target at **94.1 % lit with no black grid cell**, whose serial appears in **no** `vdraw` line at all.
 
@@ -1145,7 +1145,7 @@ SamplerType type = ConvertSamplerType(dim);
 | 3D → Cube | abort |
 | 3D → 3D | works only with `slices:1` |
 
-So "wants 2D, holds 3D" cannot be bridged by a view at all. The host's own Vulkan layer (`dm/gfx/vk/hle_vk.m`) maps `VK_IMAGE_VIEW_TYPE_2D` onto the same call and hits the same wall; a real Vulkan driver (Adreno) does allow 2D views of 3D images, so this is a Metal limit, not a Vulkan one.
+So "wants 2D, holds 3D" cannot be bridged by a view at all. The host's own Vulkan layer (`engine/gfx/vk/hle_vk.m`) maps `VK_IMAGE_VIEW_TYPE_2D` onto the same call and hits the same wall; a real Vulkan driver (Adreno) does allow 2D views of 3D images, so this is a Metal limit, not a Vulkan one.
 
 **So the slot reads zero.** `tex_fit` now returns `dummy_tex(MTLTextureType2D, NVN_DPF_FLOAT)` for that case, the same fallback the reverse case uses, and logs once (`319f5739`):
 
@@ -1173,7 +1173,7 @@ First real run: that line appears **once**, and `[RED] texture type mismatch` is
 
 **No native-image call happens at all**, and the codec refused nothing: there is no `nvnNativeImage*` line in the run, so the game takes the CPU readback route (`ReadDecoderOutputImageRgba` / `Nv12`), and no `nn::codec` `[RED]` line fired — no picture was turned away for a region or a stride.
 
-**But 19 shaders failed to load, and every one is a refused task/mesh program.** `[RED] failed to load shader <key>_b: cannot open …metallib` appears 19 times, and each key is among the 26 that `_b_build.json` records as `translation failed` with `Ampere 927 … task/mesh program (ISBERD/ISBEWR): no task or mesh pipeline in this host`. **Correction, 2026-11-08:** all nineteen keys are present in `shader_map.tsv`; the absent libraries are refused translations. These errors come from asynchronous prefetch at program creation, before the movie, and do not prove that the movie compositor uses a missing stage. A matched capture subsequently proved the movie writer and reader used separate Metal allocations for linear/sRGB descriptors of the same guest storage. Sharing that storage restores the displayed movie; the race still renders incompletely. Evidence, the fix and the independent mesh-draw gap are recorded in the game's [current rendering diagnosis](../nxnative/dm/games/0400C3F00006E000/README.md#current-rendering-diagnosis-2026-11-08).
+**But 19 shaders failed to load, and every one is a refused task/mesh program.** `[RED] failed to load shader <key>_b: cannot open …metallib` appears 19 times, and each key is among the 26 that `_b_build.json` records as `translation failed` with `Ampere 927 … task/mesh program (ISBERD/ISBEWR): no task or mesh pipeline in this host`. **Correction, 2026-11-08:** all nineteen keys are present in `shader_map.tsv`; the absent libraries are refused translations. These errors come from asynchronous prefetch at program creation, before the movie, and do not prove that the movie compositor uses a missing stage. A matched capture subsequently proved the movie writer and reader used separate Metal allocations for linear/sRGB descriptors of the same guest storage. Sharing that storage restores the displayed movie; the race still renders incompletely. Evidence, the fix and the independent mesh-draw gap are recorded in the game's [current rendering diagnosis](../engine/games/0400C3F00006E000/README.md#current-rendering-diagnosis-2026-11-08).
 
 **Open alongside it: a quarter-size tile in the top-left of the frame.** In both a 2D map frame and a 3D attract frame, the top-left **512x288** block differs markedly from the rest of the top band (mean colour `(78,91,84)` vs `(107,118,91)`, and `(68,102,84)` vs `(107,120,112)`). 512x288 is exactly 2048x1152 divided by four, which is the signature of a pass drawing at quarter resolution into the target's corner — the same shape at two different scenes makes it a host artefact, not scene content.
 
@@ -1183,7 +1183,7 @@ First real run: that line appears **once**, and `[RED] texture type mismatch` is
 - **A rebuild after a same-minute `git checkout` restore can be skipped**: the restored file's mtime can be older than the object `make` compares it with, so the binary silently keeps the old build. `touch` the file before `make`, then `grep -ac <the new log string> dmhost` and check the timestamp before trusting a run.
 - **`Attribute offset 0x5C is not valid`** -- benign: no guest draw binds that offset, and it lies past every vertex stride. `tools/shader_notes.py` lists the keys behind any translator note without a retranslation.
 - **`N` in `nvn_fmt_mtl.c`** is a *texture* verdict; `vfmt()` is the vertex table and covers both leftovers (`0x22` -> `Float3`, `0x69` -> `Int1010102Normalized`, now CPU-unpacked).
-- **Mario Kart World's sparse atlas copies must persist through the physical page table**: updating only the Metal image loses copied content on re-upload and can restore invalid ASTC bytes. The fix removes the broad pink course wash and reduces the dense race footprint; see [the current game measurements](../nxnative/dm/games/0400C3F00006E000/README.md#current-rendering-diagnosis-2026-11-08).
+- **Mario Kart World's sparse atlas copies must persist through the physical page table**: updating only the Metal image loses copied content on re-upload and can restore invalid ASTC bytes. The fix removes the broad pink course wash and reduces the dense race footprint; see [the current game measurements](../engine/games/0400C3F00006E000/README.md#current-rendering-diagnosis-2026-11-08).
 - **Mario Kart World's sparse heaps use the non-offset texture constructor**: the old offset-based probe falsely reported no support. Direct sparse GPU tests pass, but the full-game prototype still faults and remains opt-in.
 - **`DM_NVN_GPUPROF=1` profiles frame 1**, which has five colour-only passes and no world: use `every:<n>`.
 - **Texture serials are per run** -- a `texraw` must be issued in the process that printed the serial, and the passdump and the texraw must share one host.

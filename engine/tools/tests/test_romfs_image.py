@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'dm/tools/romfs_image.py')
+spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'engine/tools/romfs_image.py')
 assert spec is not None and spec.loader is not None
 image = importlib.util.module_from_spec(spec); spec.loader.exec_module(image)
 
@@ -27,7 +27,7 @@ class Images(unittest.TestCase):
                           'if (argc != 2) return 2; romfs_img *m = romfs_image_open(argv[1]);\n'
                           'if (!m) return 1; romfs_image_close(m); return 0; }\n')
         cls.validator = root / 'validate'
-        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', str(REPO / 'dm/host'),
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', str(REPO / 'engine/host'),
                         str(source), '-o', str(cls.validator)], check=True)
 
     def setUp(self):
@@ -106,7 +106,7 @@ class Images(unittest.TestCase):
         xcrun.chmod(0o755)
         args_file = self.root / 'copy-args'
         env = dict(os.environ, PATH=str(bin_dir) + os.pathsep + os.environ['PATH'], ROMFS_PUSH_ARGS=str(args_file))
-        cmd = ['bash', str(REPO / 'scripts/push_romfs.sh'), 'fixture-device', 'fixture.bundle', str(resources)]
+        cmd = ['bash', str(REPO / 'devtools/push_romfs.sh'), 'fixture-device', 'fixture.bundle', str(resources)]
         (self.src / 'a').write_bytes(b'old')
         def push(*args): return subprocess.run(cmd + list(args), env=env, capture_output=True, text=True)
         self.assertEqual(push().returncode, 0)
@@ -191,7 +191,7 @@ else: shutil.copyfile(src, dst)
         resources = self.root / 'resources.env'
         resources.write_text('DM_RESOURCE_ROMFS=' + shlex.quote(str(self.img)) + '\n' +
                              ('DM_RESOURCE_AOC=' + shlex.quote(str(aoc)) + '\n' if aoc is not None else ''))
-        return subprocess.run(['bash', str(REPO / 'scripts/push_romfs.sh'), 'fixture-device', 'fixture.bundle',
+        return subprocess.run(['bash', str(REPO / 'devtools/push_romfs.sh'), 'fixture-device', 'fixture.bundle',
                                str(self.img if image_only else resources)], env=self.env, capture_output=True, text=True)
 
     def test_smaller_dlc_set_replaces_images_and_legacy_folders(self):

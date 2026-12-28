@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 repo = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(repo/'nxnative/dm/android/tools'))
+sys.path.insert(0, str(repo/'engine/android/tools'))
 import nvn2_mesh  # noqa: E402
 import shader_vk  # noqa: E402
 import dmsv_workgroup  # noqa: E402
@@ -17,7 +17,7 @@ import shadow_pool  # noqa: E402
 
 def build_runtime(out, ndk, game):
     """Link the fixture with the same compiled objects as the Android host."""
-    dm = repo/'nxnative/dm'
+    dm = repo/'engine'
     subprocess.run([sys.executable, str(dm/'android/build.py'), '--game', game, '--ndk', str(ndk), '--out', str(out), '--only-compile', '--jobs', '4'], check=True)
     compiler = ndk/'toolchains/llvm/prebuilt/darwin-x86_64/bin/clang'
     includes = ['-include', str(dm/'android/compat/include/darwin_compat.h')]

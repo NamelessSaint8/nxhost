@@ -1,4 +1,4 @@
-"""Pulling vertex inputs (dm/gfx/tools/dmsh_pull.py): small vertex shaders in the translator's MSL shape, no game needed. The variant must drop [[stage_in]] from main0 and main0_z,
+"""Pulling vertex inputs (engine/gfx/tools/dmsh_pull.py): small vertex shaders in the translator's MSL shape, no game needed. The variant must drop [[stage_in]] from main0 and main0_z,
 add the layout block at buffer 16 and the vertex / instance / base instance ids it lacks (keeping the ones the shader declares), fill every input through dm_fetch with as_type to
 its declared type, leave the other entry points out, decline shaders it does not fit, and compile with the Metal compiler for macOS and iOS (temporary files only in a temporary folder)."""
 from pathlib import Path

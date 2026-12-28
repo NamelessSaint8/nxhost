@@ -6,7 +6,7 @@ Update 1.3.0 (v393216) over the base game. Unity 2019.4.27f1 IL2CPP, SDK 11.4.3,
 
 | Setting | Where | Why |
 |---|---|---|
-| SDK node area 1 GB → 62 MB | `dm/tools/sdk_patches.py`, build `2d369d99…`, `sdk+0x34e0c8` / `+0x34e164` | `StandardAllocator::Initialize` aborts before `nnMain` without it; see [Memory](#memory) |
+| SDK node area 1 GB → 62 MB | `engine/tools/sdk_patches.py`, build `2d369d99…`, `sdk+0x34e0c8` / `+0x34e164` | `StandardAllocator::Initialize` aborts before `nnMain` without it; see [Memory](#memory) |
 | 5 GB block: `mem_reserve 0x140000000`, `mem_alias 0x118000000`, `mem_stack 0x10000000` | [`game.tsv`](game.tsv) | virtual address memory: StandardAllocator and Unity reserve regions independently |
 | `app_pool 0x80000000` (2 GB) | `game.tsv` | 1 GB exhausts the game's malloc while loading; the hardware pool leaves little alias space beside StandardAllocator |
 | `sys_resource 0x1000000` | `game.tsv` | the NPDM's 16 MB system resource selects virtual address memory |
@@ -36,7 +36,7 @@ No game-specific code cuts. `DM_FPS_TARGET=30 DM_PRESENT_INTERVAL=game` restores
 
 ## Mac testing
 
-Build with `scripts/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform mac`; its final line runs the game with the correct paths. Saves are under `<NSP folder>/0100000011D90000_build/run/save`. Use `DM_CTL=<file>` for input and screenshots, and `DM_KBD=<name>` for scripted name entry. Logs, screenshots and analysis stay in the NSP folder.
+Build with `porttools/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform mac`; its final line runs the game with the correct paths. Saves are under `<NSP folder>/0100000011D90000_build/run/save`. Use `DM_CTL=<file>` for input and screenshots, and `DM_KBD=<name>` for scripted name entry. Logs, screenshots and analysis stay in the NSP folder.
 
 ## Testing
 
@@ -52,12 +52,12 @@ Build with `scripts/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform
 
 ## Found on this game
 
-- SDK 11.4.3's instance of [the SDK's address-region node area](../../../docs/reference/memory.md#the-sdks-address-region-node-area), with the cut keyed by the shared SDK build ID.
-- Legacy kernels held directly in [Unity ComputeShader objects](../../../docs/reference/shaders.md#unity-computeshader-objects).
-- [VP8 decoding through libvpx](../../../docs/reference/movies.md#vp8-uses-the-same-libvpx-worker-and-output-paths).
-- [Zero initialization of depth and stencil textures](../../../docs/reference/rendering.md#new-textures-start-as-zero).
-- [AudioOut stop releases pending buffers](../../../docs/reference/audio.md#stopping-an-audioout-releases-its-pending-buffers), reported on 1.0.0 in PR #190.
-- [Unity's integer target frame rate](../../../docs/reference/frame-rate.md#unitys-integer-target-frame-rate).
+- SDK 11.4.3's instance of [the SDK's address-region node area](../../../docs/engine/reference/memory.md#the-sdks-address-region-node-area), with the cut keyed by the shared SDK build ID.
+- Legacy kernels held directly in [Unity ComputeShader objects](../../../docs/engine/reference/shaders.md#unity-computeshader-objects).
+- [VP8 decoding through libvpx](../../../docs/engine/reference/movies.md#vp8-uses-the-same-libvpx-worker-and-output-paths).
+- [Zero initialization of depth and stencil textures](../../../docs/engine/reference/rendering.md#new-textures-start-as-zero).
+- [AudioOut stop releases pending buffers](../../../docs/engine/reference/audio.md#stopping-an-audioout-releases-its-pending-buffers), reported on 1.0.0 in PR #190.
+- [Unity's integer target frame rate](../../../docs/engine/reference/frame-rate.md#unitys-integer-target-frame-rate).
 
 ## Open
 

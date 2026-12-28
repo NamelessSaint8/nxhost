@@ -1,4 +1,4 @@
-// Android port: AV1 for the nn::codec decoders (hle_codec_video.c) through dav1d (dm/third_party/dav1d), the same software decoder the Mac uses when
+// Android port: AV1 for the nn::codec decoders (hle_codec_video.c) through dav1d (engine/third_party/dav1d), the same software decoder the Mac uses when
 // VideoToolbox has no AV1 hardware decoder. The Mac's file also carries a VideoToolbox path; Android has no counterpart here, so only dav1d is built in.
 // dav1d's picture is planar and the interface wants NV12: the luma is copied when the stream is more than 8 bits, and the chroma is interleaved (4:2:0
 // and 4:2:2 subsampled, 4:0:0 grey). The picture stays valid until the next mav1_decode call, as the interface says.

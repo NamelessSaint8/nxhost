@@ -1,4 +1,4 @@
-"""NSP script progress (scripts/build_ipa_from_nsp.py --progress): the json mode's events, a count held back and sent by the ticker, a failed step's log tail,
+"""NSP script progress (porttools/build_ipa_from_nsp.py --progress): the json mode's events, a count held back and sent by the ticker, a failed step's log tail,
 and the human modes' lines; no game files, keys or Xcode needed (temporary files only in a temporary folder)."""
 import contextlib
 import importlib.util
@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-SCRIPT = Path(__file__).resolve().parents[3] / 'scripts/build_ipa_from_nsp.py'
+SCRIPT = Path(__file__).resolve().parents[3] / 'porttools/build_ipa_from_nsp.py'
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', SCRIPT)
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
 

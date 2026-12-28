@@ -39,9 +39,9 @@ The game moves one fixed step per frame, so 60 frames a second would play it at 
 
 All of them are general rules in the shared code, not branches for this game.
 
-- **Flickering squares in the interface on Adreno.** A pass that only cleared depth left the chip's depth cache wrong. See [rendering](../../../docs/reference/rendering.md#a-pass-that-only-clears-depth-leaves-adrenos-depth-cache-stale).
-- **Slow translated code.** Dynarmic saved and collected the float state around every block and looked up each indirect jump in C++. Two patches in `nxnative/dm/android/tools/patches/` change that, and a third fixes a bus error on its 32-bit halt flag.
-- **Missing Switch services.** `nxnative/dm/host/aarch32/` now answers the thread, memory, file and audio calls that stopped the game, saving included.
+- **Flickering squares in the interface on Adreno.** A pass that only cleared depth left the chip's depth cache wrong. See [rendering](../../../docs/engine/reference/rendering.md#a-pass-that-only-clears-depth-leaves-adrenos-depth-cache-stale).
+- **Slow translated code.** Dynarmic saved and collected the float state around every block and looked up each indirect jump in C++. Two patches in `engine/android/tools/patches/` change that, and a third fixes a bus error on its 32-bit halt flag.
+- **Missing Switch services.** `engine/host/aarch32/` now answers the thread, memory, file and audio calls that stopped the game, saving included.
 
 ## Cheats
 
@@ -59,4 +59,4 @@ Cheats that change the game's code are refused in 32-bit games; these five only 
 
 ## Build on Android
 
-`porter port` does not take 32-bit games, so this one has its own script: [Valkyria Chronicles recipe](../../../../recipes/valkyria-chronicles/README.md). It lists the tools, the commands and the hash of every file.
+`porter port` does not take 32-bit games, so this one has its own script: [Valkyria Chronicles recipe](../../../recipes/valkyria-chronicles/README.md). It lists the tools, the commands and the hash of every file.

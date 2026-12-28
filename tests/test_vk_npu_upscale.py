@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 
-DM = Path(__file__).resolve().parents[1] / 'nxnative/dm'
+DM = Path(__file__).resolve().parents[1] / 'engine'
 
 
 class NpuUpscale(unittest.TestCase):

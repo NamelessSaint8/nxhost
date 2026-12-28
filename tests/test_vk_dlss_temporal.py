@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-DM = Path(__file__).resolve().parents[1] / 'nxnative/dm'
+DM = Path(__file__).resolve().parents[1] / 'engine'
 SOURCE = (DM / 'android/gfx_vk_exec.c').read_text()
 SHADER = (DM / 'android/shaders/dlss_temporal.comp').read_text()
 

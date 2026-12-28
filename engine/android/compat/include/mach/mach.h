@@ -1,4 +1,4 @@
-// Android port: the subset of Mach the host uses, implemented on Linux in dm/android/compat/darwin_compat.c.
+// Android port: the subset of Mach the host uses, implemented on Linux in engine/android/compat/darwin_compat.c.
 // Task / thread ports are Linux thread IDs; memory calls go through mmap / process_vm_readv; thread suspension (thread dumps) through a signal
 // that parks the target in its handler. Calls with no Linux counterpart return KERN_FAILURE, and the host's callers already treat that as "not available".
 #pragma once

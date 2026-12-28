@@ -2,9 +2,9 @@
 
 The Android Vulkan backend can load `libdmnpu.so` to execute an explicitly selected neural upscaling model on the Qualcomm Hexagon tensor processor. The standard host and APK builds require no NPU SDK or runtime. The renderer uses its original dispatch when the optional runtime cannot initialize.
 
-The current Vulkan integration is the experimental, guarded Ocarina of Time NDSR replacement. The plugin API provides reusable synchronous graph execution and tensor ownership. The bridge still uses fixed spatial dimensions, color conversion and a specific compute-pass signature. See the [Ocarina game note](../../games/0400486024DEC000/README.md#hexagon-npu-reconstruction-experiment-2026-12-18) for the device results and the [rendering reference](../../../docs/reference/rendering.md#initialize-fastrpc-before-guest-file-descriptors-accumulate) for the underlying implementation mechanisms.
+The current Vulkan integration is the experimental, guarded Ocarina of Time NDSR replacement. The plugin API provides reusable synchronous graph execution and tensor ownership. The bridge still uses fixed spatial dimensions, color conversion and a specific compute-pass signature. See the [Ocarina game note](../../games/0400486024DEC000/README.md#hexagon-npu-reconstruction-experiment-2026-12-18) for the device results and the [rendering reference](../../../docs/engine/reference/rendering.md#initialize-fastrpc-before-guest-file-descriptors-accumulate) for the underlying implementation mechanisms.
 
-The [cross-game upscaling pipeline](../../../../docs/UPSCALING_PIPELINE.md) describes how this runtime can participate in automatic discovery and validated backend selection for other titles.
+The [cross-game upscaling pipeline](../../../docs/UPSCALING_PIPELINE.md) describes how this runtime can participate in automatic discovery and validated backend selection for other titles.
 
 ## Build and runtime provenance
 
@@ -13,7 +13,7 @@ The tested runtime uses the ARM64 QNN-enabled ONNX Runtime 1.29.0 AAR and Qualco
 From the repository root, run:
 
 ```sh
-python3 nxnative/dm/android/npu/build.py \
+python3 engine/android/npu/build.py \
   --ndk /path/to/android-ndk \
   --ort-aar /path/to/onnxruntime-android-qnn-1.29.0.aar \
   --qnn-aar /path/to/qnn-runtime-2.51.0.aar \
@@ -71,11 +71,11 @@ The alternatives are selected only after the exact dispatch guard passes. In `au
 
 ## Prewarm, sharing and submission boundaries
 
-Set the model, library paths and `npu`, `auto` or `cycle` mode before starting Vulkan. `vk_init()` enables the supported external-memory extensions for those modes and prewarms an opted-in model after device functions are ready, before guest resource pools fill the descriptor table. `vk_npu_prewarm()` checks the open descriptor range, initializes the graph and executes one zero-input inference to trigger lazy FastRPC preparation and shared-memory registration. It checks the descriptor range again after preparation. The observed vendor listener uses `select()`, so late initialization can abort the process upon encountering a descriptor above `FD_SETSIZE`. See the [FastRPC finding](../../../docs/reference/rendering.md#initialize-fastrpc-before-guest-file-descriptors-accumulate).
+Set the model, library paths and `npu`, `auto` or `cycle` mode before starting Vulkan. `vk_init()` enables the supported external-memory extensions for those modes and prewarms an opted-in model after device functions are ready, before guest resource pools fill the descriptor table. `vk_npu_prewarm()` checks the open descriptor range, initializes the graph and executes one zero-input inference to trigger lazy FastRPC preparation and shared-memory registration. It checks the descriptor range again after preparation. The observed vendor listener uses `select()`, so late initialization can abort the process upon encountering a descriptor above `FD_SETSIZE`. See the [FastRPC finding](../../../docs/engine/reference/rendering.md#initialize-fastrpc-before-guest-file-descriptors-accumulate).
 
-The C API owns model input and output allocations until `npu_destroy()`. Shared allocation file descriptors remain owned by the NPU runtime. The caller must duplicate descriptors before Vulkan import, check the imported memory size and type compatibility, synchronize GPU and NPU access, and release Vulkan resources before destroying the NPU session. The bridge uses external queue ownership barriers and waits for input conversion before calling the bound QNN graph. The staged path retains the same dependency ordering with explicit copies. See the [DMA-BUF finding](../../../docs/reference/rendering.md#share-npu-tensors-through-padded-dma-buf-allocations).
+The C API owns model input and output allocations until `npu_destroy()`. Shared allocation file descriptors remain owned by the NPU runtime. The caller must duplicate descriptors before Vulkan import, check the imported memory size and type compatibility, synchronize GPU and NPU access, and release Vulkan resources before destroying the NPU session. The bridge uses external queue ownership barriers and waits for input conversion before calling the bound QNN graph. The staged path retains the same dependency ordering with explicit copies. See the [DMA-BUF finding](../../../docs/engine/reference/rendering.md#share-npu-tensors-through-padded-dma-buf-allocations).
 
-With asynchronous packing, the output compute shader and release operate in order with the remaining guest work. The next input fence completes the previous output before its descriptor set and shared tensor may be reused. Input and output use separate descriptor sets. The input fence includes earlier queue work and can dominate the observed reconstruction latency. The [submission-boundary finding](../../../docs/reference/rendering.md#order-npu-output-packing-with-guest-gpu-work) describes the timing scopes and safe lifetimes.
+With asynchronous packing, the output compute shader and release operate in order with the remaining guest work. The next input fence completes the previous output before its descriptor set and shared tensor may be reused. Input and output use separate descriptor sets. The input fence includes earlier queue work and can dominate the observed reconstruction latency. The [submission-boundary finding](../../../docs/engine/reference/rendering.md#order-npu-output-packing-with-guest-gpu-work) describes the timing scopes and safe lifetimes.
 
 ## Validation and debugging
 

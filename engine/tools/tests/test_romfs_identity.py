@@ -1,4 +1,4 @@
-"""Identity of a RomFS image (dm/tools/romfs_image.py identity, dm/host/romfs_identity.h): the line's format, Python and C agreeing on it, and the check main.m makes at start
+"""Identity of a RomFS image (engine/tools/romfs_image.py identity, engine/host/romfs_identity.h): the line's format, Python and C agreeing on it, and the check main.m makes at start
 (match, another version, missing, cut off, unreadable identity, no identity). Synthetic images only."""
 import importlib.util
 from pathlib import Path
@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'dm/tools/romfs_image.py')
+spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'engine/tools/romfs_image.py')
 assert spec is not None and spec.loader is not None
 image = importlib.util.module_from_spec(spec); spec.loader.exec_module(image)
 
@@ -31,7 +31,7 @@ class Identity(unittest.TestCase):
     def setUpClass(cls):
         cls.tools = tempfile.TemporaryDirectory(); cls.addClassCleanup(cls.tools.cleanup)
         root = Path(cls.tools.name); (root / 'check.c').write_text(CHECK_C); cls.check = root / 'check'
-        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', str(REPO / 'dm/host'), str(root / 'check.c'), '-o', str(cls.check)], check=True)
+        subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-I', str(REPO / 'engine/host'), str(root / 'check.c'), '-o', str(cls.check)], check=True)
         cls.data = root / 'data'
         for name, size in (('wanted', 70_000), ('other', 70_001)):   # a first index chunk bigger than nothing, a second not a multiple of 8
             d = root / name; (d / 'sub').mkdir(parents=True)
@@ -61,11 +61,11 @@ class Identity(unittest.TestCase):
     def test_identity_file_is_written_and_read_back(self):
         with tempfile.TemporaryDirectory() as t:
             f = Path(t) / 'romfs.id'
-            r = subprocess.run(['python3', '-I', str(REPO / 'dm/tools/romfs_image.py'), '--identity', str(self.wanted), 'T', '1.0', 'v0'], capture_output=True, text=True)
+            r = subprocess.run(['python3', '-I', str(REPO / 'engine/tools/romfs_image.py'), '--identity', str(self.wanted), 'T', '1.0', 'v0'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr); f.write_text(r.stdout)
             self.assertEqual(r.stdout.count('\n'), 1)
             self.assertEqual(subprocess.run([str(self.check), 'check', str(f), str(self.wanted)]).returncode, 0)   # ROMFS_ID_OK
-            bad = subprocess.run(['python3', '-I', str(REPO / 'dm/tools/romfs_image.py'), '--identity', str(Path(t) / 'missing.img')], capture_output=True, text=True)
+            bad = subprocess.run(['python3', '-I', str(REPO / 'engine/tools/romfs_image.py'), '--identity', str(Path(t) / 'missing.img')], capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0); self.assertIn('[RED]', bad.stderr)
 
     def test_verdicts(self):
@@ -77,7 +77,7 @@ class Identity(unittest.TestCase):
             self.assertEqual(check(ident, self.wanted)[0], OK)
             rc, msg = check(ident, self.other)
             self.assertEqual(rc, DIFFERENT)
-            for text in ('Expected: T 1.0', 'build v0', 'Found: %d bytes' % self.other.stat().st_size, 'scripts/push_romfs.sh <device UDID> org.example.game'): self.assertIn(text, msg)
+            for text in ('Expected: T 1.0', 'build v0', 'Found: %d bytes' % self.other.stat().st_size, 'devtools/push_romfs.sh <device UDID> org.example.game'): self.assertIn(text, msg)
             rc, msg = check(ident, t / 'none.img'); self.assertEqual(rc, MISSING); self.assertIn('no game file image', msg)
             cut = t / 'cut.img'; cut.write_bytes(self.wanted.read_bytes()[:-5000])
             self.assertEqual(check(ident, cut)[0], UNREADABLE)

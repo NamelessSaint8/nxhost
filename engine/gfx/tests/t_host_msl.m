@@ -1,4 +1,4 @@
-// The host's own shaders (dm/gfx/msl, compiled when the host is built: dm/gfx/tools/host_msl.py) load without a compile at run time: every library of host_msl_gen.h comes from its
+// The host's own shaders (engine/gfx/msl, compiled when the host is built: engine/gfx/tools/host_msl.py) load without a compile at run time: every library of host_msl_gen.h comes from its
 // metallib with no call to the device's newLibraryWithSource: (which MTL4Compiler's libraries from source also make, and the Metal performance HUD counts), through MTL4Compiler
 // and without one, the same library object comes back for a name, and the clear library has its triangle and a fragment function for every colour slot and type
 #import <Metal/Metal.h>

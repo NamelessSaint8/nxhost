@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 
-SOURCE = Path(__file__).resolve().parents[1] / 'nxnative/dm/android/gfx_vk_present.c'
+SOURCE = Path(__file__).resolve().parents[1] / 'engine/android/gfx_vk_present.c'
 
 
 class PresentTiming(unittest.TestCase):

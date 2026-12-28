@@ -8,9 +8,9 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/games')); sys.path.insert(0, str(REPO / 'dm/tools'))
+sys.path.insert(0, str(REPO / 'engine/games')); sys.path.insert(0, str(REPO / 'engine/tools'))
 import profile_guess
-sys.path.insert(0, str(REPO / 'scripts'))
+sys.path.insert(0, str(REPO / 'porttools'))
 nsp = importlib.import_module('build_ipa_from_nsp')
 vars(nsp)['pg'] = profile_guess   # main sets it (through vars: pyright does not know the module global)
 

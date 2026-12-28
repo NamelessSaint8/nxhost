@@ -1,4 +1,4 @@
-# dm/gfx/tex — texture format mapping, block-linear deswizzling, BC decompression
+# engine/gfx/tex — texture format mapping, block-linear deswizzling, BC decompression
 
 The part of the graphics layer that deals with texture data, called by the replay layer `../nvn/nvn_mtl.m`. It does three things:
 
@@ -18,20 +18,20 @@ Block linear is how the Tegra X1 GPU stores textures: the data is not one row af
 | `nvn_bc.h`, `nvn_bc.c` | `nvn_bc_decode()`: decompresses one level of BC1, BC2, BC3, BC4 or BC5 blocks into rows of RGBA8, R8 or RG8 texels; `nvn_bc_unpacked_format()`: the uncompressed NVN format each of those becomes; `nvn_bc_can_unpack()`. Used where the GPU has no BC formats. Pure C |
 | `tests/` | Unit tests |
 
-The offsets of each level and layer within the storage, and the block height and block depth actually used by each level, are all taken from `../nvn/nvn_tex.c` (`nvn_tex_layout`, `nvn_tex_level_offset`, `nvn_tex_level_tiles`); this directory only does addressing and moving within a level. Packaged parameters override the automatic block dimensions: [Packaged texture block dimensions and linear storage rows](../../../docs/reference/nvn-objects.md#packaged-texture-block-dimensions-and-linear-storage-rows).
+The offsets of each level and layer within the storage, and the block height and block depth actually used by each level, are all taken from `../nvn/nvn_tex.c` (`nvn_tex_layout`, `nvn_tex_level_offset`, `nvn_tex_level_tiles`); this directory only does addressing and moving within a level. Packaged parameters override the automatic block dimensions: [Packaged texture block dimensions and linear storage rows](../../../docs/engine/reference/nvn-objects.md#packaged-texture-block-dimensions-and-linear-storage-rows).
 
 ## BC textures
 
 Where the GPU has BC compressed textures (`supportsBCTextureCompression` of `MTLDevice`: Apple silicon Macs and the latest iPhones; `textureCompressionBC` on Vulkan), a BC texture is created and uploaded as BC, block for block.
 
-Where it does not — a Mali GPU on the MediaTek Dimensity and Samsung tablets, Apple GPUs before the A17 Pro — the texture becomes the uncompressed format that stands in for it and `nvn_bc_decode()` decompresses the guest's blocks at upload: BC1, BC2 and BC3 → RGBA8 (sRGB kept), BC4 → R8, BC5 → RG8. The Vulkan backend does this in `dm/android/gfx_vk_tex.c` (`pkg_upload_`: the blocks are deswizzled into one scratch range and decoded into another, and a row is padded to whole 4×4 blocks). Cost: four texel bytes where BC3 had one for the colour formats, which is GPU memory (Skyrim's live textures: 161 MB → about 640 MB) and the bandwidth a tiling GPU reads them with. BC6H and BC7 have no decoder here and are still dropped, with a line in the log: a game that needs them needs an HDR or a partitioned-block decoder first.
+Where it does not — a Mali GPU on the MediaTek Dimensity and Samsung tablets, Apple GPUs before the A17 Pro — the texture becomes the uncompressed format that stands in for it and `nvn_bc_decode()` decompresses the guest's blocks at upload: BC1, BC2 and BC3 → RGBA8 (sRGB kept), BC4 → R8, BC5 → RG8. The Vulkan backend does this in `engine/android/gfx_vk_tex.c` (`pkg_upload_`: the blocks are deswizzled into one scratch range and decoded into another, and a row is padded to whole 4×4 blocks). Cost: four texel bytes where BC3 had one for the colour formats, which is GPU memory (Skyrim's live textures: 161 MB → about 640 MB) and the bandwidth a tiling GPU reads them with. BC6H and BC7 have no decoder here and are still dropped, with a line in the log: a game that needs them needs an HDR or a partitioned-block decoder first.
 
 A BC texture is never a render target and its raw blocks are not sampled through an uncompressed view (Metal has no such views; Breath of the Wild encodes one 32×32 BC4 texture on the GPU, GitHub issue #4). A texture read through a view of *another* BC format (the block-size reinterpretation a game can make of one storage, which a BC GPU does in hardware) is decoded once as the texture's own format here, so such a view is not reproduced.
 
 ## Tests
 
 ```sh
-make -C dm/gfx/tex/tests run       # run t_fmt_mtl, t_tex and t_bc
+make -C engine/gfx/tex/tests run       # run t_fmt_mtl, t_tex and t_bc
 ```
 
 - **`t_fmt_mtl`**: takes the mapping for every NVN format in 0x01–0x9C and, for every one whose mapping is not 0, actually creates a texture on the local Metal device; all of them must be created successfully. It also checks that every NVN format with sRGB in its name lands on a Metal sRGB format. No game files needed.

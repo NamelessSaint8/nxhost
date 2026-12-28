@@ -1,6 +1,6 @@
 // Host-side entry to the exact Android fragment-export transform.
 #include <stdio.h>
-#include "../nxnative/dm/android/gfx_vk_spv_outputs.inc"
+#include "../engine/android/gfx_vk_spv_outputs.inc"
 int main(int argc, char **argv) {
     if (argc != 5 && !(argc==6 && !strcmp(argv[5],"inputs"))) return 2;
     FILE *f = fopen(argv[1], "rb"); if (!f) return 2;

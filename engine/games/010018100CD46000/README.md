@@ -4,7 +4,7 @@ The Android profile targets the base release, 1.0.0 (`v0`). Capcom's MT Framewor
 
 ## Build for Android
 
-Put your base 1.0.0 NSP (`v0`) in a game folder and run the porter from the repository root with your own `prod.keys`. The `civilian-checkpoint` benchmark also selects `v0` when the folder contains an update. [Repository setup](../../../../README.md#setup-from-the-repository)
+Put your base 1.0.0 NSP (`v0`) in a game folder and run the porter from the repository root with your own `prod.keys`. The `civilian-checkpoint` benchmark also selects `v0` when the folder contains an update. [Repository setup](../../../README.md#setup-from-the-repository)
 
 ```sh
 game_dir="/path/to/Resident Evil 5"
@@ -12,7 +12,7 @@ python -m porter port "$game_dir" -k "/path/to/prod.keys" \
   --benchmark civilian-checkpoint -o "$game_dir/Android/Release"
 ```
 
-The build creates `ResidentEvil5.apk` and `ResidentEvil5-data/` (19.3 GiB). The default package is `org.nx2a.residentevil5`. Updates to an installed APK use the same package name and signing key. The shader bundle contains 19,730 vertex and pixel shaders from the four MT Framework packages. The porter includes the two pipeline states when the base executable and shader bundle match the seed. [Installation guide](../../../../packaging/INSTALL.md#4-put-it-on-the-device) · [ARC reader](../../../docs/reference/shaders.md#spk-shader-package-in-an-mt-framework-arc)
+The build creates `ResidentEvil5.apk` and `ResidentEvil5-data/` (19.3 GiB). The default package is `org.nx2a.residentevil5`. Updates to an installed APK use the same package name and signing key. The shader bundle contains 19,730 vertex and pixel shaders from the four MT Framework packages. The porter includes the two pipeline states when the base executable and shader bundle match the seed. [Installation guide](../../../packaging/INSTALL.md#4-put-it-on-the-device) · [ARC reader](../../../docs/engine/reference/shaders.md#spk-shader-package-in-an-mt-framework-arc)
 
 A clean rebuild starts in a folder containing only the base NSP. Run `shasum -a 256 RomFS.img shaders.dmsv vk_pipeline_seed.ppe cheats/*` from `ResidentEvil5-data/` to verify the reproducible data files. APK signatures depend on the signing key.
 
@@ -39,7 +39,7 @@ On the Legion Y700, the debug log confirmed the instruction writes and stock res
 The save tool copies a validated Switch save and opens bonus entries for costumes, scene filters, infinite ammo, files and figures. Money and exchange points are optional edits. Export a 1.0.0 save on Android by adding `DM_ANDROID_SAVE_EXPORT=savedata.bin` to `env.txt` and launching once. Copy `save-export/savedata.bin` from the app's data folder to your computer and remove the export line. The app creates the export only when the destination does not already exist.
 
 ```sh
-python nxnative/scripts/re5_unlock_save.py savedata.bin edited-savedata.bin \
+python devtools/re5_unlock_save.py savedata.bin edited-savedata.bin \
   --money 99999999 --points 9999999
 ```
 
@@ -50,7 +50,7 @@ DM_ANDROID_SAVE_SLOT=re5-unlocks
 DM_ANDROID_SAVE_FILE=savedata.bin
 ```
 
-The app imports the file once into a separate private slot. To use another edited copy, choose a new slot name. Remove the two lines and relaunch to return to the original campaign save. The tablet showed the edited costumes and filters as purchased and displayed 9,999,999 exchange points. [Android save slots](../../../docs/reference/services.md#android-exports-saves-and-imports-separate-slots)
+The app imports the file once into a separate private slot. To use another edited copy, choose a new slot name. Remove the two lines and relaunch to return to the original campaign save. The tablet showed the edited costumes and filters as purchased and displayed 9,999,999 exchange points. [Android save slots](../../../docs/engine/reference/services.md#android-exports-saves-and-imports-separate-slots)
 
 For the extra episodes, notGBAtemp's completed Switch save is another option. Extract only `010018100CD46000/RE5/savedata.bin` from the download and import it as `re5-complete` using the same procedure. The `1.0.1` save loaded on the `1.0.0` build and showed **Lost in Nightmares** and **Desperate Escape** under **Extra Content**. Its `savedata.bin` SHA-256 is `0407f76ea8aa012c44eec694421d1d3309496985302c1e8242a74a3247f2f89b`. [Completed Switch save](https://www.emunations.com/gamesaves/nintendo/switch/resident-evil-5)
 
@@ -85,7 +85,7 @@ The tablet reopened the save from adopted microSD after a cold launch. The APK a
 
 For a fresh-process comparison, move `vk_pipelines.bin` and `vk_pipeline_cache.bin` aside while the app is stopped and run the stationary checkpoint benchmark. Set `DM_ANDROID_DEFER_REPORTS=0` for synchronous reports, or use the profile's default of `1` for deferred reports.
 
-The 675.04 ms gap followed the frame 7200 timing report. A fresh launch with empty app pipeline caches reproduced the pattern at frame 7500 with an 841.71 ms display hold. The render thread spent 877.90 ms inside `NVN tsummary`, including 865.29 ms in uninterruptible sleep. Perfetto showed the microSD controller waking the thread during that span. [Deferred Android frame reports](../../../docs/reference/rendering.md#android-periodic-reports-can-wait-on-microsd)
+The 675.04 ms gap followed the frame 7200 timing report. A fresh launch with empty app pipeline caches reproduced the pattern at frame 7500 with an 841.71 ms display hold. The render thread spent 877.90 ms inside `NVN tsummary`, including 865.29 ms in uninterruptible sleep. Perfetto showed the microSD controller waking the thread during that span. [Deferred Android frame reports](../../../docs/engine/reference/rendering.md#android-periodic-reports-can-wait-on-microsd)
 
 With frame reports deferred, a fresh launch averaged **59.85 FPS** over 112 seconds at 1080p. The longest frame hold was **258.35 ms**, and it was the only gap over 50 ms. The longest of 30 render-thread summaries in the trace took 0.80 ms. The worker wrote 330 reports, with zero drops recorded.
 
@@ -100,8 +100,8 @@ The two smaller holds in the synchronous run were 275.02 ms and 258.35 ms. An Ad
 
 ## Rendering and movies
 
-The final color pass now reads the scene's 256-texel lookup table. Before the Vulkan image fix, the gameplay picture turned black at this pass while the HUD still drew. [One-dimensional NVN textures](../../../docs/reference/rendering.md#one-dimensional-nvn-textures-use-one-vulkan-image-row)
+The final color pass now reads the scene's 256-texel lookup table. Before the Vulkan image fix, the gameplay picture turned black at this pass while the HUD still drew. [One-dimensional NVN textures](../../../docs/engine/reference/rendering.md#one-dimensional-nvn-textures-use-one-vulkan-image-row)
 
-The opening decoder produced H.264 video and AAC audio. Skipping a movie could send a late packet after its decoder stopped. The host now returns the SDK's stopped-state result. [Movie decoder lifecycle](../../../docs/reference/movies.md#flush-stop-and-start)
+The opening decoder produced H.264 video and AAC audio. Skipping a movie could send a late packet after its decoder stopped. The host now returns the SDK's stopped-state result. [Movie decoder lifecycle](../../../docs/engine/reference/movies.md#flush-stop-and-start)
 
 Chris's hair and part of Sheva's face show black polygons in the opening scene. Vulkan still skips NVN's alpha-test reference command. The connection between the skipped command and the visible artifacts remains unverified. Later chapters and co-op remain untested.

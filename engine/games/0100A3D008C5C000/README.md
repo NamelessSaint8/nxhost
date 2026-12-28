@@ -7,7 +7,7 @@ through the living room and kitchen, camera control, dialogue and save/reload.
 The unsigned 1.0.0 IPA is built (~7.0 GB); iPhone testing is pending.
 Only 1.0.0 is registered, and the profile's shader tables come from v0.
 When the NSP folder also contains updates, build the supported version with
-`scripts/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> -p v0` (add
+`porttools/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> -p v0` (add
 `--platform mac` for a Mac build). The builder otherwise selects the newest
 supplied version. The supplied 4.0.0 update is damaged and remains unsupported
 (see [Files and builds](#files-and-builds)).
@@ -25,7 +25,7 @@ and `subsdk0` builds and the same shader tables, with a `main` of its own.
   [Legends: Z-A](../0100F43008C44000/README.md#memory).
   A build-gated cut at `main+0x12df074` first reduced the virtual reservation
   to 4 GB. **Current: the host's StandardAllocator cap, no `patches.py`**
-  ([StandardAllocators over 12 to 62 GB](../../../docs/reference/memory.md#standardallocators-over-12-to-62-gb-of-address-space)):
+  ([StandardAllocators over 12 to 62 GB](../../../docs/engine/reference/memory.md#standardallocators-over-12-to-62-gb-of-address-space)):
   the gate gives the 12 GB request 4.06 GB at alias +0.06 GB. Checked
   2026-10-30 on 1.0.0 without the cut, headless from a fresh save with the
   route below for 480 s, to frame 9,900 in the opening (the get-up prompt comes
@@ -80,7 +80,7 @@ near = 0 before presenting a frame, missing the route's deadline. The corrected
 profile then passes the unchanged 180-second route: first frame in 1.9 seconds,
 frame 5,324, 29.9 fps, p50/p99 33.28/38.54 ms and no dropped frames under Metal
 API validation. The shader input digest is unchanged. This is the
-existing [per-depth-mode entry-point mechanism](../../../docs/reference/shaders.md#depth-mode-near--0-needs-the-per-mode-entry-points).
+existing [per-depth-mode entry-point mechanism](../../../docs/engine/reference/shaders.md#depth-mode-near--0-needs-the-per-mode-entry-points).
 
 ## Mac routes and validation
 
@@ -100,15 +100,15 @@ existing [per-depth-mode entry-point mechanism](../../../docs/reference/shaders.
   replays equals the live frame, noise 7 pixels (2026-10-30, chain
   `f3ceca86cac5`; 4 of 8 and 20 pixels, 7 of 8 and 18 in earlier captures). The capture
   takes 53 s ([a frame capture runs under the standard thread
-  policy](../../../docs/reference/nvn-objects.md#a-frame-capture-runs-under-the-standard-thread-policy),
+  policy](../../../docs/engine/reference/nvn-objects.md#a-frame-capture-runs-under-the-standard-thread-policy),
   resolved; 1,178 s before). The first
   captures aborted the replay ([a replay's own objects take serials above a
-  capture's](../../../docs/reference/nvn-objects.md#a-replays-own-objects-take-serials-above-a-captures), resolved).
+  capture's](../../../docs/engine/reference/nvn-objects.md#a-replays-own-objects-take-serials-above-a-captures), resolved).
   Texture IDs 1726 to 1786 in the bedroom stay registered after the game
   finalizes their textures' memory pools (each texture has a pool of its own)
   and reuses the pool objects' memory. The capture read texture data there as
   pool addresses and once stopped incomplete ([a captured texture ID whose memory
-  pool was finalized](../../../docs/reference/nvn-objects.md#a-captured-texture-id-whose-memory-pool-was-finalized),
+  pool was finalized](../../../docs/engine/reference/nvn-objects.md#a-captured-texture-id-whose-memory-pool-was-finalized),
   resolved).
 - **Initial gameplay validation, 2026-10-27, chain `7fbca6dd477d`:**
   the complete Mac shaders render the character,
@@ -169,7 +169,7 @@ existing [per-depth-mode entry-point mechanism](../../../docs/reference/shaders.
   deletion of a foreign `PersistentState` in both an isolated fixture and
   the real-Metal archive test. The latter fails before the shared fix and
   passes 73 checks plus separate-process compaction/restart checks afterward.
-  See [Metal's build folders](../../../docs/reference/shaders.md#metals-build-folders-left-by-pipeline-archive-flushes)
+  See [Metal's build folders](../../../docs/engine/reference/shaders.md#metals-build-folders-left-by-pipeline-archive-flushes)
   for the mechanism and fix; these tests do not identify the original run's
   deleting process.
   The initial chain's rebuilt host's 450-second replay (frame 13,200) reaches Mom's kitchen dialogue
@@ -229,7 +229,7 @@ existing [per-depth-mode entry-point mechanism](../../../docs/reference/shaders.
 
 ## Open
 
-- [Conservative rasterization](../../../docs/reference/rendering.md#conservative-rasterization-remains-unimplemented)
+- [Conservative rasterization](../../../docs/engine/reference/rendering.md#conservative-rasterization-remains-unimplemented)
   is unimplemented. The enable setter is ignored and the dilation setter
   reports `[RED] NVN unimplemented function called`. Its visual contribution
   has not been isolated; the diagnostic has not been suppressed.
@@ -240,13 +240,13 @@ existing [per-depth-mode entry-point mechanism](../../../docs/reference/shaders.
 
 ## Found on this game
 
-- [StandardAllocators over 12 to 62 GB of address space](../../../docs/reference/memory.md#standardallocators-over-12-to-62-gb-of-address-space).
-- [1 GB alignment of regions of 1 GB and more](../../../docs/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).
-- [Maps past the application pool fail as on Horizon](../../../docs/reference/memory.md#maps-past-the-application-pool-fail-as-on-horizon).
-- [Unmapped guest memory stays resident](../../../docs/reference/memory.md#unmapped-guest-memory-stays-resident).
-- [A replay's own objects take serials above a capture's](../../../docs/reference/nvn-objects.md#a-replays-own-objects-take-serials-above-a-captures).
-- [A captured texture ID whose memory pool was finalized](../../../docs/reference/nvn-objects.md#a-captured-texture-id-whose-memory-pool-was-finalized).
-- [A frame capture runs under the standard thread policy](../../../docs/reference/nvn-objects.md#a-frame-capture-runs-under-the-standard-thread-policy).
-- [A capture refused after a change to the reflection structs](../../../docs/reference/nvn-objects.md#a-capture-refused-after-a-change-to-the-reflection-structs).
-- [Conservative rasterization remains unimplemented](../../../docs/reference/rendering.md#conservative-rasterization-remains-unimplemented).
-- [Metal's build folders left by pipeline archive flushes](../../../docs/reference/shaders.md#metals-build-folders-left-by-pipeline-archive-flushes).
+- [StandardAllocators over 12 to 62 GB of address space](../../../docs/engine/reference/memory.md#standardallocators-over-12-to-62-gb-of-address-space).
+- [1 GB alignment of regions of 1 GB and more](../../../docs/engine/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).
+- [Maps past the application pool fail as on Horizon](../../../docs/engine/reference/memory.md#maps-past-the-application-pool-fail-as-on-horizon).
+- [Unmapped guest memory stays resident](../../../docs/engine/reference/memory.md#unmapped-guest-memory-stays-resident).
+- [A replay's own objects take serials above a capture's](../../../docs/engine/reference/nvn-objects.md#a-replays-own-objects-take-serials-above-a-captures).
+- [A captured texture ID whose memory pool was finalized](../../../docs/engine/reference/nvn-objects.md#a-captured-texture-id-whose-memory-pool-was-finalized).
+- [A frame capture runs under the standard thread policy](../../../docs/engine/reference/nvn-objects.md#a-frame-capture-runs-under-the-standard-thread-policy).
+- [A capture refused after a change to the reflection structs](../../../docs/engine/reference/nvn-objects.md#a-capture-refused-after-a-change-to-the-reflection-structs).
+- [Conservative rasterization remains unimplemented](../../../docs/engine/reference/rendering.md#conservative-rasterization-remains-unimplemented).
+- [Metal's build folders left by pipeline archive flushes](../../../docs/engine/reference/shaders.md#metals-build-folders-left-by-pipeline-archive-flushes).

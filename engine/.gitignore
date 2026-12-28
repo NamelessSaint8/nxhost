@@ -11,3 +11,11 @@ tools/nx_extract/obj/
 tools/nx_extract/bin/
 third_party/ryujinx/**/obj/
 third_party/ryujinx/**/bin/
+# Xcode derived data, from the scripts under ios/
+.iosdd/
+.iosdd_mac/
+.iosdd_*/
+.DS_Store
+# Made from each shader build's Mac outputs (c1_guard.py, cb_extent.py; the NSP script makes them), not committed
+games/**/c1_full.tsv
+games/**/cb_extent.tsv

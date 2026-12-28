@@ -1,4 +1,4 @@
-# Game profile (dm/games/<id>/): the host is built for it (make GAME=base game title ID, required: there is no default game). game_profile.h is generated from game.tsv into gen/<id>/; the chain version header dmsh_chain.h (one for every game) lives in dm/gfx/nvn
+# Game profile (engine/games/<id>/): the host is built for it (make GAME=base game title ID, required: there is no default game). game_profile.h is generated from game.tsv into gen/<id>/; the chain version header dmsh_chain.h (one for every game) lives in engine/gfx/nvn
 # without GAME only clean passes; anything else (a bare make too, whose default goal is the host) stops and lists the profiles
 ifeq ($(strip $(GAME)),)
 ifneq ($(filter-out clean,$(or $(MAKECMDGOALS),dmhost)),)
@@ -6,23 +6,23 @@ $(error GAME is not set: make GAME=<base game title ID>: $(shell python3 ../game
 endif
 endif
 # A profile outside the repository (DM_GAMES_DIR, e.g. the NSP script's provisional profile) is reached through the symlink gen/<id>/profile: make cannot take paths with spaces.
-# DM_GAMES_FIRST=1 (the NSP script's --provisional) takes it even when dm/games has the game
+# DM_GAMES_FIRST=1 (the NSP script's --provisional) takes it even when engine/games has the game
 ifneq ($(strip $(GAME)),)
 GAME_DIR := $(if $(and $(wildcard ../games/$(GAME)/game.tsv),$(if $(DM_GAMES_FIRST),,1)),../games/$(GAME),$(shell python3 ../games/game.py link $(GAME) gen/$(GAME)/profile >&2 && echo gen/$(GAME)/profile))
 ifeq ($(GAME_DIR),)
-$(error no game profile $(GAME) (neither in dm/games nor in DM_GAMES_DIR))
+$(error no game profile $(GAME) (neither in engine/games nor in DM_GAMES_DIR))
 endif
 endif
 GAME_H = gen/$(GAME)/game_profile.h
 include ../mac/min_os.mk
-# Strict on implicit function declarations, as the Android NDK already is (dm/android/build.py CFLAGS): Apple clang 21 made that class an error, while a toolchain that only warns lets a call without
+# Strict on implicit function declarations, as the Android NDK already is (engine/android/build.py CFLAGS): Apple clang 21 made that class an error, while a toolchain that only warns lets a call without
 # its prototype through and hides the wrong return type behind it. This CFLAGS is the host's own compile line only (the libvpx and dav1d rules below carry their own), so third-party code is not held
 # to it, and there is no blanket -Werror, which would pull other phases' warnings into this gate
 CFLAGS=-O1 -g -Wall -Wno-unused-function -Werror=implicit-function-declaration -mmacosx-version-min=$(MACOS_MIN)
 # Service-layer takeover hle_*.c files are included by wildcard: adding a file does not touch this line (avoids merge conflicts)
 SRC=main.c loader.c hle.c crash.c probe.c text_store.c thread.c save_sync.c memstat.m haptics_apple.m $(sort $(wildcard hle_*.c)) front_mac.m entry.S
-# NVN null device + nn::vi + the Vulkan layer (dm/gfx/)
-# Sources under dm/gfx, dm/gfx/nvn, dm/gfx/tex, dm/gfx/vk and dm/gfx/gl are included by wildcard (tests/ and metal/ do not go into the host): adding a file does not touch this line
+# NVN null device + nn::vi + the Vulkan layer (engine/gfx/)
+# Sources under engine/gfx, engine/gfx/nvn, engine/gfx/tex, engine/gfx/vk and engine/gfx/gl are included by wildcard (tests/ and metal/ do not go into the host): adding a file does not touch this line
 GFX=$(sort $(wildcard ../gfx/*.c ../gfx/nvn/*.c ../gfx/nvn/*.m ../gfx/nvn/*.S ../gfx/tex/*.c ../gfx/tex/*.m ../gfx/vk/*.m ../gfx/gl/*.m))
 GFX_H=$(sort $(wildcard ../gfx/nvn/*.h ../gfx/nvn/*.inc ../gfx/nvn/include/*.h ../gfx/tex/*.h))   # *.inc: nvn_mtl.m includes them (nvn_geometry.inc); an edit there alone used not to rebuild the host
 # Third party: libvpx ships the VP8 and VP9 decoder sources (movie decoding, hle_movie.c), with its configuration headers in config/ (arm64, shared by Mac and iOS). Built separately into a static library, file by file, so host changes do not recompile it
@@ -48,8 +48,8 @@ gen/dav1d/%.o: $(DAV1D)/% $(DAV1D_H) ../mac/min_os.mk
 	clang -O2 -g -mmacosx-version-min=$(MACOS_MIN) -fvisibility=hidden -fomit-frame-pointer -fno-align-functions -I$(DAV1D) -I$(DAV1D)/include -I$(DAV1D)/config -c $< -o $@
 $(DAV1D_LIB): $(DAV1D_OBJ)
 	rm -f $@; ar rcs $@ $^
-# The host's own Metal shaders (dm/gfx/msl/*.metal) compiled for MSL_SDK into gen/msl-<sdk>/host_msl_gen.h (dm/gfx/tools/host_msl.py; dm/gfx/nvn/host_msl.m loads them), so the host
-# compiles no MSL at run time. The iOS build (dm/ios/tools/gen_build.py) makes it with MSL_SDK=iphoneos, for the app's deployment target (MSL_MIN_iphoneos, as project.yml)
+# The host's own Metal shaders (engine/gfx/msl/*.metal) compiled for MSL_SDK into gen/msl-<sdk>/host_msl_gen.h (engine/gfx/tools/host_msl.py; engine/gfx/nvn/host_msl.m loads them), so the host
+# compiles no MSL at run time. The iOS build (engine/ios/tools/gen_build.py) makes it with MSL_SDK=iphoneos, for the app's deployment target (MSL_MIN_iphoneos, as project.yml)
 MSL_SDK ?= macosx
 MSL_MIN_macosx = $(MACOS_MIN)
 MSL_MIN_iphoneos = 26.0

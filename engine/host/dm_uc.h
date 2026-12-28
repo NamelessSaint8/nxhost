@@ -14,7 +14,7 @@
 #define DM_UC_FPCR(uc) ((uc)->uc_mcontext->__ns.__fpcr)
 #define DM_UC_ESR(uc) ((uc)->uc_mcontext->__es.__esr)
 #else
-#include <mach/mach.h>   // struct __darwin_arm_thread_state64 (dm/android/compat)
+#include <mach/mach.h>   // struct __darwin_arm_thread_state64 (engine/android/compat)
 #include <asm/sigcontext.h>
 _Static_assert(__builtin_offsetof(struct sigcontext, pc) - __builtin_offsetof(struct sigcontext, regs) == __builtin_offsetof(struct __darwin_arm_thread_state64, __pc), "sigcontext layout");
 #define DM_UC_SS(uc) ((struct __darwin_arm_thread_state64 *)(void *)&(uc)->uc_mcontext.regs[0])

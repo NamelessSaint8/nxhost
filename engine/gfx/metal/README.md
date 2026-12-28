@@ -1,6 +1,6 @@
-# dm/gfx/metal — minimal Metal offscreen example
+# engine/gfx/metal — minimal Metal offscreen example
 
-A standalone small module: it wraps Metal in a pure C interface, renders the picture to an offscreen texture and reads it back to the CPU, without putting anything on screen. It is not compiled into the host (`dm/host/Makefile` does not include this directory); the Metal replay layer the game actually uses is in `../nvn/nvn_mtl.m`. This is kept as a reference that compiles on its own and can be understood in a few dozen lines, and as a small probe for verifying Metal behavior.
+A standalone small module: it wraps Metal in a pure C interface, renders the picture to an offscreen texture and reads it back to the CPU, without putting anything on screen. It is not compiled into the host (`engine/host/Makefile` does not include this directory); the Metal replay layer the game actually uses is in `../nvn/nvn_mtl.m`. This is kept as a reference that compiles on its own and can be understood in a few dozen lines, and as a small probe for verifying Metal behavior.
 
 ## Interface (`mtl_backend.h`)
 
@@ -24,9 +24,9 @@ Design points:
 ## Building and running
 
 ```sh
-make -C dm/gfx/metal        # produces test_offscreen
-make -C dm/gfx/metal run    # runs the self-test; exit code 0 means all passed
-make -C dm/gfx/metal clean
+make -C engine/gfx/metal        # produces test_offscreen
+make -C engine/gfx/metal run    # runs the self-test; exit code 0 means all passed
+make -C engine/gfx/metal clean
 ```
 
 Only Xcode's command-line tools are needed; no game files are needed. The build products are already listed in this directory's `.gitignore`.

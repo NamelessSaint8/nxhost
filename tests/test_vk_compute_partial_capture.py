@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class PartialComputeCapture(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        source = (ROOT / 'nxnative/dm/android/gfx_vk_capture.inc').read_text()
+        source = (ROOT / 'engine/android/gfx_vk_capture.inc').read_text()
         start = source.index('static void cscap_select_bindings(')
         selection = source[start:source.index('static void cscap_write(', start)]
         start = source.index('enum { CSC_SLICES')

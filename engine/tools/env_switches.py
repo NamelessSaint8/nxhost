@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The DM_* environment switches the code reads, as one table: docs/env_switches.tsv (name, class, meaning; class and meaning kept by hand, docs/development.md says what
+"""The DM_* environment switches the code reads, as one table: docs/engine/env_switches.tsv (name, class, meaning; class and meaning kept by hand, docs/engine/development.md says what
 the classes are).
   env_switches.py           write the table: a new switch gets a row with a guessed class and no meaning, a switch nothing reads any more loses its row
   env_switches.py --check   exit 1 when the table does not list exactly the switches the sources read, or a row has no meaning or an unknown class
@@ -10,7 +10,7 @@ import subprocess
 import sys
 
 REPO = Path(__file__).resolve().parents[2]
-TABLE = REPO / 'docs/env_switches.tsv'
+TABLE = REPO / 'docs/engine/env_switches.tsv'
 HEAD = 'name\tclass\tmeaning\n'
 CLASSES = ('player', 'path', 'switch', 'diagnostic', 'test')
 CODE = ('.c', '.m', '.h', '.inc', '.swift', '.py', '.sh', '.S')
@@ -19,7 +19,7 @@ READ = r'(?:getenv\(|environ(?:\.get\(|\[))\s*["\'](' + NAME + r')["\']'   # a l
 
 
 def tracked():
-    out = subprocess.run(['git', 'ls-files', 'dm', 'scripts', 'docs', 'README.md'], cwd=REPO, capture_output=True, text=True, check=True).stdout.split('\n')
+    out = subprocess.run(['git', 'ls-files', 'engine', 'porttools', 'devtools', 'docs/engine'], cwd=REPO, capture_output=True, text=True, check=True).stdout.split('\n')
     return [p for p in out if p and 'third_party' not in p.split('/')]
 
 
@@ -33,7 +33,7 @@ def scan():
         if p.endswith('.md'):
             for n in set(re.findall(r'`(' + NAME + r')', text)): docs.setdefault(n, set()).add(p)
             continue
-        if not p.endswith(CODE) and not p.startswith('scripts/'): continue
+        if not p.endswith(CODE) and not p.startswith(('porttools/', 'devtools/')): continue
         # names the code defines as preprocessor macros (the generated profile header's DM_GAME_*, host constants) are not switches, unless something also reads
         # them from the environment (DM_GAME_ENV, which overrides the profile's macro of that name)
         macros |= set(re.findall(r'#\s*define\s+(' + NAME + r')', text))
@@ -57,7 +57,7 @@ def guess(name, files, player):   # a new row's class, for whoever writes its me
 def rows():
     """(table text, rows without a meaning or with an unknown class, names the docs quote that nothing reads)"""
     reads, docs = scan()
-    player = {l.split('\t')[0] for l in (REPO / 'dm/games/settings.tsv').read_text().split('\n') if l.startswith('DM_')}
+    player = {l.split('\t')[0] for l in (REPO / 'engine/games/settings.tsv').read_text().split('\n') if l.startswith('DM_')}
     kept = {}
     if TABLE.exists():
         for l in TABLE.read_text().split('\n'):
@@ -77,7 +77,7 @@ if __name__ == '__main__':
     if unread: print('quoted in the docs but read nowhere (check that each mention says it was removed): ' + ' '.join(unread))
     if sys.argv[1:] == ['--check']:
         problems = []
-        if not TABLE.exists() or TABLE.read_text() != text: problems.append('docs/env_switches.tsv does not list the switches the code reads: run dm/tools/env_switches.py, then write the new rows\' meanings')
+        if not TABLE.exists() or TABLE.read_text() != text: problems.append('docs/engine/env_switches.tsv does not list the switches the code reads: run engine/tools/env_switches.py, then write the new rows\' meanings')
         if bad: problems.append('switches without a meaning or a class (one of ' + ', '.join(CLASSES) + '): ' + ' '.join(bad))
         print('\n'.join(problems))
         sys.exit(1 if problems else 0)

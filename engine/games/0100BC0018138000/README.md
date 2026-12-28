@@ -29,14 +29,14 @@ Update 1.0.1 (v65536) over the base game, SDK 14.3.1. Unity 2021.3.15f1 IL2CPP w
 
 ## Mac routes
 
-- Build with `scripts/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform mac` and use its printed command.
+- Build with `porttools/build_ipa_from_nsp.py <NSP folder> -k <prod.keys> --platform mac` and use its printed command.
 - From a fresh save: the opening movie plays by itself. A skips it to the title, then A on the title and on the menu, A on the difficulty (Normal is selected). The new-game cutscene follows; presses of Plus, A and a held B went to it and it reached Bowser's Keep within about a minute, without showing which of them, if any, skipped it. Press A through the dialogue.
 - In the corridor, **Up walks up and to the left**. Walking towards the far door pans the camera to the door with Mario out of frame (not a fault: the HUD comes back and he is there once he moves). After the second pan a scene put him back on the carpet and a Terrapin came to life and roamed; touching it starts the battle. In battle A attacks.
 
 ## Found on this game
 
-- The first NSP script run prebuilt its pipeline archive at the default depth mode: [Offline pipeline archive and profile depth disagree](../../../docs/reference/shaders.md#offline-pipeline-archive-and-profile-depth-disagree). The check boots now set the key.
-- Calls `nvnCommandBufferSetSubpixelPrecisionBias` and `nvnCommandBufferSetConservativeRasterDilate` repeatedly (thousands of times in six minutes) without turning conservative rasterization on, on the route tested: see [Conservative rasterization remains unimplemented](../../../docs/reference/rendering.md#conservative-rasterization-remains-unimplemented).
+- The first NSP script run prebuilt its pipeline archive at the default depth mode: [Offline pipeline archive and profile depth disagree](../../../docs/engine/reference/shaders.md#offline-pipeline-archive-and-profile-depth-disagree). The check boots now set the key.
+- Calls `nvnCommandBufferSetSubpixelPrecisionBias` and `nvnCommandBufferSetConservativeRasterDilate` repeatedly (thousands of times in six minutes) without turning conservative rasterization on, on the route tested: see [Conservative rasterization remains unimplemented](../../../docs/engine/reference/rendering.md#conservative-rasterization-remains-unimplemented).
 
 ## Open
 

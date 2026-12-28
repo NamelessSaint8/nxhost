@@ -1,5 +1,5 @@
-// NVN frame capture and replay (DM_NVN_CAPTURE, dm/gfx/tests/nvn_replay.m): the file format and the record relocation shared by the host's capture
-// (nvn_capture.inc, included by nvn_mtl.m), the replayer and the unit test (dm/gfx/tests/t_capture.c). Plain C: no Metal here, so the test runs without a GPU.
+// NVN frame capture and replay (DM_NVN_CAPTURE, engine/gfx/tests/nvn_replay.m): the file format and the record relocation shared by the host's capture
+// (nvn_capture.inc, included by nvn_mtl.m), the replayer and the unit test (engine/gfx/tests/t_capture.c). Plain C: no Metal here, so the test runs without a GPU.
 //
 // A capture is one file: an 16-byte file header, then chunks {tag, codec, raw length, stored length, submit, bytes}. Submit 0 is the state at the first submit of the frame
 // (pools, objects, registries, texture contents); submit k > 0 carries what changed before the k-th submission and that submission's command segments.

@@ -1,4 +1,4 @@
-"""The pipeline archive made offline (dm/gfx/tools/pso_offline.py): the pairs as the host reads them, the stamp the host compares (pso_prebuild's pre_stamp), the function list of a
+"""The pipeline archive made offline (engine/gfx/tools/pso_offline.py): the pairs as the host reads them, the stamp the host compares (pso_prebuild's pre_stamp), the function list of a
 .metallib header, the bases the host's prebuild would make (pre_desc) and those it leaves out, the pipelines script, and the per-architecture reuse of metal-tt's archives.
 No game files, Xcode or GPU needed (metal-tt is replaced; temporary files only in a temporary folder)."""
 import contextlib
@@ -19,7 +19,7 @@ import unittest
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('pso_offline', REPO / 'dm/gfx/tools/pso_offline.py')
+spec = importlib.util.spec_from_file_location('pso_offline', REPO / 'engine/gfx/tools/pso_offline.py')
 po = importlib.util.module_from_spec(spec); spec.loader.exec_module(po)
 CHAIN = '0123456789ab'
 
@@ -366,7 +366,7 @@ class Default(unittest.TestCase):
     and an explicit DM_PSO_GPUS wins, also when empty"""
 
     def lines(self):
-        lines = (REPO / 'dm/ios/tools/build_ipa.sh').read_text().splitlines()
+        lines = (REPO / 'engine/ios/tools/build_ipa.sh').read_text().splitlines()
         i = next(n for n, ln in enumerate(lines) if ln.startswith('PSO=; P4='))
         return 'die() { echo "FAIL: $*"; exit 1; }\nt() { echo "$*" >&2; }\n' + '\n'.join(lines[i:i + 4])   # the P4 / pso_gpu reads, the key's shell guard and the GPUS chain
 
@@ -374,7 +374,7 @@ class Default(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for k, v in profile.items(): Path(d, k).mkdir(); Path(d, k, 'game.tsv').write_text(v)
             e = {k: v for k, v in os.environ.items() if k != 'DM_PSO_GPUS'}
-            e.update(env, DM=str(REPO / 'dm'), DM_GAMES_DIR=d, GD=d)
+            e.update(env, DM=str(REPO / 'engine'), DM_GAMES_DIR=d, GD=d)
             return {gid: (r.stdout, r.stderr) for gid, r in
                     ((gid, subprocess.run(['bash', '-c', self.lines() + '\necho "$P4 $GPUS"'], env=dict(e, GAME=gid),
                                           capture_output=True, text=True)) for gid in profile)}
@@ -401,7 +401,7 @@ class Default(unittest.TestCase):
 
     def test_nsp_defaults_follow_the_same_profile_gate(self):
         # Run the NSP script's actual choice block without extracting or building a game.
-        script = (REPO / 'scripts/build_ipa_from_nsp.py').read_text()
+        script = (REPO / 'porttools/build_ipa_from_nsp.py').read_text()
         start = script.index("    gpus = (args.gpu or PSO_GPUS).strip()")
         end = script.index("    ipa_env['DM_PSO_GPUS'] = gpus", start)
         block = '\n'.join(line[4:] for line in script[start:end].splitlines())
@@ -416,7 +416,7 @@ class Default(unittest.TestCase):
                     self.assertEqual(scope['gpus'], explicit or setting or expected)
 
     def test_breath_of_the_wild(self):   # the profile that turns the Metal 4 path on: its app gets the archive
-        r = subprocess.run([sys.executable, str(REPO / 'dm/games/game.py'), '01007EF00011E000', 'pso_mtl4', 'off'], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(REPO / 'engine/games/game.py'), '01007EF00011E000', 'pso_mtl4', 'off'], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), 'on')
 
 

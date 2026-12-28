@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # Coverage summary for the job summary of CI's coverage job (.github/workflows/tests.yml): line coverage per area, the largest files, and the diff coverage of a change.
 # It reads what the measuring tools wrote and prints Markdown; it never fails on coverage (report only), only on a missing or unreadable input it was given.
-#   --host / --textures   llvm-cov's lcov export (make -C dm/host/tests GAME=<id> coverage: dm/host/tests/build/cov/coverage.lcov; make -C dm/gfx/tex/tests coverage:
-#                         dm/gfx/tex/tests/cov/coverage.lcov). Its DA lines are llvm-cov's own line counts, the lines `llvm-cov show` marks, one view for totals and diff
+#   --host / --textures   llvm-cov's lcov export (make -C engine/host/tests GAME=<id> coverage: engine/host/tests/build/cov/coverage.lcov; make -C engine/gfx/tex/tests coverage:
+#                         engine/gfx/tex/tests/cov/coverage.lcov). Its DA lines are llvm-cov's own line counts, the lines `llvm-cov show` marks, one view for totals and diff
 #                         lines (`llvm-cov report` adds up functions instead, so a line two functions share, a block in a method, counts twice there)
 #   --python              coverage.py's JSON (`coverage json`, after `coverage run` and `coverage combine` over the tool tests; pyproject.toml configures it)
 #   --base REV            diff coverage: the lines `git diff REV...HEAD` adds or changes in C, Objective-C and Python sources, split into those the tests run and those
 #                         they do not. Only lines the coverage data knows (llvm-cov's mapped lines, coverage.py's statements) count; comments and blank lines do not
-# docs/development.md (Continuous integration) has the commands.
+# docs/engine/development.md (Continuous integration) has the commands.
 import argparse, json, os, re, subprocess, sys, pathlib
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 SOURCE = ('.c', '.h', '.m', '.mm', '.py')
-AREAS = (('host', 'Host', 'dm/host/tests'), ('textures', 'CPU textures', 'dm/gfx/tex/tests (t_tex)'), ('python', 'Python tools', 'dm/tools/tests'))
+AREAS = (('host', 'Host', 'engine/host/tests'), ('textures', 'CPU textures', 'engine/gfx/tex/tests (t_tex)'), ('python', 'Python tools', 'engine/tools/tests'))
 
 def rel(path, root):
     p = os.path.normpath(path if os.path.isabs(path) else os.path.join(root, path))
@@ -76,7 +76,7 @@ def markdown(areas, top=15, base=None, diff=None, unmeasured=()):
     # areas: [(name, tests, {file: {line: covered}} or None when not measured)]; diff: diff_coverage's rows, or None without --base
     out = ['## Coverage', '',
            'Report only: this job never fails on coverage. Line coverage of what the unit tests run, without the tests themselves and third-party code. C: the files the '
-           'tests compile (others are not listed); Python: every file under `dm/tools`, `dm/gfx/tools`, `dm/games` and `scripts`, imported by a test or not.', '',
+           'tests compile (others are not listed); Python: every file under `engine/tools`, `engine/gfx/tools`, `engine/games` and `scripts`, imported by a test or not.', '',
            '| Area | Tests | Files | Lines | Covered | % |', '|---|---|---:|---:|---:|---:|']
     allf = []
     for name, tests, files in areas:
@@ -108,8 +108,8 @@ def load_json(path):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Markdown coverage summary from llvm-cov lcov and coverage.py JSON, with diff coverage against a base revision')
-    ap.add_argument('--host', help="llvm-cov lcov export of the host tests (make -C dm/host/tests coverage)")
-    ap.add_argument('--textures', help="llvm-cov lcov export of the CPU texture test (make -C dm/gfx/tex/tests coverage)")
+    ap.add_argument('--host', help="llvm-cov lcov export of the host tests (make -C engine/host/tests coverage)")
+    ap.add_argument('--textures', help="llvm-cov lcov export of the CPU texture test (make -C engine/gfx/tex/tests coverage)")
     ap.add_argument('--python', help="coverage.py's JSON report of the tool tests")
     ap.add_argument('--base', help='diff coverage of the changes since the merge base with this revision (git diff BASE...HEAD)')
     ap.add_argument('--top', type=int, default=15, help='how many of the largest files to list (default 15)')

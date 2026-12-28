@@ -16,7 +16,7 @@ import subprocess
 import sys
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'engine/games'))
 import game
 
 
@@ -27,7 +27,7 @@ def main():
     profile = game.load(os.environ.get('GAME') or os.environ.get('DM_GAME'))
     root = args.output.resolve()
     root.mkdir(parents=True)  # Never overwrite an existing project or build.
-    ios = REPO / 'dm/ios'
+    ios = REPO / 'engine/ios'
     project = root / 'project'
     gen = project / 'Gen'
     tables = gen / 'dm'
@@ -61,7 +61,7 @@ def main():
         return subprocess.run([str(c) for c in command], cwd=project, env=env,
                               check=True, text=True, stdout=subprocess.PIPE if capture else None)
 
-    config = run(sys.executable, ios / 'tools/gen_build.py', REPO / 'dm/host', gen, capture=True).stdout
+    config = run(sys.executable, ios / 'tools/gen_build.py', REPO / 'engine/host', gen, capture=True).stdout
     flags = run(sys.executable, ios / 'tools/gen_embed.py', patched, gen / 'embed.S', *modules, capture=True).stdout.strip()
     (gen / 'dm.xcconfig').write_text(config + f'OTHER_LDFLAGS = $(inherited) $(DM_FRAMEWORKS) {flags}\n')
     run('xcodegen', 'generate')
@@ -74,7 +74,7 @@ def main():
     marker = 'ci-fixture.txt'
     (romfs / marker).write_text('Synthetic CI resource; no game data.\n')
     (shaders / marker).write_text('Synthetic CI resource; no shader library.\n')
-    chain_h = REPO / 'dm/gfx/nvn/dmsh_chain.h'
+    chain_h = REPO / 'engine/gfx/nvn/dmsh_chain.h'
     chain = next(line.split('"')[1] for line in chain_h.read_text().splitlines()
                  if line.startswith('#define DMSH_CHAIN "'))
     derived = root / 'derived'

@@ -10,13 +10,13 @@ import unittest
 import zipfile
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'engine/games'))
 import game
-sys.path.insert(0, str(REPO / 'dm/tools'))
+sys.path.insert(0, str(REPO / 'engine/tools'))
 import romfs_image
 
 GAME = '010015100B514000'
-SCRIPT = (REPO / 'dm/ios/tools/build_ipa.sh').read_text()
+SCRIPT = (REPO / 'engine/ios/tools/build_ipa.sh').read_text()
 SIGNING = SCRIPT[SCRIPT.index('# The entitlements of an unsigned IPA'):SCRIPT.index('\nP=Payload/DmIOS.app\n')]
 PACKING = SCRIPT[SCRIPT.index('\nP=Payload/DmIOS.app\n'):]
 PREAMBLE = 'set -u\nt() { :; }; die() { echo "$*" >&2; exit 1; }\ngp() { python3 "$PROFILE_TOOL" "$GAME" "$1"; }\n'
@@ -25,21 +25,21 @@ CAN_SIGN = sys.platform == 'darwin' and shutil.which('codesign') and shutil.whic
 
 def run_step(script, root, **extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith('DM_') and k not in ('IOS_PULL', 'AOC', 'PSO')}
-    env.update(GAME=GAME, DM=str(root / 'dm'), PROFILE_TOOL=str(REPO / 'dm/games/game.py'), **extra)
+    env.update(GAME=GAME, DM=str(root / 'engine'), PROFILE_TOOL=str(REPO / 'engine/games/game.py'), **extra)
     return subprocess.run(['/bin/bash', '-c', PREAMBLE + script], cwd=root, env=env, capture_output=True, text=True)
 
 
 class UnsignedIpaTests(unittest.TestCase):
     def stand_in(self, root):
-        header = root / 'dm/host/gen' / GAME / 'game_profile.h'
+        header = root / 'engine/host/gen' / GAME / 'game_profile.h'
         header.parent.mkdir(parents=True)
-        header.write_text(game.header(game.Game(REPO / 'dm/games' / GAME)))
+        header.write_text(game.header(game.Game(REPO / 'engine/games' / GAME)))
         for folder in ('DmIOS.app', 'shaders/b-fixture', 'romfs', 'aoc/0', 'pkg'): (root / folder).mkdir(parents=True)
         (root / 'shaders/b-fixture/fixture_b.metallib').write_text('lib')
         (root / 'romfs/marker').write_text('romfs')
         (root / 'aoc/0/file').write_text('aoc')
-        (root / 'tools').symlink_to(REPO / 'dm/ios/tools', target_is_directory=True)
-        (root / 'dm/tools').symlink_to(REPO / 'dm/tools', target_is_directory=True)
+        (root / 'tools').symlink_to(REPO / 'engine/ios/tools', target_is_directory=True)
+        (root / 'engine/tools').symlink_to(REPO / 'engine/tools', target_is_directory=True)
 
     def pack(self, image=False, identity=None, **extra):
         with tempfile.TemporaryDirectory() as temporary:

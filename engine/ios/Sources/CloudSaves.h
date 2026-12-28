@@ -1,4 +1,4 @@
-// Cloud saves on the iPhone (dm/host/save_sync.h): the iCloud Drive folder the player picked in the
+// Cloud saves on the iPhone (engine/host/save_sync.h): the iCloud Drive folder the player picked in the
 // launcher's Cloud saves section (Launcher.swift), remembered across launches. The Mac app chooses the
 // same folder in its settings window. The host brings the save in from there when the game starts and
 // sends it there after each save.

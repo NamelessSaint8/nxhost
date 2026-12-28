@@ -43,10 +43,10 @@ The porter suite passed 556 tests. Focused WAD shader, HIPC, IR memory, focus an
 
 ## Found on this game
 
-- The SDK probes an infrared camera at boot. [Missing infrared camera reported through the IR service](../../../docs/reference/services.md#missing-infrared-camera-reported-through-the-ir-service)
-- Android needs to restore the SDK's foreground focus state after an app switch. [Android resumes with the game in focus](../../../docs/reference/services.md#android-resumes-with-the-game-in-focus)
-- Early Nintendo audio clients submit voice and mix updates over HIPC. [Audio renderer updates through the DSP service](../../../docs/reference/audio.md#audio-renderer-updates-through-the-dsp-service)
-- The shader bundle covers 8,968 keys, including 29 captured during boot. [Split GLSLC arrays in RAGE WAD archives](../../../docs/reference/shaders.md#split-glslc-arrays-in-rage-wad-archives), [Built-in shaders compiled with the game's own GLSLC](../../../docs/reference/shaders.md#built-in-shaders-compiled-with-the-games-own-glslc)
+- The SDK probes an infrared camera at boot. [Missing infrared camera reported through the IR service](../../../docs/engine/reference/services.md#missing-infrared-camera-reported-through-the-ir-service)
+- Android needs to restore the SDK's foreground focus state after an app switch. [Android resumes with the game in focus](../../../docs/engine/reference/services.md#android-resumes-with-the-game-in-focus)
+- Early Nintendo audio clients submit voice and mix updates over HIPC. [Audio renderer updates through the DSP service](../../../docs/engine/reference/audio.md#audio-renderer-updates-through-the-dsp-service)
+- The shader bundle covers 8,968 keys, including 29 captured during boot. [Split GLSLC arrays in RAGE WAD archives](../../../docs/engine/reference/shaders.md#split-glslc-arrays-in-rage-wad-archives), [Built-in shaders compiled with the game's own GLSLC](../../../docs/engine/reference/shaders.md#built-in-shaders-compiled-with-the-games-own-glslc)
 
 ## Open
 

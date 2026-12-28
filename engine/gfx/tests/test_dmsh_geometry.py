@@ -192,7 +192,7 @@ class PassthroughCompiler(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parent))   # a sibling module: the CI runs each test file from the repository root
         from test_dmsh_reflect import REFLECT
         root = Path(__file__).resolve().parents[3]
-        table = (root / 'dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/InstTable.cs').read_text()
+        table = (root / 'engine/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/InstTable.cs').read_text()
         pattern = re.search(r'Add\("([01x]{64})", InstName\.Exit\s*,', table)[1]
         exit_instruction = int(pattern.replace('x', '0'), 2) | (7 << 16) | 15
         with tempfile.TemporaryDirectory(prefix='geometry_passthrough_') as d:
@@ -413,7 +413,7 @@ class MeshPassthrough(unittest.TestCase):
     @unittest.skipUnless(os.environ.get('DMSH_TEST_XLATE') and shutil.which('xcrun'), 'requires the offline translator and Metal compiler')
     def test_translated_primitive_id_crosses_mesh_groups(self):
         root = Path(__file__).resolve().parents[3]
-        table = (root / 'dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/InstTable.cs').read_text()
+        table = (root / 'engine/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/InstTable.cs').read_text()
         def instruction(name, emitter=''):
             pattern = r'Add\("([01x]{64})",\s*InstName\.' + name + r'\s*,'
             if emitter: pattern += r'\s*InstEmit\.' + emitter + r'\s*,'
@@ -437,7 +437,7 @@ class MeshPassthrough(unittest.TestCase):
             (work / 'jobs.json').write_text(json.dumps([job]))
             subprocess.run([os.environ['DMSH_TEST_XLATE'], str(work / 'jobs.json'), directory], check=True, capture_output=True)
             spv = work / 'pid.spv'; dmsh_geometry.flatten_sets(spv)
-            r = subprocess.run([str(root / 'dm/gfx/tools/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300',
+            r = subprocess.run([str(root / 'engine/gfx/tools/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300',
                                 '--msl-argument-buffers', '--msl-texture-buffer-native', str(spv)], check=True, capture_output=True, text=True)
             full = dmsh_geometry.topology_pointer(r.stdout)
             metadata = json.loads((work / 'pid.res.json').read_text())
@@ -456,7 +456,7 @@ class MeshPassthrough(unittest.TestCase):
                 library = work / 'pid.metallib'
                 subprocess.run(['xcrun', '-sdk', 'macosx', 'metallib', str(work / 'macosx.air'), '-o', str(library)], check=True, capture_output=True)
                 binary = work / 'mesh_check'
-                subprocess.run(['xcrun', 'clang', '-fobjc-arc', str(root / 'dm/gfx/tests/mesh_primitive_id.m'),
+                subprocess.run(['xcrun', 'clang', '-fobjc-arc', str(root / 'engine/gfx/tests/mesh_primitive_id.m'),
                                 '-framework', 'Foundation', '-framework', 'Metal', '-o', str(binary)], check=True, capture_output=True)
                 r = subprocess.run([str(binary), str(library)], capture_output=True, text=True)
                 if r.returncode == 77: self.skipTest('no Metal device')
@@ -469,7 +469,7 @@ class ComputeSplitPrimitiveId(unittest.TestCase):
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from test_dmsh_reflect import REFLECT
         root = Path(__file__).resolve().parents[3]
-        table = (root / 'dm/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/InstTable.cs').read_text()
+        table = (root / 'engine/third_party/ryujinx/src/Ryujinx.Graphics.Shader/Decoders/InstTable.cs').read_text()
         def instruction(name, emitter=''):
             pattern = r'Add\("([01x]{64})",\s*InstName\.' + name + r'\s*,'
             if emitter: pattern += r'\s*InstEmit\.' + emitter + r'\s*,'
@@ -493,7 +493,7 @@ class ComputeSplitPrimitiveId(unittest.TestCase):
             sources = []
             for job in jobs:
                 key = job['key']; spv = work / (key + '.spv'); dmsh_geometry.flatten_sets(spv)
-                result = subprocess.run([str(root / 'dm/gfx/tools/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300', '--msl-argument-buffers', '--msl-texture-buffer-native', str(spv)], check=True, capture_output=True, text=True)
+                result = subprocess.run([str(root / 'engine/gfx/tools/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300', '--msl-argument-buffers', '--msl-texture-buffer-native', str(spv)], check=True, capture_output=True, text=True)
                 source = dmsh_geometry.capture_input(dmsh_geometry.topology_pointer(result.stdout))
                 # ABI check also runs on CI hosts without a Metal device and
                 # catches a stale translator DLL that omits the primitive base.

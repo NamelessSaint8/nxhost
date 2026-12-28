@@ -5,7 +5,7 @@
 // low bit of half the texels, which the image comparison against a BC device shows.
 #include "nvn_bc.h"
 
-// NVN texture formats (the numbering of dm/gfx/nvn/nvn_tex.c and the Android backend's format table)
+// NVN texture formats (the numbering of engine/gfx/nvn/nvn_tex.c and the Android backend's format table)
 enum {
     NVN_R8 = 0x01, NVN_R8_SNORM = 0x02, NVN_RG8 = 0x0D, NVN_RG8_SNORM = 0x0E, NVN_RGBA8 = 0x25, NVN_RGBA8_SRGB = 0x37,
     NVN_BC1_RGB = 0x41, NVN_BC1_RGBA, NVN_BC2, NVN_BC3, NVN_BC1_RGB_SRGB, NVN_BC1_RGBA_SRGB, NVN_BC2_SRGB, NVN_BC3_SRGB,

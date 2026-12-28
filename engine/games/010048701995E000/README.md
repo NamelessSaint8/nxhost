@@ -4,7 +4,7 @@
 
 The v0 profile runs the original AArch32 guest through Dynarmic on an arm64 Android device. The host replays its NVN commands through Vulkan. The profile verifies all five original executable module IDs and follows the game's present interval of two 60 Hz ticks.
 
-On the Legion Y700 TB323FU, the translated build rendered Gloomy Manor A-1 Front Yard at 1920×1080 and accepted movement input. SurfaceFlinger measured 30.00 displayed FPS over 45 seconds in both the stationary test and the movement repeat. An earlier movement run averaged 29.51 FPS with one 758 ms gap. Stereo output and save creation and reload were verified. Later missions remain unverified. [Benchmark details](../../../../.planning/workstreams/aarch32-android/phases/04-frame-pacing/04-01-PLAN.md)
+On the Legion Y700 TB323FU, the translated build rendered Gloomy Manor A-1 Front Yard at 1920×1080 and accepted movement input. SurfaceFlinger measured 30.00 displayed FPS over 45 seconds in both the stationary test and the movement repeat. An earlier movement run averaged 29.51 FPS with one 758 ms gap. Stereo output and save creation and reload were verified. Later missions remain unverified. [Benchmark details](../../../.planning/workstreams/aarch32-android/phases/04-frame-pacing/04-01-PLAN.md)
 
 **Recheck, 2026-12-27:** with the 32-bit host as of [Valkyria Chronicles](../0100CAF00B744000/README.md), the opening, its dialogue and the Front Yard draw as before. The 45-second movement run held 30.00 displayed FPS in Balance mode: all 1,349 frame gaps at 33.3 ms, no sound gaps.
 
@@ -15,7 +15,7 @@ Use an extraction of the base dump with `ExeFS`, `control.nacp` and a DMROMFS1 `
 From the NXhost root, set `NDK` to the Android NDK, `WORK` to a directory on the game drive, `EXTRACT` to the extraction and `SHADERS` to that build's Vulkan bundle.
 
 ```sh
-python nxnative/dm/android/tools/build_dynarmic.py --ndk "$NDK" --out "$WORK/dynarmic"
+python engine/android/tools/build_dynarmic.py --ndk "$NDK" --out "$WORK/dynarmic"
 python devtools/aarch32_boot.py "$EXTRACT" --ndk "$NDK" \
   --dynarmic "$WORK/dynarmic/prefix" --out "$WORK/luigi2" \
   --romfs-image "$EXTRACT/RomFS.img" --shaders "$SHADERS"

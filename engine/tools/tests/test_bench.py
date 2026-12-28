@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# scripts/bench.py: the measured window of the host's per-frame rows (DM_NVN_TSV) and the percentiles taken from it, and the profiles' bench.tsv routes
+# devtools/bench.py: the measured window of the host's per-frame rows (DM_NVN_TSV) and the percentiles taken from it, and the profiles' bench.tsv routes
 import argparse, contextlib, importlib.util, io, json, os, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('bench', REPO / 'scripts/bench.py'); bench = importlib.util.module_from_spec(spec); spec.loader.exec_module(bench)
+spec = importlib.util.spec_from_file_location('bench', REPO / 'devtools/bench.py'); bench = importlib.util.module_from_spec(spec); spec.loader.exec_module(bench)
 
 
 class Bench(unittest.TestCase):
@@ -30,7 +30,7 @@ class Bench(unittest.TestCase):
         self.assertEqual(bench.pct(xs, 50), 50); self.assertEqual(bench.pct(xs, 99), 99); self.assertEqual(bench.pct(xs, 100), 100); self.assertIsNone(bench.pct([], 50))
 
     def test_profile_routes(self):   # every bench.tsv parses: four columns at least, numbers in the window columns
-        for t in (REPO / 'dm/games').glob('*/bench.tsv'):
+        for t in (REPO / 'engine/games').glob('*/bench.tsv'):
             rs = bench.routes(t.parent.name)
             self.assertTrue(rs, t)
             for name, r in rs.items(): self.assertTrue(r['keys'] and r['secs'] > 0 and r['from'] >= 0, f'{t}: {name}')

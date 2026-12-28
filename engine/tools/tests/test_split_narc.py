@@ -5,8 +5,8 @@ import unittest
 import zlib
 from pathlib import Path
 
-from dm.gfx.tests.test_cra import narc
-from dm.tools.tests.test_split_gzip import fz, ss
+from engine.gfx.tests.test_cra import narc
+from engine.tools.tests.test_split_gzip import fz, ss
 
 
 class LooseNarc(unittest.TestCase):

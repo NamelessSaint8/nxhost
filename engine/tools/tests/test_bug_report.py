@@ -1,4 +1,4 @@
-"""scripts/bug_report.py: only the allow-listed text files go in, the home folder is written as ~, key-like lines are dropped, the size cap holds, a missing log is a note, the exit codes."""
+"""devtools/bug_report.py: only the allow-listed text files go in, the home folder is written as ~, key-like lines are dropped, the size cap holds, a missing log is a note, the exit codes."""
 import importlib.util
 import os
 import plistlib
@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('bug_report', REPO / 'scripts/bug_report.py')
+spec = importlib.util.spec_from_file_location('bug_report', REPO / 'devtools/bug_report.py')
 assert spec and spec.loader
 br = importlib.util.module_from_spec(spec); spec.loader.exec_module(br)
 
@@ -73,7 +73,7 @@ class BugReport(unittest.TestCase):
 
     def test_current_packer_metadata(self):
         # Use the producer's plist rather than inventing provenance fields it does not write.
-        spec = importlib.util.spec_from_file_location('pack_app_report', REPO / 'dm/mac/pack_app.py')
+        spec = importlib.util.spec_from_file_location('pack_app_report', REPO / 'engine/mac/pack_app.py')
         assert spec and spec.loader
         packer = importlib.util.module_from_spec(spec); spec.loader.exec_module(packer)
         args = packer.parse([str(self.app), '--host', 'host', '--patched', 'patched', '--romfs', 'romfs', '--msl', 'msl',

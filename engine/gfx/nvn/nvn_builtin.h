@@ -11,7 +11,7 @@
 //   q_dlt8   dst[id] = *(u64*)(src + (id<<5) + 24) - *(u64*)(src + (id<<5) + 8)    timestamp difference between two consecutive reports
 #pragma once
 
-// The kernels: dm/gfx/msl/builtin.metal (host_msl_lib "builtin")
+// The kernels: engine/gfx/msl/builtin.metal (host_msl_lib "builtin")
 
 // Switch control segment hash (first 16 hex digits of sha256(0x880 bytes of the control segment)) -> kernel name
 static const struct { const char *ctl; const char *fn; } k_nvn_builtin_map[] = {

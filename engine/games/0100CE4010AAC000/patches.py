@@ -1,4 +1,4 @@
-# FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition (0100CE4010AAC000): the rewriter's patches of this game's own builds. dm/tools/patch_nso.py loads every profile's patches.py
+# FINAL FANTASY CRYSTAL CHRONICLES Remastered Edition (0100CE4010AAC000): the rewriter's patches of this game's own builds. engine/tools/patch_nso.py loads every profile's patches.py
 # and applies those of a module's NSO build ID; CUTS as described there ("Registered patches"). Only the registered build (1.0.3) is here; the 1.0.0 sites are listed in README.md
 CUTS = {
   # 1.0.3 (v196608) main (the sites of 1.0.0 + 0x25380, see README.md): Unity 2018.4's ThreadedStreamBuffer, the ring buffer every Unity worker thread is fed through (UnityGfxDeviceWorker, BatchDeleteObjects, ...), wakes a sleeping
@@ -23,7 +23,7 @@ CUTS = {
   ],
 }
 
-# How general each patch is and could be (dm/tools/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'ThreadedStreamBuffer load-acquires', 'now': 'build', 'goal': 'engine', 'purpose': 'race',

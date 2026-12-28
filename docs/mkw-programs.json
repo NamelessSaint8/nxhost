@@ -1,7 +1,7 @@
 {
   "title": "0400C3F00006E000",
   "game": "Mario Kart World",
-  "notes": "Native Mac host, shader chain e768d85cea2b. Each chain <key>.json carries pc_paired: the game's own shader name, read with nxnative/dm/tools/shader_view.py -- that names a program without needing a picture A/B, and the A/B then says what it does. 'object' is filled only where a skip test proved what disappears; 'measured' is what the pass-end dump showed.",
+  "notes": "Native Mac host, shader chain e768d85cea2b. Each chain <key>.json carries pc_paired: the game's own shader name, read with engine/tools/shader_view.py -- that names a program without needing a picture A/B, and the A/B then says what it does. 'object' is filled only where a skip test proved what disappears; 'measured' is what the pass-end dump showed.",
   "schema": "same shape as Eglantine's tools/nx2/catalog/<title>.json: key, stage, object, group, how, notes, updated",
   "programs": [
     {

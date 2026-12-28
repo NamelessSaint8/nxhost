@@ -1,4 +1,4 @@
-// Android port: Darwin QoS classes map to Linux nice values of the calling thread (dm/android/compat/darwin_compat.c qos_nice);
+// Android port: Darwin QoS classes map to Linux nice values of the calling thread (engine/android/compat/darwin_compat.c qos_nice);
 // a class override (priority donation) has no counterpart and does nothing.
 #pragma once
 #include <pthread.h>

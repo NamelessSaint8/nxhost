@@ -31,8 +31,8 @@ class Names(unittest.TestCase):
 
 class Bundle(unittest.TestCase):
     def test_dmsh_xlate_bin_excluded(self):
-        keep = 'nxnative/dm/games/010015100B514000/game.tsv'
-        self.assertEqual(build_bundle.bundled(['nxnative/dm/gfx/tools/dmsh_xlate_bin/Gommon.dll', keep]), [keep])
+        keep = 'engine/games/010015100B514000/game.tsv'
+        self.assertEqual(build_bundle.bundled(['engine/gfx/tools/dmsh_xlate_bin/Gommon.dll', keep]), [keep])
 
     def test_engine_id_stable(self):
         with tempfile.TemporaryDirectory() as d:

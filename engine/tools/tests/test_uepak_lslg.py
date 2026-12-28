@@ -5,7 +5,7 @@ import io
 import struct
 import unittest
 
-from dm.tools.tests.test_split_gzip import ss
+from engine.tools.tests.test_split_gzip import ss
 
 
 def record(version, code, control_size, code_size_offset):

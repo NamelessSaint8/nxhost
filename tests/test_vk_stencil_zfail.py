@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class StencilZfail(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_rule(self):
-        src = (ROOT / 'nxnative/dm/android/gfx_vk_exec.c').read_text()
+        src = (ROOT / 'engine/android/gfx_vk_exec.c').read_text()
         start = src.index('static int zfail_writes(')
         helper = src[start:src.index('\n}\n', start) + 3]
         code = r'''

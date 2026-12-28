@@ -37,7 +37,7 @@ The game draws 1280x720 both docked and handheld. The pause menu's **Resolution*
 The first two are general rules in the shared code, the third is a patch of this game's own code (`patches.py`).
 
 - **Grass, leaves and flowers drawn as squares.** The game uses NVN's alpha test, which Vulkan does not have. The Vulkan backend now adds the test to the pixel shader (`gfx_vk_spv_alpha.inc`).
-- **No shaders found.** They are gzip-compressed inside an HSG package. See [shaders](../../../docs/reference/shaders.md#gzip-compressed-bnsh-files-in-an-hsg-shader-package).
+- **No shaders found.** They are gzip-compressed inside an HSG package. See [shaders](../../../docs/engine/reference/shaders.md#gzip-compressed-bnsh-files-in-an-hsg-shader-package).
 - **Starts that hung on the first "Now Loading" picture**, 2 in about 70. Six threads of the game mount the DLC packs at start. The game marks a thread as closed before it waits for it, and a thread that has not run by then skips its work. A Switch runs a new thread at once; Android sometimes takes a millisecond. Packs 1 and 7 were then missing and the game waited for them forever. One instruction less, and a thread always does its work. With every thread delayed by 5 ms, 4 of 4 starts hung without the patch and 6 of 6 worked with it.
 
 ## Cheats
@@ -62,4 +62,4 @@ All 12 packs of the dump are in the build, and the game mounts them at start. Th
 
 ## Build
 
-`python -m porter port <folder>` with the base game and the DLC packs in one folder. The build needs about 13 GB for the app's data. The [recipe](../../../../recipes/valkyria-chronicles-4/README.md) has every step, the expected hashes and the microSD install.
+`python -m porter port <folder>` with the base game and the DLC packs in one folder. The build needs about 13 GB for the app's data. The [recipe](../../../recipes/valkyria-chronicles-4/README.md) has every step, the expected hashes and the microSD install.

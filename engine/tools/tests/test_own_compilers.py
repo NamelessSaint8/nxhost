@@ -1,4 +1,4 @@
-"""The tested Metal compiler as a requirement (GitHub issue #242): dm/gfx/tools/own_compilers.py requires the pinned spirv-cross, and stops on another Metal
+"""The tested Metal compiler as a requirement (GitHub issue #242): engine/gfx/tools/own_compilers.py requires the pinned spirv-cross, and stops on another Metal
 compiler (macOS or iOS) with a message naming the Xcode to install, unless DM_ALLOW_OTHER_METAL=1; a missing compiler or another translator still fails as dmsh_build.py reports it.
 The NSP script checks the Metal compiler before an NVN game's shader steps (check_metal), and ALLOW_OTHER_METAL / --allow-other-metal skips the check and passes the override to the
 shader step. No Xcode, translator or game files needed: the tools' fingerprints are stand-ins."""
@@ -16,10 +16,10 @@ from contextlib import redirect_stdout
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/gfx/tools'))
+sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
 import dmsh_chain  # noqa: E402
 import own_compilers  # noqa: E402
-spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'scripts/build_ipa_from_nsp.py')
+spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
 assert spec and spec.loader
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
 
@@ -113,7 +113,7 @@ class NspScript(unittest.TestCase):
         run.assert_not_called()
 
     def test_check_metal_runs(self):   # the real tool with the real lock: exit 0 or 1 with the message, never a traceback (no Xcode: no compiler, which dmsh_build.py reports)
-        r = subprocess.run([sys.executable, str(REPO / 'dm/gfx/tools/own_compilers.py'), '--check-metal'], capture_output=True, text=True,
+        r = subprocess.run([sys.executable, str(REPO / 'engine/gfx/tools/own_compilers.py'), '--check-metal'], capture_output=True, text=True,
                            env={k: v for k, v in os.environ.items() if k != own_compilers.ALLOW})
         self.assertIn(r.returncode, (0, 1), r.stderr)
         if r.returncode: self.assertIn(f'Xcode {own_compilers.XCODE_VERSION}', r.stdout)
@@ -130,7 +130,7 @@ class NspScript(unittest.TestCase):
         for allow in (False, True):
             with mock.patch.object(nsp, 'ALLOW_OTHER_METAL', allow), mock.patch.object(nsp, 'run', fake_run), mock.patch.object(nsp, 'PROG', mock.Mock()), \
                     mock.patch.object(nsp, 'chain_of', lambda repo: '0123456789ab'), self.assertRaises(nsp.BuildError):
-                nsp.build_shaders(sys.executable, REPO, self.tmp / 'shader', REPO / 'dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate', {'WORK': str(self.tmp)}, self.tmp, g, pkg_key=None, mac=True)
+                nsp.build_shaders(sys.executable, REPO, self.tmp / 'shader', REPO / 'engine/gfx/tools/dmsh_xlate_bin/dmsh_xlate', {'WORK': str(self.tmp)}, self.tmp, g, pkg_key=None, mac=True)
             self.assertEqual(ran[-1].get('DM_ALLOW_OTHER_METAL'), '1' if allow else None)
 
 

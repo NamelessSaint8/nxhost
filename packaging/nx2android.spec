@@ -1,6 +1,6 @@
 # PyInstaller spec of the bundle: python packaging/build_bundle.py runs it (docs/ARCHITECTURE.md "Distribution").
 # One folder, one executable (packaging/nx2android.py) that is both the app and the Python the pipeline runs the engine's tools with. The tools are not
-# frozen (they run from nxnative/ beside the executable), so the bundle carries the whole standard library and the modules they import.
+# frozen (they run from src/ beside the executable), so the bundle carries the whole standard library and the modules they import.
 # On macOS the folder is wrapped in nx2android.app (BUNDLE below), whose data files live in Contents/Resources.
 import os, re, sys
 from pathlib import Path

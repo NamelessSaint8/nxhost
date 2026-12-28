@@ -14,10 +14,10 @@ from unittest.mock import patch
 import zipfile
 
 REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('pack_ipa', REPO / 'dm/ios/tools/pack_ipa.py')
+spec = importlib.util.spec_from_file_location('pack_ipa', REPO / 'engine/ios/tools/pack_ipa.py')
 pack = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pack)
-spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'scripts/build_ipa_from_nsp.py')
+spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
 
 

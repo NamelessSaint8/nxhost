@@ -24,7 +24,7 @@ class BaselineGuard(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name).resolve()
-        self.baseline = self.root / 'dm/tools/lint_python_baseline.tsv'
+        self.baseline = self.root / 'engine/tools/lint_python_baseline.tsv'
         self.baseline.parent.mkdir(parents=True)
         self.reqs = self.root / lint.REQS
         self.reqs.parent.mkdir(parents=True)

@@ -13,7 +13,7 @@ import subprocess
 
 from make_warp32_proof import inst, sreg
 
-TOOLS = Path(__file__).resolve().parents[1] / 'nxnative/dm/gfx/tools'
+TOOLS = Path(__file__).resolve().parents[1] / 'engine/gfx/tools'
 SENTINEL = 0xcdcdcdcd
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/tools/fuzz'))
+sys.path.insert(0, str(REPO / 'engine/tools/fuzz'))
 import fuzz_shader_split as fz   # its builders (SARC, BNSH) and shader_split with a profile
 ss = fz.ss
 
@@ -52,7 +52,7 @@ class Nesting(unittest.TestCase):
         self.assertEqual({w.split('#')[0] for w, *_ in out}, {'/UI/EUde/race.sarc/rc_L_Rank_00.szs/shader.bnsh'})
 
     def test_overlapping_members_are_stopped(self):
-        d = (REPO / 'dm/tools/fuzz/corpus/shader_split/sarc-fanout.bin').read_bytes()
+        d = (REPO / 'engine/tools/fuzz/corpus/shader_split/sarc-fanout.bin').read_bytes()
         with self.assertRaisesRegex(SystemExit, r'members add up to more than 16 times the file \(members that overlap\)'): self.scan(d)
 
     def test_compressed_overlapping_members_are_stopped(self):

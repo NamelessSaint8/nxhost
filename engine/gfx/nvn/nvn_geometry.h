@@ -84,7 +84,7 @@ static size_t nvn_geo_assemble(int prim, const uint32_t *src, size_t count, int 
 // A single thread used to
 // walk every group: with it, each frame that drew OCTOPATH TRAVELER II's 129,032-triangle cube shadow mesh
 // (drawn in runs, nvn_geometry.inc geo_split) took about 300 ms; now only the first one is long.
-// The kernels: dm/gfx/msl/geo_pack.metal (host_msl_lib "geo_pack")
+// The kernels: engine/gfx/msl/geo_pack.metal (host_msl_lib "geo_pack")
 typedef struct { uint64_t raw, mask, map, dst, args; uint32_t groups, stride, first, first_instance, capacity, collapse; } nvn_geo_lean_job;
 // The capture's record description (dmsh_geometry.capture dm_geometry_capture), vertex buffer 13: where the records go,
 // {first vertex, vertices, first instance, instances}, the record's words, and each capture word's slot in it (-1: not stored)

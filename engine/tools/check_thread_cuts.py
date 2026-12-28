@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Replay the two registered threading cuts against the user's original NSOs.
 
-Usage: python3 dm/tools/check_thread_cuts.py <FFT main NSO> <Link's Awakening main NSO>
+Usage: python3 engine/tools/check_thread_cuts.py <FFT main NSO> <Link's Awakening main NSO>
 Requires lz4 and unicorn. No game bytes are stored here or written to disk.
 The default checks the negative controls and the registered fixes; --original
 asserts the original programs are safe and deliberately fails on both bugs.

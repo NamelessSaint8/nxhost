@@ -17,7 +17,7 @@ GAME = '010015100B514000'
 
 
 def script(name):
-    spec = importlib.util.spec_from_file_location(name, REPO / 'scripts' / (name + '.py'))
+    spec = importlib.util.spec_from_file_location(name, next(REPO / d / (name + '.py') for d in ('porttools', 'devtools') if (REPO / d / (name + '.py')).is_file()))
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -29,12 +29,12 @@ class HostMSL(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for name in ('dm/host/Makefile', 'dm/mac/min_os.mk', 'dm/gfx/tests/Makefile', 'dm/gfx/tools/host_msl.py', f'dm/games/{GAME}/game.tsv'):
+        for name in ('engine/host/Makefile', 'engine/mac/min_os.mk', 'engine/gfx/tests/Makefile', 'engine/gfx/tools/host_msl.py', f'engine/games/{GAME}/game.tsv'):
             dst = self.root / name
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / name, dst)
-        (self.root / 'dm/third_party/libvpx').mkdir(parents=True)
-        self.source = self.root / 'dm/gfx/msl/clear.metal'
+        (self.root / 'engine/third_party/libvpx').mkdir(parents=True)
+        self.source = self.root / 'engine/gfx/msl/clear.metal'
         self.source.parent.mkdir(parents=True)
         self.source.write_text('kernel void clear() {}\n')
         tools = self.root / 'bin'
@@ -58,11 +58,11 @@ class HostMSL(unittest.TestCase):
         self.log = self.root / 'compiles.jsonl'
         self.env = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ['PATH'],
                         TEST_METAL_VERSION='Metal test compiler 1', TEST_METAL_SDK='/sdk/1', TEST_METAL_LOG=str(self.log))
-        self.header = self.root / 'dm/host/gen/msl-macosx/host_msl_gen.h'
+        self.header = self.root / 'engine/host/gen/msl-macosx/host_msl_gen.h'
 
     def make(self, *args, gfx=False):
         target = '../../host/gen/msl-macosx/host_msl_gen.h' if gfx else 'host_msl'
-        p = subprocess.run(['make', '-s', '-C', 'dm/gfx/tests' if gfx else 'dm/host', f'GAME={GAME}', target, *args],
+        p = subprocess.run(['make', '-s', '-C', 'engine/gfx/tests' if gfx else 'engine/host', f'GAME={GAME}', target, *args],
                            cwd=self.root, env=self.env, capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
@@ -71,11 +71,11 @@ class HostMSL(unittest.TestCase):
 
     def host_dirs(self, dirs):
         for d in dirs: (self.root / d).mkdir(parents=True, exist_ok=True)
-        (self.root / 'dm/games/game.py').touch()
+        (self.root / 'engine/games/game.py').touch()
 
     def test_mac_and_ios_use_their_deployment_targets(self):
         self.make()
-        minimum = (self.root / 'dm/mac/min_os.mk').read_text().split('MACOS_MIN := ')[1].split()[0]
+        minimum = (self.root / 'engine/mac/min_os.mk').read_text().split('MACOS_MIN := ')[1].split()[0]
         self.assertIn(f'-mmacosx-version-min={minimum}', self.compiles()[-1])
         self.make('MSL_SDK=iphoneos')
         self.assertIn('-mios-version-min=26.0', self.compiles()[-1])
@@ -127,7 +127,7 @@ class HostMSL(unittest.TestCase):
         regress = script('regress')
         self.host_dirs(regress.HOST_DIRS)
         tree = NS(path=self.root, id='candidate')
-        game = NS(id=GAME, env=lambda tree: self.env, profile_dir=lambda tree: self.root / f'dm/games/{GAME}')
+        game = NS(id=GAME, env=lambda tree: self.env, profile_dir=lambda tree: self.root / f'engine/games/{GAME}')
         real_run = subprocess.run
         builds = []
 
@@ -135,7 +135,7 @@ class HostMSL(unittest.TestCase):
             if cmd[0] == 'make' and 'host_msl' not in cmd:
                 if 'dmhost' in cmd:
                     builds.append(cmd)
-                    (self.root / 'dm/host/dmhost').write_bytes(b'host executable')
+                    (self.root / 'engine/host/dmhost').write_bytes(b'host executable')
                 return NS(returncode=0)
             return real_run(cmd, **kw)
 
@@ -150,7 +150,7 @@ class HostMSL(unittest.TestCase):
             self.source.write_text('kernel void changed() {}\n')
             _, changed_key, _ = regress.host_for(tree, game, 1)
             self.assertNotEqual(changed_key, compiled_key)
-            tool = self.root / 'dm/gfx/tools/host_msl.py'
+            tool = self.root / 'engine/gfx/tools/host_msl.py'
             tool.write_text(tool.read_text() + '\n# changed generator\n')
             self.assertNotEqual(regress.host_for(tree, game, 1)[1], changed_key)
             self.assertEqual(len(builds), 4)
@@ -194,8 +194,8 @@ class HostMSL(unittest.TestCase):
         self.host_dirs(nsp.HOST_DIRS)
         out = self.root / 'packed/dmhost'; logs = self.root / 'logs'; logs.mkdir()
         chain = self.root / nsp.CHAIN_H; chain.write_text('#define DMSH_CHAIN "aaaaaaaaaaaa"\n')
-        decoder = self.root / 'dm/host/hle_oodle.c'; decoder.write_text('void decode(void) {}\n')
-        profile = self.root / f'dm/host/gen/{GAME}/game_profile.h'; profile.parent.mkdir(parents=True); profile.write_text('#define HEAP 1\n')
+        decoder = self.root / 'engine/host/hle_oodle.c'; decoder.write_text('void decode(void) {}\n')
+        profile = self.root / f'engine/host/gen/{GAME}/game_profile.h'; profile.parent.mkdir(parents=True); profile.write_text('#define HEAP 1\n')
         toolchain, builds = ['compiler 1'], []
         def run(cmd, log, env=None, cwd=None):
             if cmd[0] != 'make':

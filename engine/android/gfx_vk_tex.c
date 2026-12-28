@@ -100,7 +100,7 @@ const vkfmt_t *vk_fmt(int f) {
             o->is_int = e.kind == K_INT || e.kind == K_SINT; o->is_sint = e.kind == K_SINT; o->kind = 1;
             o->swz = (VkComponentMapping){VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, VK_COMPONENT_SWIZZLE_IDENTITY, e.noalpha ? VK_COMPONENT_SWIZZLE_ONE : VK_COMPONENT_SWIZZLE_IDENTITY};
             // A GPU without BC textures (Mali and the other mobile GPUs of the MediaTek / Samsung tablets, Apple GPUs before the A17 Pro): the guest's blocks
-            // are decompressed at upload (dm/gfx/tex/nvn_bc.c) into the uncompressed format that stands in for them, so every BC texture becomes a plain one.
+            // are decompressed at upload (engine/gfx/tex/nvn_bc.c) into the uncompressed format that stands in for them, so every BC texture becomes a plain one.
             // DM_VK_NO_BC_DECODE=1 keeps the old behaviour (the texture is dropped) - the bisect for a device that misbehaves only with this path in play
             if (!V.has_bc && !getenv("DM_VK_NO_BC_DECODE")) {
                 int unpacked = nvn_bc_unpacked_format(f);

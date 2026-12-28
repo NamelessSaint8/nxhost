@@ -1,4 +1,4 @@
-# dm/host unit tests in one command: make -C dm/host/tests GAME=<base game title ID> run (takes seconds; build output goes to build/ and is not committed)
+# engine/host unit tests in one command: make -C engine/host/tests GAME=<base game title ID> run (takes seconds; build output goes to build/ and is not committed)
 B = build
 PYTHON ?= python3
 # SAN: extra compiler flags for a sanitizer or coverage build (make asan, make tsan-threads and make coverage below set it, with B = a build folder of their own); empty otherwise

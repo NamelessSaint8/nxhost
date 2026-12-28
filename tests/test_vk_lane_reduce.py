@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 
-TOOLS = Path(__file__).resolve().parents[1] / 'nxnative/dm/android/tools'
+TOOLS = Path(__file__).resolve().parents[1] / 'engine/android/tools'
 sys.path.insert(0, str(TOOLS))
 import lane_reduce_spv
 from hmma_spv import Module

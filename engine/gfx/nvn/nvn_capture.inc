@@ -1,4 +1,4 @@
-// DM_NVN_CAPTURE=<frame>:1:<path>: capture one frame at the replay boundary (nvnQueueSubmitCommands → mtl_exec) into one file, for dm/gfx/tests/nvn_replay to replay against
+// DM_NVN_CAPTURE=<frame>:1:<path>: capture one frame at the replay boundary (nvnQueueSubmitCommands → mtl_exec) into one file, for engine/gfx/tests/nvn_replay to replay against
 // the current replay code. Included at the end of nvn_mtl.m: it reads the replay layer's tables (pools, texture and sampler registries, host textures). File format: nvn_capture.h.
 //
 // From the frame's first submit until its present: every live pool's bytes, the registries, the programs' stage keys, the contents of every texture whose content lives only

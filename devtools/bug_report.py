@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Collect what the bug report form asks for into one zip file to attach to an issue, and never any game data.
 
-    python3 scripts/bug_report.py <title ID | path to the .app | NSP folder> [--ios-log FILE] [--out FILE]
+    python3 devtools/bug_report.py <title ID | path to the .app | NSP folder> [--ios-log FILE] [--out FILE]
 
 The zip holds report.md (one section per field of the bug form, filled in where the script can know it) and the text files below.
 ALLOWED is the whole list of what can go in; nothing else is read. Every text file is redacted (home folder -> ~, lines that look like key material dropped) and cut to a size cap.
@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CHAIN_H = 'dm/gfx/nvn/dmsh_chain.h'
+CHAIN_H = 'engine/gfx/nvn/dmsh_chain.h'
 TOTAL_CAP = 20 * 1024 * 1024    # the zip's text content, before compression
 FILE_CAP = 4 * 1024 * 1024      # one file: longer ones keep the first and last half of this
 CRASH_MAX, CRASH_DAYS = 3, 7
@@ -32,7 +32,7 @@ ALLOWED = (
     '<NSP folder>/<title ID>_build/logs/*.log and *.txt (the NSP script\'s step logs; regular text files directly in logs/, nothing else under the NSP folder)',
     'the file given with --ios-log (a text file other than .keys)',
     '~/Library/Logs/DiagnosticReports/ crash reports (.ips, .crash) of dmhost or the app, the newest 3 of the last 7 days',
-    'Info.plist of the app (a few keys), game.tsv of the profile (name and build rows), dm/gfx/nvn/dmsh_chain.h, the names of the b-<V> folders in the app\'s Contents/Resources/msl/ or the build\'s shader/, shader/cache/ and shader/ios/',
+    'Info.plist of the app (a few keys), game.tsv of the profile (name and build rows), engine/gfx/nvn/dmsh_chain.h, the names of the b-<V> folders in the app\'s Contents/Resources/msl/ or the build\'s shader/, shader/cache/ and shader/ios/',
 )
 
 HEX = r'[0-9a-fA-F]'
@@ -121,7 +121,7 @@ def tsv_rows(path):
 
 def profile_info(tid, build):
     """(name, [(version, display version)]) from the profile's game.tsv: the repository's, else the NSP script's provisional one"""
-    for g in (REPO / 'dm/games' / tid / 'game.tsv', *( [build / 'profile' / tid / 'game.tsv'] if build else [])):
+    for g in (REPO / 'engine/games' / tid / 'game.tsv', *( [build / 'profile' / tid / 'game.tsv'] if build else [])):
         rows = tsv_rows(g)
         if rows:
             name = next((r[1] for r in rows if r[0] == 'name' and len(r) > 1), None)
@@ -248,7 +248,7 @@ def collect(target, ios_log=None, home=None, total_cap=TOTAL_CAP, file_cap=FILE_
     def block(lines): return '```\n' + '\n'.join(lines) + '\n```' if lines else 'none'
     kind = 'Mac app (--platform mac-app)' if app else None
     r = ['# nxnative bug report data', '',
-         f'Made by scripts/bug_report.py on {datetime.date.today().isoformat()}. Paste the sections into the bug form; attach this file.', '',
+         f'Made by devtools/bug_report.py on {datetime.date.today().isoformat()}. Paste the sections into the bug form; attach this file.', '',
          '## Game, title ID and version', f'{name}, {tid}, {vtxt}', '',
          '## nxnative commit', commit, '',
          '## Shader chain version', chain_text, '', collector, '',

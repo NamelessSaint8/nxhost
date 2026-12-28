@@ -15,7 +15,7 @@ class AocStartup(unittest.TestCase):
     def setUpClass(cls):
         cls.tools = tempfile.TemporaryDirectory(); cls.addClassCleanup(cls.tools.cleanup)
         root = Path(cls.tools.name)
-        main = (REPO / 'dm/ios/Sources/main.m').read_text()
+        main = (REPO / 'engine/ios/Sources/main.m').read_text()
         locator = main[main.index('static void aoc_locate'):main.index('// Boot prerequisites')]
         source = root / 'aoc.m'
         source.write_text('#import <Foundation/Foundation.h>\n#include <stdio.h>\n#include <stdlib.h>\n'

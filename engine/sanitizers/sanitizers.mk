@@ -1,4 +1,4 @@
-# Sanitizer builds of the unit tests, shared by dm/host/tests and dm/gfx/tex/tests (make asan, and make tsan-threads in dm/host/tests; CI runs them all).
+# Sanitizer builds of the unit tests, shared by engine/host/tests and engine/gfx/tex/tests (make asan, and make tsan-threads in engine/host/tests; CI runs them all).
 # A second make compiles the same test rules with SAN (the extra compiler flags) into a build folder of its own, so the plain build stays as it is.
 # Exceptions for test fixtures and uninstrumented framework synchronization are documented beside this file:
 # ignorelist.txt (ASan and UBSan, at compile time) and tsan.supp (TSan, at run time). New host findings are fixed.

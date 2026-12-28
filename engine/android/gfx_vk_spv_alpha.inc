@@ -2,7 +2,7 @@
 // comparison fails, before blending. Vulkan has no such stage, so a draw that tests takes a variant of its fragment shader that does it before each return of the entry
 // point, as dmsh_alpha.py does for Metal. The function is in the code (a game uses one or two), the reference is a push constant (a dissolve moves it every frame).
 // Valkyria Chronicles 4 draws its grass and flowers this way: without the test they were solid squares.
-// This file has no Vulkan dependency so the exact transform is tested with the host compiler and spirv-val (dm/gfx/tests/test_android_alpha.py).
+// This file has no Vulkan dependency so the exact transform is tested with the host compiler and spirv-val (engine/gfx/tests/test_android_alpha.py).
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>

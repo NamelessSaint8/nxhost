@@ -1,5 +1,5 @@
-"""The fuzz harnesses' regression corpus (dm/tools/fuzz/corpus/<parser>/, synthetic inputs only): every input a harness found a finding with is replayed on each tool-test run,
-so a fixed parser stays fixed. Inputs of findings still open (dm/tools/fuzz/known.tsv) are expected failures: once the parser is fixed the test reports an unexpected success,
+"""The fuzz harnesses' regression corpus (engine/tools/fuzz/corpus/<parser>/, synthetic inputs only): every input a harness found a finding with is replayed on each tool-test run,
+so a fixed parser stays fixed. Inputs of findings still open (engine/tools/fuzz/known.tsv) are expected failures: once the parser is fixed the test reports an unexpected success,
 and the row comes out of known.tsv. The harnesses' seeds must parse cleanly, so the seeds and the parsers stay in step. No game files needed."""
 import importlib
 from pathlib import Path
@@ -7,7 +7,7 @@ import sys
 import unittest
 
 REPO = Path(__file__).resolve().parents[3]
-FUZZ = REPO / 'dm/tools/fuzz'
+FUZZ = REPO / 'engine/tools/fuzz'
 sys.path.insert(0, str(FUZZ))
 import fuzzlib
 

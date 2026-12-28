@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class ImagePages(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_runs_match_a_first_fit_reference(self):
-        src = (ROOT / 'nxnative/dm/android/gfx_vk_image_pages.inc').read_text()
+        src = (ROOT / 'engine/android/gfx_vk_image_pages.inc').read_text()
         helpers = src[src.index('static unsigned image_page_run('):src.index('enum { IMAGE_PAGE_BYTES')]
         code = '#include <assert.h>\n#include <stdint.h>\n#include <string.h>\n' + helpers + r'''
 enum { PAGES = 512, SLOTS = 128 };

@@ -67,7 +67,7 @@ static CHHapticPattern *simple_pattern(dm_haptic_level level, NSError **error) {
 // DM_RUMBLE_MIN (0 to 0.9, default 0): controller levels below it stay silent and the rest is stretched over the full range. On a Joy-Con's
 // resonant actuator a game's quiet texture is felt as texture; on rotating motors it is rumble that never lets up (Mario Kart 8 Deluxe holds its
 // low band at 0.1-0.4 all race long: 0.45 leaves crashes and drifts). The mapping stays linear by default: the opposite need, low levels that
-// rotating motors do not render at all (Breath of the Wild's charged attack on an Xbox controller), is open (docs/reference/services.md)
+// rotating motors do not render at all (Breath of the Wild's charged attack on an Xbox controller), is open (docs/engine/reference/services.md)
 static float rumble_min;
 static float controller_level(float x) {
     x = isfinite(x) ? fmaxf(0, fminf(1, x)) : 0;

@@ -1,4 +1,4 @@
-// Android port: H.264 for the SDK's movie library (dm/host/hle_movie_avc.h) on MediaCodec, VideoToolbox's counterpart (dm/host/hle_movie_avc.c).
+// Android port: H.264 for the SDK's movie library (engine/host/hle_movie_avc.h) on MediaCodec, VideoToolbox's counterpart (engine/host/hle_movie_avc.c).
 // Unpacking's only movie is its 5 s Humble Games logo (StreamingAssets/HumbleGames_LogoIntro-2021_5sec_1080p30.mp4, H.264 Main 1080p, no audio), which Unity 2019.4 plays through
 // the SDK's decoder in CPU mode (NV12 out); with no pictures the intro ended at once and the game crashed right after it (main+0x8a74d0).
 // The decoder is configured from SPS / PPS (csd-0 / csd-1 with start codes, as Android's own movie players pass them) and fed one access unit per call, in Annex B.

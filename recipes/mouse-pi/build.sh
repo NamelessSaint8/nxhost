@@ -26,7 +26,7 @@ done
 touch "$work/.mouse-pi"
 mkdir -p "$work/logs"
 game="$work/extract/$version"
-profile="nxnative/dm/games/$DM_GAME"
+profile="engine/games/$DM_GAME"
 
 step() { printf '%s  %s\n' "$(date +%T)" "$*"; }
 
@@ -43,7 +43,7 @@ PY
 
 step '2/6 split the shaders'
 rm -rf "$work/shader"; mkdir "$work/shader"
-"$python" nxnative/dm/gfx/tools/shader_split.py "$game/RomFS.img" "$game/ExeFS/main" "$work/shader/pkg" \
+"$python" engine/gfx/tools/shader_split.py "$game/RomFS.img" "$game/ExeFS/main" "$work/shader/pkg" \
     "$work/shader/shader_map.tsv" "$work/shader/shader_facts.tsv" "$work/shader/shader_pairs.tsv" > "$work/logs/split.log" 2>&1 ||
     { tail -5 "$work/logs/split.log" >&2; exit 1; }
 for table in shader_map shader_facts shader_pairs; do
@@ -55,11 +55,11 @@ step '3/6 rewrite the program'
 "$python" - "$work" "$version" <<'PY'
 import os, sys
 from pathlib import Path
-from porter.paths import NXNATIVE
+from porter.paths import SRC
 from porter.upstream import game, nsp
 
 work, version = Path(sys.argv[1]), sys.argv[2]
-nsp.rewrite(sys.executable, NXNATIVE, work / f'extract/{version}/ExeFS', work / f'patched_{version}', dict(os.environ), work / 'logs', game.load(os.environ['DM_GAME']))
+nsp.rewrite(sys.executable, SRC, work / f'extract/{version}/ExeFS', work / f'patched_{version}', dict(os.environ), work / 'logs', game.load(os.environ['DM_GAME']))
 PY
 
 step '4/6 translate the shaders'
@@ -86,7 +86,7 @@ print(dotnet, translator, sep='\n')
 PY
 )
     rm -rf "$work/tmp"; mkdir "$work/tmp"
-    WORK="$work/tmp" "$python" nxnative/dm/android/tools/shader_vk.py "$work/shader/pkg" "$work/shaders.partial.dmsv" \
+    WORK="$work/tmp" "$python" engine/android/tools/shader_vk.py "$work/shader/pkg" "$work/shaders.partial.dmsv" \
         --dotnet "$dotnet" --xlate "$translator" --nvn2-ubo-handles 2>&1 | tee "$work/logs/shaders.log"
     # shader_vk.py ends without an error when a batch of shaders dies; its last line has the count.
     grep -q '^51421 of 51421 shaders ' "$work/logs/shaders.log" || { printf 'not every shader was translated: see %s\n' "$work/logs/shaders.log" >&2; exit 1; }
@@ -97,12 +97,12 @@ fi
 step '5/6 the app'
 ndk=$("$python" -c 'from porter import config, toolchain; print(toolchain.find_ndk(config.load())[0] or "")')
 [[ -n $ndk ]] || { printf 'Android NDK r27c is required\n' >&2; exit 1; }
-"$python" nxnative/dm/android/build.py --game "$DM_GAME" --ndk "$ndk" --out "$work/host" --lib
+"$python" engine/android/build.py --game "$DM_GAME" --ndk "$ndk" --out "$work/host" --lib
 [[ -n $icon || ! -f $game/icon.jpg ]] || icon="$game/icon.jpg"
 if [[ -n $icon ]]; then
     "$python" -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").resize((256, 256), Image.LANCZOS).save(sys.argv[2])' "$icon" "$work/icon.png"
 fi
-"$python" nxnative/dm/android/apk/mkapk.py "$work/host/libdmhost.so" "$output/MousePIForHire.apk" \
+"$python" engine/android/apk/mkapk.py "$work/host/libdmhost.so" "$output/MousePIForHire.apk" \
     "$("$python" -c 'from porter.paths import signing_key; print(signing_key())')" --package org.nx2a.mousepi \
     --label 'MOUSE P.I. For Hire' --version-name 1.2.2.8822 --version-code 1 --lib dmhost --landscape ${icon:+--icon "$work/icon.png"}
 
@@ -111,14 +111,14 @@ step '6/6 the data pack'
 import os, sys
 from pathlib import Path
 from porter import datapack
-from porter.paths import DM
+from porter.paths import ENGINE
 from porter.upstream import android_profile
 
 work, output, version = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 game = work / 'extract' / version
 datapack.build(output / 'MousePIForHire-data', profile=android_profile.load(os.environ['DM_GAME']), version=version, display='1.2.2.8822',
                patched=work / f'patched_{version}', romfs=game / 'RomFS.img', shaders=work / 'shaders.dmsv',
-               fonts=(DM / 'font/standard.ttf', DM / 'font/nintendo_ext.ttf'),
-               files=datapack.matching_cheat_files(None, game / 'ExeFS/main', DM / 'games' / os.environ['DM_GAME']))
+               fonts=(ENGINE / 'font/standard.ttf', ENGINE / 'font/nintendo_ext.ttf'),
+               files=datapack.matching_cheat_files(None, game / 'ExeFS/main', ENGINE / 'games' / os.environ['DM_GAME']))
 PY
 step "done: $output"

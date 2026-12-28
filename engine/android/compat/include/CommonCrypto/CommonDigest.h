@@ -1,4 +1,4 @@
-// Android port: SHA-256 (dm/android/compat/sha256.c) under CommonCrypto's names
+// Android port: SHA-256 (engine/android/compat/sha256.c) under CommonCrypto's names
 #pragma once
 #include <stdint.h>
 #include <stddef.h>

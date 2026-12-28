@@ -1,7 +1,7 @@
 // Real NVN mapping APIs -> production shader rewrite/descriptors/cache -> pixels.
 #include "nvn_count.h"
 #include "nvn_protos.h"
-#include "../nxnative/dm/gfx/tex/nvn_deswizzle.h"
+#include "../engine/gfx/tex/nvn_deswizzle.h"
 #include <math.h>
 static void *atlas_api(const char *name) {
     extern const char *nvn_names[NVN_NFUNC];extern void *nvn_big_real[NVN_NFUNC];

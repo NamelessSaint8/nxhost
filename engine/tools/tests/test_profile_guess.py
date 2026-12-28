@@ -4,7 +4,7 @@ import sys
 import unittest
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/games'))
+sys.path.insert(0, str(REPO / 'engine/games'))
 import profile_guess as pg
 
 

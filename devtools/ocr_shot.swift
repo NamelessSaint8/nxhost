@@ -1,6 +1,6 @@
 // Read the text off a screenshot with macOS Vision, for driving a game's menus without eyes: a boot that reaches its title screen
 // can be navigated on the evidence of what the screen says (and which item is brightest), one press at a time, instead of guessing.
-//   swift nxnative/scripts/ocr_shot.swift <screen.png>
+//   swift devtools/ocr_shot.swift <screen.png>
 // One line per recognized run: x y w h (normalized, origin bottom left, Vision's order) and the text. A dark UI reads better
 // brightened first (Pillow: im.point(lambda v: min(255, v * 5))), which is how Skyrim's nearly black menu was read.
 // First used in the Skyrim Switch bring-up (docs/BRINGUP_SKYRIM.md), where no vision model was available for the screenshots.

@@ -1,5 +1,5 @@
 // Saves through a cloud folder (iCloud Drive), so the Mac app and the iPhone app of one game play on from the same save. Off unless DM_SAVE_SYNC names the folder
-// (each app's launcher sets the folder the player chose in its Cloud saves: dm/mac/launcher.c from the Mac settings window, CloudSaves.m on the iPhone; "icloud" is iCloud Drive/nxnative Saves).
+// (each app's launcher sets the folder the player chose in its Cloud saves: engine/mac/launcher.c from the Mac settings window, CloudSaves.m on the iPhone; "icloud" is iCloud Drive/nxnative Saves).
 // The folder holds one file per game, <folder>/<title ID>/save.dmsync (a folder named after the title ID is taken as the game's own): the committed save (DM_SAVE and DM_SAVE_device) packed into one file. iCloud replaces a file as a
 // whole but syncs a folder file by file, and a save that is half one device's and half the other's is worse than either.
 // When: the cloud's copy comes in at the game's first save mount (hle_fs.c, before the work directory is cloned from the committed save); the committed save goes out a few
@@ -19,7 +19,7 @@ typedef struct {
     int files;                // regular files; 0 = no save
 } ss_meta;
 
-// ---- the parts (dm/host/tests/t_save_sync.c calls them) ----
+// ---- the parts (engine/host/tests/t_save_sync.c calls them) ----
 // The committed save as it is on disk (save, and save + "_device"). 0 on success; m->files == 0: no save yet
 int ss_scan(const char *save, ss_meta *m);
 // Packs the save into one file. 0 on success; m receives what was packed

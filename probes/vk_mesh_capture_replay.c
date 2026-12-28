@@ -18,8 +18,8 @@
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
-#include "../nxnative/dm/android/gfx_vk_spv_mesh_indirect.inc"
-#include "../nxnative/dm/android/gfx_vk_mesh_indirect_spv.inc"
+#include "../engine/android/gfx_vk_spv_mesh_indirect.inc"
+#include "../engine/android/gfx_vk_mesh_indirect_spv.inc"
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"invalid capture: %s\n",#x); exit(2); } } while (0)
 #define VK(x) do { VkResult r_=(x); if(r_) { fprintf(stderr,"%s: %d\n",#x,r_); exit(3); } } while(0)

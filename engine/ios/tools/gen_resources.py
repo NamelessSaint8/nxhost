@@ -26,7 +26,7 @@ def workspace_settings(workspace, derived):
 
 def main():
     ios, romfs, marker, shaders, msldir, aoc, derived, chain_h, *rest = sys.argv[1:]
-    pso = rest[0] if rest else ''   # the pipeline archive made offline (build_ipa.sh, dm/gfx/tools/pso_offline.py), or none
+    pso = rest[0] if rest else ''   # the pipeline archive made offline (build_ipa.sh, engine/gfx/tools/pso_offline.py), or none
     ios = Path(ios)
     paths = {
         'DM_RESOURCE_ROMFS': str(Path(romfs).resolve()),
@@ -34,7 +34,7 @@ def main():
         'DM_RESOURCE_SHADERS': str(Path(shaders).resolve()),
         'DM_RESOURCE_MSLDIR': msldir,
         'DM_RESOURCE_AOC': str(Path(aoc).resolve()) if aoc and Path(aoc).is_dir() else '',
-        'DM_RESOURCE_CHAIN_H': str(Path(chain_h).resolve()),   # dm/gfx/nvn/dmsh_chain.h, which the host is compiled with (one chain version for every game)
+        'DM_RESOURCE_CHAIN_H': str(Path(chain_h).resolve()),   # engine/gfx/nvn/dmsh_chain.h, which the host is compiled with (one chain version for every game)
         'DM_RESOURCE_PSO': str(Path(pso).resolve()) if pso and Path(pso).is_dir() else '',   # → <App>/pso, which the app hands the host as DM_PSO_BUNDLE
         # what the identity line of a RomFS image names (stage_resources.sh with DM_COPY_ROMFS=NO writes <App>/romfs.id): title ID, display version, package version
         'DM_RESOURCE_TITLE': os.environ.get('GAME', ''),

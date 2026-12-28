@@ -19,7 +19,7 @@ Read it alongside this one. Fixes found with this skill go where `nx2android-dev
 Other references:
 - `references/neo-case-study.md`: what happened with NEO, phase by phase and bug by bug, with numbers and dead ends.
 - `references/switches.md`: every host and backend switch, and whether it can be changed while the game runs.
-- `nxnative/docs/agents/03-bringup.md` and `05-debugging.md`: upstream's failure catalogue and debugging recipes. They were written for Apple, but the host and rewriter parts apply here too.
+- `docs/engine/agents/03-bringup.md` and `05-debugging.md`: upstream's failure catalogue and debugging recipes. They were written for Apple, but the host and rewriter parts apply here too.
 
 ## Rules for working on the device
 

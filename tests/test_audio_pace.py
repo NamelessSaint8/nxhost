@@ -16,7 +16,7 @@ def function(src, head):
 class Pace(unittest.TestCase):
     @unittest.skipUnless(shutil.which('cc'), 'a host C compiler is required')
     def test_bursts(self):
-        src = (ROOT / 'nxnative/dm/android/compat/audiotoolbox_aaudio.c').read_text()
+        src = (ROOT / 'engine/android/compat/audiotoolbox_aaudio.c').read_text()
         code = '#include <stdint.h>\n#include <assert.h>\n' + function(src, 'static int pace_blocks(') + function(src, 'static void pace_limits(') + r'''
 enum { BLOCK = 240, TICKS = 200 * 60 };
 // one simulated minute of 5 ms ticks; the device takes `burst` frames every `every` ticks, `extra` more frames every 1000 ticks (its clock running ahead)

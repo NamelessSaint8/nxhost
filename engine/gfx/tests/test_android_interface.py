@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[4]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 @unittest.skipUnless(all(shutil.which(x) for x in ('clang', 'glslangValidator', 'spirv-val')), 'shader tools unavailable')

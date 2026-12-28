@@ -28,27 +28,27 @@ step '1/7 unpack the snapshot'
 game="$work/extract/v0"
 
 step '2/7 shader archives and tables'
-"$python" nxnative/dm/gfx/tools/uepak.py job "$game/RomFS.img" "$game/ExeFS/main" "$work/ue"
+"$python" engine/gfx/tools/uepak.py job "$game/RomFS.img" "$game/ExeFS/main" "$work/ue"
 rm -rf "$DM_GAMES_DIR/$DM_GAME"
-cp -R "nxnative/dm/games/$DM_GAME" "$DM_GAMES_DIR/"
+cp -R "engine/games/$DM_GAME" "$DM_GAMES_DIR/"
 profile="$DM_GAMES_DIR/$DM_GAME"
 # The profile keeps its own shader_pairs.tsv, the table of the played set; the splitter's goes beside the packages and is not used.
 # The archives hold every shader, so the splitter gets an empty RomFS: it would otherwise search 24 GB for more.
-DM_UE_SHADERS="$work/ue/archives" "$python" nxnative/dm/gfx/tools/shader_split.py "$work/no-romfs" "$game/ExeFS/main" \
+DM_UE_SHADERS="$work/ue/archives" "$python" engine/gfx/tools/shader_split.py "$work/no-romfs" "$game/ExeFS/main" \
     "$work/shader/pkg" "$profile/shader_map.tsv" "$profile/shader_facts.tsv" "$work/shader/split_pairs.tsv"
 
 step '3/7 rewrite the program'
 "$python" - "$work" <<'PY'
 import os, sys
 from pathlib import Path
-from porter.paths import NXNATIVE
+from porter.paths import SRC
 from porter.upstream import game, nsp
 
 work = Path(sys.argv[1])
 g = game.load(os.environ['DM_GAME'])
 if bad := nsp.build_mismatch(work / 'extract/v0', 'v0', g):
     sys.exit(f'not version 1.0.0: {bad}')
-nsp.rewrite(sys.executable, NXNATIVE, work / 'extract/v0/ExeFS', work / 'patched_v0', dict(os.environ), work / 'logs', g)
+nsp.rewrite(sys.executable, SRC, work / 'extract/v0/ExeFS', work / 'patched_v0', dict(os.environ), work / 'logs', g)
 PY
 
 step '4/7 translate the shaders (the long step)'
@@ -75,7 +75,7 @@ print(dotnet, translator, sep='\n')
 PY
 )
     rm -rf "$work/tmp"; mkdir "$work/tmp"   # a stopped translation leaves up to 7 GB
-    WORK="$work/tmp" "$python" nxnative/dm/android/tools/shader_vk.py "$work/shader/pkg" "$work/shaders.partial.dmsv" \
+    WORK="$work/tmp" "$python" engine/android/tools/shader_vk.py "$work/shader/pkg" "$work/shaders.partial.dmsv" \
         --dotnet "$dotnet" --xlate "$translator" --nvn2-ubo-handles 2>&1 | tee "$work/logs/shaders.log"
     # shader_vk.py ends without an error when a batch of shaders dies; its last line has the count.
     made=$(sed -n 's/^\([0-9]*\) of [0-9]* shaders .*/\1/p' "$work/logs/shaders.log")
@@ -87,10 +87,10 @@ fi
 step '5/7 the app'
 ndk=$("$python" -c 'from porter import config, toolchain; print(toolchain.find_ndk(config.load())[0] or "")')
 [[ -n $ndk ]] || { printf 'Android NDK r27c is required\n' >&2; exit 1; }
-"$python" nxnative/dm/android/build.py --game "$DM_GAME" --ndk "$ndk" --out "$work/host" --lib
+"$python" engine/android/build.py --game "$DM_GAME" --ndk "$ndk" --out "$work/host" --lib
 "$python" -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").resize((256, 256), Image.LANCZOS).save(sys.argv[2])' \
     "$game/icon.jpg" "$work/icon.png"
-"$python" nxnative/dm/android/apk/mkapk.py "$work/host/libdmhost.so" "$output/StellarBladeCompleteEdition.apk" \
+"$python" engine/android/apk/mkapk.py "$work/host/libdmhost.so" "$output/StellarBladeCompleteEdition.apk" \
     "$("$python" -c 'from porter.paths import signing_key; print(signing_key())')" --package org.nx2a.stellarblade.test \
     --label 'Stellar Blade Complete Edition' --version-name 1.0.0 --version-code 1 --lib dmhost --landscape --icon "$work/icon.png"
 
@@ -103,7 +103,7 @@ step '7/7 the data pack'
 import os, sys
 from pathlib import Path
 from porter import datapack
-from porter.paths import DM
+from porter.paths import ENGINE
 from porter.upstream import android_profile
 
 work, output = (Path(value) for value in sys.argv[1:])
@@ -111,7 +111,7 @@ profile = android_profile.load(os.environ['DM_GAME'])
 settings = work / 'settings'
 datapack.build(output / 'StellarBladeCompleteEdition-data', profile=profile, version='v0', display='1.0.0',
                patched=work / 'patched_v0', romfs=work / 'extract/v0/RomFS.img', shaders=work / 'shaders.dmsv',
-               fonts=(DM / 'font/standard.ttf', DM / 'font/nintendo_ext.ttf'),
+               fonts=(ENGINE / 'font/standard.ttf', ENGINE / 'font/nintendo_ext.ttf'),
                files={f'play-settings/{p.relative_to(settings)}': p for p in settings.rglob('*.pak')},
                env=(f'DM_ROMFS_OVERLAY={datapack.files_folder(profile.package)}/play-settings',))
 PY

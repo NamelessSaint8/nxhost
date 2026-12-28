@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Compare the SDK surface of two Switch games: dynamic symbols of NSO modules + this repo's HLE hook names.
-Usage: nso_syms.py <repo dm/host dir> <gameA ExeFS | -> <gameB ExeFS>   (A = the game the host already supports, B = the new one; - = no reference game, compare with the host hooks only)
-dm/games/profile_guess.py imports it (dynsyms, host_hooks) to guess a provisional profile."""
+Usage: nso_syms.py <repo engine/host dir> <gameA ExeFS | -> <gameB ExeFS>   (A = the game the host already supports, B = the new one; - = no reference game, compare with the host hooks only)
+engine/games/profile_guess.py imports it (dynsyms, host_hooks) to guess a provisional profile."""
 import collections, glob, os, re, struct, sys
 
 def load(path):   # the module's image without bss (its dynamic tables lie in ro and data); nso.Error (a ValueError) on a damaged file
@@ -67,7 +67,7 @@ def area(s):
     return 'C / libc'
 
 def host_hooks(host, forced=True):
-    """The names the host resolves imports to: HLE / HLE_FORCE hooks in dm/host/*.c and dm/gfx's (nn::vi, nv::, NVN), the libc passthrough table (hle_table.c L), the Vulkan layer (VK / VKB in dm/gfx/vk/*.m).
+    """The names the host resolves imports to: HLE / HLE_FORCE hooks in engine/host/*.c and engine/gfx's (nn::vi, nv::, NVN), the libc passthrough table (hle_table.c L), the Vulkan layer (VK / VKB in engine/gfx/vk/*.m).
     forced=False leaves out the HLE_FORCE hooks: some wrap the module's own function (glslcCompile), so the module that defines it is still needed"""
     hooks = set()
     for f in glob.glob(os.path.join(host, '*.c')) + glob.glob(os.path.join(host, '../gfx/*.c')) + glob.glob(os.path.join(host, '../gfx/nvn/*.c')):

@@ -25,14 +25,14 @@ your NSPs + prod.keys
   → patch_nso.py                    static rewrite of each NSO (ARM64 → ARM64)
   → shader_split + dmsh_xlate       Maxwell shader binaries → SPIR-V (Ryujinx's translator)
   → spirv-cross → metal/metallib    SPIR-V → MSL → Metal libraries   (Apple-only step)
-  → Xcode build of dm/host + dm/gfx + iOS shell
+  → Xcode build of engine/host + engine/gfx + iOS shell
   → slim IPA + RomFS archive        sideload; copy RomFS to Documents/
 ```
 
-- **Per-game profiles** (`dm/games/<titleID>/`) are mandatory. They hold build IDs, memory layout, shader tables and per-build code cuts. There are 48 profiles, and about 13–20 games are reported playable on iPhone. For a new game, the docs describe a survey → provisional profile → manual bring-up loop.
+- **Per-game profiles** (`engine/games/<titleID>/`) are mandatory. They hold build IDs, memory layout, shader tables and per-build code cuts. There are 48 profiles, and about 13–20 games are reported playable on iPhone. For a new game, the docs describe a survey → provisional profile → manual bring-up loop.
 - Upstream requires an iPhone 15 Pro / M1 iPad or newer, because game textures are BC-compressed and older Apple GPUs can't sample BC. Big games need the increased-memory entitlement (~3.4 GB → ~6 GB).
 
-### What the rewriter changes (`dm/tools/patch_nso.py`)
+### What the rewriter changes (`engine/tools/patch_nso.py`)
 
 | Original instruction | Why it's rewritten | Needed on Android? |
 |---|---|---|
@@ -50,7 +50,7 @@ The output (`*.patched.bin`, `fixups.tsv`, `gates.tsv`) is platform-neutral. **T
 |---|---|---|---|
 | `nx_extract` (.NET / LibHac) | small | none | **None.** Runs on Windows/Linux too |
 | Rewriter `patch_nso.py` + per-build cuts | ~2.5k lines | none | **None / trivial** |
-| Host HLE `dm/host` (svc, threads, fs, hid, audio, movies, …) | ~500 KB | Mach APIs (`vm_allocate`, thread ports, `thread_get_state` for dumps, time-constraint policy, `os_proc_available_memory`), Core Audio | **Medium.** Swap in `mmap`, signals / `tgkill`, ADPF hint sessions, AAudio/Oboe, `/proc` stats. Most service logic (fs, hid, account, time, movie decode via libvpx) is plain C and carries over |
+| Host HLE `engine/host` (svc, threads, fs, hid, audio, movies, …) | ~500 KB | Mach APIs (`vm_allocate`, thread ports, `thread_get_state` for dumps, time-constraint policy, `os_proc_available_memory`), Core Audio | **Medium.** Swap in `mmap`, signals / `tgkill`, ADPF hint sessions, AAudio/Oboe, `/proc` stats. Most service logic (fs, hid, account, time, movie decode via libvpx) is plain C and carries over |
 | Assembly `entry.S`, `nvn_thunks.S` (generated) | small | Mach-O asm syntax (`_` prefixes, `@PAGE` relocations) | **Low.** Mechanical change to ELF syntax |
 | NVN record layer `gfx/nvn/hle_nvn.c` | 229 KB | some Metal types / hooks | **Medium.** Mostly reusable |
 | **NVN replay layer `gfx/nvn/nvn_mtl.m`** | **842 KB Obj-C** | **100% Metal** | **High. Full rewrite as a Vulkan backend.** This is the bulk of the project |
@@ -58,7 +58,7 @@ The output (`*.patched.bin`, `fixups.tsv`, `gates.tsv`) is platform-neutral. **T
 | GL games (`gfx/gl/hle_gl.m`: Digimon, Balatro) | 2k lines | desktop GL 4.5 → Metal | Medium: GL → Vulkan layer (or ANGLE / Zink-style) |
 | Shader chain | 4.6k lines tools | Last two steps are SPIRV-Cross → MSL → `metallib` | **Medium, and simpler than today.** The chain already produces SPIR-V; drop the MSL/Metal steps. Rework bindings for mobile Vulkan (descriptor indexing for bindless) and regenerate the reflection data. **The build machine no longer needs a Mac** |
 | Textures (`gfx/tex`) | small | Assumes hardware BCn | **Medium.** Mali lacks BCn and Adreno support varies by GPU/driver, so a compute-shader (or CPU) BCn decode is needed at upload, which costs memory |
-| iOS shell `dm/ios` | ~800 lines | UIKit, GameController | **Low.** Write a GameActivity/NativeActivity app with Android input and Gradle packaging |
+| iOS shell `engine/ios` | ~800 lines | UIKit, GameController | **Low.** Write a GameActivity/NativeActivity app with Android input and Gradle packaging |
 | Packaging / ROMFSARC | — | Works around iOS installer limits | Less critical: put the RomFS in `Android/data/<pkg>/files`. The archive still speeds up copying over MTP/adb |
 | Mac-only build steps (heap check, GLSLC / Vulkan shader capture) | — | Boot the game in the macOS host | Need a Linux or Android host to run these captures |
 
@@ -98,7 +98,7 @@ On Android the Vulkan equivalent is `VK_EXT_external_memory_host`, and it is **n
 
 **Feasible, but a multi-month project for someone fluent in Vulkan, ARM64 and Switch internals.** Most of the effort goes into the NVN → Vulkan replay backend. Suggested order, with the cheapest validation first:
 
-1. **Linux/aarch64 host, headless.** Port `dm/host` off Mach APIs and switch the assembly to ELF syntax. Boot a rewritten game to `nnMain` under `adb shell` (or on an ARM64 Linux box). This proves the rewriter and HLE on Linux with no graphics work. *(~weeks)*
+1. **Linux/aarch64 host, headless.** Port `engine/host` off Mach APIs and switch the assembly to ELF syntax. Boot a rewritten game to `nnMain` under `adb shell` (or on an ARM64 Linux box). This proves the rewriter and HLE on Linux with no graphics work. *(~weeks)*
 2. **First pixels via a Vulkan game.** Use Hades (profile `0100535012974000`), whose renderer is Vulkan, so `hle_vk` can mostly pass through to the phone's driver. Add a minimal GameActivity shell with AAudio and gamepad input.
 3. **NVN → Vulkan backend.** Rewrite `nvn_mtl.m` against Vulkan 1.3 + descriptor indexing, with an explicit memory-pool strategy (host import where available, otherwise shadow + dirty tracking). Target one GPU family first: Adreno 7xx/8xx, ≥ 12 GB RAM. *(the bulk: months)*
 4. **Shader chain → SPIR-V for Vulkan** (drop SPIRV-Cross/Metal), plus BCn decode, pipeline-cache prewarm and a Gradle/APK packager.
@@ -113,7 +113,7 @@ The device: **Snapdragon 8 Elite (SM8750P)**, 8 Oryon cores (6 × 3.53 GHz + 2 �
 The test programs are in `probes/`, built with NDK r27c. Raw output is in `build/*.txt`. They ran twice:
 
 - from `adb shell` (the `shell` SELinux domain);
-- **inside an ordinary app**: `build/apk/nx2a-probe.apk`, a Java-free NativeActivity (targetSdk 36, debuggable) built and v2-signed by `nxnative/dm/android/apk/mkapk.py` with no JDK or Android SDK. It ran in SELinux context `u:r:untrusted_app:s0:c60,c257,c512,c768`, the domain a real port would use. Results are in `build/app_results.txt`.
+- **inside an ordinary app**: `build/apk/nx2a-probe.apk`, a Java-free NativeActivity (targetSdk 36, debuggable) built and v2-signed by `engine/android/apk/mkapk.py` with no JDK or Android SDK. It ran in SELinux context `u:r:untrusted_app:s0:c60,c257,c512,c768`, the domain a real port would use. Results are in `build/app_results.txt`.
 
 **Every result below was identical in both domains.**
 
@@ -161,7 +161,7 @@ GPU addresses still differ from CPU addresses, so the replay layer needs its poo
 ## Sources
 
 - [LNPANDY/NX2Apple](https://github.com/LNPANDY/NX2Apple) · [seedds/nxnative README](https://github.com/seedds/nxnative/blob/main/README.md)
-- In-repo: `README.md`, `AGENTS.md`, `docs/development.md`, `docs/agents/03-bringup.md`, `dm/gfx/README.md`, `dm/tools/patch_nso.py`, `dm/host/*`, `dm/gfx/nvn/nvn_mtl.m`, `dm/gfx/vk/hle_vk.m`, `dm/gfx/tex/nvn_fmt_mtl.c`
+- In-repo: `README.md`, `AGENTS.md`, `docs/development.md`, `docs/agents/03-bringup.md`, `engine/gfx/README.md`, `engine/tools/patch_nso.py`, `engine/host/*`, `engine/gfx/nvn/nvn_mtl.m`, `engine/gfx/vk/hle_vk.m`, `engine/gfx/tex/nvn_fmt_mtl.c`
 - yuzu NCE on Android: [overclock3d](https://overclock3d.net/news/software/yuzu-switch-emulator-achieves-20-100-performance-boost-on-android/), [Emulation General Wiki – Switch emulators](https://emulation.gametechwiki.com/index.php/Nintendo_Switch_emulators)
 - Feb 2026 DMCA wave: [Nintendo Life](https://www.nintendolife.com/news/2026/02/13-switch-emulators-hit-by-latest-wave-of-nintendo-takedowns), [VGC](https://www.videogameschronicle.com/news/nintendo-issues-dmca-takedown-on-more-switch-emulators-but-at-least-one-is-fighting-back/), [Android Authority](https://www.androidauthority.com/nintendo-switch-emulator-github-dmca-3640722/)
 - Android developer verification: [Android Authority](https://www.androidauthority.com/android-developer-verification-rollout-sideloading-flow-3653395/), [9to5Google](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-advanced-sideloading-ahead-of-developer-verification/), [Foresight Mobile](https://foresightmobile.com/blog/android-developer-verification-2026)

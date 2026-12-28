@@ -9,9 +9,9 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(ROOT/'nxnative/dm/android/tools'))
-spec = importlib.util.spec_from_file_location('texture_expr', ROOT/'nxnative/dm/android/tools/texture_expr.py')
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT/'engine/android/tools'))
+spec = importlib.util.spec_from_file_location('texture_expr', ROOT/'engine/android/tools/texture_expr.py')
 expr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(expr)
 
@@ -24,7 +24,7 @@ class TextureExpressions(unittest.TestCase):
         cls.temporary = tempfile.TemporaryDirectory(prefix='texture-expr-')
         cls.directory = Path(cls.temporary.name)
         source = cls.directory/'eval.c'
-        source.write_text('#include "'+str(ROOT/'nxnative/dm/android/gfx_vk_texture_expr_eval.inc')+'"\n'+r'''
+        source.write_text('#include "'+str(ROOT/'engine/android/gfx_vk_texture_expr_eval.inc')+'"\n'+r'''
 typedef struct {const uint32_t *words;unsigned count,loads;} context;
 static int read_word(void *p,uint32_t kind,uint32_t reg,uint32_t extra,uint32_t offset,uint32_t *value){
     context *c=p;(void)extra;c->loads++;if(reg || (kind!=1 && kind!=4) || (offset&3))return 0;

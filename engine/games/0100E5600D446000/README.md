@@ -8,7 +8,7 @@ The experimental profile runs the AArch32 update through Dynarmic and replays NV
 
 The 45-second walk below now averages 29.5 displayed FPS in the tablet's Balance mode, against 5.5 to 5.9 before. The game asks for 30. 17 frame gaps were over 50 ms, the longest 91.7 ms and the 99th percentile 58.3 ms, with no sound gaps. The faster translator and the shared graphics memory came with [Valkyria Chronicles](../0100CAF00B744000/README.md#fixes-this-game-needed). The figures in the next section are from the older builds.
 
-A check added on 2026-12-10 stopped the game on the way to the title: a freed memory pool was still named by an old texture slot, and the host refused the call ([fix](../../../docs/reference/nvn-objects.md#a-memory-pool-freed-while-an-old-texture-slot-names-it)).
+A check added on 2026-12-10 stopped the game on the way to the title: a freed memory pool was still named by an old texture slot, and the host refused the call ([fix](../../../docs/engine/reference/nvn-objects.md#a-memory-pool-freed-while-an-old-texture-slot-names-it)).
 
 The title, the opening movie and Motorville were checked. The night scene, saving and everything after them were not played again.
 
@@ -34,10 +34,10 @@ A standalone AArch32 regression confirmed that a code-cache wrap could leave a s
 
 ### Found on this game
 
-- [A memory pool freed while an old texture slot names it](../../../docs/reference/nvn-objects.md#a-memory-pool-freed-while-an-old-texture-slot-names-it).
-- [The AArch32 movie decoder uses the host backend](../../../docs/reference/movies.md#the-aarch32-movie-decoder-uses-the-host-backend).
-- [AArch32 cache wraps invalidate saved JIT return targets](../../../docs/reference/memory.md#aarch32-cache-wraps-invalidate-saved-jit-return-targets).
-- [AArch32 VLD1 reads adjacent words together](../../../docs/reference/memory.md#aarch32-vld1-reads-adjacent-words-together).
-- [AArch32 thread startup preserves the higher-priority caller](../../../docs/reference/threads.md#aarch32-thread-startup-preserves-the-higher-priority-caller).
-- [AArch32 GetInfo reports the process core mask](../../../docs/reference/threads.md#aarch32-getinfo-reports-the-process-core-mask).
-- [Vulkan packed texture formats keep their full enum values](../../../docs/reference/rendering.md#vulkan-packed-texture-formats-keep-their-full-enum-values).
+- [A memory pool freed while an old texture slot names it](../../../docs/engine/reference/nvn-objects.md#a-memory-pool-freed-while-an-old-texture-slot-names-it).
+- [The AArch32 movie decoder uses the host backend](../../../docs/engine/reference/movies.md#the-aarch32-movie-decoder-uses-the-host-backend).
+- [AArch32 cache wraps invalidate saved JIT return targets](../../../docs/engine/reference/memory.md#aarch32-cache-wraps-invalidate-saved-jit-return-targets).
+- [AArch32 VLD1 reads adjacent words together](../../../docs/engine/reference/memory.md#aarch32-vld1-reads-adjacent-words-together).
+- [AArch32 thread startup preserves the higher-priority caller](../../../docs/engine/reference/threads.md#aarch32-thread-startup-preserves-the-higher-priority-caller).
+- [AArch32 GetInfo reports the process core mask](../../../docs/engine/reference/threads.md#aarch32-getinfo-reports-the-process-core-mask).
+- [Vulkan packed texture formats keep their full enum values](../../../docs/engine/reference/rendering.md#vulkan-packed-texture-formats-keep-their-full-enum-values).

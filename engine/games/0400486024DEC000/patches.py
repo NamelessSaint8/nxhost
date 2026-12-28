@@ -2,7 +2,7 @@
 from nso_asm import ADRP, B
 
 #
-# Diagnostics, all read-only (dm/host/hle_svc.c).
+# Diagnostics, all read-only (engine/host/hle_svc.c).
 #
 #   main+0xf2722c  main's operator new (_Znwm at main+0xf271c0) failure path: x19 still holds the requested size there, and the next
 #                  instructions tail-call the SDK's exception allocation with w0 = 16 (sizeof(std::bad_alloc)). This is the only place

@@ -13,7 +13,7 @@ import struct
 import subprocess
 
 ROOT = Path(__file__).resolve().parent.parent
-TOOLS = ROOT / 'nxnative/dm/gfx/tools'
+TOOLS = ROOT / 'engine/gfx/tools'
 HALF_PATTERNS = (0x1400,0x2c00,0x0400,0x3555,0x3801,0x3c01,0xbc01,0x4bff,0xbbff,0x9000,0x0000,0x3bff)
 DENORM_PATTERNS = (0x0001,0x03ff,0x0400,0x3555,0x3801,0x3c01,0xbc01,0x4bff,0xbbff,0x8001,0x0000,0x3bff)
 
@@ -141,7 +141,7 @@ def build(out, xlate, lower_hmma=False, reference_hmma=False, *, split_rows=Fals
         spv = out / (name + '.spv')
         if lower_hmma and name.startswith('hmma'):
             import sys
-            sys.path.insert(0,str(ROOT/'nxnative/dm/android/tools'))
+            sys.path.insert(0,str(ROOT/'engine/android/tools'))
             import hmma_spv
             binary, calls = hmma_spv.lower(spv.read_bytes(), split_rows=split_rows)
             assert calls == (6 if name.startswith('hmma-reuse') else 2 if name.startswith('hmma-alias') else 1)

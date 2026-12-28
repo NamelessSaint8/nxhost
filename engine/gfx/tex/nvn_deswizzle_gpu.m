@@ -3,13 +3,13 @@
 
 static id<MTLComputePipelineState> g_nvn_deswz_pipeline, g_nvn_deswz_direct;
 
-// The kernels deswz and deswz_direct: dm/gfx/msl/deswz.metal
+// The kernels deswz and deswz_direct: engine/gfx/msl/deswz.metal
 
 int nvn_deswz_gpu_init(id<MTLDevice> dev) {
     if (g_nvn_deswz_pipeline) return 0;
     if (!dev) return -1;
     NSError *error = nil;
-    id<MTLLibrary> library = host_msl_lib(dev, nil, "deswz", &error);   // compiled when the host is built (dm/gfx/msl/deswz.metal)
+    id<MTLLibrary> library = host_msl_lib(dev, nil, "deswz", &error);   // compiled when the host is built (engine/gfx/msl/deswz.metal)
     if (!library) return -1;
     id<MTLFunction> function = [library newFunctionWithName:@"deswz"];
     if (!function) return -1;

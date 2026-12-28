@@ -1,4 +1,4 @@
-# Adapted from BananaNative dm/gfx/tools/vk_android_spv.py, revision
+# Adapted from BananaNative engine/gfx/tools/vk_android_spv.py, revision
 # 341299f727c85fa5c58b1c44f7a7a8edabc905cc (nxnative-owned code, MIT).
 # Only HMMA lowering is retained; no global-memory or general SSA rewrites.
 #

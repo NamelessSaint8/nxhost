@@ -1,6 +1,6 @@
 # MOUSE: P.I. For Hire on Android
 
-This recipe rebuilds the Android port of version 1.2.2.8822 (title `040094B02455C000`, update v458752) from your own decrypted Switch 2 dump, packed as one `.nup` file, and nothing else. `porter port` does not read Switch 2 packages, so the recipe has its own script. The [profile](../../nxnative/dm/games/040094B02455C000/README.md) has the measured speed of each level and the cheat list.
+This recipe rebuilds the Android port of version 1.2.2.8822 (title `040094B02455C000`, update v458752) from your own decrypted Switch 2 dump, packed as one `.nup` file, and nothing else. `porter port` does not read Switch 2 packages, so the recipe has its own script. The [profile](../../engine/games/040094B02455C000/README.md) has the measured speed of each level and the cheat list.
 
 ## What you need
 
@@ -87,7 +87,7 @@ Keep a copy of `~/Library/Application Support/nx2android/signing-key.json`, whic
 ## Playing
 
 - Leave **Settings → Graphics → Graphics Preset** on Performance. The other presets run at lower frame rates.
-- The app's own menu has 27 cheats, all off at first. The [cheat list](../../nxnative/dm/games/040094B02455C000/README.md#cheats) says which ones act only when you close the pause notebook.
+- The app's own menu has 27 cheats, all off at first. The [cheat list](../../engine/games/040094B02455C000/README.md#cheats) says which ones act only when you close the pause notebook.
 - Most levels hold 59-60 FPS. The swamp level does not: about 57 FPS in its fights and 46 at its opening view.
 
 ## Tested so far

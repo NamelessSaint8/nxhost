@@ -4,7 +4,7 @@
 - **Start-up switches:** put them in the app's `env.txt` (`/sdcard/Android/data/<package>/files/env.txt`, one `KEY=VALUE` per line), then restart the app.
 - **Live switches:** append `env KEY=VALUE` to `ctl.txt` while the game runs. These are re-read at each submission or present. `ctl.txt` needs a development build with `DM_CTL=<files>/ctl.txt` in `env.txt`; release builds ignore it.
 
-The source of each switch is in `nxnative/dm/android/` unless noted. Check the code comment there before relying on a description below: switches are added and retired as bugs are found.
+The source of each switch is in `engine/android/` unless noted. Check the code comment there before relying on a description below: switches are added and retired as bugs are found.
 
 ## Diagnostics
 
@@ -37,7 +37,7 @@ The source of each switch is in `nxnative/dm/android/` unless noted. Check the c
 | `DM_VK_PASS_KEYS=1` / `=N` | start-up, with `DM_VK_PASS_TIMES=1` | every 600 presents, `GPU keyed step:` lines: GPU time by a step's first shaders, target size and shader sequence (a compute step by its program), the 24 costliest; `=N` lists the N costliest (up to 1024). Ocarina of Time's forest has about 250 steps a frame and the first 24 held 37 of its 88 ms |
 | `DM_VK_X_PASS_SCISSOR=WxH:vertex-key:fragment-key:divisor` | live, diagnostic picture changes | Center a smaller scissor on the original scissor for draws in a pass whose first shaders and size match. Divisors 2 through 8 divide both dimensions. Draw submission, clears, and pipeline state are preserved. `GPU keyed step` keeps each divisor in its own timing bucket. Set the value to `0` to restore the original scissor. |
 | `DM_VK_COUNTER_METRICS=1` | start-up | reset/report counts by counter type and conditional modes, unknown decisions and skipped blocks every 600 presents; no GPU query or changed decision. `DM_VK_TRACE_PASS=-2` also logs counter operations and conditional decisions in the traced submission |
-| `DM_MEM_INFO_METRICS=1` | start-up (`dm/host/hle_svc.c`) | total/used guest memory query IDs 6/7/21/22: first four and every 300th response, with opened heap, mapped alias and profile/BSS components. No budget change; these are not host RSS figures |
+| `DM_MEM_INFO_METRICS=1` | start-up (`engine/host/hle_svc.c`) | total/used guest memory query IDs 6/7/21/22: first four and every 300th response, with opened heap, mapped alias and profile/BSS components. No budget change; these are not host RSS figures |
 | `DM_SLOWFRAME=1` | start-up (`gfx/nvn/hle_nvn.c`) | one `[slowframe]` line per dropped frame with a breakdown (frame, work, NVN, wait, thread and process CPU) |
 | `DM_VK_LOG_UPLOADS=1` | start-up | which packaged textures are uploaded or re-uploaded |
 | `DM_VK_SPARSE_SNAPSHOT_LOG=1` | live | log each sparse snapshot upload with its format, dimensions and caller. These lines write synchronously and can disturb frame timing |

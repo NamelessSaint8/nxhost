@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 
-DM = Path(__file__).resolve().parents[1] / 'nxnative/dm'
+DM = Path(__file__).resolve().parents[1] / 'engine'
 BUILD = '0123456789abcdef' * 2
 HEADER = struct.pack('<4sI', b'PPE3', 1016)
 

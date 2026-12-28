@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/tools/fuzz'))
+sys.path.insert(0, str(REPO / 'engine/tools/fuzz'))
 import fuzz_shader_split as fz
 import romfs_image
 from vfs3 import HEADER, MAX_SHADER

@@ -6,7 +6,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 os.environ['NX2A_HOME'] = tempfile.mkdtemp(prefix='nx2a_test_home_')
-MKAPK = REPO / 'nxnative/dm/android/apk/mkapk.py'
+MKAPK = REPO / 'engine/android/apk/mkapk.py'
 SIGNER = re.compile(r'signer SHA-256 ([0-9a-f]{16})')
 POSIX = os.name != 'nt'
 
@@ -116,7 +116,7 @@ class Preflight(unittest.TestCase):   # porter doctor's Signing key row: a broke
 class Probe(unittest.TestCase):   # one signer in the repository (D-10): the probe app has no copy of its own
     def test_one_signer(self):
         self.assertFalse((REPO / 'probes' / 'app' / 'mkapk.py').exists())   # built from parts: the joined path is what the git grep gate looks for
-        self.assertIn('nxnative/dm/android/apk/mkapk.py', (REPO / 'probes/app/probeapp.c').read_text(encoding='utf-8'))
+        self.assertIn('engine/android/apk/mkapk.py', (REPO / 'probes/app/probeapp.c').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__': unittest.main()

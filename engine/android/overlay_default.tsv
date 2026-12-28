@@ -1,5 +1,5 @@
-# The on-screen gamepad's default layout (dm/android/overlay_layout.h draws and hit-tests it). A game profile's android.tsv moves single controls with `overlay <name> <x> <y> [<r>]`;
-# dm/android/tools/android_profile.py compiles the result into android_profile.h (DM_AOV_TABLE). Columns, separated by tabs:
+# The on-screen gamepad's default layout (engine/android/overlay_layout.h draws and hit-tests it). A game profile's android.tsv moves single controls with `overlay <name> <x> <y> [<r>]`;
+# engine/android/tools/android_profile.py compiles the result into android_profile.h (DM_AOV_TABLE). Columns, separated by tabs:
 #   name     what android.tsv calls the control
 #   kind     stick_l, stick_r, button, dpad, menu (the menu button: pauses the game and opens the settings; always shown)
 #   x, y     the centre, as fractions of the window's width and height

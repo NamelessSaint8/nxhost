@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'nxnative/dm/android/tools'))
+sys.path.insert(0, str(ROOT / 'engine/android/tools'))
 import dmsv_pad as P  # noqa: E402
 
 VERTEX, FRAGMENT = 0, 4

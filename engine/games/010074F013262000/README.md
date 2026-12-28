@@ -181,12 +181,12 @@ During a movie, Plus then a held X skips it. The diagnostic watchdog is off when
 
 ## Found on this game
 
-- [Monolith ARH1, XBC1 and HCPS/SLCT shader containers](../../../docs/reference/shaders.md#monolith-arh1-xbc1-and-hcpsslct-shader-containers).
-- [Subgroup operations rewritten for a one-lane subgroup](../../../docs/reference/shaders.md#subgroup-operations-rewritten-for-a-one-lane-subgroup).
-- [IMAGE usage does not split texture storage](../../../docs/reference/rendering.md#image-usage-does-not-split-texture-storage).
-- [Rasterizer discard preserves vertex storage writes](../../../docs/reference/rendering.md#rasterizer-discard-preserves-vertex-storage-writes).
-- [Primitive barriers order vertex storage writes](../../../docs/reference/rendering.md#primitive-barriers-order-vertex-storage-writes).
-- [Transform feedback captured by a vertex entry point](../../../docs/reference/rendering.md#transform-feedback-captured-by-a-vertex-entry-point): interleaved outputs and geometry capture.
-- [A host lock held across a same-core handoff](../../../docs/reference/threads.md#a-host-lock-held-across-a-same-core-handoff): contended native decoder waits must release a handoff.
-- [oe calls answered without an applet proxy](../../../docs/reference/services.md#oe-calls-answered-without-an-applet-proxy): enabling album-image notifications dereferenced the absent SelfController.
-- [The SDK's address-region node area](../../../docs/reference/memory.md#the-sdks-address-region-node-area) and [1 GB alignment of regions of 1 GB and more](../../../docs/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).
+- [Monolith ARH1, XBC1 and HCPS/SLCT shader containers](../../../docs/engine/reference/shaders.md#monolith-arh1-xbc1-and-hcpsslct-shader-containers).
+- [Subgroup operations rewritten for a one-lane subgroup](../../../docs/engine/reference/shaders.md#subgroup-operations-rewritten-for-a-one-lane-subgroup).
+- [IMAGE usage does not split texture storage](../../../docs/engine/reference/rendering.md#image-usage-does-not-split-texture-storage).
+- [Rasterizer discard preserves vertex storage writes](../../../docs/engine/reference/rendering.md#rasterizer-discard-preserves-vertex-storage-writes).
+- [Primitive barriers order vertex storage writes](../../../docs/engine/reference/rendering.md#primitive-barriers-order-vertex-storage-writes).
+- [Transform feedback captured by a vertex entry point](../../../docs/engine/reference/rendering.md#transform-feedback-captured-by-a-vertex-entry-point): interleaved outputs and geometry capture.
+- [A host lock held across a same-core handoff](../../../docs/engine/reference/threads.md#a-host-lock-held-across-a-same-core-handoff): contended native decoder waits must release a handoff.
+- [oe calls answered without an applet proxy](../../../docs/engine/reference/services.md#oe-calls-answered-without-an-applet-proxy): enabling album-image notifications dereferenced the absent SelfController.
+- [The SDK's address-region node area](../../../docs/engine/reference/memory.md#the-sdks-address-region-node-area) and [1 GB alignment of regions of 1 GB and more](../../../docs/engine/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).

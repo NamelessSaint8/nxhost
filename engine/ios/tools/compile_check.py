@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Compile the iOS host's sources for the iPhone SDK without game files, signing or an Xcode project (CI's iOS build check).
 
-The source list, header paths and -D flags come from the expanded compile commands of dm/host/Makefile, as gen_build.py takes them for the Xcode project:
-the _mac sources stay out, main.c is compiled with -Dmain=dm_main, and dm/ios/Sources (Objective-C; Launcher.swift is not compiled) is added.
+The source list, header paths and -D flags come from the expanded compile commands of engine/host/Makefile, as gen_build.py takes them for the Xcode project:
+the _mac sources stay out, main.c is compiled with -Dmain=dm_main, and engine/ios/Sources (Objective-C; Launcher.swift is not compiled) is added.
 Each file is compiled to nothing (-c -o /dev/null), so the assembler sees entry.S and the embedded-segment files (Gen/embed.S) are not needed.
 Usage: DM_GAME=<base game title ID> compile_check.py   (or GAME=)   Exit status 1 when any file fails."""
 import concurrent.futures, os, shlex, subprocess, sys
 repo = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../..'))
-host, ios = f'{repo}/dm/host', f'{repo}/dm/ios'
+host, ios = f'{repo}/engine/host', f'{repo}/engine/ios'
 game = os.environ.get('GAME') or os.environ.get('DM_GAME')
 if not game: sys.exit('set GAME (or DM_GAME) to a base game title ID')
 env = dict(os.environ, GAME=game)

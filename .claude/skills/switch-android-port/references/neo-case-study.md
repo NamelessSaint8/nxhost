@@ -20,7 +20,7 @@ The phases are in order. Each records what was done, what broke, how it was foun
   - cntfrq is 19.2 MHz, the same as the Switch. The largest PROT_NONE reservation is 256 GB.
   - BC1–7 textures are supported in hardware. `VK_EXT_external_memory_host` is missing.
   - **The deciding result:** an AHardwareBuffer's dma-buf can be `mmap(MAP_FIXED)` at the guest address and used by Vulkan. That gives zero-copy, cached, coherent guest memory pools (0 wrong words in 2 × 64 MB).
-- `nxnative/dm/android/apk/mkapk.py` builds and v2-signs the APK with the Python standard library only: no JDK, no Android SDK.
+- `engine/android/apk/mkapk.py` builds and v2-signs the APK with the Python standard library only: no JDK, no Android SDK.
 
 ## B. Toolchain, extraction, rewrite (about 15 min)
 - Installed the .NET 10 SDK and `nsz`. NSZ decompression gave a 6.7 GB base and a 517 MB update; extraction took 25 s.
@@ -30,7 +30,7 @@ The phases are in order. Each records what was done, what broke, how it was foun
   - The Apple output stayed byte-identical.
 
 ## C. Headless host (about 20 min)
-- The compat layer (`dm/android/compat`) covers mach calls, `getsectiondata` via `__start_`/`__stop_`, an AudioUnit → AAudio shim, xattr and clonefile.
+- The compat layer (`engine/android/compat`) covers mach calls, `getsectiondata` via `__start_`/`__stop_`, an AudioUnit → AAudio shim, xattr and clonefile.
 - `dm_uc.h` maps Linux sigcontext to Darwin's thread state. `darwin2elf.py` converts the assembly. `build.py` replaces make.
 - **Link result:** 73 missing symbols, about 62 of them `mtl_*`. That list is the backend's contract. A null GPU backend was written first.
 - **Boot 1:** `svcBreak` in nninitStartup. The ~3 GB StandardAllocator alias region's alignment depended on ASLR placement. Fix: over-reserve and trim to 1 GB alignment (`host/hle_svc.c`).

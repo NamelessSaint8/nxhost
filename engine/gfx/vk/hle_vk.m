@@ -8,7 +8,7 @@
 //   · command buffers are recorded into a host list and replayed at vkQueueSubmit into one MTLCommandBuffer on this layer's own queue, which then signals g_ev
 //     with the next value; fences complete from the completion handler; semaphores and pipeline barriers do nothing (one serial queue, Metal tracks hazards);
 //     queries are results of their submit: timestamps its completion time, occlusion counts from a visibility buffer;
-//   · shaders come from the offline library built by dm/gfx/tools/vk_shaders.py (<DM_MSL_DIR>/vk/): a module is found by the hash of its SPIR-V, and its table
+//   · shaders come from the offline library built by engine/gfx/tools/vk_shaders.py (<DM_MSL_DIR>/vk/): a module is found by the hash of its SPIR-V, and its table
 //     row says which Metal slot each (set, binding) went to (an array of n descriptors: n slots from there; push constants: their own buffer slot);
 //     vertex buffers sit at slot 30 - binding;
 //   · swapchain images are registered with the NVN layer's present path (mtl_ext_tex), which shows a frame once g_ev reaches the value of the frame's last submit.
@@ -135,7 +135,7 @@ static void sh_load(void) {
     if (!d) { LOG("[vk] [RED] DM_MSL_DIR not set: the Vulkan shader library cannot be found"); return; }
     snprintf(p, sizeof p, "%s/vk/vk_shaders.tsv", d);
     FILE *f = fopen(p, "r");
-    if (!f) { LOG("[vk] [RED] cannot open %s (run dm/gfx/tools/vk_shaders.py first)", p); return; }
+    if (!f) { LOG("[vk] [RED] cannot open %s (run engine/gfx/tools/vk_shaders.py first)", p); return; }
     char line[4096]; int cap = 0;
     while (fgets(line, sizeof line, f)) {
         if (line[0] == '#' || line[0] == '\n') continue;

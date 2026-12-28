@@ -23,7 +23,7 @@ import re
 import sys
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'nxnative/scripts'))
+sys.path.insert(0, str(ROOT / 'devtools'))
 from bench import pct  # same nearest-rank convention as the repository's bench.py
 
 

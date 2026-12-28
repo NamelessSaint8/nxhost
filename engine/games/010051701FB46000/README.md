@@ -10,7 +10,7 @@ Update 1.1.1 (v131072) over the base game, SDK 18.3.5. Unity 2022.3.54f1 IL2CPP 
 | `pad_layout full` | `game.tsv` | the 3D layout, whose right stick scrolls the route map as the game's prompt shows |
 | `sys_resource 0x1000000` | `game.tsv` | the NPDM's 16 MB of system resource: virtual address memory |
 | 5 GB guest layout: `mem_reserve 0x140000000`, `mem_alias 0x118000000`, `mem_stack 0x10000000`, `app_pool 0x40000000` | `game.tsv` | Ace Attorney Investigations Collection's layout ([010005501E68C000](../010005501E68C000/README.md)): with the hardware pool (3.2 GB) StandardAllocator's region alone reached +3.9 GB of the 4.38 GB alias region in `nninitStartup`; see [Memory](#memory) |
-| Node area cut 1 GB → 62 MB and regions of 4 MB and more aligned to 2 MB, as SDK 20 | `dm/tools/sdk_patches.py`, the SDK-wide rules (`MATCH_CUTS`) on `sdk` build `60751516…` (Super Mario Galaxy's and Galaxy 2's; the constructor at `sdk+0x13be3c`, the movs at `+0x13be4c` and `+0x13bee0`, the placement's constants at `sdk+0x13c034` / `+0x13c03c` / `+0x13c040`) | the 0.94 GB region sits at alias +0.06 GB either way; the build's row (the node area cut alone) was removed on 2026-10-30 after a smoke run with the rules |
+| Node area cut 1 GB → 62 MB and regions of 4 MB and more aligned to 2 MB, as SDK 20 | `engine/tools/sdk_patches.py`, the SDK-wide rules (`MATCH_CUTS`) on `sdk` build `60751516…` (Super Mario Galaxy's and Galaxy 2's; the constructor at `sdk+0x13be3c`, the movs at `+0x13be4c` and `+0x13bee0`, the placement's constants at `sdk+0x13c034` / `+0x13c03c` / `+0x13c040`) | the 0.94 GB region sits at alias +0.06 GB either way; the build's row (the node area cut alone) was removed on 2026-10-30 after a smoke run with the rules |
 | `svcGetInfo` type 24 (FreeThreadCount) | host, `hle_svc.c` / `thr_limit_used` (every game) | Unity creates a thread only when the count is at least 1; see [Threads](#threads) |
 | Movie audio decoder output slots | host, `hle_movie.c` (every game) | the intro hung on a black screen; see [Movies](#movies) |
 | `shader_groups /Data/=data` | `game.tsv` | everything is under `Data/`: the player's serialized files (the post-processing compute shaders in `sharedassets2.assets`) and the `StreamingAssets` bundles |
@@ -64,15 +64,15 @@ Update 1.1.1 (v131072) over the base game, SDK 18.3.5. Unity 2022.3.54f1 IL2CPP 
 
 General host changes first needed here; each applies to every game:
 
-- **`svcGetInfo` type 24, FreeThreadCount** (`thr_limit_used`): [Free thread count (`svcGetInfo` type 24)](../../../docs/reference/threads.md#free-thread-count-svcgetinfo-type-24).
-- **Movie decoder output slots per decoder kind** (`MD_NOUT`, `MD_NOUT_AAC`, `MD_NOUT_VIDEO`): [Output slot counts per decoder kind](../../../docs/reference/movies.md#output-slot-counts-per-decoder-kind), [Audio output slots for players that hold every output](../../../docs/reference/movies.md#audio-output-slots-for-players-that-hold-every-output).
+- **`svcGetInfo` type 24, FreeThreadCount** (`thr_limit_used`): [Free thread count (`svcGetInfo` type 24)](../../../docs/engine/reference/threads.md#free-thread-count-svcgetinfo-type-24).
+- **Movie decoder output slots per decoder kind** (`MD_NOUT`, `MD_NOUT_AAC`, `MD_NOUT_VIDEO`): [Output slot counts per decoder kind](../../../docs/engine/reference/movies.md#output-slot-counts-per-decoder-kind), [Audio output slots for players that hold every output](../../../docs/engine/reference/movies.md#audio-output-slots-for-players-that-hold-every-output).
 - **`nvnSyncSetDebugLabel`** as a no-op (no other source describes it).
-- **`ReadFile` re-prepared on EFAULT** against the dirty-page tracker (`h_fs_ReadFile`): [ReadFile into write-protected texture pool pages](../../../docs/reference/services.md#readfile-into-write-protected-texture-pool-pages).
-- **Unity `ComputeShader` objects** (`unity_compute`, `COMPUTE_2022_3`): [Unity ComputeShader objects](../../../docs/reference/shaders.md#unity-computeshader-objects).
-- **`present_interval display`** for a game that steps by frame time: [dm/games/README.md, Keys](../README.md#keys).
-- The spin-wait search takes the movie library's thread loop wider in this game's `subsdk0`: [development.md, Power](../../../docs/development.md#power).
+- **`ReadFile` re-prepared on EFAULT** against the dirty-page tracker (`h_fs_ReadFile`): [ReadFile into write-protected texture pool pages](../../../docs/engine/reference/services.md#readfile-into-write-protected-texture-pool-pages).
+- **Unity `ComputeShader` objects** (`unity_compute`, `COMPUTE_2022_3`): [Unity ComputeShader objects](../../../docs/engine/reference/shaders.md#unity-computeshader-objects).
+- **`present_interval display`** for a game that steps by frame time: [engine/games/README.md, Keys](../README.md#keys).
+- The spin-wait search takes the movie library's thread loop wider in this game's `subsdk0`: [development.md, Power](../../../docs/engine/development.md#power).
 
 ## Open
 
-- docs/development.md says audio decoders have 64 output slots and the 03 entry says video keeps 8; the host now has 32 for AAC (`MD_NOUT_AAC`) and 16 for video (`MD_NOUT_VIDEO`). No source says the intro was played again after those changes.
+- docs/engine/development.md says audio decoders have 64 output slots and the 03 entry says video keeps 8; the host now has 32 for AAC (`MD_NOUT_AAC`) and 16 for video (`MD_NOUT_VIDEO`). No source says the intro was played again after those changes.
 - The built-in VR blit's geometry shader does not build.

@@ -1,5 +1,5 @@
 # The port: a game folder (NSP / XCI) + prod.keys + the game's profile → <App>.apk and <App>-data/ (docs/ARCHITECTURE.md "The port"), or with --platform mac-app a
-# double-clickable <App>.app for the Mac that runs the port (nxnative's dm/mac/pack_app.py); --platform both builds the two from one run (run_both, Android first).
+# double-clickable <App>.app for the Mac that runs the port (nxnative's engine/mac/pack_app.py); --platform both builds the two from one run (run_both, Android first).
 # The steps every platform shares are upstream's (porter.upstream.nsp: scan, extraction, the shader split, stage reuse, progress); the Android ones are here:
 # the rewrite for DM_TARGET=android, the Vulkan shader bundle, the host built with the player's NDK, the APK, the data pack and the install. The Mac ones are
 # upstream's Mac-only build (DM_TARGET=apple, the Metal shader chain, the host Xcode builds, the app) driven from run_mac().
@@ -11,7 +11,7 @@ from pathlib import Path
 
 from porter import childenv, config, datapack, fpslocker, install, nuget, paths, pins, profiles, recipes, toolchain
 from porter.adb import Adb, AdbError
-from porter.paths import DM, NXNATIVE
+from porter.paths import ENGINE, SRC
 from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say
 
 PY = sys.executable
@@ -28,7 +28,7 @@ class Options:
     folder: Path                       # the game's folder: the base game, its updates and DLC
     keys: Path = None                  # prod.keys
     out: Path = None                   # where the APK and the data pack go (default: the game folder); with platform mac-app, the .app or the folder it goes in
-    platform: str = 'android'          # 'android' = the APK and the data pack; 'mac-app' = a double-clickable Mac app (built on a Mac, with Xcode; dm/mac/pack_app.py)
+    platform: str = 'android'          # 'android' = the APK and the data pack; 'mac-app' = a double-clickable Mac app (built on a Mac, with Xcode; engine/mac/pack_app.py)
     version: str = ''                  # v<N> to pack (default: the newest in the folder)
     language: str = ''                 # a code or a name (default: English)
     app_name: str = ''                 # the launcher label (default: the game's name in its control data)
@@ -61,7 +61,7 @@ def version_code(ver):   # the APK's versionCode: the Switch version number (v19
 
 def translated_builder_reason(profile):
     return (f'{profile.name} uses devtools/aarch32_boot.py for its translated Android build. '
-            f'See nxnative/dm/games/{profile.id}/README.md for the build inputs.')
+            f'See engine/games/{profile.id}/README.md for the build inputs.')
 
 
 def inspect(folder, title_id=''):
@@ -259,7 +259,7 @@ class Port:
         want = int(o.title_id, 16) if o.title_id else None
         if not 0 <= o.program_index <= 255:
             raise BuildError('program index must be between 0 and 255')
-        with nsp.package_title_reader(NXNATIVE, o.keys, self.env) as reader:   # a package with neither a ticket nor a [title ID] tag names itself from its meta NCA
+        with nsp.package_title_reader(SRC, o.keys, self.env) as reader:   # a package with neither a ticket nor a [title ID] tag names itself from its meta NCA
             self.app, self.fam = nsp.scan_nsps(o.folder, reader, reader.contents, want)
         if o.program_index:
             self.parent_app = self.app
@@ -381,29 +381,29 @@ class Port:
             need += (rs.stat().st_size if rs.is_file() else size(rs)) + size(self.aoc)
         if free < need: raise BuildError(f'not enough disk space for the output folder {self.o.out}: the data pack needs about {need / 2**30:.1f} GB there, {free / 2**30:.1f} GB is free')
 
-    def use_profile_dir(self, pdir, first):   # every tool finds the game's profile in pdir (game.py DM_GAMES_DIR; first: before dm/games)
+    def use_profile_dir(self, pdir, first):   # every tool finds the game's profile in pdir (game.py DM_GAMES_DIR; first: before engine/games)
         dirs = [str(pdir)] + [d for d in self.env.get('DM_GAMES_DIR', '').split(os.pathsep) if d and d != str(pdir)]
         self.env['DM_GAMES_DIR'] = os.pathsep.join(dirs)   # self.env only: in-process lookups load the profile by its folder
         if first: self.env['DM_GAMES_FIRST'] = '1'
 
     def experimental_profile(self, g, tid):
         """A profile for a game not ported to Android, in <build folder>/profile/<id>/ (outside the repository): upstream's survey and provisional profile when the game has
-        none (scripts/build_ipa_from_nsp.py survey / write_profile, dm/games/profile_guess.py), or a copy of its iOS profile; plus an android.tsv with status experimental.
-        A game brought up this way gets its profile into dm/games by hand (docs/ARCHITECTURE.md "Adding a game")"""
+        none (porttools/build_ipa_from_nsp.py survey / write_profile, engine/games/profile_guess.py), or a copy of its iOS profile; plus an android.tsv with status experimental.
+        A game brought up this way gets its profile into engine/games by hand (docs/ARCHITECTURE.md "Adding a game")"""
         pdir = self.work / 'profile'; d = pdir / tid
         # built in <id>.partial and swapped in whole: a cut-off copy with game.tsv already written used to be reused with tables missing (RESEARCH Pitfall 5)
         tmp = d.with_name(d.name + '.partial')
         if g is None:
             if (d / 'game.tsv').is_file(): say(f'no game profile for {tid}: reusing the provisional profile from the last run ({d}; delete it to survey again)')
             else:
-                with nuget.restored(NXNATIVE / 'dm/tools/nx_extract', self.tools['dotnet'], self.env, self.work / 'logs' / 'nuget_restore.log'):   # survey builds nx_extract
-                    facts = nsp.survey(self.o.folder, self.app, self.fam, self.o.keys, NXNATIVE, PY, self.env, parent_app=self.parent_app)
+                with nuget.restored(SRC / 'engine/tools/nx_extract', self.tools['dotnet'], self.env, self.work / 'logs' / 'nuget_restore.log'):   # survey builds nx_extract
+                    facts = nsp.survey(self.o.folder, self.app, self.fam, self.o.keys, SRC, PY, self.env, parent_app=self.parent_app)
                 facts['survey'] = f'<NSP folder>/{tid}_survey/survey.md'
                 nsp.rmtree(tmp); nsp.write_profile(tmp, self.app, facts); nsp.swap_in(tmp, d)
             self.provisional = True
             say('[RED] provisional game profile: values guessed from the survey, the game may not start')
         elif not (d / 'game.tsv').is_file() or (g.dir / 'game.tsv').stat().st_mtime > (d / 'game.tsv').stat().st_mtime:   # the iOS profile as it is now
-            nsp.rmtree(tmp); shutil.copytree(g.dir, tmp, ignore=shutil.ignore_patterns('patches.py', '__pycache__'))   # patches.py stays in dm/games, where patch_nso.py finds it
+            nsp.rmtree(tmp); shutil.copytree(g.dir, tmp, ignore=shutil.ignore_patterns('patches.py', '__pycache__'))   # patches.py stays in engine/games, where patch_nso.py finds it
             nsp.swap_in(tmp, d)
         if not (d / 'android.tsv').is_file():
             nsp.write_whole(d / 'android.tsv', f'# Written by porter for an experimental port: the game has not been brought up on Android\nstatus\texperimental\n'
@@ -420,8 +420,8 @@ class Port:
         need = sum({p.stat().st_size for b, u in picks.values() for p in (b, u) if p}) / 2**30 + 6
         if nsp.free_gb(self.work) < need and not all((ex / v).exists() for v in self.versions): raise BuildError(f'less than {need:.0f} GB free on the volume of {self.work}')
         PROG.stage('build nx_extract')
-        with nuget.restored(NXNATIVE / 'dm/tools/nx_extract', self.tools['dotnet'], self.env, self.logs / 'nuget_restore.log'):
-            nx = nsp.build_nx_extract(NXNATIVE, self.work, self.logs, self.env)
+        with nuget.restored(SRC / 'engine/tools/nx_extract', self.tools['dotnet'], self.env, self.logs / 'nuget_restore.log'):
+            nx = nsp.build_nx_extract(SRC, self.work, self.logs, self.env)
         PROG.end()
         self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g, self.app, env=self.env, parent_app=self.parent_app) for ver in self.versions}
         bad = [] if self.derived and not self.recipe else [f'{v}: {x}' for v in self.versions for x in nsp.build_mismatch(self.dirs[v], v, g)]
@@ -438,7 +438,7 @@ class Port:
             self.use_profile_dir(pdir, first=True)
             self.g = game.load(str(pdir / g.id)); self.ap = android_profile.AndroidProfile(self.g)
             say(f'derived game profile for {self.pkg_ver} ({disp}): {self.g.dir}')
-        self.aoc = nsp.extract_aoc(nx, o.keys, NXNATIVE, self.work, self.parent_app or self.app, self.fam, self.logs, env=self.env, game=self.game)
+        self.aoc = nsp.extract_aoc(nx, o.keys, SRC, self.work, self.parent_app or self.app, self.fam, self.logs, env=self.env, game=self.game)
         self.base = next((self.dirs[v] for v in self.versions if picks[v][1] is None), self.dirs[self.versions[0]])
         self.app_name = o.app_name or nacp.name(self.base / 'control.nacp') or self.g.get('name', self.g.id)
         self.display = nacp.version(self.game / 'control.nacp') or nacp.version(self.base / 'control.nacp') or '1.0'
@@ -463,14 +463,14 @@ class Port:
         if self.mac:   # the Mac host runs NVN, Vulkan and GL, but porter drives the NVN path (every Android profile's): upstream's script takes the others
             if gfx != 'nvn':
                 raise BuildError(f'{self.app_name} renders with {gfx} ({src["graphics"][1]}): porter builds the NVN path for the Mac '
-                                 f'(python nxnative/scripts/build_ipa_from_nsp.py <folder> --platform mac-app builds the others)')
+                                 f'(python porttools/build_ipa_from_nsp.py <folder> --platform mac-app builds the others)')
             extra = [k for k in ('glslc_capture', 'oodle_packs') if src[k][0]]
             if extra:
                 raise BuildError(f'{self.app_name} needs a step that boots the game in the Mac host ({"; ".join(src[k][1] for k in extra)}): '
-                                 f'python nxnative/scripts/build_ipa_from_nsp.py <folder> --platform mac-app runs it')
+                                 f'python porttools/build_ipa_from_nsp.py <folder> --platform mac-app runs it')
             return
         if gfx == 'vulkan' and self.o.experimental:
-            commands = (DM / 'android/guest_vk_commands.inc').read_text(encoding='utf-8')
+            commands = (ENGINE / 'android/guest_vk_commands.inc').read_text(encoding='utf-8')
             supported = set(re.findall(r'^[A-Z_]+\((vk\w+)[,)]', commands, re.M))
             for module in self.g.words('modules'):
                 image = profile_guess.nso(self.game / 'ExeFS' / module)[0]
@@ -537,10 +537,10 @@ class Port:
     # ---- rewrite: patch_nso.py for this host's thread slots (DM_TARGET; the rewrite's reuse key does not include the target, so each has its own folder) ----
     def rewrite(self):
         self.patched = self.aw / f'patched_{self.pkg_ver}'   # beside, not over, an iOS build's or the other platform's patched_<version>
-        self.g = nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', self.patched, dict(self.env, DM_TARGET='apple' if self.mac else 'android'), self.logs, self.g,
+        self.g = nsp.rewrite(PY, SRC, self.game / 'ExeFS', self.patched, dict(self.env, DM_TARGET='apple' if self.mac else 'android'), self.logs, self.g,
                              provisional=self.provisional)
         if self.derived or self.provisional:   # the keys that need the rewritten modules (upstream's provisional steps)
-            nsp.provisional_prep(PY, NXNATIVE, self.env, self.logs, self.g)
+            nsp.provisional_prep(PY, SRC, self.env, self.logs, self.g)
             self.g = nsp.refine_after_rewrite(self.g, self.game, self.patched)
             if self.provisional and profile_guess.heap_check_needed(self.game / 'ExeFS') and not nsp.heap_checked(self.g):
                 say('[RED] no heap check: it boots the game in the Mac host; the provisional profile keeps its guessed heap keys')
@@ -553,7 +553,7 @@ class Port:
         sv = self.versions
         if self.ue_shader_archives:
             PROG.add(1)
-            nsp.decode_ue_shaders(NXNATIVE, {v: self.dirs[v] for v in sv}, self.pkg_ver,
+            nsp.decode_ue_shaders(SRC, {v: self.dirs[v] for v in sv}, self.pkg_ver,
                                   self.mac_shader_modules, self.work, self.env, self.logs, self.g)
         pkg = self.work / 'shader' / 'pkg'
         env = nsp.boot_nro_env(self.env, self.patched)
@@ -565,45 +565,45 @@ class Port:
                 PROG.add(1)
             decoder = self.mac_shader_decoder()
             oodle = lambda: decoder
-        return nsp.split_shaders(PY, NXNATIVE, roms, [self.dirs[v] / 'ExeFS/main' for v in sv], pkg, env, self.logs, self.g,
+        return nsp.split_shaders(PY, SRC, roms, [self.dirs[v] / 'ExeFS/main' for v in sv], pkg, env, self.logs, self.g,
                                  bool(self.derived or self.provisional), oodle=oodle, dlc_roms=dlc_roms)
 
     def mac_shader_modules(self):
         if self.mac:
             return self.patched
         modules = self.work / 'mac' / f'patched_{self.pkg_ver}'
-        nsp.rewrite(PY, NXNATIVE, self.game / 'ExeFS', modules, dict(self.env, DM_TARGET='apple'), self.logs, self.g)
+        nsp.rewrite(PY, SRC, self.game / 'ExeFS', modules, dict(self.env, DM_TARGET='apple'), self.logs, self.g)
         return modules
 
     def mac_shader_decoder(self):
         if sys.platform != 'darwin' or not nsp.apple_silicon():
             raise BuildError('Shader extraction uses the game’s decoder in the Mac host and requires Apple silicon')
         modules = self.mac_shader_modules()
-        host = nsp.build_mac_host(NXNATIVE, self.work / 'tools/dmhost', self.env, self.logs, self.g)
+        host = nsp.build_mac_host(SRC, self.work / 'tools/dmhost', self.env, self.logs, self.g)
         return {'DM_OODLE_HOST': str(host), 'DM_OODLE_MODULES': str(modules)}
 
     def shaders(self):
         pkg = self.work / 'shader' / 'pkg'
         if self.mac:   # the Mac's libraries: dmsh_build.py compiles the Metal the host loads, into <shader>/cache/b-<chain>
-            nsp.check_metal(PY, NXNATIVE, self.env)   # seconds, where the split and the build take minutes: a Mac with another Xcode stops here
-            nsp.chain_header(PY, NXNATIVE, self.env, self.logs)   # the shader builder, host and app launcher use the same chain
+            nsp.check_metal(PY, SRC, self.env)   # seconds, where the split and the build take minutes: a Mac with another Xcode stops here
+            nsp.chain_header(PY, SRC, self.env, self.logs)   # the shader builder, host and app launcher use the same chain
             pkey = self.split()
-            self.msl = nsp.build_shaders(PY, NXNATIVE, self.work / 'shader', NXNATIVE / 'dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate', self.env, self.logs, self.g, pkey, mac=True)   # the shipped binary: dmsh_chain.lock fingerprints it
+            self.msl = nsp.build_shaders(PY, SRC, self.work / 'shader', SRC / 'engine/gfx/tools/dmsh_xlate_bin/dmsh_xlate', self.env, self.logs, self.g, pkey, mac=True)   # the shipped binary: dmsh_chain.lock fingerprints it
             return
         if self.runtime_glslc:
             PROG.add(2)
             # Keep capture on the Mac even when --tool-device is used for the heap check.
             env = {key: value for key, value in self.env.items() if key != 'DM_TOOL_DEVICE'}
-            nsp.capture_glslc(NXNATIVE, self.dirs, self.pkg_ver, self.mac_shader_modules(), self.work, env, self.logs, self.g)
+            nsp.capture_glslc(SRC, self.dirs, self.pkg_ver, self.mac_shader_modules(), self.work, env, self.logs, self.g)
         self.split()
         self.dmsv = self.aw / 'shaders.dmsv'; kf = self.aw / 'shaders.dmsv.key'
         cap = self.aw / 'captured_shaders' if not self.recipe else None
         PROG.stage('Vulkan shaders', step='building the translator')
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
-        shader_tools = [DM / 'android/tools' / name for name in ('shader_vk.py', 'layer_index_spv.py', 'nvn2_ubo_handles.py', 'dmsv_pad.py', 'not_compare_spv.py', 'lane_reduce_spv.py')]
+        shader_tools = [ENGINE / 'android/tools' / name for name in ('shader_vk.py', 'layer_index_spv.py', 'nvn2_ubo_handles.py', 'dmsv_pad.py', 'not_compare_spv.py', 'lane_reduce_spv.py')]
         captures = sorted(cap.glob('*.bin')) if cap is not None else []
-        key = nsp.fingerprint(nsp.package_key(pkg), ('files', shader_tools + nsp.tool_files(NXNATIVE)), ('files', nsp.profile_files(self.g)), xkey,
+        key = nsp.fingerprint(nsp.package_key(pkg), ('files', shader_tools + nsp.tool_files(SRC)), ('files', nsp.profile_files(self.g)), xkey,
                               ('files', captures))
         if self.dmsv.is_file() and (note := nsp.reused(kf, key)) is not None:
             PROG.end(f'{note}, reused (inputs unchanged)'); return
@@ -611,7 +611,7 @@ class Port:
         def line(s):
             if m := re.match(r'translating (\d+) shaders', s): PROG.set(step=f'translating {int(m.group(1)):,} shaders')
         capture_args = ['--capture', cap] if cap is not None else []
-        nsp.run([PY, DM / 'android/tools/shader_vk.py', pkg, tmp, '--jobs', str(self.o.jobs), '--dotnet', self.tools['dotnet'], '--xlate', xlate, *capture_args],
+        nsp.run([PY, ENGINE / 'android/tools/shader_vk.py', pkg, tmp, '--jobs', str(self.o.jobs), '--dotnet', self.tools['dotnet'], '--xlate', xlate, *capture_args],
                 self.logs / 'android_shaders.log', env=self.env, on_line=line)
         m = re.search(r'^(\d+) of (\d+) shaders', (self.logs / 'android_shaders.log').read_text(errors='replace'), re.M)
         if not m or m.group(1) == '0': raise BuildError(f'no shader translated (see {self.logs / "android_shaders.log"})')
@@ -632,10 +632,10 @@ class Port:
         if got: say(f'{len(got)} shader(s) missing from the bundle, captured on the device: {" ".join(n[:16] for n in got)}')
 
     def translator(self):
-        """The shader translator (dm/gfx/tools/dmsh_xlate over dm/third_party/ryujinx) built from the repository's source with the player's .NET SDK, once for every game,
-        in <user dir>/tools/dmsh_xlate-<key[:12]>: (dmsh_xlate.dll, the source's key). Not the iOS chain's prebuilt dm/gfx/tools/dmsh_xlate_bin, which only a Mac can rebuild
+        """The shader translator (engine/gfx/tools/dmsh_xlate over engine/third_party/ryujinx) built from the repository's source with the player's .NET SDK, once for every game,
+        in <user dir>/tools/dmsh_xlate-<key[:12]>: (dmsh_xlate.dll, the source's key). Not the iOS chain's prebuilt engine/gfx/tools/dmsh_xlate_bin, which only a Mac can rebuild
         (its lock fingerprints Apple's Metal compiler): Android takes a translator fix as soon as it is in the source"""
-        src = DM / 'gfx/tools/dmsh_xlate'; ryu = DM / 'third_party/ryujinx'
+        src = ENGINE / 'gfx/tools/dmsh_xlate'; ryu = ENGINE / 'third_party/ryujinx'
         files = sorted([*src.glob('*.cs'), *src.glob('*.csproj'), *ryu.glob('*.props')] + [p for p in (ryu / 'src').rglob('*') if p.suffix in ('.cs', '.csproj', '.props')
                                                                                          and not {'bin', 'obj'} & set(p.relative_to(ryu).parts)])
         key = nsp.fingerprint(('files', files), ('cmd', [str(self.tools['dotnet']), '--version']), env=self.env)
@@ -654,11 +654,11 @@ class Port:
     # ---- host: the Android host built with the player's NDK, or the Mac host Xcode builds (upstream's mac_host) ----
     def host(self):
         if self.mac:
-            self.host_bin, self.font = nsp.mac_host(PY, NXNATIVE, self.work, self.env, self.logs, self.g)
+            self.host_bin, self.font = nsp.mac_host(PY, SRC, self.work, self.env, self.logs, self.g)
             return
         PROG.stage('host', step=f'NDK {self.tools["ndk"].name}')
         out = self.aw / ('host-debug' if self.o.debug else 'host')
-        nsp.run([PY, DM / 'android/build.py', '--game', self.g.id, '--ndk', self.tools['ndk'], '--out', out, '--lib', '--jobs', str(self.o.jobs)]
+        nsp.run([PY, ENGINE / 'android/build.py', '--game', self.g.id, '--ndk', self.tools['ndk'], '--out', out, '--lib', '--jobs', str(self.o.jobs)]
                 + (['--guest-vulkan'] if self.guest_vulkan else []) + ([] if self.o.debug else ['--release']),
                 self.logs / 'android_host.log', env=self.env)
         self.so = out / 'libdmhost.so'
@@ -671,7 +671,7 @@ class Port:
         stem = self.android_stem()
         self.apk_path = self.o.out / f'{stem}.apk'; self.o.out.mkdir(parents=True, exist_ok=True)
         icon = self.icon()
-        nsp.run([PY, DM / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
+        nsp.run([PY, ENGINE / 'android/apk/mkapk.py', self.so, self.apk_path, paths.signing_key(), '--package', self.package, '--label', self.app_name, '--lib', 'dmhost',
                  '--version-code', str(version_code(self.pkg_ver)), '--version-name', self.display]
                 + (['--landscape'] if self.ap.landscape else []) + (['--icon', icon] if icon else []) + ([] if self.o.debug else ['--release']),
                 self.logs / 'android_apk.log', env=self.env)
@@ -710,7 +710,7 @@ class Port:
         if 'fpslock.tsv' not in fps_files and (fpslock := datapack.matching_fpslock(main, self.g.dir, self.input_profile_dir)):
             fps_files['fpslock.tsv'] = fpslock
             fps_env.append(f'DM_FPS_LOCKS={datapack.files_folder(self.package)}/fpslock.tsv')
-        man = datapack.build(dst, profile=self.ap, version=self.pkg_ver, display=self.display, patched=self.patched, romfs=Path(nsp.rfs.source(self.game)), shaders=self.dmsv, fonts=(NXNATIVE / 'dm/font/standard.ttf', NXNATIVE / 'dm/font/nintendo_ext.ttf'),
+        man = datapack.build(dst, profile=self.ap, version=self.pkg_ver, display=self.display, patched=self.patched, romfs=Path(nsp.rfs.source(self.game)), shaders=self.dmsv, fonts=(SRC / 'engine/font/standard.ttf', SRC / 'engine/font/nintendo_ext.ttf'),
                              aoc=self.aoc, language=self.lang, package=self.package, build=self.work, env=fps_env, files={**fps_files, **cheats}, pipeline_seed=seed, program_images=self.program_images,
                              guest_vulkan_shaders=self.shader_overrides, progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)
@@ -726,7 +726,7 @@ class Port:
         stem = nsp.mac_app_name(self.o.app_name or self.app_name)
         if self.o.program_index: stem += f'-p{self.o.program_index}'
         dst = out if out.suffix == '.app' and not out.is_dir() else out / f'{stem}.app'
-        nsp.mac_app(PY, NXNATIVE, dst, self.app, self.work, self.game, self.patched, self.host_bin, self.font, self.msl, self.aoc, 'nvn', self.lang, self.g,
+        nsp.mac_app(PY, SRC, dst, self.app, self.work, self.game, self.patched, self.host_bin, self.font, self.msl, self.aoc, 'nvn', self.lang, self.g,
                     self.app_name, self.display, f'org.nxnative.{self.app:016x}', self.icon(), '-', self.env, self.logs)   # '-' = ad-hoc: the app runs on the Mac that built it
         self.app_path = dst
         self.result['app'] = str(dst)
@@ -736,7 +736,7 @@ class Port:
         """What --platform mac-app cannot be combined with, and the Metal override: checked before the tools are, so a wrong flag costs no probing"""
         o = self.o
         if o.install or o.device or o.replace_signer: raise BuildError('a Mac app is not installed over adb: open it from Finder (--install, --device and --replace-signer are the Android port\'s)')
-        if o.fps60: raise BuildError("--fps60 is the Android pause menu's switch: on the Mac the launcher's Frame rate row sets it (dm/games/settings.tsv)")
+        if o.fps60: raise BuildError("--fps60 is the Android pause menu's switch: on the Mac the launcher's Frame rate row sets it (engine/games/settings.tsv)")
         if o.debug: raise BuildError('--debug is the Android development build: a Mac app is always a release build (a windowless dmhost run is the Mac development path, docs/development.md)')
         if o.package: raise BuildError('--package names an Android app: a Mac app is its own bundle')
         if o.tool_device: raise BuildError('--tool-device runs an Android port\'s Mac-host steps on a device: a Mac build runs the Mac host itself, here')
@@ -746,7 +746,7 @@ class Port:
         o = self.o
         if sys.platform != 'darwin': raise BuildError(MAC_NEEDS_MAC)   # D-03: the same sentence a both run's skip carries
         if not nsp.apple_silicon(): raise BuildError('a Mac app is built on Apple silicon: the Mac host runs the game\'s own arm64 code natively')
-        nsp.check_prereqs(self.env, NXNATIVE / 'dm/gfx/tools/dmsh_xlate_bin/dmsh_xlate', mac=True)   # Xcode, make, zstd, the Metal toolchain and the chain's binaries, before the extraction
+        nsp.check_prereqs(self.env, SRC / 'engine/gfx/tools/dmsh_xlate_bin/dmsh_xlate', mac=True)   # Xcode, make, zstd, the Metal toolchain and the chain's binaries, before the extraction
         self.inputs()
         PROG.plan(1 + len(self.versions) + bool(self.fam['dlc']) + 4)   # nx_extract, the versions, the DLC, shader split / Mac shaders / Mac host / Mac app (the pipeline archive adds a stage of its own)
         self.extract()

@@ -1,4 +1,4 @@
-// Android port: the host front end (dm/host/front.h), in two forms.
+// Android port: the host front end (engine/host/front.h), in two forms.
 //   dmhost executable (adb shell): headless, the guest runs on the calling thread as on the Mac without DM_WINDOW; no window, no input, no text entry.
 //   libdmhost.so in the app (a NativeActivity, no Java): ANativeActivity_onCreate lays out the game's files in the app's external files folder
 //   (/sdcard/Android/data/<package>/files: mods/ = the rewritten modules, RomFS/, shaders.dmsv; env.txt = KEY=VALUE switches; log.txt = the log), keeps saves in
@@ -994,7 +994,7 @@ static void on_queue_destroyed(ANativeActivity *a, AInputQueue *q) {
 }
 
 // ---- the host ----
-int main(int argc, char **argv);   // dm/host/main.c
+int main(int argc, char **argv);   // engine/host/main.c
 static void *host_thread(void *a) {
     (void)a;
     char mods[600]; snprintf(mods, sizeof mods, "%s/mods", g_root);

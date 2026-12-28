@@ -280,7 +280,7 @@ class InlineUnrealShaders(unittest.TestCase):
             self.port.check_graphics()
             self.port.split()
         self.assertEqual(rewrite.call_args.args[3:5], (modules, dict(self.port.env, DM_TARGET='apple')))
-        build.assert_called_once_with(pipeline.NXNATIVE, host, self.port.env, self.port.logs, self.port.g)
+        build.assert_called_once_with(pipeline.SRC, host, self.port.env, self.port.logs, self.port.g)
         self.assertEqual(split.call_args.kwargs['oodle'](), {'DM_OODLE_HOST': str(host), 'DM_OODLE_MODULES': str(modules)})
 
     def test_archive_preparation_does_not_require_an_apple_host_up_front(self):
@@ -300,7 +300,7 @@ class InlineUnrealShaders(unittest.TestCase):
                   patch('ttdat.archives_need_oodle', return_value=False)):
                 self.port.check_graphics()
                 self.port.split()
-            archive.assert_called_once_with(pipeline.NXNATIVE, self.port.dirs, self.port.pkg_ver,
+            archive.assert_called_once_with(pipeline.SRC, self.port.dirs, self.port.pkg_ver,
                                             self.port.mac_shader_modules, self.port.work, self.port.env,
                                             self.port.logs, self.port.g)
             self.assertIsNone(split.call_args.kwargs['oodle'])
@@ -399,8 +399,8 @@ class Experimental(unittest.TestCase):
             g, ap = port.experimental_profile(game.load(odyssey), odyssey)
             self.assertEqual(g.dir, (t / f'{odyssey}_build/profile/{odyssey}').resolve())
             self.assertEqual((ap.status, ap.package), ('experimental', f'org.nx2a.t{odyssey}'))
-            self.assertFalse((REPO / f'nxnative/dm/games/{odyssey}/android.tsv').exists())
-            self.assertFalse((g.dir / 'patches.py').exists())   # patch_nso.py finds the per-build cuts in dm/games
+            self.assertFalse((REPO / f'engine/games/{odyssey}/android.tsv').exists())
+            self.assertFalse((g.dir / 'patches.py').exists())   # patch_nso.py finds the per-build cuts in engine/games
             self.assertEqual(port.env.get('DM_GAMES_FIRST'), '1')
             self.assertEqual(dict(os.environ), environ)   # HARD-06: the profile reaches the tools through port.env only
         finally:
@@ -424,13 +424,13 @@ class Env(unittest.TestCase):   # HARD-06: a port never writes os.environ; every
         nsp.run = run
         base = self.t / 'base.nsp'; base.write_bytes(b'\0'); (self.t / 'logs').mkdir()
         nsp.extract('nx', 'keys', self.t / 'ex', 'v0', base, None, None, self.t / 'logs', {'romfs_marker': 'm'}, 0x1000000000000, env=E)
-        nsp.extract_aoc('nx', 'keys', pipeline.NXNATIVE, self.t, 0x0100000000AAA000, {'dlc': [(0x0100000000AAB001, 0, base)]}, self.t / 'logs', env=E)
+        nsp.extract_aoc('nx', 'keys', pipeline.SRC, self.t, 0x0100000000AAA000, {'dlc': [(0x0100000000AAB001, 0, base)]}, self.t / 'logs', env=E)
         self.assertEqual(envs, [E, E])
 
     def test_dotnet_absolute(self):   # Windows finds a bare program name through the parent's PATH, not the child's
         exe = self.t / ('dotnet.exe' if os.name == 'nt' else 'dotnet'); exe.write_bytes(b''); exe.chmod(0o755)
         argv = []; nsp.run = lambda cmd, log, env=None, **k: argv.extend(cmd)
-        with self.assertRaises(pipeline.BuildError): nsp.build_nx_extract(pipeline.NXNATIVE, self.t / 'work', self.t / 'logs', {'PATH': str(self.t)})   # no executable built
+        with self.assertRaises(pipeline.BuildError): nsp.build_nx_extract(pipeline.SRC, self.t / 'work', self.t / 'logs', {'PATH': str(self.t)})   # no executable built
         self.assertEqual(Path(argv[0]).resolve(), exe.resolve())
 
     def test_no_environ_writes(self):
@@ -629,7 +629,7 @@ class FpsLocker(unittest.TestCase):   # porter/fpslocker.py: FPSLocker-Warehouse
             self.assertTrue([l for l in said if l.startswith('[RED]') and 'untested' in l and f'/{self.HEAD}/' in l])
 
 
-class MacTarget(unittest.TestCase):   # --platform mac-app: a Mac app's port (pipeline.run_mac, dm/mac/pack_app.py), no game files or toolchains needed here
+class MacTarget(unittest.TestCase):   # --platform mac-app: a Mac app's port (pipeline.run_mac, engine/mac/pack_app.py), no game files or toolchains needed here
     def test_platform_option_reaches_the_port(self):
         from porter import cli
         self.assertEqual(cli._parser().parse_args(['port', 'x']).platform, 'android')   # the APK stays the default

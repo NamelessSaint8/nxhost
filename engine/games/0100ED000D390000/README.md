@@ -25,7 +25,7 @@ The checked databases had no codes for this title and build (`2efc675e587431c1`)
 
 ## Tablet verification
 
-The game requests present interval 1. The Android profile keeps the game's cadence, pins Vulkan replay to the prime CPU cores, recycles command buffers on the submit thread, and writes periodic reports in the background. [Empty NVN command lists](../../../docs/reference/rendering.md#empty-nvn-command-lists)
+The game requests present interval 1. The Android profile keeps the game's cadence, pins Vulkan replay to the prime CPU cores, recycles command buffers on the submit thread, and writes periodic reports in the background. [Empty NVN command lists](../../../docs/engine/reference/rendering.md#empty-nvn-command-lists)
 
 | Scene | Sample | Displayed FPS | 99th-percentile interval | Longest interval |
 |---|---:|---:|---:|---:|
@@ -44,4 +44,4 @@ python devtools/frame_pacing.py --profile 0100ED000D390000 --benchmark countdown
 - **Memory** uses the profile’s 4 GB guest layout with 256 MB each for alias and stack. The NPDM requests zero system resource, and the game uses the regular heap.
 - **Shaders** come primarily from Bezel Engine archives in `Archive/`. Android translates 2,080 of 2,082. The Vulkan translator rejects two depth-comparison binding variants (`78586e49e7a8332f` and `a5dc8c6ed5ede0bb`). The Android replay also logged an unhandled alpha-reference record during handwriting. The Mac built all 2,082 and reached the title screen.
 - **Depth** uses `depth_mode zero`, as the game sets the near value to zero at runtime. The handheld crop is 1280×720 inside a 1600×900 guest swapchain.
-- **Startup** uses the shared host's [touchscreen sensitivity call](../../../docs/reference/services.md#touchscreen-sensitivity-requested-during-startup) and [application alarm notification handling](../../../docs/reference/services.md#application-alarm-notifications-during-startup).
+- **Startup** uses the shared host's [touchscreen sensitivity call](../../../docs/engine/reference/services.md#touchscreen-sensitivity-requested-during-startup) and [application alarm notification handling](../../../docs/engine/reference/services.md#application-alarm-notifications-during-startup).

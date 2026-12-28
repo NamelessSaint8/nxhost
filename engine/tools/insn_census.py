@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Count the instruction sites a d2r-mobile style rewriter must handle in an NSO text segment
-(see d2r-mobile dm/tools/patch_nso.py header): svc #n, mrs/msr tpidr_el0, mrs tpidrro_el0,
+(see d2r-mobile engine/tools/patch_nso.py header): svc #n, mrs/msr tpidr_el0, mrs tpidrro_el0,
 counter-timer reads (cntpct/cntvct/cntfrq), and any use of x18/w18 (Apple's kernel clobbers x18).
 Linear sweep over text, leaving out the data blocks patch_nso.py leaves alone (nso_code.py); literal pools / jump tables inside text can add a few false positives.
 Usage: insn_census.py <module.nso> [--sites <tsv out>]"""

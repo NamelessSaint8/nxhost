@@ -108,7 +108,7 @@ class Probe(unittest.TestCase):
         self.assertFalse(r['ok']); self.assertIn('Exec format error', r['detail'])
 
 
-class HostFolder(unittest.TestCase):   # the prebuilt host folder per host, and nxnative/dm/android/build.py's copy of the rule (it runs standalone, no porter import)
+class HostFolder(unittest.TestCase):   # the prebuilt host folder per host, and engine/android/build.py's copy of the rule (it runs standalone, no porter import)
     def setUp(self): self.t = Path(tempfile.mkdtemp())
 
     def on(self, name, platform, machine):   # os / sys / platform.machine() as another host shows them, in probe and in hosttools.linux_arm64
@@ -138,7 +138,7 @@ class HostFolder(unittest.TestCase):   # the prebuilt host folder per host, and 
             self.on('posix', 'linux', 'x86_64'); self.assertEqual(probe.note(mine, 'clang 18.0.3'), '')
 
     def test_build_py_same_rule(self):
-        src = (REPO / 'nxnative/dm/android/build.py').read_text(encoding='utf-8')
+        src = (REPO / 'engine/android/build.py').read_text(encoding='utf-8')
         for want in (repr(probe.ARM_HOSTS), "sys.platform.startswith('linux') and platform.machine().lower() in ('aarch64', 'arm64')",
                      "(Path(a.ndk) / 'toolchains/llvm/prebuilt' / h).is_dir()", '[RED] no glslc in the NDK', "shutil.which('glslc')"):
             with self.subTest(want): self.assertTrue(want in src, f'build.py lacks {want}')   # not assertIn: it would print the whole file

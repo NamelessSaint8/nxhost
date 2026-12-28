@@ -23,6 +23,6 @@ def run():
     _, key = pipeline.Port.translator(types.SimpleNamespace(tools={'dotnet': dotnet}, env=env, logs=logs))   # it reads only tools, env and logs
     PROG.end(key[:12])
     PROG.stage(f'Prepare .NET tools: {STAGES[1]}', step='NuGet restore and build')
-    with nuget.restored(paths.NXNATIVE / 'dm/tools/nx_extract', dotnet, env, logs / 'nuget_restore.log'), tempfile.TemporaryDirectory(prefix='nx_extract_prepare_') as tmp:
-        nsp.build_nx_extract(paths.NXNATIVE, Path(tmp), logs, env)
+    with nuget.restored(paths.SRC / 'engine/tools/nx_extract', dotnet, env, logs / 'nuget_restore.log'), tempfile.TemporaryDirectory(prefix='nx_extract_prepare_') as tmp:
+        nsp.build_nx_extract(paths.SRC, Path(tmp), logs, env)
     PROG.end('builds'); PROG.close()

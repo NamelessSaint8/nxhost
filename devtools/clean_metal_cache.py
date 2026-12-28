@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 # Remove the build folders Metal leaves in the user cache folder (`getconf DARWIN_USER_CACHE_DIR`, then com.apple.gpuarchiver/gpuarchiver-*). The Metal 4 serializer makes them for the
 # host's pipeline archive flushes and never removes them, and the host must not: Metal does not say which folder is its own, and a folder of another live compiler went with the
-# former cleanup (docs/reference/shaders.md, "Metal's build folders left by pipeline archive flushes"). They grow without bound, up to about 127 MB each.
+# former cleanup (docs/engine/reference/shaders.md, "Metal's build folders left by pipeline archive flushes"). They grow without bound, up to about 127 MB each.
 # A folder goes only when nothing in it changed for --idle-min minutes (default 60) and its last change is older than the start of every running dmhost, so a running host keeps its own.
-# Usage: python3 scripts/clean_metal_cache.py [--idle-min N] [--dry-run] [--dir <folder>]. Exit code 0, also when there is nothing to remove; 1 when a folder could not be removed
-# or the running processes could not be listed. scripts/regress.py runs it before its free-space check.
+# Usage: python3 devtools/clean_metal_cache.py [--idle-min N] [--dry-run] [--dir <folder>]. Exit code 0, also when there is nothing to remove; 1 when a folder could not be removed
+# or the running processes could not be listed. devtools/regress.py runs it before its free-space check.
 import argparse, os, shutil, subprocess, sys, time
 from pathlib import Path
 

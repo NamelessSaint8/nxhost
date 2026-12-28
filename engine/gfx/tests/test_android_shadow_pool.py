@@ -8,8 +8,8 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[4]
-sys.path.insert(0, str(ROOT/'nxnative/dm/android/tools'))
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT/'engine/android/tools'))
 import shadow_pool  # noqa: E402
 
 
@@ -21,8 +21,8 @@ class ShadowPools(unittest.TestCase):
         cls.temporary = tempfile.TemporaryDirectory(prefix='shadow-pool-')
         cls.folder = Path(cls.temporary.name)
         source = cls.folder/'eval.c'
-        source.write_text('#include "'+str(ROOT/'nxnative/dm/android/gfx_vk_texture_expr_eval.inc')+'"\n'
-                          '#include "'+str(ROOT/'nxnative/dm/android/gfx_vk_shadow_distinct.inc')+'"\n'+r'''
+        source.write_text('#include "'+str(ROOT/'engine/android/gfx_vk_texture_expr_eval.inc')+'"\n'
+                          '#include "'+str(ROOT/'engine/android/gfx_vk_shadow_distinct.inc')+'"\n'+r'''
 static int load(void *p,uint32_t kind,uint32_t reg,uint32_t extra,uint32_t offset,uint32_t *value){
     (void)reg;(void)extra;(void)offset;if(kind)return 0;*value=*(uint32_t*)p;return 1;}
 int evaluate(const void *data,size_t bytes,uint32_t word,uint32_t result[2]){

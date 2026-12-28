@@ -7,11 +7,20 @@
 /nxnative.local.git/
 
 # Android build outputs
-/nxnative/dm/android/out/
+/engine/android/out/
 *.apk
 *.spv
 *.dmsv
 __pycache__/
+
+# The folder the engine was in until 2026-12: build outputs left in an older checkout
+/nxnative/
+
+# coverage.py data and its JSON report (pyproject.toml, [tool.coverage.run])
+.coverage
+.coverage.*
+/coverage.json
+.DS_Store
 
 # Keys: never committed
 *-signing-key.json
@@ -40,4 +49,4 @@ title.keys
 # A stray directory a shell redirect created, named like an option
 /--romfs-image/
 # A compiled probe; its source mtl_sparse_probe.m is the tracked one
-/nxnative/dm/tools/mtl_sparse_probe
+/engine/tools/mtl_sparse_probe

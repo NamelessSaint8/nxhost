@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[1] / 'nxnative/dm'
+ROOT = Path(__file__).resolve().parents[1] / 'engine'
 
 
 class MemoryReport(unittest.TestCase):

@@ -6,7 +6,7 @@ The November 29, 2026 runs cleared the opening fights in both games. The seeded 
 
 The reference device was a Lenovo Legion Y700 TB323FU with Android 16 and an Adreno 840. The game rendered at 1920×1080 and presented at 3040×1904 on a 120 Hz panel. The base and both add-on images lived on microSD. Keep the display mode, game settings, storage location and foreground state consistent. Record any changes and take memory samples at the same gameplay cue in each run.
 
-Use your own base dump, both add-ons and keys. The measured release is title `0100BC300CB48000` v0 with main build ID `1ce9f39ddb8a1a93d95309c346e66d9d` and 5,752 Vulkan shaders. The porter selects the packaged recipes by build ID and shader bundle hash. [Game profile](../../../nxnative/dm/games/0100BC300CB48000/README.md)
+Use your own base dump, both add-ons and keys. The measured release is title `0100BC300CB48000` v0 with main build ID `1ce9f39ddb8a1a93d95309c346e66d9d` and 5,752 Vulkan shaders. The porter selects the packaged recipes by build ID and shader bundle hash. [Game profile](../../../engine/games/0100BC300CB48000/README.md)
 
 Run these commands from the repository root. Set `GAME_DIR` to the input directory and `FFX_WORK` to a private directory outside the repository. Use the same APK signer for in-place installs to preserve private saves. Installation replaces the device environment. Copy out any customized `env.txt` before updating an existing installation. [Setup and CLI](../../../README.md#setup-from-the-repository)
 
@@ -67,7 +67,7 @@ The measured scenes require the FFX Vulkan texture and uniform-buffer fixes in t
 
 ```sh
 git worktree add --detach "$FFX_WORK/eager-src" "$PORT_REV"
-git -C "$FFX_WORK/eager-src" restore --source=16dc5f5f326db54fde2650eddcdf5e1a180f62f1 -- nxnative/dm/host/loader.c
+git -C "$FFX_WORK/eager-src" restore --source=16dc5f5f326db54fde2650eddcdf5e1a180f62f1 -- engine/host/loader.c
 (
   cd "$FFX_WORK/eager-src"
   python3 -m porter port "$GAME_DIR" -p v0 --debug --progress lines -o "$FFX_WORK/eager-build"
@@ -97,7 +97,7 @@ The baseline anchor is a long frame immediately preceded by successful creation 
 
 The manually played battle windows contained 1,132 and 1,044 intervals. Both yielded a 33.335 ms display p99. The longest displayed interval fell from 225.012 to 50.003 ms. PSS during the encounter fell from 5,085,599 to 3,712,256 KiB. The baseline started with 757,845 application driver-cache bytes and 116 learned recipes. It still compiled the paired lighting pipelines on first use. The candidate started with zero application cache and prepared all 62 supplied recipes in 417.54 ms on background workers.
 
-The loader compared 2,363,007,184 bytes across 1,428 ordinary rewritten modules against full population. Four front-layout modules use a separate path. The release left 1,400.20 MiB of verified zero bytes unpopulated. Use the native NRO tests to check byte preservation when changing the loader. [NRO tests](../../../nxnative/dm/host/tests/t_nro.c)
+The loader compared 2,363,007,184 bytes across 1,428 ordinary rewritten modules against full population. Four front-layout modules use a separate path. The release left 1,400.20 MiB of verified zero bytes unpopulated. Use the native NRO tests to check byte preservation when changing the loader. [NRO tests](../../../engine/host/tests/t_nro.c)
 
 ## X-2 concert and first arena battle
 

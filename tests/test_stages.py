@@ -91,7 +91,7 @@ class CutOff(unittest.TestCase):
 
     def test_all_key_writes_whole(self):   # every reuse key, upstream's and porter's, goes through write_whole
         code = lambda p: '\n'.join(ln for ln in (REPO / p).read_text(encoding='utf-8').splitlines() if not ln.lstrip().startswith('#'))
-        script, pipe = code('nxnative/scripts/build_ipa_from_nsp.py'), code('porter/pipeline.py')
+        script, pipe = code('porttools/build_ipa_from_nsp.py'), code('porter/pipeline.py')
         import re
         self.assertEqual(re.findall(r'.*\b(?:kf|k)\.write_text.*', script) + re.findall(r'.*\b(?:kf|k)\.write_text.*', pipe), [])
         self.assertGreaterEqual(script.count('write_whole(') - 1, 8)   # less its def

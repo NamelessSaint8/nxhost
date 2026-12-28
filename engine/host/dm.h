@@ -10,7 +10,7 @@
 #include <sys/auxv.h>
 #include <asm/hwcap.h>
 #endif
-#include "game_profile.h"   // constants of the current game profile (generated from dm/games/<id>/game.tsv, chosen by the Makefile's GAME)
+#include "game_profile.h"   // constants of the current game profile (generated from engine/games/<id>/game.tsv, chosen by the Makefile's GAME)
 
 // Explicit host work does not occupy a guest core (Metal submission, or a blocked native codec lock). A contended host mutex must count as blocked: a signal's same-core handoff
 // can otherwise wait forever for a peer that needs the signaller's native lock. Uncontended locks retain guest ordering; the counter nests inside existing host work.
@@ -160,7 +160,7 @@ enum { OBS_ARGS = 19,                                            // a register d
        OBS_UE_MALLOC = 21,                                       // Unreal's FMallocBinned3 constructor call, cut: the object in the register its upper bits name (patch_nso.py, hle_uemalloc.c)
        OBS_REGION_ASK = 22, OBS_REGION_GOT = 23, OBS_REGION_FREE = 24,   // the SDK's address regions, gates the rewriter places by symbol in every sdk (patch_nso.py "Address regions", hle_svc.c)
        OBS_STDALLOC_INIT = 25,                                         // StandardAllocator::Initialize's entry, the same way: its callback writes the size (hle_svc.c)
-       OBS_UE_REGION = 26,                                             // the store of Unreal's engine region size before nninitStartup reserves it: the register its upper bits name (dm/tools/ue_region.py, hle_svc.c)
+       OBS_UE_REGION = 26,                                             // the store of Unreal's engine region size before nninitStartup reserves it: the register its upper bits name (engine/tools/ue_region.py, hle_svc.c)
        OBS_OOM = 27,                                                   // __cxa_throw: x1 is the type_info, so the callback can name the exception (hle_svc.c)
        OBS_ABORT_CALL = 28,                                            // the sdk's abort() entry the loader binds, which reaches the host's bionic abort through a GOT slot (hle_svc.c)
        OBS_NEW_FAIL = 29,                                              // main's operator new failure path, where x19 still holds the requested size (hle_svc.c)
@@ -220,7 +220,7 @@ int dm_guest_heap_write(uint64_t addr, const void *src, size_t len);   // hle_sv
 size_t dm_guest_read(uint64_t addr, void *out, size_t len);
 int dm_guest_write(uint64_t addr, const void *src, size_t len);   // hle_svc.c: the same for a write (the opened heap or a mapped alias page); 0 = written, -1 = refused
 void dm_guest_describe(uint64_t addr, char *buf, size_t n);   // what region addr is in, for a read that stopped short (DM_CTL memdump / peek)
-// Cheats (hle_cheats.c): Atmosphère-format cheat code files applied to the running game (docs/development.md "Cheats")
+// Cheats (hle_cheats.c): Atmosphère-format cheat code files applied to the running game (docs/engine/development.md "Cheats")
 void dm_cheats_init(void);            // Called once in host_preload after loading the modules (main.c): reads DM_CHEATS and friends, loads the build's file
 void dm_cheats_present(void);         // Per presented frame (hle_nvn.c presents): applies the enabled cheats once
 // The Cheats submenu's rows (front_mac.m, Mac window only). Readers of the list of cheats; the front end copies the strings out immediately
@@ -238,7 +238,7 @@ typedef struct { char name[128]; int index, on, disabled, once; } dm_cheat_menu_
 int dm_cheats_menu_view(int start, dm_cheat_menu_row *rows, int cap, int *safe);
 void dm_cheat_toggle(int i);          // The click on a plain row: flips the cheat (an on / off pair as one switch) and rewrites <build ID>.enabled
 void dm_cheats_reload(void);          // "Reload cheats": re-reads the file (the same path), so edits during play need no re-launch
-// What the panel shows beyond the menu (hle_cheats.c header: labels and sections, the meta file of scripts/cheat_anchor.py)
+// What the panel shows beyond the menu (hle_cheats.c header: labels and sections, the meta file of devtools/cheat_anchor.py)
 enum { DM_CHEAT_LABEL = 1, DM_CHEAT_SECTION_START = 2, DM_CHEAT_SECTION_END = 4, DM_CHEAT_PAIR_ON = 8, DM_CHEAT_PAIR_OFF = 16,
        DM_CHEAT_ONCE = 32, DM_CHEAT_ASK = 64, DM_CHEAT_HOST = 128, DM_CHEAT_WEAK = 256 };   // ONCE: a "set" cheat; HOST: a never-decrease run by this host only
 int dm_cheat_flags_at(int i);         // DM_CHEAT_* of entry i
@@ -266,7 +266,7 @@ void dm_cheats_exit(void);            // a clean exit (hle_lifecycle.c, atexit):
 // Graphics lifecycle (hle_nvn.c): on=1 suspends (afterwards submit / present block, and in-flight GPU work is drained before returning), on=0 resumes; called by the iOS front end when entering and leaving the background
 void dm_gfx_suspend(int on);
 void dm_movie_hold(int on);   // hle_movie.c: the game is held (background, pause menu); the time held is no movie decoder's idle time (md_tail)
-void dm_gfx_enter(void); void dm_gfx_leave(void);   // hle_nvn.c: the gate dm_gfx_suspend closes, for graphics layers other than NVN (dm/gfx/vk)
+void dm_gfx_enter(void); void dm_gfx_leave(void);   // hle_nvn.c: the gate dm_gfx_suspend closes, for graphics layers other than NVN (engine/gfx/vk)
 void dm_gfx_shot_at(long k, const char *path);
 void dm_shot_written(const char *path, int ok);   // The graphics side finished writing a screenshot to disk (diag.c: DM_TICK_HOLD=E:SHOT unfreezes on this)
 void dm_host_shutdown(const char *why);   // Graceful exit (crash.c): stop background threads and audio, drain graphics, then _exit(0); used by SIGTERM and the iOS App termination callback   // graphics side: screenshot of the k-th frame after the current presented frame (nvn_mtl.m)

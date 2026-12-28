@@ -9,7 +9,7 @@ DRIVER = '''import json, os, pathlib, shutil, stat, sys
 sys.path.insert(0, {root!r})
 sys.frozen = {frozen!r}; sys.executable = {exe!r}; sys.platform = {plat!r}
 from porter import paths
-print(json.dumps({{'REPO': str(paths.REPO), 'NXNATIVE': str(paths.NXNATIVE)}}))
+print(json.dumps({{'REPO': str(paths.REPO), 'SRC': str(paths.SRC)}}))
 '''
 
 
@@ -35,8 +35,8 @@ class Engine(unittest.TestCase):
         if mac: exe = self.tmp / 'nx2android.app/Contents/MacOS' / EXE; res = self.tmp / 'nx2android.app/Contents/Resources'
         else: exe = self.tmp / 'nx2android' / EXE; res = exe.parent
         exe.parent.mkdir(parents=True); exe.write_bytes(b'')
-        (res / 'nxnative/dm/games').mkdir(parents=True); (res / 'nxnative/scripts').mkdir()
-        (res / 'nxnative/dm/games/x.tsv').write_text('key\tvalue\n'); (res / 'nxnative/scripts/a.py').write_text('print(1)\n')
+        (res / 'src/engine/games').mkdir(parents=True); (res / 'src/porttools').mkdir()
+        (res / 'src/engine/games/x.tsv').write_text('key\tvalue\n'); (res / 'src/porttools/a.py').write_text('print(1)\n')
         if eid: (res / 'ENGINE').write_text(eid + '\n')
         for r, ds, fs in os.walk(self.tmp / ('nx2android.app' if mac else 'nx2android'), topdown=False):
             for n in fs + ([] if os.name == 'nt' else ds):   # Windows: the read-only attribute is for files only
@@ -57,50 +57,50 @@ class Engine(unittest.TestCase):
     def test_macos_layout(self):
         exe, res = self.bundle(mac=True); before = listing(res)
         r = self.start(exe, mac=True)
-        nx = self.home / 'engine/abc123/nxnative'
+        nx = self.home / 'engine/abc123/src'
         self.assertEqual(Path(r['REPO']), res)
-        self.assertEqual(Path(r['NXNATIVE']), nx)
-        self.assertTrue((nx / 'dm/games/x.tsv').is_file() and (nx / 'scripts/a.py').is_file())
-        (nx / 'dm/new.txt').write_text('obj/ goes here')   # the copy is writable
+        self.assertEqual(Path(r['SRC']), nx)
+        self.assertTrue((nx / 'engine/games/x.tsv').is_file() and (nx / 'porttools/a.py').is_file())
+        (nx / 'engine/new.txt').write_text('obj/ goes here')   # the copy is writable
         self.assertEqual(listing(res), before)
 
     def test_plain_layout(self):
         exe, res = self.bundle(mac=False); before = listing(res)
         r = self.start(exe, mac=False)
         self.assertEqual(Path(r['REPO']), res)
-        self.assertEqual(Path(r['NXNATIVE']), self.home / 'engine/abc123/nxnative')
-        (Path(r['NXNATIVE']) / 'dm/new.txt').write_text('x')
+        self.assertEqual(Path(r['SRC']), self.home / 'engine/abc123/src')
+        (Path(r['SRC']) / 'engine/new.txt').write_text('x')
         self.assertEqual(listing(res), before)
 
     def test_checkout_unchanged(self):
         r = self.start(frozen=False)
-        self.assertEqual(Path(r['NXNATIVE']), ROOT / 'nxnative')
+        self.assertEqual(Path(r['SRC']), ROOT)
         self.assertFalse((self.home / 'engine').exists())
 
     def test_missing_engine_id(self):
         exe, res = self.bundle(mac=True, eid=None)
         r = self.start(exe, mac=True)
-        self.assertEqual(Path(r['NXNATIVE']), res / 'nxnative')
+        self.assertEqual(Path(r['SRC']), res / 'src')
         self.assertFalse((self.home / 'engine').exists())
 
     def test_prunes_other_versions(self):
         exe, _ = self.bundle(mac=True)
-        (self.home / 'engine/old999/nxnative').mkdir(parents=True); (self.home / 'engine/abc123.tmp-1').mkdir()
+        (self.home / 'engine/old999/src').mkdir(parents=True); (self.home / 'engine/abc123.tmp-1').mkdir()
         self.start(exe, mac=True)
         self.assertEqual(sorted(p.name for p in (self.home / 'engine').iterdir()), ['abc123', 'abc123.tmp-1'])   # another porter may still be copying
 
-    def test_replaces_copy_without_nxnative(self):   # WR-03: a part-deleted copy no longer blocks every start
+    def test_replaces_copy_without_src(self):   # WR-03: a part-deleted copy no longer blocks every start
         exe, _ = self.bundle(mac=True)
         (self.home / 'engine/abc123').mkdir(parents=True); (self.home / 'engine/abc123/stray.txt').write_text('x')
         r = self.start(exe, mac=True)
-        self.assertEqual(Path(r['NXNATIVE']), self.home / 'engine/abc123/nxnative')
-        self.assertTrue((self.home / 'engine/abc123/nxnative/dm/games/x.tsv').is_file())
+        self.assertEqual(Path(r['SRC']), self.home / 'engine/abc123/src')
+        self.assertTrue((self.home / 'engine/abc123/src/engine/games/x.tsv').is_file())
         self.assertEqual([p.name for p in (self.home / 'engine').iterdir()], ['abc123'])
 
     @unittest.skipIf(os.name == 'nt' or os.geteuid() == 0, 'needs a file the copy cannot read (POSIX, not root)')
     def test_failed_copy_says_why_and_cleans_up(self):   # WR-03
         exe, res = self.bundle(mac=True)
-        os.chmod(res / 'nxnative/scripts', 0o755); os.chmod(res / 'nxnative/scripts/a.py', 0)
+        os.chmod(res / 'src/porttools', 0o755); os.chmod(res / 'src/porttools/a.py', 0)
         p = self.start(exe, mac=True, wait=False); _, err = p.communicate(timeout=120)
         self.assertNotEqual(p.returncode, 0)
         self.assertIn('[RED] could not copy the engine to', err)
@@ -110,14 +110,14 @@ class Engine(unittest.TestCase):
         exe, _ = self.bundle(mac=True)
         ps = [self.start(exe, mac=True, wait=False) for _ in range(3)]
         rs = [self.result(p) for p in ps]
-        self.assertEqual({r['NXNATIVE'] for r in rs}, {str(self.home / 'engine/abc123/nxnative')})
+        self.assertEqual({r['SRC'] for r in rs}, {str(self.home / 'engine/abc123/src')})
         self.assertEqual([p.name for p in (self.home / 'engine').iterdir()], ['abc123'])
-        self.assertTrue((self.home / 'engine/abc123/nxnative/dm/games/x.tsv').is_file())
+        self.assertTrue((self.home / 'engine/abc123/src/engine/games/x.tsv').is_file())
 
     def test_second_start_reuses(self):
         exe, _ = self.bundle(mac=True)
-        nx = self.home / 'engine/abc123/nxnative'
-        self.start(exe, mac=True); (nx / 'dm/obj.txt').write_text('built')
+        nx = self.home / 'engine/abc123/src'
+        self.start(exe, mac=True); (nx / 'engine/obj.txt').write_text('built')
         before = sorted((str(p), p.stat().st_mtime_ns, p.stat().st_ino) for p in nx.rglob('*'))
         self.start(exe, mac=True)
         self.assertEqual(sorted((str(p), p.stat().st_mtime_ns, p.stat().st_ino) for p in nx.rglob('*')), before)

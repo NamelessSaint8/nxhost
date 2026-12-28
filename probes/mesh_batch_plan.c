@@ -29,7 +29,7 @@ int prog_key(const prog_t *p,unsigned i,uint8_t out[8]) {
 int vk_shader_stage(uint64_t key) { return key==1?7:key==2?6:key==3?1:key==4?0:-1; }
 int prog_stage(const prog_t *p,unsigned i) { return vk_shader_stage(p->sd[i].data); }
 static vkshader_t *vk_shader(uint64_t key,int stage) { return key<8 && vk_shader_stage(key)==stage?&shaders[key]:NULL; }
-#include "../nxnative/dm/android/gfx_vk_mesh_batch.inc"
+#include "../engine/android/gfx_vk_mesh_batch.inc"
 
 static uint8_t commands[131072];static size_t used;static unsigned checks;
 static void check(int good,const char *name) { checks++;if(!good){fprintf(stderr,"FAIL %s\n",name);exit(1);} }

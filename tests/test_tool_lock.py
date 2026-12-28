@@ -1,4 +1,4 @@
-# dm/gfx/tools/tool_lock.py's refusals: a synthetic dmsh_chain.lock mismatch names its key in the exact [RED] sentence and returns 1, a match returns 0, and no argument is a usage error.
+# engine/gfx/tools/tool_lock.py's refusals: a synthetic dmsh_chain.lock mismatch names its key in the exact [RED] sentence and returns 1, a match returns 0, and no argument is a usage error.
 # No Xcode, .NET or brew here: tools_now (which shells out to xcrun for the Metal compilers) and xlate_source_sha (the rebuild note) are patched, so this runs on all four CI hosts, and the
 # constant the test asserts is the module's own, so the remedy a player reads cannot drift from what is checked.
 import io, sys, tempfile, unittest
@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 REPO = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(REPO / 'nxnative/dm/gfx/tools'))   # as tests/test_hosttools.py reaches the engine's tools
+sys.path.insert(0, str(REPO / 'engine/gfx/tools'))   # as tests/test_hosttools.py reaches the engine's tools
 
 import tool_lock   # noqa: E402
 

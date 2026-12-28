@@ -1,4 +1,4 @@
-# The games the tool knows: every game profile in nxnative/dm/games, and whether it has been ported to Android (its android.tsv, dm/android/tools/android_profile.py).
+# The games the tool knows: every game profile in engine/games, and whether it has been ported to Android (its android.tsv, engine/android/tools/android_profile.py).
 from dataclasses import dataclass, asdict
 import re
 

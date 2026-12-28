@@ -1,5 +1,5 @@
 // Android port: the one CoreFoundation use, a mutable pointer-keyed dictionary with no callbacks (identity keys, values not retained),
-// as an open-addressing hash table (dm/android/compat/darwin_compat.c)
+// as an open-addressing hash table (engine/android/compat/darwin_compat.c)
 #pragma once
 #include <stddef.h>
 typedef struct dm_cfdict *CFMutableDictionaryRef, *CFDictionaryRef;

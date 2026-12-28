@@ -5,7 +5,7 @@
 #   Code offsets: if the containing function has a unique identical hash in the new build → same offset within that function ("exact"); otherwise pick by instruction similarity between the nearest exact matches before / after ("near", similarity reported).
 #   Data offsets (globals): the adrp + add/ldr/str pairs in the old build that compute exactly that address are decoded at the same place in the new build when their function is an exact match; several references must agree.
 # One line per offset: old → new, method, old / new containing function; reported in red when the instruction at the new place differs (after masking) from the old one.
-# The .orig.bin files are produced by dm/tools/nso.py (the whole memory image).
+# The .orig.bin files are produced by engine/tools/nso.py (the whole memory image).
 import bisect, collections, difflib, hashlib, struct, sys
 import numpy as np
 

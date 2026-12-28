@@ -8,9 +8,9 @@ import unittest
 import zipfile
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'dm/games')); import profile_guess as pg
+sys.path.insert(0, str(REPO / 'engine/games')); import profile_guess as pg
 _had = os.environ.get('DM_GAME'); os.environ['DM_GAME'] = '01007BB017812000'   # shader_split loads a profile at import; other tests expect no default game
-sys.path.insert(0, str(REPO / 'dm/gfx/tools')); import shader_split as ss
+sys.path.insert(0, str(REPO / 'engine/gfx/tools')); import shader_split as ss
 if _had is None: del os.environ['DM_GAME']
 else: os.environ['DM_GAME'] = _had
 

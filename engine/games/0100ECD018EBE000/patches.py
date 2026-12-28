@@ -1,5 +1,5 @@
-# Paper Mario: The Thousand-Year Door (0100ECD018EBE000): the rewriter's patches of this game's own builds. dm/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
-# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in dm/tools/sdk_patches.py
+# Paper Mario: The Thousand-Year Door (0100ECD018EBE000): the rewriter's patches of this game's own builds. engine/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
+# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in engine/tools/sdk_patches.py
 from nso_asm import ADRP, B
 CUTS = {
   '0effe4af1dec3a7966b934d4a7c3d2bf': [
@@ -34,7 +34,7 @@ def frame_step(ctx):
 
 FRAME_STEP = {'0effe4af1dec3a7966b934d4a7c3d2bf': frame_step}
 
-# How general each patch is and could be (dm/tools/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'frame step floor 2 → 1 vsync, and its frame step', 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',

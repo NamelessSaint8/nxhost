@@ -1,4 +1,4 @@
-# Kingdoms of Amalur: Re-Reckoning (0100EF50132BE000): the rewriter's patches of this game's own builds. dm/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO
+# Kingdoms of Amalur: Re-Reckoning (0100EF50132BE000): the rewriter's patches of this game's own builds. engine/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO
 # build ID; CUTS as described there ("Registered patches")
 
 # Kingdoms of Amalur: Re-Reckoning 1.0.7: the GPU works through. The end of a frame (main+0x8b40b0) closes the frame's command buffer, waits for the fence of the frame before, and only then submits,
@@ -31,7 +31,7 @@ CUTS = {
   ],
 }
 
-# How general each patch is and could be (dm/tools/docs_patches.py "Binding", listed in docs/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'end of frame: the wait for the frame before moves behind the submission', 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',

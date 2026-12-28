@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 
 
-EXEC = Path(__file__).resolve().parents[1] / 'nxnative/dm/android/gfx_vk_exec.c'
+EXEC = Path(__file__).resolve().parents[1] / 'engine/android/gfx_vk_exec.c'
 
 
 class RenderLayers(unittest.TestCase):

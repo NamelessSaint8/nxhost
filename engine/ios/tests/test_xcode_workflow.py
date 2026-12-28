@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
-for folder in ('scripts', 'dm/games', 'dm/tools', 'dm/ios/tools'):
+for folder in ('porttools', 'engine/games', 'engine/tools', 'engine/ios/tools'):
     sys.path.insert(0, str(REPO / folder))
 import build_ipa_from_nsp as build
 import game
@@ -147,7 +147,7 @@ class ResourceStagingTests(unittest.TestCase):
                     arguments = ['gen_resources.py', str(ios), str(romfs), 'marker', str(shader), chain, str(aoc), str(root / 'dd'), str(chain_h)]
                     with patch.object(sys, 'argv', arguments):
                         gen_resources.main()
-                    result = subprocess.run(['bash', str(REPO / 'dm/ios/tools/stage_resources.sh')],
+                    result = subprocess.run(['bash', str(REPO / 'engine/ios/tools/stage_resources.sh')],
                                             env=environment, capture_output=True, text=True)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual((app / 'romfs/marker').read_text(), 'game')
@@ -156,32 +156,32 @@ class ResourceStagingTests(unittest.TestCase):
                     self.assertEqual((app / 'aoc/1/content').read_text(), 'dlc')
             # Quick reinstalls omit only RomFS, including removing an old bundled copy; restoring the default stages it again.
             environment['DM_COPY_ROMFS'] = 'NO'
-            result = subprocess.run(['bash', str(REPO / 'dm/ios/tools/stage_resources.sh')], env=environment, capture_output=True)
+            result = subprocess.run(['bash', str(REPO / 'engine/ios/tools/stage_resources.sh')], env=environment, capture_output=True)
             self.assertEqual(result.returncode, 0); self.assertFalse((app / 'romfs').exists())
             self.assertTrue((app / 'msl/gl/fixture.metallib').is_file()); self.assertTrue((app / 'aoc/1/content').is_file())
             environment.pop('DM_COPY_ROMFS')
-            result = subprocess.run(['bash', str(REPO / 'dm/ios/tools/stage_resources.sh')], env=environment, capture_output=True)
+            result = subprocess.run(['bash', str(REPO / 'engine/ios/tools/stage_resources.sh')], env=environment, capture_output=True)
             self.assertEqual(result.returncode, 0); self.assertEqual((app / 'romfs/marker').read_text(), 'game')
             # Sources moved to another shader chain since preparing: stop before copying anything.
             arguments = ['gen_resources.py', str(ios), str(romfs), 'marker', str(shaders / 'b-fixture'), 'b-fixture', str(aoc), str(root / 'dd'), str(chain_h)]
             with patch.object(sys, 'argv', arguments):
                 gen_resources.main()
             chain_h.write_text('#define DMSH_CHAIN "newer"\n')
-            result = subprocess.run(['bash', str(REPO / 'dm/ios/tools/stage_resources.sh')],
+            result = subprocess.run(['bash', str(REPO / 'engine/ios/tools/stage_resources.sh')],
                                     env=environment, capture_output=True, text=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('prepare the game again', result.stderr)
             self.assertEqual([p.name for p in (app / 'msl').iterdir()], ['gl'])
             # A disconnected drive fails before deleting the last good app's resources.
             (romfs / 'marker').unlink()
-            result = subprocess.run(['bash', str(REPO / 'dm/ios/tools/stage_resources.sh')],
+            result = subprocess.run(['bash', str(REPO / 'engine/ios/tools/stage_resources.sh')],
                                     env=environment, capture_output=True)
             self.assertNotEqual(result.returncode, 0)
             self.assertTrue((app / 'romfs/marker').exists())
             self.assertTrue((app / 'msl/gl/fixture.metallib').exists())
             # Unsigned IPA mode bypasses staging even without a device or mounted data.
             environment.update(DM_COPY_GAME_RESOURCES='NO', PLATFORM_NAME='iphonesimulator')
-            result = subprocess.run(['bash', str(REPO / 'dm/ios/tools/stage_resources.sh')], env=environment)
+            result = subprocess.run(['bash', str(REPO / 'engine/ios/tools/stage_resources.sh')], env=environment)
             self.assertEqual(result.returncode, 0)
 
     def test_pipeline_archive(self):   # the archive made offline goes to <App>/pso when build_ipa.sh names one, and leaves when it no longer does
@@ -198,7 +198,7 @@ class ResourceStagingTests(unittest.TestCase):
             def stage(*pso_arg):
                 with patch.object(sys, 'argv', ['gen_resources.py', str(ios), str(romfs), 'marker', str(shader), 'b-fixture', '', str(root / 'dd'), str(chain_h), *pso_arg]):
                     gen_resources.main()
-                return subprocess.run(['bash', str(REPO / 'dm/ios/tools/stage_resources.sh')], env=environment, capture_output=True, text=True)
+                return subprocess.run(['bash', str(REPO / 'engine/ios/tools/stage_resources.sh')], env=environment, capture_output=True, text=True)
             result = stage(str(pso))
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual((app / 'pso/applegpu_g18p.mtl4a').read_text(), 'archive')
@@ -216,7 +216,7 @@ class ImageStaging(unittest.TestCase):
         import romfs_image
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary).resolve(); ios = root / 'xcode'; (ios / 'Gen').mkdir(parents=True)
-            (ios / 'tools').symlink_to(REPO / 'dm/ios/tools', target_is_directory=True)
+            (ios / 'tools').symlink_to(REPO / 'engine/ios/tools', target_is_directory=True)
             (ios / 'Gen/dm.xcconfig').touch()
             source = root / 'source'; source.mkdir(); (source / 'marker').write_text('resource')
             image = root / 'RomFS.img'; romfs_image.pack(source, image)

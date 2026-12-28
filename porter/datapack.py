@@ -3,7 +3,7 @@
 #   RomFS/         the game's files (the packed version's merged RomFS)
 #   aoc/           the player's DLC, as <index>.img files or <index>/ folders
 #   program-romfs/ sibling programs' RomFS images, named <program index>.img
-#   shaders.dmsv   the Vulkan shaders (dm/android/tools/shader_vk.py)
+#   shaders.dmsv   the Vulkan shaders (engine/android/tools/shader_vk.py)
 #   guest-vulkan-shaders/ optional replacement modules for the direct Vulkan debug host
 #   vk_pipeline_seed.ppe   optional first-use pipeline states for this main build and shader bundle
 #   env.txt        host switches: the game language, the DLC folder, the profile's env rows
@@ -204,7 +204,7 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
             (tmp / GUEST_VULKAN_SHADERS / source.name).write_bytes(data)
             n += 1
             b += len(data)
-    for f in fonts:   # the shared-font stand-ins the host needs on Android (the device's own Roboto is Latin-only: a game that measures JIS text dies on it, dm/font/)
+    for f in fonts:   # the shared-font stand-ins the host needs on Android (the device's own Roboto is Latin-only: a game that measures JIS text dies on it, engine/font/)
         if Path(f).is_file(): link_or_copy(f, tmp / 'font' / Path(f).name); n += 1; b += Path(f).stat().st_size
     for name, src in (files or {}).items():
         target = tmp / name

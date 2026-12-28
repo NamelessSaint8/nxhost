@@ -1,4 +1,4 @@
-// Android port: AudioConverter (AAC → interleaved 16-bit PCM) on MediaCodec, for the SDK's movie library (dm/host/hle_movie.c md_aac), the counterpart of AudioToolbox's AAC decoder.
+// Android port: AudioConverter (AAC → interleaved 16-bit PCM) on MediaCodec, for the SDK's movie library (engine/host/hle_movie.c md_aac), the counterpart of AudioToolbox's AAC decoder.
 // Mario vs. Donkey Kong's movies (Movie/*.mp4, H.264 + AAC-LC 2 channels 48 kHz) played without sound while AudioConverterNew failed here.
 // hle_movie.c sets the AudioSpecificConfig as an MPEG-4 ES descriptor (the magic cookie, as FFmpeg's AudioToolbox decoder builds it): the decoder configuration is its DecoderSpecificInfo (tag 5),
 // handed to MediaCodec as csd-0. MediaCodec decodes asynchronously while AudioToolbox returns the PCM of the packets it was given: each fill queues the packets the input procedure gives,

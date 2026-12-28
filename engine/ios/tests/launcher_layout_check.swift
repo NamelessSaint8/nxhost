@@ -1,4 +1,4 @@
-// The Mac settings window (dm/mac/Launcher.swift), run by test_launcher_storage.py: measure the real grouped Form without creating or showing a window.
+// The Mac settings window (engine/mac/Launcher.swift), run by test_launcher_storage.py: measure the real grouped Form without creating or showing a window.
 import AppKit
 import SwiftUI
 
