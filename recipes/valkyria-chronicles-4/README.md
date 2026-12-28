@@ -5,6 +5,7 @@ This recipe rebuilds the Android port of version 1.0.0 (title `01005C600AC68000`
 ## What you need
 
 - the base game (v0) and the DLC packs you own, each as an `.nsp`, together in one folder with nothing else in it, and the `prod.keys` of your console. Decompress an `.nsz` first
+- the title ID and version in brackets in every file name, such as `Valkyria Chronicles 4 DLC [01005C600AC69001][v0].nsp`. A file named only `01005c600ac69001.nsp` can be left out of the build without an error. Subfolders are not searched
 - an Android 10 or later device with an Adreno or Xclipse GPU and about 13 GB of free space for the game, in main storage or on a microSD card. The install needs another 11 GB there while it runs
 - a Mac. The recipe has only been run on macOS
 - Python 3.14 or later, or at least 3.13.4, 3.12.11 or 3.11.13 (older ones lack a security fix and are refused), Android NDK r27c, .NET SDK 10 and Git
@@ -20,8 +21,11 @@ python3 -m venv .venv
 .venv/bin/python -m pip install --require-hashes -r requirements.txt
 .venv/bin/python -m porter tools --download
 
+.venv/bin/python -m porter inspect "/path/to/Valkyria Chronicles 4"
 .venv/bin/python -m porter port "/path/to/Valkyria Chronicles 4" -k /path/to/prod.keys -o ../valkyria-chronicles-4-release
 ```
+
+`porter inspect` lists the base game and each DLC pack it found. If a pack is missing there, fix its file name before you build.
 
 The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version of the branch; its files can then differ from the table.
 
