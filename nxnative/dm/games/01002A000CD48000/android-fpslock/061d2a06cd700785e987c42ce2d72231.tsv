@@ -1,0 +1,4 @@
+# MT Framework sMain::mMaxFps. The frame limiter reads +0x4c at main+0x1628f70.
+# The game continues to compute the simulation step from elapsed time.
+build	061d2a06cd700785e987c42ce2d72231
+MT Framework frame cap	float	0x2a5f580,0x4c	30	60	-
