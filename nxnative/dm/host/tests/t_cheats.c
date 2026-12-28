@@ -421,6 +421,7 @@ int main(void) {
              "40020000 00000000 000000FF\n" "71020000 00000001\n" "A8200400 00004358\n"   // 0xFF + 1 at width 1: truncated to 0
              "40030000 00000000 00000005\n" "74031000 00000007\n" "A8300400 00004360\n"   // 5 - 7 at width 4: 0xFFFFFFFE, truncated to 4 bytes
              "40040000 00000000 00000006\n" "78042000 00000007\n" "78044000 00000001\n" "A8400400 00004368\n"   // 6 * 7 >> 1 = 21
+             "40050000 00000001 00000000\n" "70050000 00000180\n" "A8500400 000043A0\n"   // width 0: added, not truncated
              "[Words]\n" "08000000 00004370 11111111 22222222\n"          // an 8-byte value: first word high, second low
              "40010000 00000000 00000008\n" "04010000 00004378 00000005\n"   // 0 adds its register: [main+0x4378 + r1]
              "[Trunc]\n04000000 00004000\n"                               // the value word is missing
@@ -439,6 +440,7 @@ int main(void) {
     CHECK(rd32(0x4340) == 0xFE && rd32(0x4344) == 0xFD && rd32(0x434C) == 0xFC, "6: the register address, the increment, the offset register");
     CHECK(rd32(0x4350) == 2 && rd32(0x4354) == 0, "7: a shift count of 65 shifts by 1 (the host masks it; the reference leaves it undefined)");
     CHECK(rd32(0x4358) == 0 && rd32(0x435C) == 0 && rd32(0x4360) == 0xFFFFFFFE && rd32(0x4364) == 0 && rd32(0x4368) == 21, "7: the result is truncated to the width; mul and shr");
+    CHECK(rd32(0x43A0) == 0x180 && rd32(0x43A4) == 1, "7: a width of 0 keeps all 64 bits, as the reference does");
     CHECK(rd32(0x4370) == 0x22222222 && rd32(0x4374) == 0x11111111, "0: an 8-byte value is two words, high then low, stored little-endian");
     CHECK(rd32(0x4380) == 5 && rd32(0x4378) == 0, "0: the offset register is always added");
     CHECK(dm_cheat_kind_at(at("Trunc", 0)) == 2 && strstr(dm_cheat_why_at(at("Trunc", 0)), "truncated"), "an instruction whose last word is missing marks the cheat at load");

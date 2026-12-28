@@ -406,8 +406,9 @@ static int ins_dec(cheat_t *c, const uint32_t *p, int n, ins_t *o) {
             o->x = (w >> 4) & 0xF;
             o->val = ((uint64_t)p[1] << 32) | p[2]; o->len = 3;
         } break;
-        case 7: {   // 7T0RC000 VVVVVVVV: reg[r] performs the width arithmetic with the value
-            if ((t = (w >> 24) & 0xF, !width_ok(t))) UNSUP(c, "width");
+        case 7: {   // 7T0RC000 VVVVVVVV: reg[r] performs the width arithmetic with the value. The reference cuts the result only for a width of 1, 2 or 4,
+                    // so any other keeps all 64 bits: community loops step their offset register with T = 0 (Valkyria Chronicles 4's 700A0000 00000180)
+            if ((t = (w >> 24) & 0xF, !width_ok(t))) t = 8;
             if ((o->c = (w >> 12) & 0xF) > 4) UNSUP(c, "arithmetic");   // the five legacy operations
             o->t = t; o->r = (w >> 16) & 0xF;
             if (n < 2) UNSUP(c, "truncated");
