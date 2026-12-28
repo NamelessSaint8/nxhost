@@ -28,6 +28,15 @@ static PFN_vkGetInstanceProcAddr p_vkGetInstanceProcAddr;
 vkdev_t V;
 static uint64_t g_cache_revision, g_cache_saved_revision, g_cache_hits;
 static size_t g_cache_last_size;
+#include "gfx_vk_memreport.inc"
+static memreport_t g_mr = {.mu = PTHREAD_MUTEX_INITIALIZER, .ids = {.klen = sizeof(uint64_t)}};
+static VKAPI_ATTR void VKAPI_CALL memreport_cb(const VkDeviceMemoryReportCallbackDataEXT *d, void *user) {
+    (void)user; char line[640];
+    if (d->size >= MR_BIG || d->type == VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATION_FAILED_EXT)
+        VKLOG("%sdriver memory event %d: %llu MB, %s %#llx, heap %u", d->type == VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATION_FAILED_EXT ? "[RED] " : "", (int)d->type,
+              (unsigned long long)(d->size >> 20), MR_NAMES[mr_index(d->objectType)], (unsigned long long)d->objectHandle, d->heapIndex);
+    if (memreport_event(&g_mr, d->type, d->memoryObjectId, d->size, d->objectType) && memreport_line(&g_mr, line, sizeof line) > 0) VKLOG("%s", line);
+}
 static int g_cache_save_trace, g_pace_skip_compile, g_pace_track_compile;
 static uint64_t g_submit_hitch_ns;
 pthread_mutex_t g_vk_queue_mu = PTHREAD_MUTEX_INITIALIZER;   // VkQueue access is externally synchronized: submissions and presents
@@ -307,9 +316,21 @@ void vk_init(void) {
         t->pNext = (VkBaseOutStructure *)&shading;
     }
     VkPhysicalDeviceFeatures2 enf = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, ff.pNext, en};
+    // DM_VK_MEMREPORT=1: the driver reports its device memory events, internal ones included (gfx_vk_memreport.inc)
+    VkPhysicalDeviceDeviceMemoryReportFeaturesEXT mrf = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_MEMORY_REPORT_FEATURES_EXT};
+    VkDeviceDeviceMemoryReportCreateInfoEXT mrc = {VK_STRUCTURE_TYPE_DEVICE_DEVICE_MEMORY_REPORT_CREATE_INFO_EXT, &mrf, 0, memreport_cb, NULL};
+    const char *mr_opt = getenv("DM_VK_MEMREPORT");
+    if (mr_opt && atoi(mr_opt)) {
+        if (non < 64 && has_ext(ex, ne, VK_EXT_DEVICE_MEMORY_REPORT_EXTENSION_NAME)) {
+            VkPhysicalDeviceFeatures2 query = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &mrf};
+            vkGetPhysicalDeviceFeatures2(V.pd, &query);
+        }
+        if (mrf.deviceMemoryReport) { on[non++] = VK_EXT_DEVICE_MEMORY_REPORT_EXTENSION_NAME; mrf.pNext = &enf; }
+        VKLOG("driver memory report: %s", mrf.deviceMemoryReport ? "on (a summary every 64 MB, each allocation of 16 MB or more)" : "[RED] the device has no VK_EXT_device_memory_report");
+    }
     float prio[2] = {1, 1};
     VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, V.qf, queues, prio};
-    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &enf, 0, 1, &qci, 0, NULL, non, on, NULL};
+    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, mrf.deviceMemoryReport ? (void *)&mrc : (void *)&enf, 0, 1, &qci, 0, NULL, non, on, NULL};
     VKCHK(vkCreateDevice(V.pd, &dci, NULL, &V.dev));
     vkGetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)p_vkGetInstanceProcAddr(V.inst, "vkGetDeviceProcAddr");
     if (fault[0]) g_device_fault_info = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(V.dev, "vkGetDeviceFaultInfoEXT");
