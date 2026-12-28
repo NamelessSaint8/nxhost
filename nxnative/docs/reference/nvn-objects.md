@@ -119,6 +119,13 @@ The game may also write into an NVN object directly, without an NVN call, throug
 - **Fix:** `mtl_pool_del`, `res_add_at` and `res_remove` (`nvn_mtl.m`) each have their own `@autoreleasepool`, as `defer_drain` and the memory line's count already did ([Deferred-release drain without an autorelease pool](memory.md#deferred-release-drain-without-an-autorelease-pool)).
 - **Found on:** [Ghost Trick: Phantom Detective](../../dm/games/010029B018432000/README.md): 0 buffers freed but alive with the fix; GPU allocated 1.7 GB instead of 8.3 GB 300 frames into the boot and 2.9 GB instead of 9.9 to 11.7 GB in Chapter 1, resident memory, frame times and pictures unchanged (zero-copy buffers add no memory of their own). [Pokémon Sword](../../dm/games/0100ABF008968000/README.md): 8 to 0 at the title after 90 s. Earlier Mac logs show the count in most games, growing with play: Animal Crossing: New Horizons 3,113 after 27,900 frames, Pokémon Sword 2,050, Super Smash Bros. Ultimate 1,279, Pokémon Legends: Z-A 932 (small pools there: 100 to 300 MB).
 
+### A memory pool freed while an old texture slot names it
+
+- **Symptom:** a 32-bit game stops with `NVN memory pool … still has 1 live users` and `nvnMemoryPoolFinalize could not marshal`.
+- **Cause:** the 32-bit host counts every texture slot (`nvnTexturePoolRegisterTexture`) as a user of the memory pool its texture lies in, and refused to finalize a pool with users. A game may free the texture and its memory and leave the slot as it is, as long as no draw uses it.
+- **Fix:** `MEMORY_POOL_FINALIZE` empties the slots that name the pool first (`clear_texture_descriptors` in `host/aarch32/aarch32_nvn.c`). Live buffers and textures in the pool still count. `t_aarch32_nvn` frees a pool under such a slot.
+- **Found on:** [Ni no Kuni: Wrath of the White Witch](../../dm/games/0100E5600D446000/README.md): slot 8246, at frame 437 on the way to the title. The check came in on 2026-12-10 (`8e6f7a25`).
+
 ### Finalized textures kept by registered descriptor views
 
 - **Symptom:** GPU and resident memory keep growing during texture streaming while pool, residency and serial-object counts stay nearly flat, with no freed pool buffers alive.

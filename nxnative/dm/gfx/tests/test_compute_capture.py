@@ -83,6 +83,34 @@ class RawGuard(unittest.TestCase):
             subprocess.run(['spirv-val','--target-env','vulkan1.2',str(target)],check=True,capture_output=True)
             self.assertEqual(gmem_cache_spv.cache_lookup(original,0,require_mixed=True,map_log2=13),(original,0))
 
+    def test_lookup_cache_accepts_a_branching_search_only_when_it_is_closed(self):
+        # glslang gives a native mesh program's helper short-circuit compares (Ocarina of Time: all 27 mesh shaders).
+        import gmem_cache_spv
+        import make_lookup_cache_proof
+        with tempfile.TemporaryDirectory() as directory:
+            folder=Path(directory)
+            make_lookup_cache_proof.build(folder,13,short_circuit=True)
+            binary=(folder/'baseline.spv').read_bytes()
+            cached,count=gmem_cache_spv.cache_lookup(binary,0,map_log2=13)
+            self.assertEqual(count,1)
+            self.assertEqual(cached,(folder/'cached.spv').read_bytes())
+            subprocess.run(['spirv-val','--target-env','vulkan1.2',str(folder/'cached.spv')],check=True,capture_output=True)
+            self.assertEqual(gmem_cache_spv.cache_lookup(cached,0,map_log2=13),(cached,0))
+            source=(folder/'proof.comp').read_text()
+            compare='bool below=sh<hi||(sh==hi&&sl<=lo);'
+            for change,refusal in (
+                    (lambda s:s.replace(compare,'if(sl==0xdeadbeefu)return 0u;'+compare,1),'not a closed binary search'),
+                    (lambda s:s.replace('uint raw_read(','uint seen;uint raw_read(').replace(compare,'seen=sl;'+compare,1),
+                     'stores outside its own locals'),
+                    (lambda s:s.replace('return Word(address+delta).value;','return Word(address+delta).value+uint(index&0);'),
+                     'a local the cached path does not write')):
+                text=change(source);self.assertNotEqual(text,source)
+                path=folder/'variant.comp';path.write_text(text);target=folder/'variant.spv'
+                subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',str(path),'-o',str(target)],
+                               check=True,capture_output=True)
+                with self.assertRaisesRegex(ValueError,refusal):
+                    gmem_cache_spv.cache_lookup(target.read_bytes(),0,map_log2=13)
+
     def test_direct_sparse_load_keeps_other_memory_operations(self):
         import gmem_cache_spv
         import hmma_spv

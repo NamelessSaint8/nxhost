@@ -292,10 +292,13 @@ dispatch, and publication separately using GPU timestamps.
 `cache_raw_lookup.py INPUT OUTPUT` applies the generic last-pool lookup cache.
 It changes no arithmetic, checks both guest range bounds on every hit and retains
 the original full search on misses. The build enables it for recognized mixed
-raw-read/write helpers; the diagnostic can also exercise a read-only fixture.
+raw-read/write helpers and for native mesh programs' read-only helpers; the
+diagnostic can also exercise a read-only fixture.
 `make_lookup_cache_proof.py OUT` creates an independent two-pool integer reference
 covering repeated hits, pool switching, an exact end boundary, null pointers and
-whole-pool canaries. Run both generated `*.guard.spv` variants with reset
+whole-pool canaries. `--short-circuit` writes the compares with `||` and `&&`,
+the branching form glslang gives a native mesh program's helper. Run both
+generated `*.guard.spv` variants with reset
 repetitions and ordinary/imported allocations. Cache hits are per invocation,
 and entry zero starts empty. Guarded timing can predict the wrong direction of
 a performance change, so verify the uninstrumented full game before selection.

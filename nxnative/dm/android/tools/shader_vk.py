@@ -9,7 +9,7 @@
 # Bundle (read by dm/android/gfx_vk_shader.c): "DMSV", u32 version, u32 count, then the key-sorted index and payloads.
 # Each entry holds a u64 key, u32 stage, SPIR-V offset and u32 length, reflection offset and u32 length, and u32 flags.
 # Version 1 has u32 offsets. Version 2 has u64 offsets for bundles of 4 GiB or more.
-import argparse, collections, concurrent.futures as cf, hashlib, json, os, re, struct, subprocess, sys, tempfile
+import argparse, collections, collections.abc, concurrent.futures as cf, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -25,6 +25,9 @@ import texture_expr   # noqa: E402
 import shadow_pool   # noqa: E402
 import ampere_attribute_bridge   # noqa: E402
 import layer_index_spv   # noqa: E402
+import nvn2_ubo_handles   # noqa: E402
+import not_compare_spv   # noqa: E402
+import lane_reduce_spv   # noqa: E402
 
 ap = argparse.ArgumentParser()
 ap.add_argument('pkg'); ap.add_argument('out')
@@ -35,6 +38,7 @@ ap.add_argument('--capture', help='a folder of shaders captured at run time on t
 ap.add_argument('--xlate', help="the translator (dmsh_xlate.dll) to run (default: the iOS chain's dm/gfx/tools/dmsh_xlate_bin; the porter builds one from the in-repo source)")
 ap.add_argument('--virtual-atlas', action='store_true', help='opt-in checked 2D-array atlas sampling, including fragment implicit LOD and queries; unsupported accesses fail')
 ap.add_argument('--ampere-attribute-bridge', action='store_true', help='carry NVN2 raw per-vertex attributes through a Vulkan geometry stage')
+ap.add_argument('--nvn2-ubo-handles', action='store_true', help='NVN2: resolve fixed compute-pool handles through their uniform-buffer bindings, and read the 1D fetches of graphics handles in the uniform buffer as texel buffers')
 ap.add_argument('--indexed-gmem-map', action='store_true', help='try bounds-checked host address buckets before the raw pool search')
 ap.add_argument('--sparse-load-ir', action='store_true', help='lower verified read-only sparse bindings without recompiling the rest of the shader')
 ap.add_argument('--optimize-large', action='store_true', help='optimize large translated SPIR-V modules while retaining their bindings and stage interfaces')
@@ -52,25 +56,47 @@ def records(d):
     r = [m.start() for m in re.finditer(b'BTCDBTCD', d)]
     return [d[x:(r[k + 1] if k + 1 < len(r) else len(d))] for k, x in enumerate(r)]
 
+class BundleWriter:
+    """Writes a DMSV bundle without holding its payloads: add() appends each entry's SPIR-V and reflection to a temporary file beside the bundle and keeps
+    only the index; close() writes the header and the key-sorted index, copies the payloads after them and returns the bundle's size. Ocarina of Time's
+    full cook (52,417 shaders, 4.9 GB) held every payload until the end. shortcut: the bundle's size is on disk twice while close() copies, until it is closed."""
+    def __init__(self, path):
+        self.path, self.index = Path(path), []
+        self.payloads = tempfile.TemporaryFile(dir=self.path.resolve().parent)
+    def add(self, key, stage, spv, refl, flags):
+        offset = self.payloads.tell(); self.payloads.write(spv); self.payloads.write(refl)
+        self.index.append((key, stage, offset, len(spv), len(refl), flags))
+    def close(self):
+        self.index.sort(key=lambda e: e[0])
+        size = self.payloads.tell()
+        version = 1 if 12 + DMSV_ENTRY_V1.size * len(self.index) + size < DMSV_V1_LIMIT else 2
+        fmt = DMSV_ENTRY_V1 if version == 1 else DMSV_ENTRY_V2
+        start = 12 + fmt.size * len(self.index)
+        with open(self.path, 'wb') as f:
+            f.write(struct.pack('<4sII', b'DMSV', version, len(self.index)))
+            for key, stage, offset, spv_len, refl_len, flags in self.index:
+                f.write(fmt.pack(key, stage, start + offset, spv_len, start + offset + spv_len, refl_len, flags))
+            self.payloads.seek(0); shutil.copyfileobj(self.payloads, f, 16 << 20)
+        self.payloads.close()
+        return start + size
+
 def write_bundle(path, entries):
     """Write a DMSV bundle from entries already sorted by key and return its size."""
-    payload_size = sum(len(spv) + len(refl) for _, _, spv, refl, _ in entries)
-    version = 1 if 12 + DMSV_ENTRY_V1.size * len(entries) + payload_size < DMSV_V1_LIMIT else 2
-    fmt = DMSV_ENTRY_V1 if version == 1 else DMSV_ENTRY_V2
-    hdr = struct.pack('<4sII', b'DMSV', version, len(entries))
-    table = bytearray(fmt.size * len(entries))
-    offset = len(hdr) + len(table)
-    for i, (key, stage, spv, refl, flags) in enumerate(entries):
-        reflection_offset = offset + len(spv)
-        fmt.pack_into(table, i * fmt.size, key, stage, offset, len(spv), reflection_offset, len(refl), flags)
-        offset = reflection_offset + len(refl)
-    with open(path, 'wb') as f:
-        f.write(hdr)
-        f.write(table)
-        for _, _, spv, refl, _ in entries:
-            f.write(spv)
-            f.write(refl)
-    return offset
+    bundle = BundleWriter(path)
+    for entry in entries: bundle.add(*entry)
+    return bundle.close()
+
+class SpvFiles(collections.abc.MutableMapping):
+    """SPIR-V by key, one file each in a folder instead of in memory (a full cook's passes held every module: Ocarina of Time, 7.6 GB). The value of a key
+    is the last one set; delete or pop removes its file."""
+    def __init__(self, folder): self.folder, self.paths = Path(folder), {}
+    def __getitem__(self, k): return self.paths[k].read_bytes()
+    def __setitem__(self, k, v):
+        p = self.folder / (k + '.cur.spv'); p.write_bytes(v); self.paths[k] = p
+    def __delitem__(self, k): self.paths.pop(k).unlink(missing_ok=True)
+    def __contains__(self, k): return k in self.paths   # without this, MutableMapping reads the file to answer
+    def __iter__(self): return iter(self.paths)
+    def __len__(self): return len(self.paths)
 
 def vertex_base_instance(binary):
     """Use the actual draw's base instance for reads of NVN's c0 + 0x644."""
@@ -127,7 +153,8 @@ def captured(d):
         if hashlib.sha256(key_control + code).hexdigest()[:16] != nm[:16]: print(f'[RED] capture {nm}: its content does not hash to its name', flush=True); continue
         st = 'cs' if code[:4] == bytes.fromhex('79563412') else SPH_STAGE.get(struct.unpack_from('<I', code, 0x30)[0] >> 10 & 0xf) if code[:4] == bytes.fromhex('78563412') and len(code) > 0x80 else None
         if dmsh_ampere.is_nvn2(ctl):
-            native = dmsh_nvn2_mesh.metadata(ctl, code)
+            try: native = dmsh_nvn2_mesh.metadata(ctl, code)
+            except ValueError as e: print(f'[RED] capture {nm}: {e}', flush=True); continue   # one refused capture (Ocarina of Time: non-triangle mesh output) used to end the whole run, porter's re-port included
             st = 'cs' if native or len(ctl) > 0x56 and ctl[0x56] == 5 else SPH_STAGE.get(struct.unpack_from('<I', code)[0] >> 10 & 0xf) if len(code) >= 4 else None
         if not st: print(f'[RED] capture {nm}: no stage in its code area header', flush=True); continue
         rec = bytearray(b'BTCDBTCD' + bytes(0x30)); struct.pack_into('<2I', rec, 0x28, len(ctl), len(code)); rec += code + ctl
@@ -353,6 +380,22 @@ def optimize_spirv(source, target):
     subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(target)], check=True, capture_output=True, timeout=60)
     if spirv_bindings(source.read_bytes()) != spirv_bindings(target.read_bytes()):
         raise ValueError('optimizer changed shader reflection')
+
+def trim_geometry_distances(spvs, stages, skip=()):
+    """Drop the clip and cull distances no geometry shader instruction touches from its gl_in and output blocks; returns how many shaders changed.
+
+    The translator declares eight clip and one cull distance in every per-vertex block. The runtime removes the unused ones from the vertex stage at load
+    (gfx_vk_spv_limits.inc), and a geometry stage that still declares them in gl_in then misbehaves on the Adreno 840: Stellar Blade's point-light shadow
+    pass (17 draws into a 512x512 cube) let triangles through its own per-face cull as sheets across whole faces, 400 ms of GPU time a pass and a lost
+    device; 8 ms with gl_in trimmed and every instruction of the shader unchanged. 121 of that game's 122 geometry shaders carry the slots.
+    """
+    trimmed = 0
+    for k in spvs:
+        if stages[k] != 'gs' or k in skip: continue
+        try: spvs[k] = layer_index_spv.trim_per_vertex(spvs[k], 'gs'); trimmed += 1
+        except ValueError as error:   # distances the shader really uses stay; any other shape is reported, because it keeps the slow path
+            if 'in use' not in str(error): print(f'[RED] {k} (gs): unused clip and cull distances not trimmed: {error}', flush=True)
+    return trimmed
 
 # Handle decoding: as dmsh_build.py decode_tex / decode_ubo_tex / reflect (names: <stage>_t<type>_cb<slot>_<handle>, <stage>_c<n>, <stage>_s<n>, <stage>_i…)
 TEX_BASE, IMG_BASE, IMG_SLOTS, SEPTEX_BASE, SEPTEX_SLOT0, SAMP_BASE = 0x20, 0x120, 8, 0x168, 128, 0x568
@@ -617,6 +660,9 @@ def main():
     keys = [k for k in keys if k in jobs]
     for job in jobs.values():
         job['wide_gmem_map'] = True
+        job['uniform_image_handles'] = True
+        if a.nvn2_ubo_handles and job.get('arch') == 'sm86':
+            job['ubo_handles' if job['stage'] == 'cs' else 'ubo_texel_buffers'] = True
         if a.indexed_gmem_map:
             job['indexed_gmem_map'] = True
         if a.ampere_attribute_bridge and job.get('arch') == 'sm86' and job['stage'] == 'ps':
@@ -638,8 +684,8 @@ def main():
     for r in rs:
         for ln in r.stderr.splitlines():
             if ln.strip(): errs[ln.strip()[:120]] += 1
-    entries, fails = [], collections.Counter()
-    spvs, virtual_bindings = {}, {}
+    bundle, fails = BundleWriter(a.out), collections.Counter()
+    spvs, virtual_bindings = SpvFiles(w), {}
     raw_spv = {k: translated / (k + '.spv') for k in keys if (translated / (k + '.spv')).is_file()}
     if a.optimize_large:
         large = [k for k, path in raw_spv.items() if path.stat().st_size >= 256 << 10]
@@ -755,12 +801,19 @@ def main():
         except ValueError as error:
             raise SystemExit(f'[RED] {k} ({stage}): {error}') from error
         print(f'{k}: carry layer varying {location}.{component} as a numeric float', flush=True)
-    expression_blobs, expression_offsets = {}, {}
+    trimmed = trim_geometry_distances(spvs, stages, layer_rules)   # the layer rules above trimmed theirs already
+    if trimmed: print(f'trimmed unused clip and cull distances from {trimmed} geometry shaders', flush=True)
+    expression_blobs, expression_offsets, unread = {}, {}, {}
     for k in list(spvs):
         res_path=translated/(k+'.res.json')
         res=json.loads(res_path.read_text()) if res_path.exists() else {}
+        # The translator removes a read whose handle it cannot trace and only notes it: two such reads took green and blue out of Stellar Blade's light on hair, unseen for weeks
+        if n := sum('Failed to find handle source' in note for note in res.get('notes', ())): unread[k] = n
         resources={b['binding']:classify(stages[k],b,res) for b in spirv_bindings(spvs[k])[0]}
         try:
+            if a.nvn2_ubo_handles and jobs[k].get('arch') == 'sm86' and stages[k] == 'cs':
+                spvs[k] = nvn2_ubo_handles.lower(spvs[k], resources, c1s[k])
+                resources = {b['binding']: classify(stages[k], b, res) for b in spirv_bindings(spvs[k])[0]}
             writable=any(x['flags']&1 for x in res.get('sbufs',[]))
             try:
                 lowered,recipes=texture_expr.lower(spvs[k],resources,writable)
@@ -786,6 +839,7 @@ def main():
                     fails['atlas wrap: '+str(error)] += 1
                     print(f'[RED] {k}: atlas wrap rejected ({error})', flush=True)
                     del spvs[k]
+    negations = negated = walks = 0
     for k in keys:
         if k not in spvs: continue
         spv = formatless_image_capabilities(spvs.pop(k))[0]; res_p = translated / (k + '.res.json')
@@ -821,12 +875,20 @@ def main():
             for target in stores + loads:
                 target['sparse_store'] = True
         wide_gmem = res.get('wide_gmem_map', False) and any(b['kind']=='gmem_map' for b in cl)
-        if st=='cs':
+        # Compute: helpers that read and write. Vertex, pixel and native mesh: read-only helpers (glslang compiles a mesh
+        # helper with branches). Ocarina of Time on the Adreno 840: eight mesh shaders 13.55 -> 5.22 ms a frame,
+        # 19.1 -> 22.8 fps; the pixel shaders of its 128x128 environment faces make 253 lookups a fragment, and a face
+        # went 15.9 -> 6.4 ms. A helper the tool cannot prove closed keeps its uncached module.
+        if st in ('vs','ps','cs','ms'):
             import gmem_cache_spv
             for binding in cl:
                 if binding['kind']=='gmem_map':
-                    cached,count=gmem_cache_spv.cache_lookup(spv,binding['binding'],require_mixed=True,
-                                                            map_log2=13 if wide_gmem else 12)
+                    try:
+                        cached,count=gmem_cache_spv.cache_lookup(spv,binding['binding'],require_mixed=st=='cs',
+                                                                map_log2=13 if wide_gmem else 12)
+                    except ValueError as error:
+                        if st=='cs': raise
+                        print(f'{k}: raw pool lookups left uncached ({error})',flush=True);continue
                     if count:
                         checked=Path(w)/(k+'.gmem-cache.spv');checked.write_bytes(cached)
                         subprocess.run(['spirv-val','--target-env','vulkan1.2',str(checked)],check=True,capture_output=True)
@@ -837,6 +899,11 @@ def main():
         if st in ('ts', 'ms') and any(e['kind'] == '?' for e in cl):
             raise ValueError(f'{k}: unclassified native task/mesh bindings: {cl}')
         for e in cl: kinds_all[e['kind']] += 1
+        # After the last rebuild of a module (atlas wrap, sparse access, pool lookups), so that none brings the shape back, and before its reflection is read.
+        # Not validated per module: the rewrite puts one instruction in another's place with the same result, and the 1,035 changed modules of a 1,513 sample
+        # of Stellar Blade's all pass spirv-val.
+        spv, flipped = not_compare_spv.lower(spv); negations += flipped; negated += bool(flipped)
+        spv, reduced = lane_reduce_spv.lower(spv); walks += reduced
         # header words 2-4: a compute shader's local size; a vertex shader's input locations (all, signed int, unsigned int); a pixel shader's output locations
         hdr3 = (local or jobs[k].get('local') or [1, 1, 1]) if st in ('cs', 'ts', 'ms') else io[1] if st == 'vs' else io[3] if st == 'ps' else [0, 0, 0]
         info = jobs[k].get('nvn2_mesh')
@@ -853,10 +920,12 @@ def main():
             fails[f'reflection does not fit the bundle ABI: {e}'] += 1
             print(f'[RED] {k}: reflection does not fit the bundle ABI ({e})', flush=True)
             continue
-        entries.append((int(k, 16), STAGES[st], spv, refl, flags))
-    entries.sort(key=lambda e: e[0])
-    size = write_bundle(a.out, entries)
-    print(f'{len(entries)} of {len(keys)} shaders → {a.out} ({size / 2**20:.1f} MB); failed: {dict(fails)}; unparseable: {dict(unparseable)}; binding kinds: {dict(kinds_all)}')
+        bundle.add(int(k, 16), STAGES[st], spv, refl, flags)
+    if unread: print(f'[RED] {sum(unread.values())} texture reads of {len(unread)} shaders have no handle the translator can trace and read 0: {" ".join(sorted(unread)[:20])}', flush=True)
+    if negated: print(f'negations of a shared compare written as the opposite compare: {negations} in {negated} shaders', flush=True)
+    if walks: print(f'lane walks written as clustered subgroup operations: {walks}', flush=True)
+    size = bundle.close()
+    print(f'{len(bundle.index)} of {len(keys)} shaders → {a.out} ({size / 2**20:.1f} MB); failed: {dict(fails)}; unparseable: {dict(unparseable)}; binding kinds: {dict(kinds_all)}')
     for e, n in errs.most_common(8): print(f'  translator: {n:5d}  {e}')
 
 if __name__ == '__main__': main()

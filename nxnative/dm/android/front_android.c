@@ -196,8 +196,10 @@ int dm_opmode(void); void dm_set_opmode(int m);   // hle_oe.c: 0 handheld, 1 doc
 static void apply_frame_rate_choice(int rate60) {
     void nvn_present_set_display(int display);
     void dm_fps_lock_set_imported_target(int target);
+    void dm_fps_state_choose(int target);   // loader.c: a game with frame step stubs steps by the host's vsyncs, capped at this
     nvn_present_set_display(rate60);
     dm_fps_lock_set_imported_target(rate60 ? 60 : 30);
+    dm_fps_state_choose(rate60 ? 60 : 30);
 }
 static void settings_load(void) {
     char p[600]; snprintf(p, sizeof p, "%s/settings.txt", g_root); FILE *f = fopen(p, "r"); char line[128];
@@ -248,6 +250,33 @@ static void go_foreground(void) {
 static void on_pause(ANativeActivity *a) { (void)a; go_background(); }
 static void on_resume(ANativeActivity *a) { (void)a; go_foreground(); }
 static void on_destroy(ANativeActivity *a) { (void)a; dm_cheats_exit(); _exit(0); }   // one game per process
+
+// A microSD card dozes: on the Legion Y700 a 4 KB read after 3 s or more of idle took 0.66-0.82 s (19-60 ms after 2 s or less), and the
+// data pack, the mapped shader bundle and an adopted app's private files all live on it. Ocarina of Time stalled 0.8-1 s once or more a
+// session on such reads. While the game is in front, read 4 KB of the data pack every 0.5 s with O_DIRECT, which always reaches the card.
+// It was a normal read every 1.5 s, and Big Buck Hunter still stopped for 0.4-0.75 s up to three times in a hunt when its main thread read
+// 60 KB of an asset bundle: 3 of 8 reads after 1.5 s of idle took 0.67-0.70 s (none of 24 after 1 s or less), and a block trace showed only
+// 953 of 1,500 normal reads at the card (1,500 of 1,500 direct ones): the card is mounted over FUSE, and dropping a page there leaves it in
+// the cache below. DM_STORAGE_KEEPAWAKE=0 turns it off (read each time, so a ctl.txt env line works live).
+static void *storage_keepawake(void *a) {
+    int fd = (int)(intptr_t)a; off_t pages = lseek(fd, 0, SEEK_END) / 4096; static char buf[4096] __attribute__((aligned(4096))); uint64_t x = 0x9e3779b97f4a7c15ull;
+    for (;;) {
+        usleep(500000);
+        const char *e = getenv("DM_STORAGE_KEEPAWAKE");
+        if (atomic_load(&g_bg) || (e && !atoi(e))) continue;
+        x ^= x << 13; x ^= x >> 7; x ^= x << 17; off_t at = (off_t)(x % (uint64_t)pages) * 4096;
+        posix_fadvise(fd, at, 4096, POSIX_FADV_DONTNEED);   // for a card that refuses O_DIRECT
+        if (pread(fd, buf, sizeof buf, at) < 0) { LOG("[RED] storage keep-awake: read failed (%s), stopped", strerror(errno)); close(fd); return NULL; }
+    }
+}
+static void storage_keepawake_start(void) {
+    if (!strncmp(g_root, "/storage/emulated/", 18) || !strncmp(g_root, "/data/", 6)) return;   // internal flash does not doze
+    const char *names[] = {"RomFS.img", "shaders.dmsv"}; char p[600]; int fd = -1;
+    for (int i = 0; i < 4 && fd < 0; i++) { snprintf(p, sizeof p, "%s/%s", g_root, names[i / 2]); fd = open(p, O_RDONLY | O_CLOEXEC | (i & 1 ? 0 : O_DIRECT)); }
+    if (fd < 0 || lseek(fd, 0, SEEK_END) < 4096) { if (fd >= 0) close(fd); LOG("storage keep-awake: no data file to read in %s", g_root); return; }
+    pthread_t t; if (pthread_create(&t, NULL, storage_keepawake, (void *)(intptr_t)fd)) { close(fd); return; }
+    pthread_detach(t); LOG("storage keep-awake: 4 KB of %s every 0.5 s while in front", p);
+}
 
 // ---- input ----
 static pthread_mutex_t g_queue_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1165,6 +1194,21 @@ done:
     (*e)->PopLocalFrame(e, NULL);
 }
 
+// The gesture bar goes too, not only the status bar: while it shows, Android samples the picture behind it every 100 ms (the compositor's RegionSampling
+// thread), a graphics job that cuts into the game's each time, and in Stellar Blade on the Adreno 840 the GPU hung on one for 270 ms until the driver
+// restarted it. A swipe from the edge brings the bars back for a moment (sticky). The older call serves every Android version from 10 on.
+static void hide_system_bars(ANativeActivity *act) {
+    JNIEnv *e = act->env; jobject window = NULL, view = NULL; jmethodID m;
+    if ((*e)->PushLocalFrame(e, 8) < 0) { jx(e); return; }
+    m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, act->clazz), "getWindow", "()Landroid/view/Window;");
+    if (!jx(e)) window = (*e)->CallObjectMethod(e, act->clazz, m);
+    if (!jx(e) && window) { m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, window), "getDecorView", "()Landroid/view/View;"); if (!jx(e)) view = (*e)->CallObjectMethod(e, window, m); }
+    if (!jx(e) && view) { m = (*e)->GetMethodID(e, (*e)->GetObjectClass(e, view), "setSystemUiVisibility", "(I)V");
+      if (!jx(e)) (*e)->CallVoidMethod(e, view, m, 0x1706); }   // IMMERSIVE_STICKY | LAYOUT_FULLSCREEN | LAYOUT_HIDE_NAVIGATION | LAYOUT_STABLE | FULLSCREEN | HIDE_NAVIGATION
+    if (jx(e) || !view) __android_log_print(ANDROID_LOG_ERROR, "dmhost", "[RED] the navigation bar stays on screen");
+    (*e)->PopLocalFrame(e, NULL);
+}
+
 __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActivity *act, void *saved, size_t saved_size) {
     (void)saved; (void)saved_size;
     g_act = act;
@@ -1176,6 +1220,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     act->callbacks->onInputQueueCreated = on_queue_created; act->callbacks->onInputQueueDestroyed = on_queue_destroyed;
     act->callbacks->onPause = on_pause; act->callbacks->onResume = on_resume; act->callbacks->onDestroy = on_destroy;
     ANativeActivity_setWindowFlags(act, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);
+    hide_system_bars(act);
     static int started; if (started++) return;   // a second onCreate (configuration change) keeps the running game
     app_files_root(act);
     char p[700];
@@ -1204,6 +1249,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
       else atomic_store(&g_set_rate60, nvn_present_get_display()); }   // no choice yet: the menu shows what the profile decided (60 for a display-interval port)
     { pthread_t w; if (!pthread_create(&w, NULL, pad_watch, act->vm)) pthread_detach(w); }
     LOG("NX2A host on Android: files %s, saves %s", g_root, act->internalDataPath);
+    storage_keepawake_start();
     pthread_t t; pthread_create(&t, NULL, input_thread, NULL); pthread_detach(t);
     // The game's main thread: a 16 MB stack mapped here and handed over whole (pthread_attr_setstack), so the range pthread_getattr_np reports, which
     // svcQueryMemory gives the game as its main thread stack (hle_svc.c), is exactly mapped memory: IL2CPP's garbage collector scans that range from

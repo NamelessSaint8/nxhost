@@ -39,7 +39,7 @@ static void material_draw_debug(int mesh,int missing) {
         char name[64];snprintf(name,sizeof name,"stage%u_driver%u.bin",stages[k],number);snprintf(path,sizeof path,"%s/%s",dir,name);FILE *f=fopen(path,"wb");if(f){fwrite(driver,1,sizeof driver,f);fclose(f);}
         fprintf(index,"# driver %u %u %s\n",stages[k],number,name);
     }
-    extern void vk_registry_dump(const char *directory);vk_registry_dump(dir);
+    vk_registry_dump(dir);
     uint64_t remaining=64ull<<20;vk_end_pass_land();
     if(mesh && g_material_indirect_args){
         VkBuffer source,target;VkDeviceSize from,to;

@@ -105,6 +105,27 @@ class Install(unittest.TestCase):
         self.assertEqual(sorted(r for g in gone for r in g), stale)
         for s in rms: self.assertNotIn('settings.txt', s); self.assertNotIn('logs/', s)
 
+    def test_microsd(self):
+        from porter import datapack, install
+        from porter.upstream import BuildError
+        src = Path(tempfile.mkdtemp()); data = tree(src / 'Test-data', {'mods/aarch32.dma': b'm'}); apk = src / 'Test.apk'; apk.write_bytes(b'apk')
+        (data / datapack.MANIFEST).write_text('{"name": "Test", "package": "org.example.test", "bytes": 1}')
+        volumes = 'emulated:179,3;0 unmounted null\nprivate mounted null\npublic:179,1 mounted 1A2B-3C4D\nprivate:179,3 mounted 0a1b2c3d-4e5f\nemulated;0 mounted null\n'
+        table = {'devices -l': 'List of devices attached\nserial-1 device model:Test\n', 'list-volumes': volumes, 'df -k': '/dev/fuse 100000000 0 90000000 0% /\n',
+                 'stat -c %s /': f'{(data / datapack.MANIFEST).stat().st_size}\n'}
+        def go(**more):
+            calls = []
+            with mock.patch.object(adb.subprocess, 'run', fake({**more, **table, **more}, calls)): install.install(apk, data, 'adb', microsd=True)
+            return calls
+        calls = go(**{'echo yes': 'yes\n'}); files = '/storage/1A2B-3C4D/Android/data/org.example.test/files'
+        self.assertIn(['-s', 'serial-1', 'install', '-r', '--force-uuid', '0a1b2c3d-4e5f', str(apk)], calls)
+        self.assertEqual({p[-1].rsplit('/files', 1)[0] + '/files' for p in pushes(calls)}, {files})
+        table['list-volumes'] = 'private mounted null\npublic:179,1 mounted 1A2B-3C4D\n'   # a card without adopted storage: the app stays in the device's own
+        self.assertIn(['-s', 'serial-1', 'install', '-r', str(apk)], go(**{'echo yes': 'yes\n'}))
+        for says, more in (('not one', {'list-volumes': 'private mounted null\n'}), ('move /sdcard', {'files/mods ]': '9 ./main.fixups.tsv\n'})):   # no card; an older pack in main storage
+            with self.assertRaises(BuildError) as e: go(**more)
+            self.assertIn(says, str(e.exception))
+
     def test_replace_signer(self):
         table = {'install -r': (1, '', 'Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]'), 'uninstall': '', 'install': ''}
         calls = []

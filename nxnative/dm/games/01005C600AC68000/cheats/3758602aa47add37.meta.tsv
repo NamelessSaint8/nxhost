@@ -1,0 +1,18 @@
+# Valkyria Chronicles 4 1.0.0, main 3758602aa47add37a4a44b2ec770adce
+name	kind	pair	note
+Infinite HP, whole squad			Community code. Sets HP to 9999 for every squad member.
+Infinite ammo, whole squad			Community code. Sets 8 rounds in every ammo slot.
+Units can act again			Community code. Clears the "has fired" mark, so a unit can fire again in the same turn.
+Unlimited AP, hold R to end			Community code. The unit in action mode keeps its AP. Holding R uses all of it up.
+20 CP			Community code.
+99,999 Renown			Community code.
+Claude: full HP and ammo			Community code.
+Raz: full HP and ammo			Community code.
+Kai: full HP and ammo			Community code.
+Riley: full HP and ammo			Community code.
+Hafen: full HP and ammo			Community code.
+Curtis: full HP and ammo			Community code.
+Laurent: full HP and ammo			Community code.
+Eileen: full HP and ammo			Community code.
+Minerva: full HP and ammo			Community code.
+Cactus: full HP			Community code.

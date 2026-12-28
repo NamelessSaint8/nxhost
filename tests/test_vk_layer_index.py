@@ -12,6 +12,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parents[1] / 'nxnative/dm/android/tools'
 sys.path.insert(0, str(TOOLS))
 import layer_index_spv
+import shader_vk
 
 
 VERTEX = '''#version 460
@@ -78,7 +79,12 @@ class LayerIndex(unittest.TestCase):
 
     @unittest.skipUnless(SPIRV_TOOLS, 'SPIR-V tools are required')
     def test_rewrites_only_the_layer_bitcasts(self):
-        sources = [('vs', 'vert', VERTEX, 111), ('gs', 'geom', GEOMETRY, 110), ('ps', 'frag', FRAGMENT, 109)]
+        vertex_with_draw_offset = VERTEX.replace(' + layers.first);', ' + layers.first + 1);')
+        geometry_with_builtin_only = GEOMETRY.replace('layout(location = 1) flat out vec4 forwarded;\n', '')
+        geometry_with_builtin_only = geometry_with_builtin_only.replace('        forwarded.x = layer;\n', '')
+        sources = [('vs', 'vert', VERTEX, 111), ('vs', 'vert', vertex_with_draw_offset, 111),
+                   ('gs', 'geom', GEOMETRY, 110), ('gs', 'geom', geometry_with_builtin_only, 110),
+                   ('ps', 'frag', FRAGMENT, 109)]
         with tempfile.TemporaryDirectory() as temp:
             for stage, suffix, source, conversion in sources:
                 with self.subTest(stage=stage):
@@ -108,3 +114,16 @@ class LayerIndex(unittest.TestCase):
             module = compile_shader(temp, 'vert', live_distance)
             with self.assertRaisesRegex(ValueError, 'distances are in use'):
                 layer_index_spv.trim_per_vertex(module, 'vs')
+
+    @unittest.skipUnless(SPIRV_TOOLS, 'SPIR-V tools are required')
+    def test_every_geometry_shader_loses_its_unused_distances(self):
+        # shader_vk.py trims geometry shaders no layer rule names (Stellar Blade's point-light shadow pass): written distances, ruled keys and other stages stay
+        live = GEOMETRY.replace('        gl_Layer', '        gl_ClipDistance[0] = 1.0;\n        gl_Layer')
+        with tempfile.TemporaryDirectory() as temp:
+            plain, used, vertex = compile_shader(temp, 'geom', GEOMETRY), compile_shader(temp, 'geom', live), compile_shader(temp, 'vert', VERTEX)
+            spvs = {'plain': plain, 'used': used, 'ruled': plain, 'vertex': vertex}
+            stages = {'plain': 'gs', 'used': 'gs', 'ruled': 'gs', 'vertex': 'vs'}
+            self.assertEqual(shader_vk.trim_geometry_distances(spvs, stages, {'ruled'}), 1)
+            self.assertEqual(member_builtins(spvs['plain']), [0, 1] * 2)
+            self.assertEqual((spvs['used'], spvs['ruled'], spvs['vertex']), (used, plain, vertex))
+            subprocess.run(['spirv-val', '--target-env', 'vulkan1.1', '-'], input=spvs['plain'], check=True)

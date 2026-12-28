@@ -1,0 +1,26 @@
+# Nintendo World Championships: NES Edition, Bezel Engine 1.59.0 on NVN.
+
+title_id	0100AD10185F8000
+program_id	0100AD10185F8000
+name	Nintendo World Championships: NES Edition
+ipa	NintendoWorldChampionshipsNesEdition.ipa
+app_category	public.app-category.games
+
+build	v65536	1.1.0	main=b9beab0b3adc694d3e58a4b91cdb37dd	subsdk0=1e3f59ac437a9dd4725b5107916ada7e	subsdk1=b6fb121761ec6448f8dd795d18364336	sdk=8fa6724e755d8c7b2b3799f984ab30a9
+package	v65536
+shader_versions	v65536
+
+# The game imports GLSLC and NintendoSDK_movie from the two subsdk modules.
+modules	main subsdk0 subsdk1 sdk
+romfs_marker	Archive/Permanent~01Boot.nx.bea
+zip_store	.bea:.bfstm:.metallib
+
+# Tested five-GiB guest layout. The NPDM requests 16 MiB of system resource.
+mem_reserve	0x140000000
+mem_alias	0x118000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+sys_resource	0x1000000
+
+shader_groups	/Archive/=archive /stream/=stream
+shader_note	Nintendo World Championships: NES Edition shaders

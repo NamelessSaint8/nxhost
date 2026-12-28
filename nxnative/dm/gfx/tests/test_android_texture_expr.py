@@ -98,12 +98,33 @@ void main(){'''+body+'''}''')
         with self.assertRaisesRegex(ValueError, 'storage writes'):
             self.lower(binary)
 
-    def test_conditional_storage_load_is_rejected(self):
+    def test_conditional_storage_load_is_speculative(self):
         binary = self.shader('color=vec4(1);if(cb.data.y!=0u){uint h=sb.words[cb.data.x];'
                              'color=texture(sampler2D(fp_t2d_cb0_40000000[h&1048575u],'
                              'fp_s_cb0_40000000[h>>20u]),vec2(.5));}')
-        with self.assertRaisesRegex(ValueError, 'guarded recipe'):
-            self.lower(binary)
+        _, programs = self.lower(binary)
+        tape = next(iter(programs.values()))
+        words = [0]*64
+        words[0], words[34] = 2, 0x10205a00
+        ok, result = self.evaluate(tape, words)
+        self.assertEqual((ok, result[:2]), (1, (23040, 258)))
+        words[0] = 1000   # the branch would not run: the read falls outside the buffer and reads 0
+        self.assertEqual(self.evaluate(tape, words)[:2], (1, (0, 0, 2)))
+        unmarked = bytearray(tape)   # without the speculative mark, the same failed read still fails the recipe
+        for row in range(struct.unpack_from('<I', tape, 4)[0]):
+            if struct.unpack_from('<I', tape, 16+row*24)[0] == expr.LOAD: struct.pack_into('<I', unmarked, 16+row*24+20, 0)
+        self.assertEqual(self.evaluate(bytes(unmarked), words)[0], 0)
+
+    def test_float_index_converts_like_the_shader(self):
+        binary = self.shader('uint h=uint(int(uintBitsToFloat(sb.words[cb.data.x])));color=texture(sampler2D('
+                             'fp_t2d_cb0_40000000[h&1048575u],fp_s_cb0_40000000[h>>20u]),vec2(.5));')
+        _, programs = self.lower(binary)
+        tape = next(iter(programs.values()))
+        words = [0]*64
+        for bits, handle in ((struct.unpack('<I', struct.pack('<f', 23040.7))[0], 23040), (0x7fc00000, 0), (0x4f800000, 0x7fffffff)):
+            words[0], words[34] = 2, bits   # 23040.7 truncates; NaN reads 0; 2^32 saturates
+            ok, result = self.evaluate(tape, words)
+            self.assertEqual((ok, result[:2]), (1, (handle & 1048575, handle >> 20)))
 
     def test_evaluator_select_does_not_read_unused_input(self):
         rows = [(1000, 0, 0, 0, 0, 0), (1000, 7, 0, 0, 0, 0),

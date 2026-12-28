@@ -1,0 +1,9 @@
+#version 450
+// The picture before over one the chip broke (gfx_vk_keep.inc): dispatched with 0 groups while the chip does its work
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D before;
+layout(binding = 1, rgba8) uniform writeonly image2D picture;
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (all(lessThan(p, imageSize(picture)))) imageStore(picture, p, texelFetch(before, p, 0));
+}

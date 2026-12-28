@@ -31,6 +31,8 @@
 #       game's own decoder in the Mac host), see pkz_entries, pgdat_members and pg_shader
 #   · CPK (CRI's file system, Bayonetta 2): BNSH files ('.vso' / '.pso') in the PlatinumGames DAT archives of the CPK entries (CRILAYLA entries, cpk.py), see cpk_jobs
 #       NieR:Automata's DAT members instead prefix length-delimited NVN code and control sections with a binding table (pg_sized_shader)
+#   · HSG (Sega's Valkyria Chronicles 4): BNSH files of one stage each, gzip-compressed one by one in the shader package inside its CPK, see nsgz_shaders
+#   · KPKl (KAIKO, Kingdoms of Amalur: Re-Reckoning): BNSH files of one stage each in a pak inside main, whose files are cut into aPLib blocks, see kpk_shaders
 #   · HNSHV002 (Needle, Persona 5 Royal): NVN section descriptors in the shader containers embedded in main and the GSC files of its CPK archives, see needle_shaders
 #   · GFPAK (Game Freak, Pokémon Sword, Pokémon Legends: Arceus): BNSH entries of the archives under bin/archive (Sword's LZ4; Arceus's Oodle Kraken, decoded by the game's own decoder in the Mac host), see gfpak_members
 #   · .tfxo (Silicon Studio's YEBIS post effects, Pokémon Sword): control sections each followed by its code area, in a zlib stream in main, see tfxo_streams and tfxo_shaders
@@ -241,7 +243,8 @@ def ndsr_shaders(d, label):
     records point at control sections. Read from +0x10 the same pack gave no shader, the upscaler's draws were skipped and every 3D frame reached the window black"""
     if d[:4] != b'NDSR' or len(d) < 0x20: return []
     def records_from(o):   # how many of the first records point at an NVN2 control section
-        return sum(1 for c, cl, _, _ in struct.iter_unpack('<4I', d[o:o + 16 * 16]) if c + 0x48 <= len(d) and nvn2_ctl(d[c:c + 0x48]))
+        end = min(o + 16 * 16, o + (len(d) - o) // 16 * 16)
+        return sum(1 for c, _, _, _ in struct.iter_unpack('<4I', d[o:end]) if c + 0x48 <= len(d) and nvn2_ctl(d[c:c + 0x48]))
     out = []; o = max((0x10, 0x14), key=records_from); prog = None
     while o + 16 <= len(d):
         c, cl, k, _ = struct.unpack_from('<4I', d, o)
@@ -399,12 +402,12 @@ def glslc_program(d, h, size, label):
     return [(f'{label}#GLSLC@{h:#x}#var', st, ctl, code) for st, (ctl, code) in zip(sts, secs)]
 
 def glslc_nvn2(d, h):
-    """An NVN2 GLSLC 0x20.31 output with one GPU section, followed by the annotated disassembly and reflection sections."""
+    """An NVN2 GLSLC output with one GPU section: 0x20.31's is followed by the annotated disassembly and reflection sections, 0x22.4's by nothing (+0x144 is 0; the 11 of Unity 6000.3's player)"""
     if h + 0x148 > len(d): return None
     size, control_off = struct.unpack_from('<2I', d, h + 0x5c)
     section_size, section_off = struct.unpack_from('<2I', d, h + 0xa8)
     control_size, code_size = struct.unpack_from('<2I', d, h + 0xdc)
-    section_end, = struct.unpack_from('<I', d, h + 0x144)
+    section_end = struct.unpack_from('<I', d, h + 0x144)[0] or section_off + section_size
     if not (0x148 <= control_off == section_off < section_end <= size <= len(d) - h and
             control_size >= 0x58 and code_size >= 0x80 and
             section_size == control_size + code_size == section_end - section_off):
@@ -430,7 +433,7 @@ def glslc_shaders(d, label, need=True, skip=(), ranges=None):
         if any(a <= m.start() < b for a, b in skip): continue
         if m.start() + 0x48 > len(d): continue
         h = m.start()
-        if d[h + 8:h + 12] == b'\x1f\0\x20\0' and d[h + 0x30:h + 0x34] == b'\xc9\0\0\0':
+        if d[h + 8:h + 12] in (b'\x1f\0\x20\0', b'\x04\0\x22\0') and d[h + 0x30:h + 0x34] == b'\xc9\0\0\0':
             if (shader := glslc_nvn2(d, h)) is not None:
                 size, stage, ctl, code = shader
                 out.append((f'{label}#GLSLC@{h:#x}', stage, ctl, code))
@@ -877,6 +880,27 @@ def cpk_shaders(path, rel, ents, out):
         scan_blob(d, f'/{rel}/{e[0]}', out)
 
 DXDHSC = b'NNDXDHSC'
+NSGZ = b'NSGZ    '   # then the gzip stream's length (u64) and the stream
+
+
+def nsgz_shaders(d, label):
+    """BNSH files of one stage each, gzip-compressed one by one in a shader package (Valkyria Chronicles 4: 6,712 in FENRIR_SHADER_NEW_NX64_.HSG). A group stores its vertex
+    shaders and then as many pixel shaders, in the same order: the nth of each make a program, so they share a label and pair (var_pairs). In that game every vertex
+    shader of a group writes all that any pixel shader of the group reads, so a program of another index pair of the group needs no padding either"""
+    out, group, stage, nth = [], -1, None, 0
+    count = collections.Counter()
+    for m in re.finditer(re.escape(NSGZ), d):
+        at = m.start(); where = f'{label} NSGZ @{at:#x}'
+        n, = field(d, '<Q', at + 8, where)
+        try: b = zlib.decompress(span(d, at + 0x10, n, where), 31)
+        except zlib.error as e: red(f'{where}: damaged gzip stream ({e})')
+        if b[:8] != b'BNSH\0\0\0\0': continue   # other data in the same wrapper
+        for _, st, ctl, code in bnsh_shaders(b, 0, where):
+            if st != stage: group += st == 'vs' or group < 0; stage, nth = st, 0   # a run of vertex shaders starts a group
+            out.append((f'{label}#NSGZ@{group}#var{nth}', st, ctl, code)); nth += 1; count[group, st] += 1
+    for g in range(group + 1):
+        if count[g, 'vs'] != count[g, 'ps']: red(f'{label}: NSGZ group {g} has {count[g, "vs"]} vertex and {count[g, "ps"]} pixel shaders, not as many of each')
+    return out
 
 
 def dxdhsc_shaders(d, label):
@@ -903,6 +927,67 @@ def dxdhsc_shaders(d, label):
     return [(f'{label}#DXDHSC', stage, ctl, code)]
 
 ZIP = b'PK\x03\x04'
+VZIP = b'VZIP'
+VIPER_GLSLC = b'\x91\x68\x86\x19'
+VIPER_CHUNK = 0x10000
+
+
+def viper_zip_member(z, info):
+    """Decode a stored VZIP member whose sizes differ. Its 64 KiB LZ4 blocks use the previous block as the dictionary."""
+    import lz4.block
+
+    z.fp.seek(info.header_offset)
+    header = z.fp.read(30)
+    if len(header) != 30 or header[:4] != ZIP:
+        red(f'{info.filename}: invalid VZIP local header at {info.header_offset:#x}')
+    name_size, extra_size = struct.unpack_from('<HH', header, 26)
+    z.fp.seek(name_size + extra_size, 1)
+    data = z.fp.read(info.compress_size)
+    if len(data) != info.compress_size:
+        red(f'{info.filename}: truncated VZIP member')
+
+    out = bytearray()
+    offset = 0
+    while offset + 4 <= len(data) and len(out) < info.file_size:
+        size, = struct.unpack_from('<I', data, offset)
+        offset += 4
+        expected = min(VIPER_CHUNK, info.file_size - len(out))
+        end = offset + size
+        if not size or end > len(data):
+            red(f'{info.filename}: invalid VZIP chunk size {size} at {offset - 4:#x}')
+        block = data[offset:end]
+        if size != expected:
+            try:
+                block = lz4.block.decompress(block, uncompressed_size=expected, dict=bytes(out[-VIPER_CHUNK:]))
+            except lz4.block.LZ4BlockError as error:
+                red(f'{info.filename}: VZIP chunk at {offset - 4:#x}: {error}')
+            if len(block) != expected:
+                red(f'{info.filename}: VZIP chunk decoded to {len(block)} bytes, expected {expected}')
+        out.extend(block)
+        offset = end
+    if offset != len(data) or len(out) != info.file_size:
+        red(f'{info.filename}: VZIP member length mismatch')
+    if zlib.crc32(out) != info.CRC:
+        red(f'{info.filename}: CRC mismatch after VZIP decoding')
+    return bytes(out)
+
+
+def viper_shader(data, label):
+    """Read a single NVN2 stage in the engine's GLSLC wrapper."""
+    if len(data) < 0x18 + 0x57 or data[:4] != VIPER_GLSLC:
+        return None
+    code_size, control_size = struct.unpack_from('<II', data, 4)
+    control_offset = 0x18 + code_size
+    if not code_size or control_size < 0x57 or control_offset + control_size != len(data):
+        return None
+    code, control = data[0x18:control_offset], data[control_offset:]
+    if not nvn2_ctl(control):
+        return None
+    stage = nvn2_stage(control, code)
+    why = check(label, stage, control, code) if stage else 'invalid NVN2 stage'
+    if why:
+        red(f'{label}: {why}')
+    return f'{label}#VIPER', stage, control, code
 
 
 def zip_jobs(files, parts=64):
@@ -912,7 +997,7 @@ def zip_jobs(files, parts=64):
     zs = []
     for p, r in files:
         with open(p, 'rb') as f: h = f.read(4)
-        if h != ZIP: continue
+        if h not in (ZIP, VZIP): continue
         try:
             with open(p, 'rb') as source, zipfile.ZipFile(source) as z: zs.append((p, r, [(i.filename, i.file_size) for i in z.infolist() if not i.is_dir()]))
         except (zipfile.BadZipFile, OSError, ValueError) as e: print(f'[RED] /{r}: the zip cannot be read ({e}); scanned as one file', flush=True)
@@ -930,8 +1015,15 @@ def zip_shaders(path, rel, names, out):
     GLSLC output of a vertex and a pixel shader)"""
     import zipfile
     with open(path, 'rb') as source, zipfile.ZipFile(source) as z:
+        source.seek(0)
+        is_vzip = source.read(4) == VZIP
         for nm in names:
-            d = z.read(nm); n = len(out)
+            info = z.getinfo(nm)
+            if is_vzip and info.compress_type == zipfile.ZIP_STORED and info.compress_size != info.file_size:
+                d = viper_zip_member(z, info)
+            else:
+                d = z.read(info)
+            n = len(out)
             scan_blob(d, f'/{rel}/{nm}', out)
             if len(out) == n and d[:4] != b'MSHD' and b'\x91\x68\x86\x19' in d: out += glslc_shaders(d, f'/{rel}/{nm}', need=False)
 
@@ -1186,6 +1278,65 @@ def retro_lzss8(s, n):
             flags, left = flags << 1 & 0xff, left - 1
     except IndexError: return None
     return bytes(out[:n])
+
+def aplib(s, n):
+    """One aPLib stream (the game's own decoder: Kingdoms of Amalur: Re-Reckoning main+0x89d810) → its n bytes, or None when it is damaged or not n bytes long"""
+    out, p, tag, left, last, matched = bytearray(s[:1]), 1, 0, 0, 0, False   # last: the previous match's distance; matched: the last thing written was a match
+    def bit():
+        nonlocal p, tag, left
+        if not left: tag, p, left = s[p], p + 1, 8
+        left -= 1; return tag >> left & 1
+    def gamma():
+        v = 2 | bit()
+        while bit(): v = v << 1 | bit()
+        return v
+    try:
+        while len(out) <= n:
+            if not bit(): out.append(s[p]); p += 1; matched = False; continue   # a literal
+            if not bit():
+                g = gamma()
+                if g == 2 and not matched: ln = gamma()   # the previous distance again
+                else:
+                    last = g - (2 if matched else 3) << 8 | s[p]; p += 1
+                    ln = gamma() + (last >= 1280) + (last >= 32000) + 2 * (last < 128)
+            elif not bit():
+                last, ln = s[p] >> 1, 2 + (s[p] & 1); p += 1
+                if not last: return bytes(out) if len(out) == n else None   # the end mark
+            else:   # one byte from up to 15 back, or a zero
+                o = bit() << 3 | bit() << 2 | bit() << 1 | bit(); matched = False
+                if o > len(out): return None
+                out.append(out[-o] if o else 0); continue
+            if not 0 < last <= len(out) or ln > n: return None
+            for _ in range(ln): out.append(out[-last])
+            matched = True
+    except IndexError: pass
+    return None
+
+KPK = b'KPKl\0\0\0\0'   # version 0; the paks in that game's RomFS are version 1 ('KARl') with another index and hold no shaders
+
+def kpk_shaders(d, label):
+    """BNSH files of one stage each in a pak inside main (KAIKO's engine, Kingdoms of Amalur: Re-Reckoning: 742 .fso and 699 .vso). Header: magic, u32 version, u32 file alignment, u32 block
+    size, u64 index offset. Index: u32 count, then {u32 CRC-32 of the file's name, u32 offset / alignment}. A file: u32 size, u32 block count (0: the bytes follow as they are), the blocks' sizes,
+    the blocks (one aPLib stream each). The game loads a vertex and a pixel shader by name and pairs them when it draws"""
+    out = []
+    for m in re.finditer(re.escape(KPK), d):
+        base, where = m.start(), f'{label} KPK @{m.start():#x}'
+        align, block, index = field(d, '<IIQ', base + 8, where)
+        if not align or not block: red(f'{where}: alignment {align}, block size {block}')
+        for i in range(field(d, '<I', base + index, where)[0]):
+            crc, at = field(d, '<II', base + index + 4 + 8 * i, f'{where} index entry {i}')
+            at = base + at * align; name = f'{where} file {crc:08x}'
+            size, count = field(d, '<II', at, name)
+            sizes = field(d, f'<{count}I', at + 8, name); at += 8 + 4 * count
+            if count != (size + block - 1) // block and count: red(f'{name}: {count} blocks for {size} bytes')
+            f = [] if count else [span(d, at, size, name)]
+            for k, n in enumerate(sizes):
+                b = aplib(span(d, at, n, name), min(block, size - k * block)); at += n
+                if b is None: red(f'{name}: damaged block {k}')
+                f.append(b)
+            f = b''.join(f)
+            if f[:8] == b'BNSH\0\0\0\0': out += [(f'{label}#KPK@{crc:08x}', st, ctl, code) for _, st, ctl, code in bnsh_shaders(f, 0, name)]
+    return out
 
 def retro_main_forms(d, label):
     """RFRM forms compressed into main with CBufferedCompression: a type byte and three zero bytes, then the data. Tropical Freeze's startup material archive
@@ -2847,11 +2998,15 @@ def unity_program(code, where, stage=None):
         if why: red(f'{where} {stage}: {why}')
         if end != len(code): red(f'{where}: program code is {len(code):#x} bytes, but control section + code area end at {end:#x}')
         return [(stage, ctl, cd)]
-    h = struct.unpack_from('<24i', code, 0); out = []; end = 0x60
+    # Four arrays of one int per stage slot, the last three each block's offset, control length and code length. Switch 2 (NVN2) has nine slots, task and mesh among them, and one more
+    # int behind the arrays, so its blocks start at 0x94 (MOUSE: P.I. For Hire, Unity 6000.3); the first six keep their order
+    n, start = (9, 0x94) if nvn2_ctl(code[0x94:0x94 + NVN2_KEY_CTL]) else (6, 0x60)
+    h = struct.unpack_from(f'<{4 * n}i', code, 0); out = []; end = start
+    if any(off != -1 for off in h[n + len(NV_STAGES):2 * n]): red(f'{where}: a task or mesh stage, which no reader here takes')
     for i, st in enumerate(NV_STAGES):
-        off, nctl, ncode = h[6 + i], h[12 + i], h[18 + i]
+        off, nctl, ncode = h[n + i], h[2 * n + i], h[3 * n + i]
         if off == -1: continue
-        a = 0x60 + off; ctl, cd = code[a:a + nctl], code[a + nctl:a + nctl + ncode]
+        a = start + off; ctl, cd = code[a:a + nctl], code[a + nctl:a + nctl + ncode]
         why = check(where, st, ctl, cd) if a + nctl + ncode <= len(code) else 'block out of bounds'
         if why: red(f'{where} {st}: {why}')
         out.append((st, ctl, cd)); end = max(end, a + nctl + ncode)
@@ -2918,7 +3073,7 @@ def unity_pass_pairs(o, programs):
                         program = programs.get((plat, sp.get('m_BlobIndex')))
                         if program and program[0] == stage:
                             _, ctl, code = program
-                            stages[stage][skey(ctl, code)] = code
+                            stages[stage][skey(ctl, code)] = ps_inputs(code, nvn2_ctl(ctl)) if stage == 'ps' else None
                 cover = pixel_input_cover(stages['ps'])
                 pairs.update((v, f) for v in stages['vs'] for f in cover)
     return pairs
@@ -3005,12 +3160,20 @@ def scan_blob(d, label, out, depth=0, left=None):
         return
     if d[:4] in PG_STAGES and len(d) >= 0x18 and d[(o := struct.unpack_from('<I', d, 0xc)[0]):o + 4] == CTL_MAGIC: out.extend(pg_shader(d, label)); return
     if shaders := pg_sized_shader(d, label): out.extend(shaders); return
+    if (shader := viper_shader(d, label)) is not None: out.append(shader); return
+    if d[:4] == b'VIPR':
+        for match in re.finditer(b'NDSR\x00\x01', d):
+            offset = match.start()
+            out.extend(ndsr_shaders(d[offset:], f'{label}#NDSR@{offset:#x}'))
+        return
     for m in re.finditer(b'BNSH\0\0\0\0', d):
         if m.start() + 0x20 > len(d): continue   # too near the end for a BNSH header
         size = struct.unpack_from('<I', d, m.start() + 0x1c)[0]
         if m.start() + size <= len(d) and d[m.start() + 0x60:m.start() + 0x64] == b'grsc': out.extend(bnsh_shaders(d, m.start(), label))
     if MGFX in d: out.extend(mgfx_shaders(d, label))
     if NEEDLE in d: out.extend(needle_shaders(d, label))
+    if NSGZ in d: out.extend(nsgz_shaders(d, label))
+    if KPK in d: out.extend(kpk_shaders(d, label))
     if SUMO_NX in d or NVNSH in d: out.extend(sumo_shaders(d, label))
 
 def group(label):
@@ -3020,19 +3183,19 @@ def group(label):
         if k in label: return g
     return 'other'
 
-def ps_inputs(code):
-    """Generic attributes a pixel shader reads: SPH words 6–13 are the input map, 8 bits for each of the 32 attributes (Ryujinx ShaderHeader.ImapTypes), non-zero = read; the translated MSL inputs are exactly user(locn<attribute>)"""
-    return {i for i in range(32) if struct.unpack_from('<I', code, 0x30 + 4 * (6 + (i >> 2)))[0] >> ((i & 3) * 8) & 0xff}
+def ps_inputs(code, nvn2):
+    """Generic pixel inputs from SPH words 6–13. NVN2 starts with the SPH directly."""
+    start = (0 if nvn2 else 0x30) + 24
+    return {i for i, entry in enumerate(code[start:start + 32]) if entry}
 
-def pixel_input_cover(shaders):
-    """{pixel key: code} → a deterministic greedy cover of their generic inputs; ties take the smaller key."""
-    ins = {k: ps_inputs(code) for k, code in shaders.items()}
+def pixel_input_cover(ins):
+    """{pixel key: input locations} → a greedy cover; ties take the smaller key."""
     left, cover = set().union(*ins.values()) if ins else set(), []
     while left:
         k = min(ins, key=lambda k: (-len(ins[k] & left), k)); cover.append(k); left -= ins[k]
     return cover
 
-SINGLE_STAGE = ('#GLSLC@', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#VPAK@', '#SUMO@', '#NVNSH@', '#FXP@', '#TIGER@', '#DXDHSC')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, Creation Engine's .fxp records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = ('#GLSLC@', '#VIPER', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#VPAK@', '#SUMO@', '#NVNSH@', '#FXP@', '#TIGER@', '#DXDHSC', '#KPK@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, Creation Engine's .fxp records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # Unreal Engine 3's shader caches (ue3_shaders, '#UE3@'); MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs; YEBIS's effect file (tfxo_shaders); and Sumo's Ninty_NX descriptors and NVNsh records, one stage
@@ -3044,7 +3207,7 @@ def separable_pairs(keys):
     All pairs would be 376 × 375 rows; the cover needs a few rows × 376. No single-stage vertex shader, no cover"""
     single = [v for v in keys if keys[v][1] == 'vs' and any(s in keys[v][0] for s in SINGLE_STAGE) and '#var' not in keys[v][0]]   # '#var': a GLSLC output of several stages (glslc_program)
     if not single: return set(), []
-    cover = pixel_input_cover({k: v[3] for k, v in keys.items() if v[1] == 'ps'})
+    cover = pixel_input_cover({k: ps_inputs(code, nvn2_ctl(ctl)) for k, (_, stage, ctl, code) in keys.items() if stage == 'ps'})
     return {(v, p) for v in single for p in cover}, cover
 
 SMASH_ARC = struct.pack('<Q', 0xABCDEF9876543210)   # smash_arc.MAGIC (scan_file reads only the first bytes, without importing the reader)
@@ -3251,6 +3414,7 @@ def ba2_shaders(f, label):
     return out
 
 UE_TAG ={'SV': 'vs', 'SH': 'hs', 'SD': 'ds', 'SG': 'gs', 'SP': 'ps', 'SC': 'cs'}
+UE_RAY_TAG = {b'S3': 6, b'S2': 7, b'S1': 8}
 def main_imports(img, *, arm32=False):   # the names main imports (its dynamic symbols)
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../tools')); import nso_syms
     return {s for s, defined, _ in nso_syms.dynsyms(img, arm32=arm32) if not defined}
@@ -3278,16 +3442,23 @@ def ue_shaders(d, label):
     """An Unreal Engine shader code archive with every shader decoded (Octopath Traveler 0: the two .ushaderbytecode files of its pak, whose shaders are Oodle-compressed; the NSP script decodes them
     on the Mac with the game's own Oodle, uepak.py): each shader is an LSLG record holding one stage's code area and control section (uepak.lslg); the stage is the record's tag (SV vertex,
     SP pixel, SC compute), checked against the archive entry's frequency. The engine combines vertex and pixel shaders per draw, so they are paired as single-stage programs (separable_pairs)"""
-    a, out = uepak.archive(d), []
+    a, out, ray_shaders = uepak.archive(d), [], 0
     for i, (off, size, raw, fr) in enumerate(a['shaders']):
         if size != raw: red(f'{label}: shader {i} is still compressed (an archive the NSP script has not decoded)')
-        rec = uepak.lslg(d[a['code'] + off:a['code'] + off + size])
+        shader = d[a['code'] + off:a['code'] + off + size]
+        # Ray generation, miss and hit groups use separate NVN2 layouts. The
+        # ordinary NVN shader bundle has no stages for those programs.
+        if shader.startswith(b'LSLG') and UE_RAY_TAG.get(shader[4:6]) == fr:
+            ray_shaders += 1
+            continue
+        rec = uepak.lslg(shader)
         if not rec: red(f'{label}: shader {i} is not an LSLG record')
         tag, ctl, code = rec; st = UE_TAG.get(tag)
         if not st or uepak.FREQ.get(fr) != st: red(f'{label}: shader {i} has tag {tag} but frequency {fr}')
         why = check(label, st, ctl, code)
         if why: red(f'{label}: shader {i} ({st}): {why}')
         out.append((f'{label}#UE{i}', st, ctl, code))
+    if ray_shaders: print(f'{label}: {ray_shaders} ray-tracing shaders omitted from the NVN bundle', flush=True)
     return out
 
 # The Witcher 3's REDengine 3 cache layouts, from seedds/nxnative a4c82979.
@@ -3408,7 +3579,7 @@ def scan_file_in(args):
     if len(args) > 2 and head[:8] == ONEPACK:   # a range of Trinity packs (trpfs_jobs)
         trinity_shaders(path, rel, args[2], found)
         return rel, uniq_keys(found), var_pairs(found), trees
-    if len(args) > 2 and head[:4] == ZIP and args[2][0] == ZIP:   # members of a zip archive (zip_jobs)
+    if len(args) > 2 and head[:4] in (ZIP, VZIP) and args[2][0] == ZIP:   # members of a zip archive (zip_jobs)
         zip_shaders(path, rel, args[2][1], found)
         return rel, uniq_keys(found), var_pairs(found), trees
     if len(args) > 2 and args[2][0] == UE_LEGACY:   # files of a legacy Unreal pak (ue_legacy_jobs)

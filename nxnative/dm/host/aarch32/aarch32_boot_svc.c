@@ -300,6 +300,8 @@ int dm_a32_boot_handle_svc(struct dm_a32_boot_svc *svc, uint32_t immediate, uint
     case DM_A32_SVC_ARBITRATE_UNLOCK:
     case DM_A32_SVC_WAIT_PROCESS_WIDE_KEY_ATOMIC:
     case DM_A32_SVC_SIGNAL_PROCESS_WIDE_KEY:
+    case DM_A32_SVC_WAIT_FOR_ADDRESS:
+    case DM_A32_SVC_SIGNAL_TO_ADDRESS:
         return dispatch_thread_svc(svc, immediate, regs);
     case DM_A32_SVC_GET_THREAD_PRIORITY:
         if (svc->thread_svc)

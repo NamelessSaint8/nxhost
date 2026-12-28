@@ -3,7 +3,62 @@
 Update 1.0.2 (`v65536`) over the base game, SDK 13.3.2. Atlus GFD / Needle on NVN, with CRI middleware. Modules `main`, `subsdk0` (NintendoSDK_movie) and `sdk`.
 
 **Current:** opening casino gameplay tested on Mac with the complete shader library. The unsigned 1.0.2 IPA is built (15,969,549,546 bytes, about 14.9 GiB). iOS and later battles have not been tested.
-**Android:** the title runs on the Y700 at its own 30 fps cap with the complete shader library (2026-11-18, [below](#android-2026-11-18)). Later battles and the Mac on the current chain are still open.
+**Android:** on the Y700 the opening plays at 60 fps with the whole casino hall drawn, through the first fight and into the backstage rooms after it (2026-12-25, [below](#android-retest-2026-12-25)). Later battles, save/load and the Mac on the current chain are still open.
+
+## Build on Android
+
+This rebuilds the Android port from your own game dump and nothing else. It was checked on 2026-12-25 from commit `e148a22b`: a fresh clone, a new Python environment, a new settings folder and only the two game files gave the same data files, byte for byte, as the tested port on the tablet. Only `env.txt` (the tablet's copy names its microSD card) and `nx2a-data.json` (build date) differ, and `settings.txt`, which holds the player's choices, was not compared. A second build with only the tools that `porter tools --download` fetched gave the same files again.
+
+You need:
+
+- the base game and update 1.0.2 (`v65536`) as NSP or XCI files, in a folder of their own. Decompress NSZ and XCZ files first. The tested `main` is build `d4b150b29a931cd381e2a30318fc299f`. The build stops if the folder has no `v65536` update. If that file holds another build, the log prints a `[RED]` line about a derived profile, and the result is not the tested port.
+- your own `prod.keys`
+- an Android 10 or later device with an Adreno or Xclipse GPU. Mali and PowerVR do not work, and the installer does not check this
+- Python 3.14 or later, or at least 3.13.4, 3.12.11 or 3.11.13 (older ones lack a security fix and are refused), about 40 GB of free space, and a Mac, Windows or Linux computer. The checks ran on an Apple M4 Max with Android NDK 27.2.12479018 and .NET SDK 11.0.101 and 10.0.403
+
+```sh
+git clone https://github.com/NamelessSaint8/nxhost.git
+cd nxhost
+git checkout e148a22b
+python3 -m venv .venv
+. .venv/bin/activate   # Windows (not tested): use Git Bash, `python` for `python3`, and `. .venv/Scripts/activate`
+python -m pip install --require-hashes -r requirements.txt
+python -m porter tools --download
+
+game_dir="/path/to/Persona 5 Royal"
+python -m porter port "$game_dir" -k "/path/to/prod.keys" -p v65536 -o "$game_dir/Android"
+```
+
+`-p v65536` picks update 1.0.2 (`v65536`) even if the folder holds another one. The build took 6 to 9 minutes on the reference Mac and translates all 30,646 shaders. It writes `Persona5Royal.apk` and `Persona5Royal-data/`. The fix for the dark casino hall, `d2fdbcc6`, is part of this commit. The game starts docked at 60 fps; the pause menu changes both.
+
+Compare the large files with these:
+
+```sh
+cd "$game_dir/Android/Persona5Royal-data"
+shasum -a 256 RomFS.img shaders.dmsv mods/*.patched.bin
+```
+
+| File | Bytes | SHA-256 |
+|---|---|---|
+| `RomFS.img` | 15,178,952,540 | `0e2b9f775917c1266a156f173f18df775164e4b729a0049bd6280e79258b39e8` |
+| `shaders.dmsv` | 491,710,556 | `98d9f419b1419297e429568083a28faaef7269c21212c3b712fd5a8f2187dbad` |
+| `mods/main.patched.bin` | 52,648,172 | `a2627c599a575b6767cf8abbc83287290c3fbe8ba93ac25924468433946aa451` |
+| `mods/sdk.patched.bin` | 15,003,988 | `24c1365eda607c988d2d37fb3056cbf14da8cd30f6a650f0b152bad181dbe222` |
+| `mods/subsdk0.patched.bin` | 7,422,152 | `8b38b5faae5292d1182ca3a7ade66ff90da08dbbd1fde206c07831908460f27b` |
+
+The APK's own hash differs on every computer: it is signed with your key and holds the path of your checkout.
+
+### Install
+
+Turn on USB debugging, connect the device, and run this from the repository folder:
+
+```sh
+python -m porter install "$game_dir/Android/Persona5Royal-data"
+```
+
+This puts the app (`org.nx2a.p5r`) and its data in the device's main storage. For a microSD card, follow [the two-volume install](../../../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile) with `release_dir="$game_dir/Android"`, `package="org.nx2a.p5r"` and `Persona5Royal` in place of `TombRaiderDefinitiveEdition`. Expect `versionCode=65537`, and skip its `prewarm` check. `porter install` keeps the pause-menu settings already on the device. The microSD copy replaces them, so back up `settings.txt` there first. Tested on the Y700: from the opening through the first fight into the backstage rooms at 60 fps. Later battles, saving and loading are not tested.
+
+Keep a copy of `signing-key.json` from your settings folder: `~/Library/Application Support/nx2android` on a Mac, `%APPDATA%\nx2android` on Windows, `~/.config/nx2android` on Linux. Android only updates an app signed with the same key, and removing the app to get past that deletes its saves.
 
 ## What it needs
 
@@ -74,7 +129,7 @@ Measured while playing (2026-11-18, window around present 7,800):
 - **Textures are drawn with something other than their storage, and it is not yet attributed.** The per-window `packaged textures` counters are **not measurements on Android** (`mtl_pkg_stats: not implemented on the Android backend`), so their `first uploads 0` and `re-uploads 0` say nothing. Seen in play: pop as an area appears, and a **black attack screen** with its UI drawn over it (2026-11-18). The instrument for this class is [`DM_VK_TEXLOG`](../../android/gfx_vk_tex.c), which answered the same question for Persona 4 Golden's blocks of colour by naming how each image was filled (`lin-copy`, `pkg-block`, or `lin-declined`/`no-layout`/`no-memory` for an image nothing filled) with hashes of the guest bytes and of the texels the GPU gets.
 - **The 2D dialogue bustups upload through one reused staging block.** A `DM_VK_TEXLOG=5000` run into the casino prologue (2026-11-19) logged **438 `wrote-b2t` copies and 0 packaged uploads**: every compressed texture (BC1 `0x42`, BC2 `0x43`, BC3 `0x44`, BC7 `0x4d`) arrives through `nvngfxCommandCopyBufferToTexture`, and the bustups and the overlays drawn over them all read from the same three blocks (`0x…c67000` for the 768×768 BC7 bustups and their 128×80 overlays, two more for the casino's 3D textures). Each of those images was created once and filled once — no eviction and no re-upload appears for the serials that draw black — so the black is the copy's content, not a lost image. The class and its fix are [a buffer → texture copy read at execution](../../../docs/reference/rendering.md#a-buffer--texture-copy-reads-its-source-when-the-copy-runs-not-when-it-was-recorded); `DM_VK_B2T_SNAP=1` is armed for the bustup A/B, which is still the open check.
 - `DM_CTL` is unset in a release build (`front_android.c`), so the live instruments can only be armed from `env.txt` at launch; `porter port --debug` builds a host that also takes live control lines.
-- **The casino hall beyond the opening's pillars draws black, and Joker stands on an invisible chandelier** (2026-11-21, debug build, `DM_VK_B2T_SNAP=1`). Pass dumps at the first controllable frame: the G-buffer pass (368 draws, colour R11G11B10 + A2B10G10R10, D32S8 LEQUAL) writes the hall's colour every frame (it follows the camera), but the depth under it stays at the cleared 1.0 on 99 % of those pixels, so the light pass and the material pass treat it as empty background. Ruled out on the device: mip levels (`DM_VK_LOD0=1` changes nothing; every mipmapped image gets all its levels), depth testing and Adreno's early culling (`DM_VK_X_ZALWAYS=1` leaves the depth at 1.0), depth clamp (the game sets it off 58 times a frame, never on; `DM_VK_X_CLAMP=1` changes nothing), occlusion reports (338 samples-passed reports a frame, each reset first, all reading 0x100000; conditional rendering is drawn anyway), image aliasing (no `[alias]` lines), and the matrices (every G-buffer draw uses the same camera, near 10 and far 100,000 units; object origins land at depth 0.986-0.9993). Still open: which draws are the hall and why their fragments end at depth 1.0. The G-buffer colour target is not cleared each frame, so a skip bisect has to clear it first.
+- **The casino hall beyond the opening's pillars drew black, and Joker stood on an invisible chandelier** (2026-11-21). Fixed: the game itself left those objects out ([2026-12-25](#android-retest-2026-12-25)).
 - The opening's dialogue bustups ("Boyish Voice", "Girl's Voice") are dark silhouettes with the switch on as well; the speakers are unnamed at that point, so this is probably the game's own look (not yet checked against a Switch capture).
 - `porter triage` cannot boot this title: it looks for an experimental profile under `<build>/profile/<id>` and a repository profile has none. The boot above was started with `am start -n org.nx2a.p5r/android.app.NativeActivity` and read from `log.txt` in the app's files folder.
 
@@ -103,7 +158,7 @@ The 99th-percentile interval was 16.67 ms in all four runs. In the 66.67 ms gap,
 
 On a clean rebuild, the profile preloaded all three RomFS ranges and completed the melee and Persona attacks through the victory dialogue. With the default renderer and Game Assistant in Performance Mode, the named benchmark recorded 900 displayed frames at 60.00 FPS. The longest gap and 99th-percentile interval were both 16.67 ms. A separate run with Vulkan dynamic rendering enabled recorded the same figures to two decimal places.
 
-Part of the hall and the chandelier rendered dark in the opening shot in both clean runs. The December 4 test host rendered both with the same rebuilt data pack.
+Part of the hall and the chandelier rendered dark in the opening shot in both clean runs. The December 4 test host rendered both with the same rebuilt data pack: it held the linear writeback that entered the repository a day later ([2026-12-25](#android-retest-2026-12-25)).
 
 #### Reproduce the casino victory benchmark
 
@@ -126,10 +181,38 @@ python devtools/frame_pacing.py --profile 01005CA01580E000 --benchmark casino-vi
 
 Use a results folder on the portable microSD for on-device captures. Compare `max_ms` and `p99_ms` as well as `displayed_fps`. At 60 FPS, two frame intervals are about 33.34 ms.
 
+## Android retest (2026-12-25)
+
+A debug build of `2646170e` with the AudioOut delay fix ([the smoothing ring](../../../docs/reference/audio.md#the-pcm-smoothing-ring-let-the-guest-run-400-ms-ahead)) ran on the Legion Y700 TB323FU in Balance Mode, docked, at the 60 fps setting.
+
+**The dark hall was the game's own culling.** The game draws a six-level depth pyramid (R32F, 720×405 down to 23×13) into CPU-visible linear targets and reads it on the CPU to leave out hidden objects. The older host kept those pixels in a Vulkan image, so the game read depths that were never written and left out about 700 draws a frame. [Linear writeback](../../../docs/reference/rendering.md#writeback-for-cpu-visible-linear-render-targets) (`d2fdbcc6`, on by default) gives them back.
+
+| `DM_VK_LINEAR_WRITEBACK`, same opening shot | Hall | Draws a frame |
+|---|---|---:|
+| `0` from launch | black | 1,183–1,184 |
+| `1`, switched live | whole hall within 1 s | 1,866–1,881 |
+| `0` again, camera still | stays: the memory still holds good depths | 1,828–1,878 |
+| default, separate launch | whole hall | 1,884–1,885 |
+
+So a test that switches the writeback off late proves nothing; set it before launch.
+
+The default run went on through the first fight (melee and Eigaon) to the balcony, the backstage storage rooms, two doors, a stairwell and the guard scene behind the window. All of it drew.
+
+| Place | Displayed | Longest gap | GPU busy |
+|---|---:|---:|---:|
+| balcony, 15 s | 60.00 fps | 16.67 ms | 68 % |
+| one storage room, camera still, 12 s | 60.00 fps | 16.67 ms | 71 % |
+
+From the casino through the fight 41 of 34,493 frames were dropped, after it 10 of 15,897. The process held 2.6 GiB PSS.
+
+Sound, with the smoothing ring at its 80 ms: one gap in 35 minutes over four launches, 485 ms long, as a new voice line started in the opening shot. The picture held 60 fps and CRI logged `Output buffer underrun`, so the game itself had stopped supplying sound. The same spot stayed clean in the two launches after it, one of them with four voice lines each left waiting for a minute first, and neither logged a RomFS read over 50 ms. The cause is not known; December's logs show such gaps with the longer ring too.
+
+**Recheck, 2026-12-27:** with the texel written back after a depth-only clear ([rendering](../../../docs/reference/rendering.md#a-pass-that-only-clears-depth-leaves-adrenos-depth-cache-stale)), the casino hall draws whole and holds 60.00 fps (four runs of 12 s and one of 40 s, longest gap 16.67 ms). Switching that write off and on live made no measurable difference in GPU time. The fight and the rooms after it were not played again.
+
 ## Open
 
-- Isolate the host change that restores the opening hall and chandelier on a clean rebuild.
-- Test battles, later story scenes and save/load over a longer playthrough.
+- Test later battles, story scenes and save/load over a longer playthrough.
+- Android: the one 485 ms sound gap of 2026-12-25. If it comes back, start with `DM_FS_SLOW_MS=50 DM_AUDIO_LOG=1` and look for a slow read just before CRI's message.
 - `SetRenderEnableConditional` still reports that the host draws unconditionally. No visual failure was identified in the tested opening; conditional rendering remains unvalidated.
 - Android: compare named dialogue portraits with `DM_VK_B2T_SNAP` off and on. In the retest with snapshots on, the prologue's unnamed portraits had dark shading with visible eyes and edge detail.
 - Android: make `porter triage` find a repository profile, so this title's bring-up loop is one command.

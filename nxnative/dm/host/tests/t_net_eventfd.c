@@ -11,6 +11,9 @@ uint64_t guest_ns(void) { return now_ns(); }
 int dm_detclock_enabled(void) { return 0; }
 void dm_guest_sleep_ns(int64_t ns) { slept = ns; }
 void dm_thread_native_wait(int entering) { atomic_fetch_add(&waiting, entering ? 1 : -1); }
+static int guest_errno;   // the C library's errno, which nn::socket's failures set on hardware
+static int *errno_location(void) { return &guest_errno; }
+void *guest_sym(const char *name) { return !strcmp(name, "__errno_location") ? (void *)errno_location : NULL; }
 #define CHECK(c, msg) do { checks++; if (!(c)) { fails++; fprintf(stderr, "FAIL: %s\n", msg); } } while (0)
 typedef struct { int fd, result, error, writing; uint64_t value; int poll; } work;
 static void *waiter(void *arg) {
@@ -77,7 +80,24 @@ int main(void) {
     a = (work){.fd = fd, .poll = 1};
     pthread_create(&thread, NULL, waiter, &a); await_waiter(); h_sk_Close(fd); pthread_join(thread, NULL);
     CHECK(a.result == 1 && a.value == SK_POLLNVAL, "close wakes a poller with invalid-descriptor readiness");
-    CHECK(h_sk_Socket(2, 1, 0) == -1 && t_skerr == SK_ENETDOWN, "network sockets remain offline");
+    // libuv's wakeup pipe (Star Fox main+0xbe32700): a TCP pair over 127.0.0.1
+    uint8_t any[16] = {16, 2, 0, 0, 127, 0, 0, 1}, far[16] = {16, 2, 0, 80, 10, 0, 0, 1}, name[16]; unsigned len = sizeof name; char byte = 7, got[8];
+    int l = h_sk_Socket(2, 1, 6), c = h_sk_Socket(2, 1, 6);
+    CHECK(l >= 0 && c >= 0 && h_sk_Bind(l, any, 16) == 0 && h_sk_Listen(l, 1) == 0, "loopback listener");
+    CHECK(h_sk_GetSockName(l, name, &len) == 0 && len == 16 && (name[2] | name[3]) && name[4] == 127, "the listener has a port");
+    CHECK(h_sk_Connect(c, name, 16) == 0, "connect to the listener");
+    int acc = h_sk_Accept(l, NULL, NULL);
+    CHECK(acc >= 0 && h_sk_Close(l) == 0, "accept, then close the listener");
+    sk_pollfd q = {c, SK_POLLIN, 0};
+    CHECK(dm_sk_poll(&q, 1, 0) == 0 && h_sk_Write(acc, &byte, 1) == 1 && dm_sk_poll(&q, 1, 0) == 1 && q.revents == SK_POLLIN, "a written byte wakes the other end");
+    CHECK(h_sk_Read(c, got, sizeof got) == 1 && got[0] == 7 && dm_sk_poll(&q, 1, 0) == 0, "read drains it");
+    CHECK(h_sk_Close(acc) == 0 && dm_sk_poll(&q, 1, 0) == 1 && q.revents == (SK_POLLIN | SK_POLLHUP) && h_sk_Read(c, got, 1) == 0, "the other end closing reads end of file");
+    CHECK(h_sk_Write(c, &byte, 1) == -1 && t_skerr == SK_EPIPE && h_sk_Close(c) == 0, "writing to a closed pair fails");
+    c = h_sk_Socket(2, 1, 6);
+    CHECK(h_sk_Connect(c, name, 16) == -1 && t_skerr == SK_ECONNREFUSED, "no listener any more");
+    guest_errno = 0;
+    CHECK(h_sk_Connect(c, far, 16) == -1 && t_skerr == SK_ENETDOWN && guest_errno == SK_ENETDOWN, "other addresses stay offline, and the C library's errno says so");
+    CHECK(h_sk_Close(c) == 0 && h_sk_Socket(2, 2, 0) == -1 && t_skerr == SK_ENETDOWN, "UDP stays offline");
     CHECK(h_sk_EventFd(0, 8) == -1 && t_skerr == SK_EINVAL, "unknown flags fail");
     CHECK(h_sk_EventFdRead(0, NULL) == -1 && t_skerr == 14, "null read destination fails without dereferencing");
     CHECK(dm_sk_poll(NULL, 0, 33) == 0 && slept == 33000000, "empty poll retains its timeout behavior");

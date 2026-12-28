@@ -28,9 +28,25 @@ static PFN_vkGetInstanceProcAddr p_vkGetInstanceProcAddr;
 vkdev_t V;
 static uint64_t g_cache_revision, g_cache_saved_revision, g_cache_hits;
 static size_t g_cache_last_size;
+#include "gfx_vk_memreport.inc"
+static memreport_t g_mr = {.mu = PTHREAD_MUTEX_INITIALIZER, .ids = {.klen = sizeof(uint64_t)}};
+static VKAPI_ATTR void VKAPI_CALL memreport_cb(const VkDeviceMemoryReportCallbackDataEXT *d, void *user) {
+    (void)user; char line[640];
+    if (d->size >= MR_BIG || d->type == VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATION_FAILED_EXT)
+        VKLOG("%sdriver memory event %d: %llu MB, %s %#llx, heap %u", d->type == VK_DEVICE_MEMORY_REPORT_EVENT_TYPE_ALLOCATION_FAILED_EXT ? "[RED] " : "", (int)d->type,
+              (unsigned long long)(d->size >> 20), MR_NAMES[mr_index(d->objectType)], (unsigned long long)d->objectHandle, d->heapIndex);
+    if (memreport_event(&g_mr, d->type, d->memoryObjectId, d->size, d->objectType) && memreport_line(&g_mr, line, sizeof line) > 0) VKLOG("%s", line);
+}
 static int g_cache_save_trace, g_pace_skip_compile, g_pace_track_compile;
 static uint64_t g_submit_hitch_ns;
 pthread_mutex_t g_vk_queue_mu = PTHREAD_MUTEX_INITIALIZER;   // VkQueue access is externally synchronized: submissions and presents
+// vkQueuePresentKHR's queue: a second queue of V.q's family when it has one, so the present thread calls it without g_vk_queue_mu; V.q otherwise, or with
+// DM_VK_PRESENT_QUEUE=0 (start-up, A/B). Android's queueBuffer waits there for the fence of the buffer queued before ("Throttling EGL Production", which a
+// Vulkan swapchain gets too), and the replay's vkQueueSubmit waited behind it on the lock. Stellar Blade's first fight on the Adreno 840 (atrace, 6 s): the
+// game presents twice a scene, the second queueBuffer sleeps up to 24 ms (p95 20.6) for the first one's blit, and the RHI thread sleeps 17% of the time
+// until the present thread wakes it ([submit hitch] queue_lock_ms 8.8 ms a scene, the driver's own vkQueueSubmit 0.06 ms). On its own queue the lock
+// wait is 0.00 ms and the same 30 s of that fight draw 27.6 and 27.9 scenes a second against 24.7 and 26.3 on one queue (two runs each, same picture)
+VkQueue g_vk_present_q;
 
 static uint64_t vk_monotonic_ns(void) {
     struct timespec now;
@@ -153,6 +169,8 @@ void vk_init(void) {
     VkQueueFamilyProperties qp[16]; if (qn > 16) qn = 16; vkGetPhysicalDeviceQueueFamilyProperties(V.pd, &qn, qp);
     V.qf = 0; while (V.qf < qn && (qp[V.qf].queueFlags & (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) != (VK_QUEUE_GRAPHICS_BIT | VK_QUEUE_COMPUTE_BIT)) V.qf++;
     if (V.qf == qn) die("[vk] no graphics + compute queue");
+    const char *present_queue = getenv("DM_VK_PRESENT_QUEUE");
+    uint32_t queues = qp[V.qf].queueCount > 1 && !(present_queue && !atoi(present_queue)) ? 2 : 1;   // (g_vk_present_q)
     uint32_t ne = 0; vkEnumerateDeviceExtensionProperties(V.pd, NULL, &ne, NULL);
     VkExtensionProperties *ex = calloc(ne, sizeof *ex); vkEnumerateDeviceExtensionProperties(V.pd, NULL, &ne, ex);
     const char *want[] = {"VK_KHR_swapchain", "VK_ANDROID_external_memory_android_hardware_buffer", "VK_EXT_queue_family_foreign", "VK_EXT_custom_border_color",
@@ -160,6 +178,13 @@ void vk_init(void) {
                           "VK_GOOGLE_display_timing", "VK_EXT_mesh_shader", "VK_KHR_cooperative_matrix"};
     const char *on[64]; uint32_t non = 0;
     for (unsigned i = 0; i < sizeof want / sizeof *want; i++) if (has_ext(ex, ne, want[i])) on[non++] = want[i]; else VKLOG("device has no %s", want[i]);
+    if (vk_npu_mode_requested() &&
+        has_ext(ex, ne, VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) &&
+        has_ext(ex, ne, VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME)) {
+        on[non++] = VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME;
+        on[non++] = VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME;
+        V.has_npu_dma = 1;
+    }
     if (getenv("DM_VK_CRUMBS") && has_ext(ex, ne, VK_EXT_DEVICE_FAULT_EXTENSION_NAME))
         on[non++] = VK_EXT_DEVICE_FAULT_EXTENSION_NAME;
     if(has_ext(ex,ne,"VK_KHR_pipeline_library") && has_ext(ex,ne,"VK_EXT_graphics_pipeline_library")){on[non++]="VK_KHR_pipeline_library";on[non++]="VK_EXT_graphics_pipeline_library";}
@@ -272,6 +297,7 @@ void vk_init(void) {
     V.max_aniso = V.props.limits.maxSamplerAnisotropy;
     // enable: everything the shaders may use that the device has
     VkPhysicalDeviceFeatures en = ff.features; en.robustBufferAccess &= robust; en.shaderFloat64 = 0;
+    V.has_npu_storage = en.shaderStorageImageExtendedFormats;
     if (robust) VKLOG("robust buffer access %u, robustness2 buffers/images %u/%u",
         en.robustBufferAccess, fr2.robustBufferAccess2, fr2.robustImageAccess2);
     f12.bufferDeviceAddressCaptureReplay = 0; f12.bufferDeviceAddressMultiDevice = 0;
@@ -290,15 +316,31 @@ void vk_init(void) {
         t->pNext = (VkBaseOutStructure *)&shading;
     }
     VkPhysicalDeviceFeatures2 enf = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, ff.pNext, en};
-    float prio = 1;
-    VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, V.qf, 1, &prio};
-    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &enf, 0, 1, &qci, 0, NULL, non, on, NULL};
+    // DM_VK_MEMREPORT=1: the driver reports its device memory events, internal ones included (gfx_vk_memreport.inc)
+    VkPhysicalDeviceDeviceMemoryReportFeaturesEXT mrf = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DEVICE_MEMORY_REPORT_FEATURES_EXT};
+    VkDeviceDeviceMemoryReportCreateInfoEXT mrc = {VK_STRUCTURE_TYPE_DEVICE_DEVICE_MEMORY_REPORT_CREATE_INFO_EXT, &mrf, 0, memreport_cb, NULL};
+    const char *mr_opt = getenv("DM_VK_MEMREPORT");
+    if (mr_opt && atoi(mr_opt)) {
+        if (non < 64 && has_ext(ex, ne, VK_EXT_DEVICE_MEMORY_REPORT_EXTENSION_NAME)) {
+            VkPhysicalDeviceFeatures2 query = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &mrf};
+            vkGetPhysicalDeviceFeatures2(V.pd, &query);
+        }
+        if (mrf.deviceMemoryReport) { on[non++] = VK_EXT_DEVICE_MEMORY_REPORT_EXTENSION_NAME; mrf.pNext = &enf; }
+        VKLOG("driver memory report: %s", mrf.deviceMemoryReport ? "on (a summary every 64 MB, each allocation of 16 MB or more)" : "[RED] the device has no VK_EXT_device_memory_report");
+    }
+    float prio[2] = {1, 1};
+    VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, NULL, 0, V.qf, queues, prio};
+    VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, mrf.deviceMemoryReport ? (void *)&mrc : (void *)&enf, 0, 1, &qci, 0, NULL, non, on, NULL};
     VKCHK(vkCreateDevice(V.pd, &dci, NULL, &V.dev));
     vkGetDeviceProcAddr = (PFN_vkGetDeviceProcAddr)p_vkGetInstanceProcAddr(V.inst, "vkGetDeviceProcAddr");
     if (fault[0]) g_device_fault_info = (PFN_vkGetDeviceFaultInfoEXT)vkGetDeviceProcAddr(V.dev, "vkGetDeviceFaultInfoEXT");
 #define VK_LOADD(f) f = (PFN_##f)vkGetDeviceProcAddr(V.dev, #f); if (!f) f = (PFN_##f)vkGetDeviceProcAddr(V.dev, #f "KHR"); if (!f) f = (PFN_##f)p_vkGetInstanceProcAddr(V.inst, #f);   // a promoted function by its extension's name (Vulkan 1.1 / 1.2 devices)
     VK_DEV_FNS(VK_LOADD)
-    vkGetDeviceQueue(V.dev, V.qf, 0, &V.q);
+    vkGetDeviceQueue(V.dev, V.qf, 0, &V.q); vkGetDeviceQueue(V.dev, V.qf, queues - 1, &g_vk_present_q);
+    VKLOG("presents on %s", g_vk_present_q != V.q ? "a queue of their own" : "the replay's queue");
+    // FastRPC's select-based vendor listener requires low file descriptors.
+    // Initialize the opted-in NPU model before allocating the guest's GPU pools.
+    vk_npu_prewarm();
     VkPipelineCacheCreateInfo pci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     char path[1024]; const char *root = getenv("DM_ROOT"); void *data = NULL; size_t dn = 0;
     if (root && !getenv("DM_VK_NOPCACHE")) { snprintf(path, sizeof path, "%s/vk_pipeline_cache.bin", root); FILE *f = fopen(path, "rb");   // DM_VK_NOPCACHE=1: start empty
@@ -985,6 +1027,7 @@ static void wait_fence(uint64_t f) {
 // rather than as soon as the GPU has. DM_VK_X_NOPRERESET=1 (start-up): reset as they are begun
 static int g_prereset = -1;
 int mtl_wait(uint64_t fence, uint64_t timeout_ns);
+int g_x_ring;   // DM_VK_X_RING (read in x_read, gfx_vk_exec.c)
 static void slot_recycle(vksub_t *s) {   // the GPU has passed this slot's last submission: free what it held, rewind its allocators
     if (g_prereset < 0) { const char *e = getenv("DM_VK_X_NOPRERESET"); g_prereset = !(e && atoi(e)); }
     if (g_prereset || s->oq) mtl_wait(s->fence, ~0ull); else wait_fence(s->fence);
@@ -1235,11 +1278,14 @@ void vk_defer_free_view(VkImageView v) { df_add(2, (void *)v, NULL); }
 void vk_defer_free_buffer_view(VkBufferView v) { df_add(3, (void *)v, NULL); }
 // Descriptor pools: the allocator counts what each set takes and moves to a new pool before any count runs out. Adreno's driver does not refuse an
 // allocation past a pool's sizes: it succeeds and the submission then fails as a whole at vkEndCommandBuffer (VK_ERROR_OUT_OF_HOST_MEMORY; NEO's
-// handheld frames with 32-slot texture arrays crossed the old 8192 combined-sampler limit at about the 712th draw)
+// handheld frames with 32-slot texture arrays crossed the old 8192 combined-sampler limit at about the 712th draw).
+// Sampled images and samplers: a shadow texture-pool draw's set takes 256 of each (gfx_vk_shadow_pool.inc), so at 1024 a pool held 4 of them and slots
+// keep their pools: Ocarina of Time's walk with 158 more shaders (64 of them shadow-pool) grew descriptor pools 66 MB -> 3,004 MB, 64 MB a pool on Adreno 840
+// (DM_VK_MEMREPORT, tn34a); at 16384 a pool holds 64
 enum { DP_SETS = 4096 };
 static uint64_t g_descriptor_pools;
 uint64_t vk_descriptor_pool_count(void){return __atomic_load_n(&g_descriptor_pools,__ATOMIC_RELAXED);}
-static const uint32_t DP_CAP[9] = {[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC] = 16384, [VK_DESCRIPTOR_TYPE_SAMPLER] = 1024, [VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER] = 65536, [VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE] = 1024,
+static const uint32_t DP_CAP[9] = {[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC] = 16384, [VK_DESCRIPTOR_TYPE_SAMPLER] = 16384, [VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER] = 65536, [VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE] = 16384,
     [VK_DESCRIPTOR_TYPE_STORAGE_IMAGE] = 2048, [VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER] = 4096, [VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER] = 2048,
     [VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER] = 32768, [VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] = 4096};
 static nvn_hmap g_dsl_need = {.klen = sizeof(VkDescriptorSetLayout)}; static pthread_mutex_t g_dsl_mu = PTHREAD_MUTEX_INITIALIZER;
@@ -1416,8 +1462,19 @@ int vk_compact_dirty_pools(int at_present) {
     return remapped;
 }
 
+// DM_VK_X_PRESENT_SERIAL=<bits> (live, experiments on the order of the presenting thread's replay, the GPU and the game's other threads; the thread that last
+// presented is the presenting thread). Ocarina of Time on the Y700 at three slots showed distant objects missing or moved for one frame in 34 of 559 recorded
+// frames, and 0 of 1,815 at two slots (where every submission waits for the one two before it), at 54-58 ms a frame instead of 42.
+// 1: its first submission after a present waits for the GPU to finish what was committed before that present (the wait OoT's host sync makes anyway, taken first).
+//    Not the cure by itself: with 20 ms slept before each present (DM_TEST_PRESENT_LAG=1,20: the GPU idle when the frame starts) 46 of 989 frames were still bad.
+// 2: each of its submissions waits for the GPU to finish the one it committed before (two slots' order for that thread alone).
+// 4: a fence wait on any other thread also lasts until the presenting thread has presented the frame it is replaying (150 ms at most): the game's update
+//    thread then writes nothing while that frame is replayed. Tells a game thread's write during the replay from a GPU write the replay reads too early
+int g_x_present_serial; static uint64_t g_ps_fence; static pid_t g_ps_tid; static volatile int g_ps_busy;
+void vk_present_serial_mark(void) { g_ps_busy = 0; if (g_x_present_serial) { g_ps_tid = gettid(); if (g_x_present_serial & 1) g_ps_fence = g_fence; } }
 void mtl_sub_begin(void) {
     vk_init();
+    if (g_ps_tid == gettid()) { uint64_t f = g_ps_fence; g_ps_fence = 0; g_ps_busy = g_x_present_serial & 4; wait_fence(f); }
     uint64_t hitch = g_submit_hitch_ns ? vk_monotonic_ns() : 0;
     pthread_mutex_lock(&g_sub_lock);
     uint64_t locked = hitch ? vk_monotonic_ns() : 0;
@@ -1436,7 +1493,9 @@ void mtl_sub_begin(void) {
     }
     // the next slot of the ring (g_cur is -1 between submissions, so it cannot say where the ring is: every submission took slot 0 and waited in slot_recycle
     // for the one before to finish on the GPU, which kept the replay of a frame from overlapping the GPU work of the last)
-    static int next; g_cur=next;next=(next+1)%submission_slots();vksub_t *s=&g_slot[g_cur];
+    // DM_VK_X_RING=m (live, a measurement): only the first m slots are used, so how often a slot comes back can be changed in one session without the memory
+    // or the start-up of another slot count
+    static int next; g_cur=next;{int n=submission_slots();if(g_x_ring>1&&g_x_ring<n)n=g_x_ring;next=(next+1)%n;}vksub_t *s=&g_slot[g_cur];
     s->trace_begin_ns = begin; s->trace_first_submit_ns = 0;
     if (hitch) {
         s->hitch_begin = hitch;
@@ -1748,6 +1807,15 @@ void vk_gpu_wrote(uint64_t a, uint64_t n) {
     g_gw[g_ngw++] = (gpuw_t){a, a + n, f};
     sub_gpu_wrote(a, n);
 }
+int vk_sub_gpu_wrote_any(uint64_t a, uint64_t n) {   // DM_VK_X_RACEWATCH=2: did the open submission's own GPU work (copies, fills, deferred uniform updates, dispatches) write at or near this range
+    if (g_cur < 0) return 0;
+    const vksub_t *s = &g_slot[g_cur]; for (int k = 0; k < s->ngw; k++) if (s->gw[k].lo < a + n && a < s->gw[k].hi) return 1;
+    return 0;
+}
+int vk_gpu_wrote_open(uint64_t a, uint64_t n) {
+    for (int i = g_ngw - 1; i >= 0 && g_gw[i].fence == g_fence + 1; i--) if (g_gw[i].lo < a + n && a < g_gw[i].hi) return 1;
+    return 0;
+}
 int vk_gpu_pending(uint64_t a, uint64_t n) {
     if (!g_ngw && !g_gw_overflow_fence) return 0;
     uint64_t done = vk_fence_done();
@@ -1875,6 +1943,8 @@ static void *completion_main(void *a) {
         pthread_mutex_lock(&g_cmu);
         while (!g_ch) pthread_cond_wait(&g_ccv, &g_cmu);
         cpend *c = g_ch; pthread_mutex_unlock(&g_cmu);
+        { VkSemaphoreWaitInfo wi = {VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, NULL, 0, 1, &g_timeline, &c->fence};   // the chip hangs, the driver is about to repair it (gfx_vk_keep.inc)
+          void vk_keep_stalled(uint64_t fence); if (vkWaitSemaphores(V.dev, &wi, 200000000ull) == VK_TIMEOUT) vk_keep_stalled(c->fence); }
         wait_fence(c->fence);
         uint64_t wait_return = c->trace_begin_ns ? vk_monotonic_ns() : 0;
         { void vk_racewatch_done(uint64_t fence); vk_racewatch_done(c->fence); }
@@ -1968,6 +2038,7 @@ uint64_t mtl_sub_commit(void) {
     { extern uint32_t g_sub_ops[64]; memset(g_sub_ops, 0, sizeof g_sub_ops); }
     if (s->up_used) { vk_img_barrier_all(s->up); VKCHK(vkEndCommandBuffer(s->up)); }
     uint64_t f = ++g_fence;
+    if ((g_x_present_serial & 2) && g_ps_tid == gettid()) g_ps_fence = f;   // DM_VK_X_PRESENT_SERIAL & 2: this thread's next submission waits for this one
     { void vk_racewatch_commit(uint64_t fence); vk_racewatch_commit(f); }
     VkCommandBuffer cbs[1 + MAIN_CBS]; uint32_t ncb = 0; if (s->up_used) cbs[ncb++] = s->up; for (int i = s->nmain_sent; i < s->nmain_used; i++) cbs[ncb++] = s->ordered[i];
     VkTimelineSemaphoreSubmitInfo ts = {VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO, NULL, 0, NULL, 1, &f};
@@ -2026,6 +2097,7 @@ int mtl_wait(uint64_t fence, uint64_t timeout_ns) {
     while (g_done < fence) if (pthread_cond_timedwait(&g_done_cv, &g_done_mu, &dl)) break;
     int ok = g_done >= fence; pthread_mutex_unlock(&g_done_mu);
     report_fence_wait("published", fence, start);
+    if (g_ps_busy && g_ps_tid != gettid()) for (int i = 0; i < 300 && g_ps_busy; i++) usleep(500);   // DM_VK_X_PRESENT_SERIAL & 4 (mtl_sub_begin)
     return ok;
 }
 void mtl_finish(void) { mtl_wait(g_fence, ~0ull); }

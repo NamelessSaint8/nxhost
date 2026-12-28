@@ -1,0 +1,26 @@
+# Local v1.4.1 cheats. Original and replacement instructions verified against the exact build.
+# Reference: https://gbatemp.net/threads/cheat-codes-ams-and-sx-os-add-and-request.520293/page-3742
+[Infinite reserve ammo]
+04000000 00054770 51000189
+
+[Restore infinite reserve ammo]
+04000000 00054770 4B090189
+
+[Unlimited shots before reloading]
+04000000 00054730 5100016B
+
+[Restore unlimited shots before reloading]
+04000000 00054730 4B0C016B
+
+[Prevent health loss]
+04000000 00B235F0 51000008
+
+[Restore prevent health loss]
+04000000 00B235F0 4B080008
+
+[Prevent stamina loss]
+04000000 00B23630 51000008
+
+[Restore prevent stamina loss]
+04000000 00B23630 4B080008
+

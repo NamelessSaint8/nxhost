@@ -34,6 +34,18 @@ namespace Ryujinx.Graphics.Shader
         }
 
         /// <summary>
+        /// nxnative: the caller resolves compute handles loaded from uniform buffers after translation (dm/android/tools/nvn2_ubo_handles.py), so a read whose handle
+        /// the shader puts together from such words is kept, indexed in the whole pools.
+        /// </summary>
+        bool QueryUboHandles() => false;
+
+        /// <summary>
+        /// nxnative: a 1D fetch at level 0 through a handle in the game's own uniform buffer reads a texel buffer. The instruction is the same for a 1D texture and no table types
+        /// such a handle, so the caller says which of the two the game has.
+        /// </summary>
+        bool QueryUboTexelBuffers() => false;
+
+        /// <summary>
         /// NVN2 (Switch 2) compute shaders: the counts of the shader's own driver constant layout in c[0] (uniform buffer entries, storage buffer entries, texture
         /// handles), its size and the bytes of its push constants, from the control section; null for other shaders.
         /// </summary>

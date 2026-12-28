@@ -1,0 +1,52 @@
+name	kind	once	pair	note
+God mode	patch-on		God mode off	The game's own health switch: no damage from anything that goes through PlayerHealth.
+God mode off	patch-off		God mode	
+Infinite ammo, no reload	patch-on		Normal ammo	Shots and throws take nothing from the magazine or the reserve.
+Normal ammo	patch-off		Infinite ammo, no reload	
+Infinite reserve ammo	patch-on		Normal reserve ammo	The game's own ammo switch: you still reload.
+Normal reserve ammo	patch-off		Infinite reserve ammo	
+One-hit kills	patch-on		Normal damage	Any damage defeats an enemy. Scripted boss phases keep their own limits.
+Normal damage	patch-off		One-hit kills	
+Infinite stamina	patch-on		Normal stamina	The game's own stamina switch.
+Normal stamina	patch-off		Infinite stamina	
+No recoil	patch-on		Normal recoil	
+Normal recoil	patch-off		No recoil	
+Perfect accuracy	patch-on		Normal accuracy	No bullet spread.
+Normal accuracy	patch-off		Perfect accuracy	
+Rapid fire and fast reload	patch-on		Normal fire and reload speed	Off also clears a baseball card's bonus until the next level load.
+Normal fire and reload speed	patch-off		Rapid fire and fast reload	
+No secondary fire cooldown	patch-on		Normal secondary fire cooldown	
+Normal secondary fire cooldown	patch-off		No secondary fire cooldown	
+Power-ups are not used up	patch-on		Power-ups are used up	
+Power-ups are used up	patch-off		Power-ups are not used up	
+Move speed +50%	patch-on		Normal move speed	
+Normal move speed	patch-off		Move speed +50%	
+Jump height +50%	patch-on		Normal jump height	
+Normal jump height	patch-off		Jump height +50%	
+All movement abilities	patch-on		Only unlocked abilities	Double jump, dash, hover, wall run, grapple, pipe warp. Not saved. Turn it off if a quest asks you to find an ability.
+Only unlocked abilities	patch-off		All movement abilities	
+Infinite air under water	patch-on		Normal air under water	
+Normal air under water	patch-off		Infinite air under water	
+Lockpicking timer stopped	patch-on		Normal lockpicking timer	
+Normal lockpicking timer	patch-off		Lockpicking timer stopped	
+Enemies ignore you	patch-on		Enemies fight back	Set before a fight starts. Turn it off for bosses and arenas, which wait for the enemies to attack.
+Enemies fight back	patch-off		Enemies ignore you	
+Show enemy health bars	patch-on		Hide enemy health bars	The bar the game keeps for bosses, for the enemy you hit last.
+Hide enemy health bars	patch-off		Show enemy health bars	
+Set cash to 99,999	set	1		Use after loading a save. Saving keeps it.
+Set prize tokens to 50	set	1		The game's own limit is 50. Use after loading a save. Saving keeps it.
+Set schematics to 99	set	1		For weapon upgrades. Use after loading a save. Saving keeps it.
+All weapons and ammo	patch-on		Stop giving weapons	Turn it on, open the pause notebook and close it. Weapons you already have get no new ammo: use Infinite reserve ammo for that. Saving keeps them.
+Stop giving weapons	patch-off		All weapons and ammo	
+All weapons fully upgraded	patch-on		Stop upgrading weapons	Turn it on, open the pause notebook and close it. Saving keeps them.
+Stop upgrading weapons	patch-off		All weapons fully upgraded	
+All baseball cards	patch-on		Stop giving baseball cards	Turn it on, open the pause notebook and close it. Saving keeps them.
+Stop giving baseball cards	patch-off		All baseball cards	
+Collect everything in this level	patch-on		Stop collecting	Turn it on, open the pause notebook and close it. Clues, weapons, abilities, cards and newspapers that are loaded.
+Stop collecting	patch-off		Collect everything in this level	
+Defeat every enemy that is attacking	patch-on		Stop defeating enemies	Turn it on, open the pause notebook and close it. Works again each time.
+Stop defeating enemies	patch-off		Defeat every enemy that is attacking	
+Finish this level	patch-on		Stop finishing levels	Turn it on, open the pause notebook and close it. Skips the rest of the level and its story. Turn it off right after.
+Stop finishing levels	patch-off		Finish this level	
+One more of every power-up	patch-on		Stop giving power-ups	Turn it on, open the pause notebook and close it. Nine of each is the most. Two of them, shown in red as missing, are unfinished items of the game. Saving keeps them.
+Stop giving power-ups	patch-off		One more of every power-up	

@@ -4,6 +4,8 @@ static struct {
     int enabled, active;
     unsigned width, height, x, y, rows, grid;
     unsigned points, xs[64], ys[64];
+    unsigned key_count;
+    uint64_t keys[32];
     uint64_t after, frame;
     FILE *file;
 } g_pixel_history;
@@ -45,6 +47,17 @@ static void pixel_history_read(void) {
     const char *grid = getenv("DM_VK_PIXEL_HISTORY_GRID");
     unsigned side = grid ? (unsigned)strtoul(grid, NULL, 10) : 1;
     g_pixel_history.grid = side >= 1 && side <= 8 ? side : 1;
+    for (const char *p = getenv("DM_VK_PIXEL_HISTORY_KEYS"); p && *p;) {
+        char *end;
+        uint64_t key = strtoull(p, &end, 16);
+        if (g_pixel_history.key_count == 32 || !key || end == p || (*end && *end != ',') ||
+            (*end == ',' && !end[1])) {
+            VKLOG("[RED] invalid DM_VK_PIXEL_HISTORY_KEYS; history disabled");
+            return;
+        }
+        g_pixel_history.keys[g_pixel_history.key_count++] = key;
+        p = *end ? end + 1 : end;
+    }
     const char *list = getenv("DM_VK_PIXEL_HISTORY_POINTS");
     for (const char *p = list; p && *p;) {
         unsigned x, y; int used = 0;
@@ -65,6 +78,14 @@ static void pixel_history(int mesh, const char *operation, uint32_t count) {
     if (!g_pixel_history.enabled) return;
     if (g_pixel_history.active && g_tex_frame != g_pixel_history.frame) { vk_pixel_history_finish(); return; }
     if (g_tex_frame < g_pixel_history.after || !S.rt_has_col[0]) return;
+    unsigned stages[3] = {mesh ? 7u : 0u, 1, mesh ? 6u : 2u};
+    if (g_pixel_history.key_count) {
+        int match = 0;
+        for (unsigned i = 0; i < g_pixel_history.key_count; i++)
+            for (unsigned j = 0; j < 3; j++)
+                if (S.declared_sh[stages[j]] == g_pixel_history.keys[i]) match = 1;
+        if (!match) return;
+    }
     unsigned level = S.rt_has_cview[0] && S.rt_cview[0].set_levels ? S.rt_cview[0].base_level : 0;
     unsigned width = S.rt_col[0].d.width >> level, height = S.rt_col[0].d.height >> level;
     if (width != g_pixel_history.width || height != g_pixel_history.height) return;
@@ -117,7 +138,6 @@ static void pixel_history(int mesh, const char *operation, uint32_t count) {
         vk_img_barrier_all(cb); vk_cmd_sync_host();
         for (unsigned i = 0; i < points; i++) { memcpy(values + i * 2, mapped + i * 4, 4); memcpy(values + i * 2 + 1, mapped + depth_start + i * 4, 4); }
     }
-    unsigned stages[3] = {mesh ? 7u : 0u, 1, mesh ? 6u : 2u};
     for (unsigned i = 0; i < points; i++) fprintf(g_pixel_history.file, "%u\t%s\t%u\t%d\t%016llx\t%016llx\t%016llx\t%x\t%llu\t%llu\t%u\t%u\t%08x\t%08x\t%u\t%u\t%u\t%x\t%u\t%u\t%u\n",
         g_pixel_history.rows, operation, count, mesh, (unsigned long long)S.declared_sh[stages[0]],
         (unsigned long long)S.declared_sh[1], (unsigned long long)S.declared_sh[stages[2]], S.failed_sh,

@@ -1,0 +1,9 @@
+# Kingdoms of Amalur: Re-Reckoning 1.0.7 on Android.
+status	wip
+tested	1.0.7 Lenovo Legion Y700 TB323FU
+package	org.nx2a.amalur
+orientation	landscape
+requires	bcn
+setting	rate60=1
+# 60 fps is the display's rate here (present_interval in game.tsv); the adaptive rate stepped down to 40 in the first area, where every frame is on time without it (Legion Y700, 2026-12-28)
+env	DM_ADAPTIVE_FPS=0

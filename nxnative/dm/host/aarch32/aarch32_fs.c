@@ -4,6 +4,7 @@
 #include "aarch32_cpu.h"
 #include "sdk_init_hooks.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -96,8 +97,12 @@ static int mount_save(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t reg
     const int valid = save_uid(cpu, regs[1], uid);
     if (valid < 0 || copy_string(cpu, regs[0], name, sizeof name)) return result(regs, RESULT_INVALID_POINTER);
     if (!valid || !name[0] || strpbrk(name, ":/\\") ||
-        (fs->save_mount[0] && (strcmp(fs->save_mount, name) || memcmp(fs->save_uid, uid, sizeof uid))))
+        (fs->save_mount[0] && (strcmp(fs->save_mount, name) || memcmp(fs->save_uid, uid, sizeof uid)))) {
+        fprintf(stderr, "[RED] AArch32 save mount %s: refused (%s; mounted: %s)\n", name,
+                valid ? "another name or user is mounted, or the name is bad" : "the user id is zero",
+                fs->save_mount[0] ? fs->save_mount : "none");
         return result(regs, RESULT_FS_FAILURE);
+    }
 
     const uint32_t rc = dm_a32_fs_mount_save(name);
     if (!rc) {
@@ -133,6 +138,15 @@ void dm_a32_fs_cleanup(struct dm_a32_fs *fs)
         if (fs->files[i].guest_handle) close_file(&fs->files[i]);
     for (unsigned i = 0; i < DM_A32_FS_DIRECTORY_LIMIT; ++i)
         if (fs->directories[i].guest_handle) close_directory(&fs->directories[i]);
+}
+
+// The host's own mount stays (its transaction keeps the pending writes); only the guest's claim
+// on the name ends, so the next mount may use another name or user.
+static int unmount(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs[16])
+{
+    char name[DM_A32_FS_MOUNT_NAME_SIZE];
+    if (!copy_string(cpu, regs[0], name, sizeof name) && !strcmp(fs->save_mount, name)) fs->save_mount[0] = 0;
+    return 0; // Unmount returns void.
 }
 
 static int next_guest_handle(struct dm_a32_fs *fs, uint32_t *token)
@@ -350,6 +364,22 @@ static int create_save_file(const struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, 
     return result(regs, dm_a32_fs_create_save_file(path, (int64_t)size));
 }
 
+static int delete_save_file(const struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs[16])
+{
+    char path[PATH_CAPACITY];
+    if (copy_path(cpu, regs[0], path)) return result(regs, RESULT_INVALID_POINTER);
+    if (!on_save_mount(fs, path)) return result(regs, RESULT_PATH_NOT_FOUND);
+    return result(regs, dm_a32_fs_delete_save_file(path));
+}
+
+static int rename_save_file(const struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint32_t regs[16])
+{
+    char from[PATH_CAPACITY], to[PATH_CAPACITY];
+    if (copy_path(cpu, regs[0], from) || copy_path(cpu, regs[1], to)) return result(regs, RESULT_INVALID_POINTER);
+    if (!on_save_mount(fs, from) || !on_save_mount(fs, to)) return result(regs, RESULT_PATH_NOT_FOUND);
+    return result(regs, dm_a32_fs_rename_save_file(from, to));
+}
+
 static const struct dm_a32_fs_file *writable_save(struct dm_a32_fs *fs, uint32_t token)
 {
     const struct dm_a32_fs_file *file = lookup(fs, token);
@@ -413,8 +443,8 @@ static int commit_save(const struct dm_a32_fs *fs, struct dm_a32_cpu *cpu, uint3
     return result(regs, dm_a32_fs_commit_save(mount));
 }
 
-int dm_a32_fs_dispatch(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu,
-                       enum dm_a32_fs_call call, uint32_t regs[16])
+static int dispatch(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu,
+                    enum dm_a32_fs_call call, uint32_t regs[16])
 {
     switch (call) {
     case DM_A32_FS_OPEN: return open_file(fs, cpu, regs);
@@ -424,6 +454,7 @@ int dm_a32_fs_dispatch(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu,
     case DM_A32_FS_ENTRY_TYPE: return get_entry_type(fs, cpu, regs);
     case DM_A32_FS_ENSURE_SAVE: return ensure_save(cpu, regs);
     case DM_A32_FS_MOUNT_SAVE: return mount_save(fs, cpu, regs);
+    case DM_A32_FS_UNMOUNT: return unmount(fs, cpu, regs);
     case DM_A32_FS_CREATE_FILE: return create_save_file(fs, cpu, regs);
     case DM_A32_FS_WRITE: return write_save_file(fs, cpu, regs);
     case DM_A32_FS_FLUSH: {
@@ -437,6 +468,8 @@ int dm_a32_fs_dispatch(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu,
         return result(regs, dm_a32_fs_set_save_size(file->host_handle, (int64_t)size));
     }
     case DM_A32_FS_COMMIT: return commit_save(fs, cpu, regs);
+    case DM_A32_FS_DELETE_FILE: return delete_save_file(fs, cpu, regs);
+    case DM_A32_FS_RENAME_FILE: return rename_save_file(fs, cpu, regs);
     case DM_A32_FS_CLOSE: {
         struct dm_a32_fs_file *file = lookup(fs, regs[0]);
         if (file) close_file(file);
@@ -452,4 +485,23 @@ int dm_a32_fs_dispatch(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu,
     }
     }
     return -1;
+}
+
+// A game handles a refused file call silently (a save that never appears), so the log names it.
+int dm_a32_fs_dispatch(struct dm_a32_fs *fs, struct dm_a32_cpu *cpu,
+                       enum dm_a32_fs_call call, uint32_t regs[16])
+{
+    static unsigned logged;
+    const uint32_t r[4] = {regs[0], regs[1], regs[2], regs[3]};
+    const int status = dispatch(fs, cpu, call, regs);
+    // These three return nothing, so r0 is no result.
+    if (call == DM_A32_FS_CLOSE || call == DM_A32_FS_CLOSE_DIRECTORY || call == DM_A32_FS_UNMOUNT || !regs[0] || logged >= 64) return status;
+    ++logged;
+    char path[PATH_CAPACITY];
+    const int named = call == DM_A32_FS_OPEN || call == DM_A32_FS_OPEN_DIRECTORY || call == DM_A32_FS_ENTRY_TYPE ? 1 :
+        call == DM_A32_FS_CREATE_FILE || call == DM_A32_FS_DELETE_FILE || call == DM_A32_FS_RENAME_FILE ||
+        call == DM_A32_FS_COMMIT ? 0 : -1;
+    fprintf(stderr, "[aarch32] file call %d (%#x %#x %#x %#x) %s: result %#x\n", call, r[0], r[1], r[2], r[3],
+            named >= 0 && !copy_path(cpu, r[named], path) ? path : "", regs[0]);
+    return status;
 }

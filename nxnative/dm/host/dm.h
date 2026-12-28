@@ -6,6 +6,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#if defined(__ANDROID__)
+#include <sys/auxv.h>
+#include <asm/hwcap.h>
+#endif
 #include "game_profile.h"   // constants of the current game profile (generated from dm/games/<id>/game.tsv, chosen by the Makefile's GAME)
 
 // Explicit host work does not occupy a guest core (Metal submission, or a blocked native codec lock). A contended host mutex must count as blocked: a signal's same-core handoff
@@ -134,6 +138,19 @@ int dm_sdk_nvn2_item(unsigned item, int *out);   // a constant NVN2's own nvnDev
 int dm_main_imports(const char *prefix);   // main imports a symbol whose name starts with prefix (loader.c)
 void *guest_sym(const char *name);
 module_t *module_of(const void *p);
+// A return address read from a stack or a register, without its pointer authentication code
+static inline uint64_t code_address(uint64_t address) {
+#if defined(__ANDROID__)
+    // Saved native LRs carry a PAC whose width depends on the kernel VA layout;
+    // masking a fixed number of high bits cannot reliably symbolize them.
+    if (getauxval(AT_HWCAP) & HWCAP_PACA) {
+        register uint64_t value __asm__("x16") = address;
+        __asm__ volatile(".inst 0xdac143f0" : "+r"(value)); // XPACI x16
+        return value;
+    }
+#endif
+    return address;
+}
 // Gate dispatch: rewritten svc / timer reads come in through the common entry, ret_addr = the return point of that gate block, regs points to the saved x0..x30
 uint64_t gate_dispatch(uint64_t ret_addr, uint64_t *regs);
 // Observation gates (rewriter OBS tables in the profiles' patches.py, applied by patch_nso.py; numbering matches): read-only callbacks, called on a gate hit once attached
@@ -147,7 +164,8 @@ enum { OBS_ARGS = 19,                                            // a register d
        OBS_OOM = 27,                                                   // __cxa_throw: x1 is the type_info, so the callback can name the exception (hle_svc.c)
        OBS_ABORT_CALL = 28,                                            // the sdk's abort() entry the loader binds, which reaches the host's bionic abort through a GOT slot (hle_svc.c)
        OBS_NEW_FAIL = 29,                                              // main's operator new failure path, where x19 still holds the requested size (hle_svc.c)
-       OBS_MAX = 30 };
+       OBS_LOCK = 30, OBS_UNLOCK = 31,                                 // the lock a game's own code left out, around the functions a profile names (hle_svc.c)
+       OBS_MAX = 32 };
 // A gate number's bits from 8 up are a parameter for its callback (OBS_REGION_GOT: the register that holds the address). Callbacks read the registers; a write to x0–x29 takes
 // effect when the gate returns (entry.S restores them from the frame), which OBS_STDALLOC_INIT and OBS_UE_REGION do
 void gate_obs_set(int id, void (*fn)(uint64_t *regs, int param));

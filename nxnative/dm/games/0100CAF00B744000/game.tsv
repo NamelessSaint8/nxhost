@@ -1,0 +1,22 @@
+# Valkyria Chronicles 1.0.1, translated AArch32 on Android.
+title_id	0100CAF00B744000
+program_id	0100CAF00B744000
+name	Valkyria Chronicles
+ipa	ValkyriaChronicles.ipa
+app_category	public.app-category.games
+
+build	v65536	1.0.1	main=fe77ffb8cbfb3a5c60f19bb727f958fd	rtld=c54f087518ed4afc42f8bfe4270c7f69	sdk=252a07685d03ad38a482608c766881bb	subsdk0=57e6128a17cdb42da7cfdd549e406ea5
+package	v65536
+shader_versions	v65536
+modules	main subsdk0 sdk
+romfs_marker	system/shader
+
+mem_reserve	0x100000000
+mem_alias	0
+mem_stack	0x800000
+app_pool	0x80000000
+present_interval	game
+pad_layout	full
+
+shader_groups	/system/shader=system /system/builtin_shader=builtin
+shader_note	Valkyria Chronicles v65536

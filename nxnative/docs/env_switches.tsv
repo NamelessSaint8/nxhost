@@ -49,6 +49,7 @@ DM_GAME	switch	Selects the game profile (a title ID under `dm/games` or `DM_GAME
 DM_GAMES_DIR	path	Profile folders outside the repository, separated by `:`, searched after `dm/games`; the NSP script points it at a provisional or derived profile
 DM_GAMES_FIRST	switch	`=1` searches `DM_GAMES_DIR` before `dm/games`, so a provisional or derived profile wins over the game's own (the NSP script's `--provisional`)
 DM_GAME_ENV	switch	`KEY=VALUE` pairs, separated by spaces, that the game's own `getenv` returns, in place of the profile's `game_env` (`hle_os.c`); any other name goes to the SDK's empty environment
+DM_GAME_LOCK	switch	`=0` turns off the lock a profile puts around functions of the game that change shared data without one (`OBS_LOCK` in its `patches.py`, `hle_svc.c`), to compare
 DM_GFX_FIXTURE_OUT	test	`=<dir>`: graphics tests write their raw result textures and buffers there
 DM_GLSLC_CAPTURE	path	`=<dir>` saves every GLSLC output the game compiles at run time; `shader_split.py` reads it (default `<version dir>/glslc_capture`)
 DM_GL_CAPTURE	path	`=<dir>`: the GL layer writes every shader source the game compiles (`<key>.vert` / `<key>.frag`) for `gl_shaders.py`; the NSP script uses it to capture run-time shaders
@@ -66,6 +67,7 @@ DM_GUEST_VK_RESOURCE_TRACE	diagnostic	In a debug build, trace guest Vulkan resou
 DM_GUEST_VK_SPLIT_PASSES	switch	Suspend and resume guest Vulkan render passes around transfers and query resets.
 DM_GUEST_VK_STAGING_BUFFERS	switch	Represent eligible CPU-filled guest linear Vulkan images with staging buffers.
 DM_GUEST_VK_SWAPCHAIN_COPY	switch	Copy guest swapchain images to the Android surface, preserving the image count requested by the guest.
+DM_HANDHELD_HEIGHT	switch	`=<n>`: the height of the handheld panel `nn::oe::GetDefaultDisplayResolution` answers, 16:9, 360 to 2160 (default 720); a Switch 2 has a 1080p panel (`hle_oe.c`)
 DM_HID_LOG	diagnostic	`1` logs the HID button usage number of each button pressed on a raw HID gamepad (`pad_hid_mac.h`), to write a `DM_HID_MAP`
 DM_HID_MAP	switch	`=<map>` such as `A=1,B=2,X=4,Y=5`: which HID button usage presses each Switch button on a raw HID gamepad (names A B X Y LS RS L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN; default 8BitDo's D-input numbering by position, `pad_hid.h`); Mac only
 DM_HID_PADS	switch	`0` stops reading raw HID gamepads that GameController does not list, such as an 8BitDo in its own mode (`pad_hid_mac.h`); Mac only

@@ -1,0 +1,40 @@
+# NintendoWare Bezel Engine 1.35.1 on SDK 9.3.0. The registered build is update 1.2.0.
+# See README.md for input, build and tablet verification.
+
+
+# ---- Identity ----
+title_id	0100ED000D390000
+program_id	0100ED000D390000
+
+# ---- App ----
+name	Dr Kawashima’s Brain Training for Nintendo Switch
+ipa	DrKawashimasBrainTrainingForNintendoSwitch.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v196608	1.2.0	main=2efc675e587431c1ab5b6922129999e5	subsdk0=d64588f6b6aabafefd06083a27959eff	subsdk1=7040311f0662e3519cf01fdaca364112	sdk=230994acc1eb0f13878dd155361beff3
+package	v196608
+shader_versions	v196608
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 subsdk1 sdk
+romfs_marker	Archive/Permanent~01Boot.nx.bea
+zip_store	.bea:.bfstm:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/stream/=stream /Archive/=archive
+shader_note	Dr Kawashima’s Brain Training for Nintendo Switch shaders
+
+op_mode	handheld
+pad_layout	touch
+depth_mode	zero

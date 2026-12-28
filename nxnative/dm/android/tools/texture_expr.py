@@ -122,9 +122,11 @@ class Expression:
             reg = resource.get('bank', 0)
         if kind not in SOURCES or reg is None or reg < 0 or resource.get('rw'):
             raise ValueError('handle load is not an understood read-only draw resource')
-        if kind not in ('cbuf', 'drvcb') and self.blocks.get(ident) != (self.m.entry[2], self.entry_block):
-            raise ValueError('conditionally executed storage handle load requires a guarded recipe')
-        return self.node(LOAD, SOURCES[kind], reg, resource.get('off') or 0, offset)
+        # A storage read the shader may skip (inside a branch) is read anyway, marked speculative (word 5): its address is proven the same for the whole
+        # draw, so it is the value the shader reads whenever the branch runs, and the texture is not sampled when it does not. The evaluator takes a failed
+        # speculative read as 0, as robust buffer access does (Ocarina of Time: 2,462 refused pixel shaders, its environment faces among them).
+        speculative = kind not in ('cbuf', 'drvcb') and self.blocks.get(ident) != (self.m.entry[2], self.entry_block)
+        return self.node(LOAD, SOURCES[kind], reg, resource.get('off') or 0, offset, int(speculative))
 
     def value(self, ident):
         if ident in self.values:
@@ -151,7 +153,7 @@ class Expression:
             result = self.loaded(x[3], tuple(x[4:]))
         elif op in BINARY:
             result = self.node(op, self.value(x[3]), self.value(x[4]))
-        elif op in (168, 200):
+        elif op in (110, 168, 200):   # 110: OpConvertFToS, an index the game keeps as a float
             result = self.node(op, self.value(x[3]))
         elif op == 169:
             result = self.node(op, *(self.value(y) for y in x[3:6]))

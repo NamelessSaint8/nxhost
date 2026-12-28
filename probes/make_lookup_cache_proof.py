@@ -9,7 +9,7 @@ from cache_raw_lookup import cache_lookup
 from raw_memory_guard import guard
 
 
-def build(out, map_log2=12):
+def build(out, map_log2=12, short_circuit=False):
     if map_log2 not in (12, 13):
         raise ValueError('only 4,096- and 8,192-entry maps are supported')
     entries=1<<map_log2
@@ -40,6 +40,13 @@ uint c=raw_read(int(512u+lane*4u),2);
 uint edge=raw_read(4096,2),missing=raw_read(0,0);
 result.values[lane]=(a+b)^c^edge^missing;}
 '''
+    if short_circuit:   # the form a native mesh program's helper has after spirv-cross and glslang: each 64-bit compare branches
+        for plain,branching in (('uint below=uint(sh<hi)|(uint(sh==hi)&uint(sl<=lo));index=below!=0u?candidate:index;',
+                                 'bool below=sh<hi||(sh==hi&&sl<=lo);index=below?candidate:index;'),
+                                ('uint inside=uint(hi<eh)|(uint(hi==eh)&uint(lo<el));if(inside==0u)return 0;',
+                                 'bool inside=hi<eh||(hi==eh&&lo<el);if(!inside)return 0;')):
+            if plain not in source: raise ValueError('proof source changed: no compare to rewrite')
+            source=source.replace(plain,branching)
     (out/'proof.comp').write_text(source)
     subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',str(out/'proof.comp'),'-o',str(out/'baseline.spv')],check=True,capture_output=True)
     baseline=(out/'baseline.spv').read_bytes();cached,count=cache_lookup(baseline,map_log2=map_log2)
@@ -65,4 +72,5 @@ result.values[lane]=(a+b)^c^edge^missing;}
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('out',type=Path)
     parser.add_argument('--map-log2',type=int,choices=(12,13),default=12)
-    args=parser.parse_args();build(args.out,args.map_log2)
+    parser.add_argument('--short-circuit',action='store_true',help='write the compares with || and &&, as glslang compiles a mesh helper')
+    args=parser.parse_args();build(args.out,args.map_log2,args.short_circuit)

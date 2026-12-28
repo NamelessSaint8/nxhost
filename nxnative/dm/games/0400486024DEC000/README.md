@@ -24,9 +24,45 @@ Reference: `NX2navi-0.5.0` beside the dump is a static recompilation of this gam
 **what the game asks of the SDK** — its architecture notes enumerate the services it had to serve (`fs`, `hid`, the audio renderer, `nn::codec`
 movies, applet/account, the three-core scheduler) and the NVN2 commands it replays. Its additions are all rights reserved and its code is not copied
 here; only the facts about the title are used.
+The [December 10 comparison](#december-10-comparison-with-other-vulkan-renderers)
+covers current ReLink and Triforce releases and Swap2-Native's Adreno measurements.
 
 **Target order: Android first, Metal/Mac second.** Android has a profile and an observed-path Vulkan bundle. The tablet has 15.2 GB usable memory;
 the guest's reported 12 GiB application pool and virtual reservations do not establish its resident-memory requirements.
+
+## Resume here (2026-12-22)
+
+**Paused by the user on 2026-12-22.** The full handover is outside the repo, with the kept builds, shaders, data pack and test
+scripts: `/Volumes/Data/Switch/Zelda Ocarina of Time/0400486024DEC000-work/kept-20261222/RESUME.md`.
+
+**Where it stands.**
+- Presentation reaches 30 fps: tn35a walked the stream route at 29.2 fps with 96.4% of frames on time, and turning measured
+  98-99.7% (tn19a, tn20a).
+- The user reports that Link moves in slow motion (looks 15-20 fps) while the counter says 30, and that the colours are far off.
+  Neither has been measured: on-time frames show present cadence, not the game's own speed.
+- tn36a had two freezes of 9-11 s.
+
+**Best recipe.** Test app v39, the player preset `player-v39-full158-env.txt`, bundle `bisect-route96-tex-full158.dmsv` and pipeline
+cache `vk_pipeline_cache.player-20261222-full158.bin`. What each part of it buys:
+- the terrain tile uploads in `game.tsv` (the black bands);
+- `DM_VK_X_CUTANY=1` (39 to 33 ms a frame);
+- cube faces and leaf compute every third frame;
+- four slots and `DM_VK_PRESENT_DIVISOR=fit`;
+- internal storage with the keep-awake read (the 1 s microSD stalls);
+- pipeline warm-up on;
+- lookup caches in vertex, pixel and mesh shaders;
+- the missing route shaders (white Link) once the 256-key cap was lifted;
+- speculative texture-handle reads;
+- descriptor pool caps of 16,384 (the 3 GB of driver memory that `DM_VK_MEMREPORT=1` named).
+
+**Next, in order.**
+1. Game speed against wall time: time one action, `DM_FPS_PIN` 30 vs 60, and the vsync events the game waits on.
+2. Colours against the real game.
+3. The freezes.
+4. The ~15% GPU gap in heavy views.
+5. Bindless for the 1,404 per-pixel texture shaders.
+
+The dead ends are listed in RESUME.md and in the dated sections below.
 
 ## What it needs
 
@@ -105,6 +141,20 @@ split and built in the background rather than inline in a probe.
 
 ## Found on this game
 
+- [Queue file-backed image restores independently](../../../docs/reference/rendering.md#queue-file-backed-image-restores-independently) — avoid CPU fence waits in eligible color/depth restores while retaining independent GPU-copy lifetime.
+- [Elide file-backed restore before a proved whole depth clear](../../../docs/reference/rendering.md#elide-file-backed-restore-before-a-proved-whole-depth-clear) — verified full-clear eligibility avoids restoring overwritten shadow-map pixels.
+- [Capture full 3D compute image inputs and outputs](../../../docs/reference/rendering.md#capture-full-3d-compute-image-inputs-and-outputs) — captured atmosphere volumes permit CPU verification of the actual integration and mask filter.
+- [Qualify scene-authored foliage quality overlays](../../../docs/reference/rendering.md#qualify-scene-authored-foliage-quality-overlays) — resource overlays give explicit grass and ground-cover quality choices, with an original-quality control and guest-read verification.
+- [Initialize FastRPC before guest file descriptors accumulate](../../../docs/reference/rendering.md#initialize-fastrpc-before-guest-file-descriptors-accumulate) — early NPU graph preparation avoids the observed vendor listener abort.
+- [Share NPU tensors through padded DMA-BUF allocations](../../../docs/reference/rendering.md#share-npu-tensors-through-padded-dma-buf-allocations) — validated direct sharing between Adreno and Hexagon with explicit ownership transfers.
+- [Order NPU output packing with guest GPU work](../../../docs/reference/rendering.md#order-npu-output-packing-with-guest-gpu-work) — asynchronous packing reduces an extra wait; live frame timing determines the benefit.
+- [Select validated reconstruction backends with a shared fallback](../../../docs/reference/rendering.md#select-validated-reconstruction-backends-with-a-shared-fallback) — either optional processor can fail while the other produces the scene.
+- [Attribute GPU image restore stalls](../../../docs/reference/rendering.md#attribute-gpu-image-restore-stalls) — timing split isolates adopted-storage reads, transfer waits and allocation; advisory kernel-cache retention remains experimental.
+- [Rebase direct indexed draws within shared Vulkan buffers](../../../docs/reference/rendering.md#rebase-direct-indexed-draws-within-shared-vulkan-buffers) — reduce index binding changes without modifying the index stream or merging draws.
+- [Scope vertex and fragment shader experiments to selected pipelines](../../../docs/reference/rendering.md#scope-vertex-and-fragment-shader-experiments-to-selected-pipelines) — live stage-specific alternate modules and numbered fragment output probes, with independent depth and color verification.
+- [Recover integer array-layer indices transported through float Phi](../../../docs/reference/rendering.md#recover-integer-array-layer-indices-transported-through-float-phi) — proof-checked texture array coordinate repair for subnormal integer register transport on Adreno.
+- [Scope compute shader performance experiments](../../../docs/reference/rendering.md#scope-compute-shader-performance-experiments) — live shader-key selection for unchanged-interface compute candidates, independent of reconstruction and graphics pipelines.
+- [Preserve raw HDR values and source identities in pass captures](../../../docs/reference/rendering.md#preserve-raw-hdr-values-and-source-identities-in-pass-captures) — inspect the actual HDR inputs to the bright exterior tone-mapping pass.
 - [Batch native indirect mesh argument preparation](../../../docs/reference/rendering.md#batch-native-indirect-mesh-argument-preparation): validated nested-stream batching removes 18 preparation runs per frame; mixed FPS results keep it experimental and off by default.
 - [Inventory Vulkan counter use](../../../docs/reference/rendering.md#inventory-vulkan-counter-use-before-adding-queries): real occlusion work and conservative unknown conditions are measured before implementing query results.
 - [Completed Vulkan occlusion results](../../../docs/reference/rendering.md#completed-vulkan-occlusion-results-retain-queue-and-report-lifetimes): cumulative query prefixes, submission storage and report-address lifetimes are checked before enabling culling.
@@ -236,10 +286,12 @@ headless over adb.
   `dm/third_party/dav1d` plus its arm64 assembly with the NDK (a small `android/dav1d/config.h` clears the Apple build's symbol prefix). A run
   reports `AV1: dav1d 1.5.4 decoding` and `decoder 1: first picture 1920x1080 into buffer 0`.
 - **The shader bundle** covered the 2,376 keys the boot asked for; the title asks for 23 more (`vs_layout`/`ps_layout`), all in `shader_map.tsv`,
-  and a title bundle with them loads (2,386 of 2,397). The full 56,339-key build reached the end of translation but the process died while wrapping
-  the 847 task/mesh programs with every SPIR-V resident (the temp directory held 169,093 files / 5.8 GB); 13 of the first 94 mesh programs also
-  failed `glslangValidator` with exit 2. The practical path is the boot+title bundle plus the keys the game captures at run time; a full build needs
-  a streaming writer and those failures keyed. Three boot shaders (`TerrainGround`, `Model`) use the NVN2 `_cb0_40000000` texture pool array,
+  and a title bundle with them loads (2,386 of 2,397). The full build (56,334 keys, 2026-12-22) completes: 52,417 shaders, a 4.9 GB v2 bundle,
+  in 56 min on a 16-core Mac. `shader_vk.py` now keeps each module in a file and streams the bundle (`SpvFiles`, `BundleWriter`): Python peaks at
+  1.7 GB, against 7.6 GB with every module resident, and the bundle is byte-identical. Left out: 3,868 pixel shaders with pooled texture handles
+  (2,462 read the handle from storage inside a branch or convert a float index; 1,404 pick the texture per pixel), 32 task/mesh programs whose
+  constant-buffer bindings `glslangValidator` refuses ("binding is too large"), 17 with no translator output, and 7 non-triangle mesh programs.
+  The task/mesh wrap takes 43 of the 56 minutes. Three boot shaders (`TerrainGround`, `Model`) use the NVN2 `_cb0_40000000` texture pool array,
   which the Android chain does not implement yet: their reflection does not fit the bundle ABI and they are skipped.
 
 Run recipe:
@@ -2822,6 +2874,246 @@ The unimplemented indirect mesh call reaches the HLE from
 caller loads a command-buffer handle into x0 and computes the GPU
 argument address in x1. It does not set x2 for the call. The argument
 record contents still need verification before implementing replay.
+
+### Vulkan FSR 1 experiment on the Y700
+
+On December 10, the 854×480 to 1920×1080 replay ran the original
+shader and four FSR 1 variants on the same three inputs. Each case
+used four warmups and 24 GPU timestamp samples. The table reports the
+median of the three per-capture medians.
+
+| Upscaler | GPU time per dispatch |
+| --- | ---: |
+| Original NDSR | 6.06 ms |
+| FSR 1 FP32 EASU | 0.52 ms |
+| FSR 1 FP32 EASU with RCAS | 0.91 ms |
+| FSR 1 FP16 EASU | 0.38 ms |
+| FSR 1 FP16 EASU with RCAS | 0.68 ms |
+
+Ocarina's RGB9E5 input is already perceptual. The translated NDSR shader
+squares its base color before adding the learned residual. FSR 1 uses
+the RGB9E5 values directly, sharpens with FP32 RCAS in the same dispatch,
+then squares the result before storing R11G11B10. The timings include
+that conversion. The original reproduced all three captured outputs
+byte for byte. Every variant left storage binding 3 byte-identical.
+
+The three dark room captures averaged 0.03–0.04 levels of absolute RGB
+difference on an 8-bit sRGB scale. NDSR produced brighter peaks around
+Navi than FSR 1. The first FSR 1 prototype treated the input as linear
+and visibly lifted the shadows. On a brighter forest entrance capture
+at present 4596, NDSR took 6.05 ms, EASU took 0.38 ms, and EASU with
+RCAS took 0.68 ms. EASU with RCAS averaged 0.99 levels of absolute RGB
+difference on the same sRGB scale. NDSR wrote a channel above 1.0 in
+0.39% of pixels on that input. The prototype caps output channels at
+1.0, so this comparison leaves the downstream effect of the brighter
+NDSR highlights open.
+
+The headless Vulkan replay held the camera in Link's house and alternated
+the original and replacement pipelines in four pairs of 120-present
+blocks. The comparison uses the middle 90 frames per block, 360 per
+mode. The replacement checks the shader key, direct dispatch grid,
+image dimensions and packed formats before selection. The benchmark
+used a disposable copy of the save.
+
+| Link's house | NDSR | FSR 1 with RCAS |
+| --- | ---: | ---: |
+| Wall frame time p50 | 48.64 ms | 46.04 ms |
+| Wall frame time p95 | 74.65 ms | 69.64 ms |
+| GPU frame time p50 | 40.13 ms | 38.56 ms |
+
+Median wall time improved in three of the four pairs. The fixed-camera
+captures retain the room and HUD. Moving-camera quality and outdoor
+frame timing remain open. The diagnostic host, shader source,
+[AMD FSR v1.0.2 reference](https://github.com/GPUOpen-Effects/FidelityFX-FSR/tree/v1.0.2),
+timings, and screenshots are in `fsr1-20261210/` in the game work folder.
+
+#### Link's house environment cubemap refresh
+
+The 128×128 model passes render mip 0 of two R11G11B10 cubemaps in
+rotation. The game updates one face per present for six presents,
+then leaves two presents before starting the other cube. A filter
+reads the completed cube while the game renders its partner. The
+filter writes a third cubemap used by the room's model shaders.
+The trace covers three refresh cycles at presents 4176–4199.
+
+Face 0 at present 4197 drew 124 times and took 35.37 ms on the GPU.
+On the next present, the game thread spent 50.14 ms waiting on the
+fence queued at the end of present 4197. That wait includes earlier
+queued GPU work. The longest face in the trace took 45.49 ms at
+present 4183. The target, reader, timestamps, and NVN fence sequence
+are in `room-refresh-20261210/trace/` in the game work folder.
+
+The Y700 test held the camera still in Link's house and kept FSR 1
+with RCAS active. A diagnostic host omitted clears and draws for held
+faces. The filter and its readers continued to run. Each run cycled
+through normal refreshes, half-rate refreshes, and frozen cubemaps in
+128-present blocks. Each block contributes its middle 96 presents.
+
+| Cubemap refresh | Pass timestamps on, wall p50 / p95 | Pass timestamps off, wall p50 / p95 | Within 33.33 ms, timestamps off |
+| --- | --- | --- | --- |
+| Normal | 47.63 / 73.26 ms | 48.91 / 76.86 ms | 4 of 192 |
+| Half rate | 49.46 / 77.11 ms | 52.79 / 79.50 ms | 2 of 192 |
+| Frozen | 60.89 / 71.95 ms | 67.68 / 77.04 ms | 0 of 192 |
+
+Half rate omitted half of the scheduled face renders and freezing
+omitted all of them. Both had slower median frame times in both runs.
+The profiled frozen block still spent GPU time on full-scene model and
+foliage draws. The fixed-camera captures retain the room and HUD, with
+visible changes to Link and Navi between samples. The comparisons use
+the same block order in both runs. The source of the slowdown and
+performance outside the room remain open. The scripts, timings, and
+screenshots are under `room-refresh-20261210/` in the game work folder.
+The two runs are in `ab/` and `ab-clean/`.
+
+#### December 10 comparison with other Vulkan renderers
+
+- ReLink v0.7.9.5 documents the same wait on the previous present's
+  fence. Releasing it early caused shadow flicker in its test. This
+  release also disables parallel recording by default after a slowdown
+  on the team's PC. [Release notes](https://github.com/pixl27/ProjectReLink/releases/tag/v0.7.9.5)
+  · [Frame pipeline notes](https://github.com/pixl27/ProjectReLink/blob/54c76d55c8182a9eaca0db82a12c438842236038/docs/dev/reference/architecture.md#the-frame-pipeline)
+- Triforce v0.9.3 added attachment-optimal depth layouts and folded
+  full clears for AMD and Intel, along with pipeline prewarming for
+  the next area. v0.9.3.1 fixes the launcher. nxhost already folds
+  eligible clears into the pass load and currently keeps Vulkan depth
+  attachments in `GENERAL`. The layout change needs an Adreno timing
+  and image comparison. [Release notes](https://git.triforceproject.com/triforce/downloads/releases/tag/v0.9.3.1)
+  · [Depth-layout rules](https://git.triforceproject.com/triforce/source/src/tag/v0.9.3.1/docs/depth-layouts.md)
+- Swap2-Native measured 25.2 to 27.2 FPS in Hyrule Field on a POCO F7
+  Ultra with Qualcomm 891.14 and FSR. It recorded commands while the
+  previous frame ran, then held submissions on the host until the
+  game's event signaled. nxhost currently stubs `nvnCommandBufferWaitEvent`.
+  Matching the wait and signal around the fence on the Y700 would
+  establish where there is room to overlap recording safely.
+  [Android measurements](https://github.com/mamcjr/Swap2-Native/blob/9beee113784a78d8391b80da582c2a8c9909bd1c/docs/reference/nvn-objects.md#the-gpu-idle-between-frames-the-next-frame-recorded-only-after-the-last-one-android)
+
+#### Y700 frame event and submission timing
+
+The diagnostic host traced Link's house at presents 4232–4463 with
+FSR 1, normal cubemap refresh, and three submission slots. It kept the
+existing queue order and recorded the NVN event waits for observation.
+231 frames matched the previous present's fence, the CPU event, and
+the main Vulkan submissions. The scene entered the recording path a
+median 23.35 ms before the CPU event. That includes waiting for a free
+submission slot. Its first wait marker was recorded a median 0.06 ms
+after the game's previous-frame wait returned. Its first Vulkan submit
+followed fence publication by 0.98 ms at the median. The CPU event
+was already satisfied when the final guest submission reached its wait
+in all 232 sampled presents.
+
+| GPU timestamp interval | p50 | p95 |
+| --- | --- | --- |
+| Previous fence submission end to next submission start | 0.014 ms | 0.016 ms |
+| Previous fence submission end to scene submission start | 3.81 ms | 6.36 ms |
+| Scene submission span | 7.54 ms | 8.85 ms |
+| Scene submission end to final guest submission start | 3.47 ms | 10.95 ms |
+| Final guest submission span | 29.89 ms | 51.87 ms |
+
+The first interval includes the transition to a small helper submission.
+The scene start follows more queue work and uploads. Submission spans
+can include gaps within a split submission. The trace and captures are
+in `event-gap-20261210/room-retry/` in the game work folder.
+
+A second trace at presents 4152–4239 also logged GPU event publication.
+Of 2,200 equality wait markers, 792 already matched the requested value.
+Of the rest, 264 matched signals published at completion of their own
+host submission and 1,144 matched signals from later host submissions.
+An ordered hold on all these markers would wait for work behind the
+hold. The CPU frame event and GPU-produced events therefore need separate
+handling in any scheduler change. See the `depth-ab/signal-order.json`
+report under the same work folder.
+
+#### Y700 cubemap depth layout comparison
+
+An eight-block test alternated the D32 cubemap producer's depth layout in
+Link's house. The candidate used `DEPTH_STENCIL_ATTACHMENT_OPTIMAL`
+inside the render pass and returned to `GENERAL` at its end. Both arms
+used the same clears, 192 measured cubemap passes, and 20,224 draws.
+Only the targeted passes received per-pass timestamps. Each arm supplied
+256 measured presents, with FSR 1 and normal cubemap refresh active.
+
+| Inside the render pass | Wall p50 / p95 | GPU p50 for cubemap passes with at least 80 draws | Within 33.33 ms |
+| --- | --- | --- | --- |
+| `GENERAL` | 43.34 / 66.52 ms | 16.82 ms | 36 of 256 |
+| `DEPTH_STENCIL_ATTACHMENT_OPTIMAL` | 44.05 / 68.49 ms | 17.83 ms | 23 of 256 |
+
+The pass-local layout change gave no speedup. The comparison captures
+show the same room and HUD, with changes in Link's animation and Navi's
+position. Persistent attachment layouts between passes remain untested.
+The patch, logs, pass timings, and images are under
+`event-gap-20261210/` in the game work folder, with the run in `depth-ab/`.
+
+#### Y700 final Vulkan submission, December 11
+
+The fixed Link's house route captured every render pass, compute dispatch,
+and main-command-buffer boundary in the final guest submission for 64
+presents. The trace covers two 32-present windows with FSR 1 and the
+normal cubemap refresh schedule. Joining queries by submission fence
+accounts for all requested samples.
+
+| GPU interval | p50 | p95 |
+| --- | --- | --- |
+| Final submission span | 31.39 ms | 53.78 ms |
+| Union of timed graphics and compute intervals | 28.57 ms | 52.51 ms |
+| Time outside the timed main command buffers | 0.20 ms | 5.98 ms |
+| Time inside main command buffers outside timed work | 1.19 ms | 1.43 ms |
+
+The 128×128 cubemap face draws contributed 13.40 ms per sampled present
+on average. The pass starting with `65d281ec666939bc` /
+`36a7367fe0cdcd6d` took 35.60 ms at the median across eight occurrences.
+The largest recurring scene-resolution draw, `fed302d791a4ba43` /
+`0fb4823639295a2d`, averaged 3.44 ms per sampled present. Median
+whole-frame time was 52.10 ms in the full trace windows and 42.33 ms in
+the adjacent control windows. The experiment uses the full trace to
+attribute GPU work and a lighter A/B to measure frame pacing. The trace,
+source patch, and analyzer are under `final-submit-20261211/` in the
+game work folder.
+
+The follow-up alternated 1×1 and 2×2 fragment shading in eight blocks
+with the same refresh cadence, clears, 192 measured cubemap passes, and
+20,224 draws per arm. The 2×2 rate applied to eligible color draws in
+the cubemap producer. The Adreno driver exposed that rate for single
+samples, and all 192 candidate refreshes used the variant. Each arm
+contributed 256 measured presents after pipeline warmup.
+
+| Cubemap shading rate | GPU p50 for cubemap passes with at least 80 draws | Whole frame p50 / p95 | Within 33.33 ms |
+| --- | --- | --- | --- |
+| 1×1 | 17.67 ms | 45.54 / 69.57 ms | 18 of 256 |
+| 2×2 | 14.33 ms | 45.64 / 72.05 ms | 6 of 256 |
+
+The two 139-draw faces saved about 3 ms each at the median. The slowest
+face, with 124 draws, took 33.26 ms with 1×1 shading and 34.59 ms with
+2×2. Whole-frame pacing did not improve, so the candidate stopped at the
+room test. Fixed-camera captures retain the room and HUD. The A/B logs,
+per-face timings, and image comparison are in `capture-vrs/` under the
+same work folder.
+
+#### Y700 64×64 cubemap face rendering
+
+The Link's house replay alternated 128×128 and 64×64 cubemap producer
+passes in eight blocks. The 64×64 path seeded color from the previous
+face, rendered with a half-size viewport and a matching D32 attachment,
+and blitted the result back to the original 128×128 face. The filter
+continued to sample the original cube and mip chain. The GPU timer
+includes both blits. The first build required an initial color clear,
+so it rendered both arms at 128×128. Their median whole-frame times
+differed by 0.66 ms.
+
+The revised run scaled all 192 scheduled candidate faces. Both arms
+used the same refresh cadence, 20,224 draws, FSR 1, and output size.
+Each arm contributed 256 measured presents.
+
+| Producer resolution | Heavy cubemap pass p50 / p95 | Whole-frame p50 / p95 | Within 33.33 ms |
+| --- | --- | --- | --- |
+| 128×128 | 16.71 / 33.35 ms | 43.13 / 66.44 ms | 35 of 256 |
+| 64×64 | 15.06 / 27.75 ms | 44.88 / 64.56 ms | 8 of 256 |
+
+All six face phases improved at the median, including 30.95 to 26.46 ms
+for the slowest face. Median whole-frame time and the number of frames
+within the deadline worsened. The fixed-camera captures retained the
+room lighting and HUD. A native 64×64 cubemap with no blits remains
+untested. The diagnostic patch, both runs, and the image comparison are
+in `cubemap-resolution-20261211/` in the game work folder.
 
 ### Packed foliage mesh and indirect argument trace
 
@@ -5955,3 +6247,2575 @@ group has at least 18 triangles that survive side-plane clipping. Even if all 26
 side-plane culling can remove at most 5.3% of the workgroups in this draw. Depth, face culling, alpha and occlusion
 can still affect coverage. The captures and replay are in `pass-boundary-20261126/` in the game work folder, with
 per-group evidence in `nxhost-oot-foliage-frustum.json`.
+
+## Hexagon NPU reconstruction experiment (2026-12-18)
+
+The [cross-game upscaling pipeline](../../../../docs/UPSCALING_PIPELINE.md) uses this experiment as its reference for Switch and Switch 2 discovery, compatibility, backend selection and validation.
+
+The Legion Y700 TB323FU (SM8850P, Adreno 840, Hexagon V81, Android 16)
+ran a standalone Vulkan and QNN/HTP reconstruction probe using the
+captured 854×480 RGB9E5 input of NDSR shader `7c511cc23ff85d14`.
+QuickSRNetSmall's 2× model produces a 1708×960 perceptual image, which
+a Vulkan compute pass resizes to 1920×1080 and squares before storing
+packed linear R11G11B10. ORT 1.29.0 and QNN 2.51.0 select the HTP
+backend with CPU fallback disabled. Warm measurements take ten warmups
+and 60 iterations on each captured frame.
+
+| Forest reconstruction | Median duration | Boundary |
+| --- | ---: | --- |
+| Original NDSR | 6.06 ms | GPU dispatch, December 10 |
+| FSR 1 FP16 EASU + RCAS | 0.68 ms | GPU dispatch, December 10 |
+| QuickSRNetSmall QAT uint8 NHWC, staged | 2.29 ms | GPU–NPU–GPU, copies and fences |
+| QuickSRNetSmall QAT uint8 NHWC, direct DMA-BUF | 1.71 ms | GPU–NPU–GPU, shared tensors and fences |
+| QuickSRNetSmall float32 NHWC, staged | 4.09 ms | GPU–NPU–GPU, copies and fences |
+
+With the quantized model, the native NHWC shared-memory allocator
+measured 0.734 ms median inference alone over 500 samples. Vulkan's
+storage buffer memory requirements initially exceeded the size of
+QNN's RPCMEM allocations. Adding 64 KiB of backing storage to each
+allocation without changing the tensor shape allowed the renderer to
+import duplicated DMA-BUF fds with the compatible device-local memory
+type. Explicit external queue ownership transfers and completion fences
+order Vulkan and HTP accesses. In the same session the staged path
+took 2.059 ms p50 / 2.528 ms p95 and the direct path took 1.707 ms
+p50 / 1.871 ms p95. The input tensor matched the CPU reference byte for
+byte, and the direct neural output matched the staged control after
+poisoning the allocations and across seven alternating forest and
+house captures. The final packed forest image was byte-identical to
+the earlier staged result.
+
+Image quality is measured against the original NDSR output using
+mean absolute RGB channel error on an 8-bit sRGB scale.
+
+| Replacement | Forest | Link's house |
+| --- | ---: | ---: |
+| FSR 1 FP16 EASU + RCAS | 0.995 | 0.031 |
+| QuickSRNetSmall QAT uint8 | 1.244 | 0.191 |
+| QuickSRNetSmall float32, HTP FP16 execution | 1.052 | 0.033 |
+
+The floating-point model preserves substantially more dark-room detail.
+The original NDSR shader also has a recoverable neural weight block:
+24 FP16 16×16 matrices (6,144 coefficients), used in six groups of
+32 HMMA calls. The spatial tap mapping, intermediate FP16 rounding
+and final learned residual need to be recovered and verified before
+offloading the original reconstruction faithfully.
+
+All measurements are isolated saved-frame experiments. Gameplay frame
+rate, memory contention and power with the NPU active remain open.
+The probe sources, model conversion scripts, profile logs, comparison
+images and direct-import verification are in
+`npu-sr-20261218/` in the game work folder. Probe APKs and app-private
+data were verified on the adopted microSD volume, and all model inputs,
+outputs and logs were on the portable microSD volume.
+
+### Live Vulkan/NPU dispatch and forest A/B/C (2026-12-18)
+
+The Android host now offers the experimental environment setting
+`DM_OOT_UPSCALE=ndsr|npu|fsr|cycle`. The alternate dispatch checks the
+original NDSR shader key, 43×24×1 grid, descriptor ABI and actual
+single-level packed image views before it selects a replacement.
+The NPU backend imports shared DMA-BUF tensors and supports the
+tested uint8 and float32 NHWC 2× models. It uses an optional
+`libdmnpu.so` runtime (`DM_VK_NPU_LIB`, `DM_VK_NPU_LIBDIR`,
+`DM_VK_NPU_MODEL`). A failed initialization or infer leaves the original
+dispatch available. `DM_VK_NPU_ASYNC_PACK=1` orders output packing
+with the remaining guest commands; `DM_VK_NPU_COPY=1` uses staging.
+The FSR test supplies the validated SPIR-V override through
+`DM_VK_SPV_DIR`. The regular Android build has no QNN dependency.
+
+A first live run exposed a vendor FastRPC abort: its pipe was opened
+after 16,904 descriptors had accumulated, outside Android's 1,024
+descriptor `FD_SET` range. The stack ends at
+`__FD_SET_chk` → `libcdsprpc.so+0x8443c`; the vendor library creates
+the pipe at offset 0x8425c and starts a listener which calls
+`select()`. The renderer now prewarms the runtime and model before
+guest GPU allocations and declines late initialization. In the
+successful replay the prewarm began with nine FDs and ended with
+36 (RPC tensor FDs 29 and 31).
+
+The same-session headless gameplay replay `forest-early03` on the
+TB323FU reached present 8054 and exited with status 0. After the known
+forest route it held Link and the camera still. Four rounds of
+120-present NDSR/NPU/FSR blocks over presents 6600–8039 all logged
+120 actual selected calls per block. The middle 90 frames per block
+give 360 measured frames for each mode.
+
+| Mode | Mean rendered FPS | Frame p50 | Frame p95 | Mean GPU timestamp span |
+| --- | ---: | ---: | ---: | ---: |
+| NDSR | 15.98 | 56.62 ms | 65.09 ms | 56.79 ms |
+| NPU uint8 NHWC, direct DMA-BUF | 16.50 | 53.51 ms | 61.48 ms | 52.48 ms |
+| FSR 1 FP16 EASU + RCAS | 19.39 | 51.19 ms | 60.22 ms | 50.89 ms |
+
+The four sampled forest NPU inferences take 0.981–1.034 ms. The input
+fence's median wait is 38.48 ms across those samples, including
+prior guest GPU work, so a faster reconstruction alone yields a modest
+whole-frame gain. The four paired scene images for each mode retain
+Link, the forest and the HUD. The replay logs 1,384 actual NPU
+dispatches and the battery temperature during the stationary range is
+37.5–38.1 °C. The headless test measures rendered cadence; display
+presentation, sustained power and live camera-motion comparisons
+remain open.
+
+The separate headless executable in the test APK uses a disposable
+portable save directory because exFAT lacks the atomic save exchange
+needed by the normal app. The test-only save commit change lives in
+the external test-source clone. The installed executable and runtime
+were verified on adopted microSD; all headless game data and logs are
+on the portable microSD. Reproducible sources, test APK, per-frame
+timings, mode logs and comparisons are in `npu-live-20261218/` in the
+game work folder.
+
+### Interactive launch retry (2026-12-18)
+
+After Stellar Blade was closed, the installed November 23 APK exited with
+status 134 while trying to open `mods/main.fixups.tsv` under the primary
+external directory. That APK predates the December 4 portable-volume
+discovery change (`3126378d`). Both microSD volumes were mounted and the
+complete portable data pack was present. The December 18 production
+`libdmhost.so` from the live experiment was repackaged under the existing
+`org.nx2a.ocarinaoftime` identity and signing key, version code 2, then
+updated in place on the adopted volume with `adb install -r --force-uuid`.
+The launch log confirms the portable `RomFS.img`, shader bundle and
+adopted private save path. Cold startup spent nearly two minutes loading
+and preparing file-backed CPU pools. The opening scene then advanced
+past 600 presents with audio and the controller overlay. The frame-600
+window measured approximately 80.4 ms median rendered frame time; this
+was the normal original reconstruction path. The game remained open after
+verification. APK, launch logs and screen captures are in
+`interactive-retry-20261218/` in the game work folder.
+
+### Interactive NPU comparison and Kokiri Forest save (2026-12-18)
+
+The original interactive process finished decoding the 9,254-picture
+intro, reached the vicinity of present 14,400, then aborted with a
+Scudo internal mapping failure while Adreno compiled mesh shader
+`73dc0b90c4082e43`. The private save log only showed one commit before
+the failure. The legitimate archived Link's house checkpoint from the
+earlier gameplay replay was therefore used to seed the isolated
+`org.nx2a.ocarinaoftime.nputest/.NpuActivity`. The four seed-file SHA-256
+hashes matched the host archive. The test app cloned that seed into
+`files/save-live1218a` on adopted microSD. The 26.31 GB RomFS image,
+288.52 MB shader bundle, model, cache and captures are on portable
+microSD. The original app's data and save remain separate.
+
+The interactive Activity prewarmed QNN with 147 open descriptors and
+completed with 172 (tensor fds 165 and 167). The direct DMA-BUF path
+initialized successfully. The route reloaded the save, exited Link's
+house, and reached the stationary Kokiri Forest walkway past present
+6600. Two rounds of 20-second SurfaceFlinger timestamp windows, in
+NDSR/NPU/FSR and FSR/NPU/NDSR order, measured the same view on the
+120 Hz display with `DM_VK_INFLIGHT=3` and 128 draws per command buffer.
+All six windows have complete actual-dispatch coverage and zero
+fallbacks.
+
+| Reconstruction | Displayed FPS | Rendered FPS | Display p50 | Display p95 | Display p99 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original NDSR | 12.20 | 12.22 | 75.00 ms | 108.34 ms | 141.67 ms |
+| Snapdragon NPU, direct DMA-BUF | 13.61 | 13.61 | 66.67 ms | 100.01 ms | 125.01 ms |
+| FSR 1 FP16 EASU + RCAS | 14.02 | 14.01 | 66.67 ms | 108.34 ms | 158.34 ms |
+
+The NPU increased displayed FPS by 11.6% and FSR by 14.9% in this
+interactive comparison. The NPU had the shortest measured p95 and p99
+display intervals. The matched screenshots retain Link, scene composition
+and HUD, with animation differences and the existing bright lighting
+defect shared by all three modes. These are visual scene checks, without
+a pixel-identical live quality or sustained power comparison. The battery
+was full and USB-connected, so its current readings do not establish
+device power. Battery temperature rose from 32.1 to 33.7 °C across the
+measured session.
+
+The early-submit tuning trial used `DM_VK_CB_DRAWS=64,128,256,128` with
+NPU output packing already ordered asynchronously. The respective
+20-second displayed FPS values were 13.30, 12.88, 13.08 and 14.22.
+Short per-dispatch diagnostic windows measured input-wait medians of
+47.92, 48.66 and 45.84 ms for 64, 128 and 256 draws. Corresponding
+inference medians were 0.993, 0.989 and 1.001 ms. The whole-frame results
+do not establish a repeatable gain from changing 128. Retain that
+setting and three inflight slots for this title. This experiment also
+shows why reducing a fence timing in isolation is insufficient; the
+input wait includes work that ordinary NVN synchronization would
+otherwise wait for later. The headless comparison had median ordinary
+`@sync_ms` of 39.62 ms (NDSR) and 2.67 ms (NPU).
+
+After the comparison, the game was saved through its System → Save
+screen at Kokiri Forest. Two additional atomic save commits (#2 and
+#3) succeeded in the adopted `files/save-live1218a` slot. This is a
+new interactive checkpoint, independent of the archived Link's house
+seed. To reuse it, launch the test Activity with the same slot name:
+
+```sh
+adb shell am start -n org.nx2a.ocarinaoftime.nputest/.NpuActivity --es bench_slot live1218a
+```
+
+The test app's installed `env.txt` now selects NPU and manual input.
+The original matched route configuration, test scripts, SurfaceFlinger
+timestamps, renderer TSV, actual dispatch logs, save confirmations,
+analysis and comparison images are archived under
+`interactive-npu-20261218/` in the game work folder. The corresponding
+device captures are in portable `Documents/nxhost/Ocarina-NPU-interactive-2026-12-18/`.
+
+### Automatic reconstruction selection and next GPU bottlenecks (2026-12-18)
+
+An offline hybrid experiment reused the actual saved 1708×960 neural
+tensors and packed FSR/NDSR image captures. RCAS sharpened the bilinearly
+resized perceptual neural output before squaring into linear color. The
+CPU reference used explicit division and clamped boundaries. All four
+nonzero sharpening strengths increased sRGB mean absolute error against
+NDSR in both captured scenes and both tensor precisions. Blending 25%,
+50% and 75% FSR EASU with the neural reconstruction also failed to beat
+EASU alone on either capture. At 75% FSR and 25% float-model output the
+forest MAE was 0.843 and the house MAE 0.0297, compared with 0.796 and
+0.0291 for the actual EASU GPU outputs. The synthetic comparisons
+do not measure GPU latency. The current pair of complete upscalers
+therefore has no measured reason to reconstruct the same frame twice.
+
+The renderer now supports `DM_OOT_UPSCALE=auto` and
+`DM_OOT_UPSCALE_PREFER=fsr|npu`. The default preference is FSR. The
+ordered plan tries the preferred alternative, the other alternative,
+and the original shader, in that order, after the existing exact
+dispatch and image-view guard. Explicit modes and the three-way
+diagnostic cycle retain their behavior. Pipeline variants use distinct
+cache keys. Actual mode selection and completed calls remain logged.
+An unavailable NPU model intentionally tested with NPU preferred
+produced at least 360 consecutive FSR dispatches. With an intentionally
+absent FSR override and FSR preferred, the NPU produced at least 240
+successful dispatches. The latter initially used staged tensors because
+the new `auto` mode had been omitted from Vulkan's external-memory
+extension selection. A shared `vk_npu_mode_requested()` condition now
+drives extension enablement and early FastRPC prewarm; the corrected
+APK verified direct DMA-BUF import again. All fallback tests were run
+with separate adopted save slots.
+
+The updated test app uses the previously validated unsharpened FP16
+FSR EASU override (`fsr-easu/7c511cc23ff85d14.spv`, SHA-256
+`e3170d0dc0519c3b3770924d560513f39d8c31a5f64ed5f1ec13f1be3faa7128`).
+In one stationary forest run, live `auto` preference changes selected
+FSR at 14.32 displayed FPS and direct NPU at 14.61 FPS in adjacent
+20-second windows. Both delivered 100.01 ms p95 displayed intervals.
+These short windows are not an independent repeat of the earlier
+two-round FSR+RCAS baseline. They validate selectable auto preferences
+and the EASU path. The Vulkan host and signed SDK package were rebuilt;
+the host tests passed 38 of 46, with eight offline-translator skips.
+
+With `DM_VK_PASS_TIMES=1 DM_VK_PASS_KEYS=60 DM_VK_PASS_STRIDE=4`,
+the house report ending at frame 4800 sampled 34,400 of 137,612
+steps. The summed positional timing averages were 39.48 ms. In the
+stationary forest, the two complete 600-present reports ending at
+9600 and 10200 sampled approximately one quarter of steps. Multiplying
+the sampled identity totals by four and dividing by 600 gives these
+approximate per-frame contributions. Query intervals may include
+dependencies and must not be added to independent host wait timings.
+
+| Forest pass family | Estimated GPU ms/frame, two windows |
+| --- | ---: |
+| 854×480 model pass `ab5204b877414894/a1a56cf6d62ae798` (about 439 draws) | 17.37 / 17.78 |
+| 854×480 foliage mesh pair `fed302d791a4ba43/0fb4823639295a2d` | 11.86 / 10.28 |
+| 128×128 graphics (principally environment faces) | 10.98 / 12.50 |
+| Forest leaf-effect compute `50d3050cfa7cded5` | 5.02 / 5.26 |
+| Compute `9e6b00b050e30801` | 2.29 / 2.11 |
+| FSR EASU reconstruction `7c511cc23ff85d14` | about 0.56 per dispatch |
+
+The model pass is now a major optimization target. A one-frame
+geometry census in a second forest
+view captured 2,022 of 2,098 replay draws, across 161 passes, without
+truncation or GPU readback. Pass 119 starts with the same model shader
+pair and has 674 direct indexed draws, 68 shader pairs and 685,002
+indices. It is a different shader sequence from the 439-draw timing
+window (`544fd3b403edd829` versus `ffd91346676b8305`). This is a
+separate material/geometry inventory for future draw and binding
+analysis, with 158 draws using `9b1e86f3733415da/1e4d2630d24846d0`.
+
+The existing GPU image file cache caused occasional long stalls. The
+new opt-in `DM_VK_IMAGE_RESTORE_TRACE=1` logs per-image allocation,
+pending snapshot, read and GPU transfer/fence intervals. In the
+768 MiB image-budget default run, 12 stationary forest restores had
+31.00 ms median `pread`, and one 772.51 ms restore spent 757.11 ms
+reading. `DM_VK_IMAGE_FILE_KEEP_CACHE=1` suppresses only the advisory
+`POSIX_FADV_DONTNEED` after a completed image snapshot. In a second
+run with that flag, the two house reads took 0.42 ms median compared
+with 20.06 ms for five control reads. At its stationary forest view,
+23 restores spent 1.16 ms median reading, with maximum 1.43 ms;
+the total restore median was 24.71 ms and maximum 45.44 ms. Transfer
+and fence waiting then accounted for most of the restore latency.
+The second run's final camera view differed (the model pass and shadow
+image sizes changed), and memory availability was sometimes lower.
+The read timing is encouraging, but these runs do not establish a
+matched whole-frame FPS improvement. The retention flag remains
+opt-in pending a same-view repeat and memory-pressure validation.
+
+The test package is `npu-auto-profile-dma`, version code 4, installed
+on adopted microSD with the game data and diagnostic outputs on
+portable microSD. Its manual launch environment selects `auto` with
+NPU preferred, using the already committed `live1218a` Kokiri Forest
+save. The current benchmark instance is separate. Archive
+`hybrid-upscale-20261218/` contains the offline comparison script,
+APK sources, fallback logs, two profile runs, restore breakdown,
+display timestamps, screenshots and geometry census. On-device
+test logs and screenshots are under portable
+`Documents/nxhost/Ocarina-Hybrid-2026-12-18/`.
+
+### Model pass raster and geometry attribution (2026-12-18)
+
+The second stationary forest view has 674 indexed draws across 68
+contiguous shader-pair groups in the main 854×480 model pass. The
+captured index count is 685,002 (228,334 triangles). Every draw uses
+triangle-list topology, 16-bit indices, one instance and read-only
+equal-depth testing, with primitive restart disabled. The capture
+records 391 consecutive transitions with different guest index
+addresses and the same index type, and 282 with identical addresses.
+Of the 391, 130 addresses share an aligned 64 KiB region. These figures
+estimate the rebind opportunity. Pool chunks and sparse staging can
+change the underlying Vulkan buffer, so actual binding-call counts
+are required.
+
+To distinguish fragment cost from the rest of the pass, live
+`DM_VK_X_PASS_SCISSOR=854x480:ab5204b877414894:a1a56cf6d62ae798:8`
+temporarily reduced the draw scissor to approximately 1/64 of its
+original area. This is an intentionally incorrect-picture diagnostic.
+The stationary 676-draw pass with sequence `87dbedcb30910936`
+averaged 26.73 and 26.70 ms in the baseline reports ending at presents
+19200 and 19800. The reduced-scissor samples in the report ending at
+20400 averaged 24.38 ms across 148 calls; nine normal-scissor calls
+in the transition averaged 28.99 ms. Frame p50/p95 shifted from
+77.95/90.94 ms to 76.06/88.99 ms. The original scissor was restored
+immediately after the capture. Most of the measured pass cost persists
+when its raster coverage is greatly reduced. The timing includes
+pipeline dependencies and does not distinguish vertex processing,
+primitive setup, memory access or driver overhead individually.
+
+The first semantics-preserving experiment uses the general Vulkan
+binding cache. `DM_VK_INDEX_REBASE=1` binds a direct pool-backed index
+buffer at byte offset zero and supplies the original pool-relative byte
+offset divided by index width as `firstIndex`. Alignment is verified
+as before, and the sum of first index and index count must fit in 32
+bits. Index values, vertex offset, instance parameters, primitive
+topology and ordering are preserved; sparse index bindings, indirect
+draws and generated quad index buffers retain their existing paths.
+`DM_VK_INDEX_BIND_STATS=1` reports requests, actual recorded binds
+and rebased nonzero-offset requests per metrics interval. Both switches
+are live and opt-in.
+
+The version-5 test APK ran the archived house seed into a stationary
+forest view with sequence `ffd91346676b8305` (about 437 draws in the
+model pass). It used auto reconstruction with FSR preferred, identical
+pass sampling and consecutive 600-present report windows. Each
+displayed-FPS sample lasted 20 seconds after the live switch settled.
+
+| Index rebase mode | Off A | On | Off B |
+| --- | ---: | ---: | ---: |
+| Report ending at present | 9000 | 9600 | 10200 |
+| Index bind requests | 977,058 | 978,363 | 976,558 |
+| Actual recorded binds | 562,294 | 361,971 | 540,329 |
+| Rebasing requests | 0 | 727,533 | 76,323 |
+| Replay ms/frame | 66.79 | 62.99 | 67.54 |
+| GPU timestamp span ms/frame | 69.46 | 71.85 | 69.42 |
+| Model pass mean ms per sampled call | 16.33 | 16.81 | 16.45 |
+| Displayed FPS | 12.99 | 12.85 | 12.27 |
+| Display interval p95 ms | 100.01 | 141.67 | 100.01 |
+
+The on and second off report windows contain 76 and 54 presents,
+respectively, before their live switches. The mixed-window on count
+was already 35.6% below the initial control count. The whole-frame
+GPU span and p95 display pacing worsened, despite less replay time.
+Scene screenshots retain the same camera, model geometry and HUD,
+with expected animation variation and the existing bright lighting
+defect. These measurements do not establish a displayed-FPS gain,
+so rebasing remains off by default. The following census in this
+view captured 1,543 indexed draws in 148 passes, without truncation.
+Both vertex shader candidates below occur in its model pass (12 and
+6 draws respectively).
+
+The scissor control, geometry census and measurements are retained in
+the game work folder under `model-pass-20261218/` and
+`hybrid-upscale-20261218/`. Device evidence is kept on the portable
+card under `Documents/nxhost/Ocarina-ModelPass-2026-12-18/`.
+
+The geometry inventory also identifies two expensive color vertex
+programs. The following counts are measured from the exact bundle
+after the Android loader's stage-specific preparation.
+
+| Vertex program | Draws | Submitted indices | Prepared SPIR-V instructions | Strict SSA instructions |
+| --- | ---: | ---: | ---: | ---: |
+| `b1f06157308e3b22` | 18 | 152,451 | 9,842 | 5,579 |
+| `f8ead72a83b146b7` | 6 | 19,344 | 9,914 | 5,643 |
+
+These two programs account for approximately 25% of submitted indices
+and 72% of the index-weighted static instruction estimate across the 42
+vertex keys in the capture. Post-transform reuse and executed
+control flow determine actual vertex invocations and instruction
+counts. The strict SSA transformations eliminate Function-storage
+loads and stores while preserving numeric instruction opcode counts,
+input/output and buffer access counts, bindings, varying locations
+and the Invariant Position decoration. The optimizer deliberately
+omits arithmetic simplification, which otherwise changes twelve
+floating negation/add sequences to subtraction in each program.
+Both color modules validate for Vulkan 1.2.
+
+All 24 color-candidate draws have matching geometry in the camera
+depth pass using vertex keys `ab00a7150d4383ac` and
+`18bb69fe162feca9`. Its 854×480 depth image is distinct from the
+color pass's depth image. The depth keys also serve other passes, so
+their separately prepared SSA alternatives are available for later
+paired tests if depth equality fails. The initial trial targets only
+the two color keys and checks scene parity.
+
+The new live selector `DM_VK_SPV_ALT_VS` limits alternative code to
+explicit vertex keys with eligible ordinary graphics pipelines.
+It keeps unrelated pipelines and fragment modules on their normal
+paths. The candidate modules, prepared controls, source-bundle and
+reflection hashes, optimizer recipe, validator output checks and
+reproduction script are in `model-pass-20261218/vertex-ssa/`.
+
+Further shader inspection found a more direct way to reduce memory
+work. Both color programs call the same read-only raw-pointer helper
+253 times. It searches the 8,192-entry pool map through 13 binary
+search steps and converts the result to a Vulkan physical-storage
+address. The 253 calls form 69 consecutive guest address-base groups.
+Of these, 184 adjacent calls reuse the same base with offsets within
+24 bytes. A previous range often covers those addresses, although the
+runtime must always check both bounds.
+
+The existing [raw pool lookup cache](../../../docs/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again)
+can recognize this exact read-only wide helper. The cache-only
+variants are built from the loader-prepared original modules with
+`cache_lookup(map_binding=3, require_mixed=False, map_log2=13)`.
+The invocation-private index starts at the empty map entry, tests
+the current guest address against the cached range, and retains the
+original search on a miss. The table is a submission-scratch snapshot
+with overlapping address ranges explicitly rejected. The physical
+memory read, range-end checks, relocation and miss-zero return are
+unchanged. The shader's main function is byte-identical. Both
+transformed modules pass Vulkan 1.2 SPIR-V validation, preserving
+bindings, varyings, Position invariance and external load/store
+semantics. The static address grouping makes a high cache hit rate
+plausible, but the actual guest ranges determine hits.
+
+Because this removes actual repeated lookup work, the scoped
+version-6 test prioritizes the cache-only modules. The SSA alternatives
+remain separately archived for measured comparison. The raw lookup
+variants, build script, manifests and prepared baseline hashes are
+in `model-pass-20261218/vertex-gmem/`.
+
+Version code 6 (`npu-vertex-ssa-test`) executed the cache-only
+variants in the same stationary route. The logs confirm both
+alternative module paths and six additional pipelines; all other
+shader stages retain their normal modules. The 600-present report
+ending at 9000 was reserved for switching and compilation warmup.
+The complete warmed comparison uses auto with FSR preferred,
+stride-four GPU pass timestamps, rebasing disabled and the same
+model-pass sequence `ffd91346676b8305`.
+
+| Raw range caching | Off A | On (warm) | Off B |
+| --- | ---: | ---: | ---: |
+| Report ending at present | 8400 | 9600 | 10200 |
+| Mean model pass GPU ms per sampled call | 16.44 | 7.85 | 15.41 |
+| Draws per sampled model pass | 437.08 | 437.71 | 437.04 |
+| GPU timestamp span ms/frame | 69.44 | 60.64 | 72.87 |
+| Replay ms/frame | 66.57 | 56.84 | 70.73 |
+| Displayed FPS, 20 s | 14.32 | 15.78 | 12.47 |
+| Median displayed interval ms | 66.67 | 58.34 | 66.67 |
+| p95 displayed interval ms | 108.34 | 100.01 | 100.01 |
+| Battery sensor °C | 41.5 | 41.3 | 40.9 |
+
+The warmed shader variant reduces the model-pass cost by 52.2%
+against the initial control and 49.0% against the return control
+(which contains 60 enabled frames before its switch). Displayed
+FPS improves 10.2% against the initial control. The final control
+has a longer stall, so its FPS difference is less representative
+of the steady-state gain. The full replay and GPU spans both
+improve by approximately 9 ms against the initial control. The
+whole-frame submission timing p95 fluctuates across the samples.
+
+The matched screenshots show the same Link, forest geometry, HUD
+and existing bright lighting defect. Across a central scene crop
+excluding most overlay controls, the 8-bit RGB mean absolute
+differences are 5.37 (first off versus on), 4.34 (second off versus
+on), and 6.59 (off versus off). The images include independent
+animation phases, and these comparisons establish visual
+consistency within the scene's normal variation. Exact draw output
+equivalence and additional camera/scene validation remain open.
+
+The method uses the existing wide raw-pointer shader translator
+helpers and snapshot table. The live selector remains key-scoped and
+experimental. A future generic shader-build extension can admit
+read-only vertex helpers after proving the recognized search,
+map immutability, nonoverlapping ranges, complete address bounds
+and compatible stage interface. The current implementation is an
+opt-in module overlay.
+
+With the two cached vertex modules enabled and GPU pass sampling
+disabled, two adjacent 20-second live auto-preference windows
+executed FSR EASU at 15.03 displayed FPS and direct NPU at 16.54
+displayed FPS. Both had a median displayed interval of 58.34 ms
+and p95 of 91.67 ms. The FSR window included a 967 ms stall.
+The NPU logs verify actual `direct=1 async_pack=1` runs, including
+0.97–1.04 ms inference samples. These windows establish that
+the vertex optimization works with either reconstruction backend;
+the relative backend ranking still needs repeated matched windows.
+
+The test app is installed on adopted microSD
+`f43b0e4e-65c4-46b7-8e22-daa0544332ff` with its adopted private save
+slots intact. RomFS, shader bundles, all variant files and evidence
+are on portable microSD `6B7F-DD29`. The live benchmark save is
+`save-vertexssa1218`; the independently committed interactive
+`save-live1218a` is available for future launches. The game was left
+running with the cached vertex shaders and auto NPU preference.
+The manual launch environment in the test package now sets:
+
+```sh
+DM_OOT_UPSCALE=auto
+DM_OOT_UPSCALE_PREFER=npu
+DM_VK_SPV_DIR=/storage/6B7F-DD29/Android/data/org.nx2a.ocarinaoftime.nputest/files/vertex-gmem
+DM_VK_SPV_ALT=0
+DM_VK_SPV_ALT_VS=b1f06157308e3b22,f8ead72a83b146b7
+DM_VK_INDEX_REBASE=0
+```
+
+No automatic input route is configured for manual launches. Set
+`DM_VK_SPV_ALT_VS=0` to compare the ordinary vertex modules.
+The prior FSR EASU override in the alternate directory has the
+same verified SHA-256. The version-6 APK and host hashes, all
+baseline and optimized timings, raw SurfaceFlinger timestamps,
+control files, screenshots, variant manifests and reproduction
+scripts are archived in `model-pass-20261218/`, with on-device
+captures in portable `Documents/nxhost/Ocarina-ModelPass-2026-12-18/`.
+The Android host rebuilt all 268 sources successfully. The Vulkan
+host suite passed 38 tests with eight skips, and the raw compute
+capture/lookup suite passed 11 tests with one skip.
+
+### Live post-Saria gameplay and visual defect attribution (2026-12-18)
+
+The user played through the Saria dialogue with the NPU-preferred
+auto reconstruction and cached vertex shaders active. A screen
+recording captured the dialogue, camera changes and exterior
+lighting. The 1280×800 H.264 clip lasts 163.55 seconds and contains
+2,059 video frames. Recording stopped shortly before the planned
+180 seconds when system available memory temporarily fell below
+300 MiB. The app continued running. The renderer trace covers
+presents 19206–21270 with mean frame time 79.22 ms, frame p50
+61.75 ms, p95 147.11 ms and maximum 1526.07 ms. GPU duration p50
+is 60.66 ms and p95 84.84 ms. The route includes dialogue, motion
+and screen encoding, so these results describe the recorded
+gameplay rather than the earlier stationary microbenchmark.
+
+The video confirms very bright lighting, including nearly white
+outdoor views during the later dialogue camera. The user also
+reported frequent texture popping. The earlier HDR pass capture
+already localized the severe brightening to scene-color processing
+before the final display. The exact tonemap pair is now identified as
+`861d8656dee0f5e8/99d1ecbf2947464b`, sequence
+`43c1e89374143faa`, a single indexed 854×480 fullscreen draw.
+Its binding 1 samples the 240×135 HDR bloom image and binding 2
+samples the 854×480 HDR scene, both Vulkan format 122
+(B10G11R11_UFLOAT_PACK32). Binding 3 is the 256-byte guest stage-1
+c0 uniform buffer. The disassembled shader applies an affine RGB
+matrix to scene color, adds powered bloom, scales the combined
+linear color, then applies the ACES filmic polynomial fit.
+
+The live UBO trace at presents 20951–20958 shows a near-identity
+matrix with zero bias, bloom exponent 1.5 and exposure multiplier
+1.0 in every sampled draw. The final sRGB attachment and
+texture-sample-only presentation shader are consistent with
+ordinary linear-to-sRGB encoding. The next diagnostic needs the
+same-frame raw HDR scene, bloom and tonemap output to isolate
+their contributions and compare the output with the actual shader
+formula. The earlier clamped PPM images cannot retain values above
+one for this numerical comparison.
+
+The latter portion of the recording enabled
+`DM_VK_IMAGE_RESTORE_TRACE=1`. Five repeated restores of a single
+32 MiB 4096×4096 D16 depth image at pool `0x5fdf167060`, offset 0,
+took 236–389 ms each. The bulk of each stall is backing-file
+`pread` (225–384 ms). Three additional restores took 71–190 ms.
+A later menu transition saved 304.55 MiB of GPU images in 7.27 s
+and took 7.32 s wall time, while the reported GPU time was 9.6 ms.
+These observations establish image residency and storage stalls.
+The cache restores every subresource before GPU use, so the
+observed visual pops still need independent attribution.
+
+The bounded 150-line texture-fill trace shows CPU-backed compressed
+texture uploads with nonzero source and block hashes. Every
+sampled no-layout image is subsequently written by a GPU draw,
+clear or copy. The loader's 256-key missing-shader log reaches
+its cap, including 11 newly logged Model.Product programs
+whose original controls and code were checked against the
+package's canonical key. A separate 17-combination draw census
+after recording identifies 27 shader keys, all recovered to
+specific source records, on menu, shadow and post-processing
+targets. None of the captured combinations uses the normal
+854×480 forest scene target. The menu combinations provide
+material-coverage work while the outdoor popping still needs
+a matched visible-scene capture.
+
+Artifacts are in `gameplay-20261218/` in the game work folder
+and portable `Documents/nxhost/Ocarina-Gameplay-2026-12-18/`:
+the MP4, contact sheet, renderer TSV, UBO values, restore trace,
+missing draw census and `gameplay-analysis.json`. The user
+committed a fresh post-Saria save in the adopted
+`save-vertexssa1218` slot, verified through successful atomic
+commit #5. This is the gameplay checkpoint for the next
+diagnostic passes.
+
+The v7 diagnostic Activity can clone an explicitly selected adopted
+committed save into a new adopted benchmark slot. It validates both
+slot names, requires a new destination, copies to a temporary
+directory and atomically renames the clone. The original committed
+post-Saria progress was copied from `vertexssa1218` to
+`postSariaHdr1218`; the launch log confirms both adopted paths.
+The checkpoint loads directly into the forest beyond the Saria
+dialogue, reproducing the severe exterior brightness without the
+opening route. The raw capture uses the original 3,068-entry
+shader bundle and the two previously validated vertex-cache modules.
+
+At present 3946, the one-frame raw pass capture retains 39 packed
+HDR color targets alongside ordinary PPM images and a 146-pass
+geometry census. Actual descriptor sampling records match the
+tonemap shader's bloom and scene inputs to their preceding producers:
+
+| Role | Dump | Dimensions | Producer shader pair |
+| --- | ---: | --- | --- |
+| HDR scene input | 39 | 854×480 | `8df66d8dac9b30cd/73db1e8004573a9f` (first of 19 draws) |
+| Final bloom input | 43 | 240×135 | `f5a252aaf00d9524/84bd08d09dbc0c40` |
+| Tone-mapped output | 44 | 854×480 | `861d8656dee0f5e8/99d1ecbf2947464b` |
+
+The same-frame controls again have exposure multiplier 1 and bloom
+exponent 1.5. A CPU implementation of the captured matrix, bloom
+sampling and ACES fit reproduces the decoded GPU output with linear
+RGB mean absolute error 0.00403 and p95 0.01165. The input HDR scene
+has finite maximum 39.0, median luma 0.721 and p95 8.455. The
+powered bloom contribution has median luma 0.462. The final
+tone-mapped output has median luma 0.841 and p95 1.0. The shader
+formula is consistent with the supplied input images.
+
+Among the preceding passes, the single-draw sky fill
+`7386d44e546d2274/943d8c0ece545cc8` initializes the scene's
+background. After material rendering, 15.14% of pixels remain
+bit-identical to that original fill. Of these, 90.16% have
+tone-mapped luma at least 0.98. The depth-dependent atmospheric
+pass `1ad4919991742d32/888c1068ac8f7043` raises the scene median
+from 0.3061 to 0.7199 while reducing its mean and brightest values.
+The final bloom accumulation raises bloom median from 0.1223 to
+0.5928. Some untouched sky is expected; the visible bright holes
+and missing scene draws motivate testing restored geometry and
+depth coverage before modifying atmospheric arithmetic. The
+atmospheric shader consumes a copied D32 depth image, full-size and
+half-size R32F depth-like inputs, scattering lookup textures, and
+the scene itself. Exact sampled depth values remain a subsequent
+diagnostic if the material coverage experiment leaves severe haze.
+
+See `gameplay-20261218/hdr-baseline/` for raw bytes and per-image
+metadata, actual binding and uniform records, and
+`hdr-analysis/` for the CPU reconstruction and pass statistics.
+
+The new host reads `DM_VK_IMAGE_FILE_KEEP_CACHE` at snapshot
+completion so the advisory policy can be compared in one continuous
+gameplay view. The post-Saria save remained stationary, with NPU
+reconstruction and the cached vertex shaders active. After each
+live change, the measurement waited at least 90 presents and
+recorded a 600-present window.
+
+| Cache retention | Off A | On | Off B |
+| --- | ---: | ---: | ---: |
+| Detailed restores | 10 | 19 | 11 |
+| Median backing-file read ms | 9.13 | 0.25 | 17.69 |
+| Median total restore ms | 27.16 | 11.94 | 29.39 |
+| Maximum backing-file read ms | 41.03 | 858.56 | 57.42 |
+| Displayed FPS (20 s) | 15.59 | 15.77 | 16.92 |
+| Display interval p95 ms | 91.67 | 91.67 | 91.67 |
+| Available memory at interval end (MiB) | 884 | 890 | 853 |
+
+The three long reads during retention were images last used
+264, 2329 and 2612 presents earlier. They may have been evicted
+from the kernel cache before the switch, so live retention
+cannot recover previously discarded pages. Ordinary reads again
+become sub-millisecond, with no established whole-frame benefit
+in this comparison. The setting remains experimental and the
+ordinary advisory policy was restored after the test. The
+intervals, per-image details and display timestamps are in
+`gameplay-20261218/keepcache-analysis.json`.
+
+Material recovery first translated ten of eleven model programs
+newly logged during the preceding user route; the separate
+3,078-entry candidate preserves all 3,068 original SPIR-V and
+reflection payloads. A compact multisampled/non-2D depth-pool
+case (`541013ded6e3a659`) fails the current safe translation
+guard. None of these ten additions occurs in the missing-draw
+census of the saved post-Saria position. The exact scene census
+instead identifies 22 read-only equal-depth 854×480 HDR draw
+combinations requiring 23 additional model shaders. All 23
+translate and validate against the current chain, with original
+source keys, compatible reflected bindings, matching varying
+interfaces and complete observed producer/fragment combinations.
+The separate 3,091-entry candidate adds only these programs,
+leaving all original entries byte-identical. Its SHA-256 is
+`d6d63dfd6aecaec8bc6591e56391fae72ca47f318d17d5b90a3e1d4f2ed9deef`.
+Candidate bundles, selected draws, original-source and reflection
+receipts, validators and manifests are in
+`gameplay-20261218/material-recovery/`.
+
+The equal-depth candidate was launched from a second clone of
+the original post-Saria checkpoint, `postSariaEqual1218`. It loaded
+3,091 shader entries and executed the new materials in the same
+stationary scene. Its capture at present 3971 records 1,852 direct
+indexed draws across 147 passes, compared with 1,741 across 146
+passes at baseline 3946. All 22 targeted missing equal-depth
+combinations disappear from the skip log; total unique missing
+draw combinations fall from 73 to 49. No pipeline or target skips
+are reported at the 4,200-present report.
+
+| Matched scene statistic | Original bundle | Equal-depth candidate |
+| --- | ---: | ---: |
+| Pre-atmosphere pixels identical to initial sky fill | 15.14% | 5.77% |
+| Pre-atmosphere luma p95 | 10.69 | 6.15 |
+| Post-atmosphere median luma | 0.720 | 0.722 |
+| Post-atmosphere luma p95 | 8.50 | 5.29 |
+| Bloom median luma | 0.593 | 0.542 |
+| Bloom luma p95 | 3.08 | 2.14 |
+| Tone-mapped pixels with all channels ≥0.98 | 11.43% | 3.79% |
+
+The restored materials fill in previously bright gaps in houses
+and foliage, reducing sky leakage and bloom. The captured
+atmospheric median is still high, and the screenshot retains
+broad bright haze. The 25-present offset between captures gives
+independent animation phases; the sky fill itself has identical
+median and p95 values. A 20-second ordinary NPU window on the
+candidate produces 16.71 displayed FPS with p95 91.67 ms, comparable
+to the earlier post-Saria controls, with about 725 MiB of available
+memory at sample start. This is an initial visual and execution
+qualification of the 23 additions at the saved view. Further
+moving-camera and memory-pressure testing is needed for production
+enablement.
+
+The next scoped candidate adds seven exact depth-writing programs
+to complete six observed depth-writing combinations in the same
+854×480 target family. The 3,098-entry bundle preserves every
+3,091-entry payload and adds only the seven validated modules,
+including two compact shadow-pool modules. SHA-256
+`20493450bb192e05d12769f272ef37f56401484d83af96536b05991a4bc516c7`.
+The independent candidates allow the added depth-write contribution
+to be measured separately.
+
+The depth-write candidate loaded 3,098 entries from
+`postSariaDepth1218`, another clone of the original checkpoint.
+The captured scene at present 3953 has zero remaining targeted
+equal or depth-write skip combinations; the total unique skipped
+draw combinations are 46 (compared with 73 originally and 49
+with the equal-only candidate). It executes 1,740 indexed draws
+across 160 passes. The same sky fill and camera remain visible.
+Its untouched-sky fraction is 5.80%, close to the equal-only
+5.77%; tone output pixels with all channels ≥0.98 are 3.91%
+versus 3.79%. The atmospheric median remains high at 0.740.
+The ordinary NPU window yields 16.72 displayed FPS and 91.67 ms
+p95, with about 662 MiB available at the start of sampling.
+These additional depth draws do not establish a further visual
+or performance improvement in this view. They complete the
+targeted scene-depth coverage for the next atmospheric-input
+diagnostic.
+
+The raw main color-pass images also expose a localized material
+regression in both expanded bundles. The original scene's maximum
+HDR channel is 43.5; the equal and equal-plus-depth variants reach
+3040 and 2880, respectively, with approximately 2,000 pixels above
+100. The repaired house surfaces visibly take on intense yellow
+highlights. For example, at source coordinates `(316,177)`, the
+original scene has RGB (10.625, 12.625, 14), while the equal
+candidate has (952, 204, 15.5) and the depth candidate
+(992, 212, 16). Nearby 7×7 neighborhoods reproduce the effect.
+This is a separate visual defect from the broad atmospheric haze.
+The materials remain experimental while the responsible shader
+and its input values are identified. Exact target coordinates,
+marked capture and filtered history analyzer are in
+`gameplay-20261218/hdr-analysis/`.
+
+The selected-material pixel history at present 4585 records 69
+draw events using 18 declared shader keys and three fixed points.
+At event 10, the draw with vertex
+`32b1a0c48d42e143` and fragment `d46980760138add4` raises
+`(316,177)` from RGB (9.5, 11.75, 13.75) to (608, 130, 10.5)
+and `(408,177)` from (9.25, 11.5, 13.75) to (222, 51, 4.625).
+The filtered sequence omits intervening unselected draws;
+this establishes the first hot sampled material and directs
+the next binding/translation inspection. The current capture
+includes actual bound texture identities and the material's
+UBO data at present 5224. See `house-history/` and
+`house-material/` beside the HDR captures.
+
+The first v8 sampled-input trace for atmosphere at present 3956
+resolves all four requested depth/light views and records their
+matching UBOs. The raw-image safety check declines the copies
+because ordinary feedback preparation of scene-color binding 5
+splits the logical render pass between descriptor resolution
+and the issued draw. The observed descriptor views for bindings
+1–4 survive that split. The capture needs to verify those final
+descriptor views and bind them to the actual issued pass before
+performing its post-pass readback. This is a diagnostic-lifetime
+issue; the ordinary gameplay draw still executes.
+
+An expanded filtered capture shows that the high values precede
+`d46980760138add4`. The trace at present 7074 retains seven
+selected fragment identities in their original order. Event 4,
+`4671e5e647fc5455/9676e0e11d36ace4`, is the first hot sample in
+that filtered sequence:
+RGB (9.5, 11.75, 13.75) becomes (600, 128, 10.25) at
+`(316,177)`, and (9.25, 11.5, 13.75) becomes (220, 50.5, 4.625)
+at `(408,177)`. This fragment module was already present in the
+original 3,068-entry bundle and its draw order is preserved.
+Restoring material coverage makes additional depth-equal surfaces
+visible. The unfiltered capture below identifies the intervening
+native mesh draws responsible for the spike. The
+separately constructed 3,097-entry exclusion candidate is an
+untested hypothesis.
+
+The actual `9676e0e11d36ace4` input trace at present 7421
+identifies a light-volume term with an authored scale of 150,000
+multiplied by an A2B10G10R10_UNORM 3D texture sample at binding 14.
+The captured format, 3D view, linear filtering, component mapping
+and level zero agree with the original descriptor. This term is
+gated by a 213×120 RGBA32F volume-state image at binding 7.
+Other final output terms include direct/local diffuse,
+environment diffuse, specular plus volume, and environment
+specular. All four terms contribute additively. Their individual
+output probes have been prepared and validated in
+`hdr-analysis/9676-probes/` for a subsequent key-scoped
+fragment diagnostic. The offending term still needs a measured
+pixel-output comparison.
+
+The v9 capture revalidates the actual bound sampled image
+descriptors and disjoint attachment ranges at the issued draw,
+preserving present, submission and fence identity across the
+feedback split. In the new post-Saria clone
+`postSariaFogR1218`, all four sampled inputs successfully copy
+after the solitary atmosphere draw. The sidecars identify
+descriptor pass 108 and actual draw pass 109 at present 3955.
+They preserve the exact 854×480 D32 and R32F samples, 427×240
+R32F input and 213×120 RGBA32F volume-state input.
+
+CPU reconstruction of the shader's ordered depth comparisons
+finds valid geometry in 99.30% of pixels. The depth-dependent
+comparison is true for 99.15% of pixels and the main atmospheric
+branch is taken for 98.44%. The separate D32 input is exactly
+clear depth 1.0 across 69.89% of the image, including 68.72%
+of pixels changed from the initial sky. The scene-depth scalar
+is finite in those occupied regions and decodes to distances
+of approximately 2.0–294.5. The selective D32 texture could be
+an intentional surface/volume depth. In the preceding capture
+generation, its pool offset matches a selective depth pass with
+six draws of `0ae367c6d9c92dbe/8c6967c47a332a0b` and one
+read-only draw of `760adedc4b85b3d3/08ee11876b849d5a`.
+This makes extensive clear-depth regions structurally plausible;
+the comparison statistics do not establish a bad opaque-depth
+copy.
+
+At the two overbright house pixels, the sampled 213×120
+volume-state input is the sentinel (50000, 50000, 0, 0) at all
+four bilinear taps, and the reconstructed scene distances are
+about 39.4. The same-format/pool-offset input was observed
+as binding 7 of the material shader in a different frame.
+If its contents are unchanged between those draws, the material
+volume-emission branch is inactive at those pixels. This
+weakens the 150,000-scale-volume hypothesis and motivates the
+per-term output probes. The atmosphere actually reduces HDR
+luminance at the two extreme house pixels while raising broad
+midtone haze elsewhere. The remaining lighting defect requires
+the atmosphere's intended selective-depth producer and the
+material contribution to be checked separately.
+
+Raw files, metadata, exact UBO bytes, branch masks, numerical
+analysis and scripts are archived in `fog-revalidated/` and
+`hdr-analysis/fog-revalidated-analysis/`. All capture runs
+and material variants used clones of the actual post-Saria save.
+
+After the diagnostics, version code 9 was retained on adopted
+microSD and the original user save `vertexssa1218` was relaunched.
+The portable manual environment selects the original 3,068-entry
+bundle, direct-NPU-preferred auto reconstruction and the two
+validated vertex range-cache modules. All temporary capture and
+cache-retention settings are disabled, and the saved launch
+environment has no scripted input. The application was verified
+rendering the post-Saria forest checkpoint with the actual NPU
+backend active. The separate material bundles remain available
+on portable storage for controlled comparisons; the prepared
+experimental environment is archived with the evidence. Each
+diagnostic APK built all 268 sources, and the Vulkan host suite
+passed 38 tests with eight skips. The raw readback and
+descriptor-revalidation probes passed their compiled positive and
+negative checks.
+
+#### Unfiltered mesh-material attribution (2026-12-18)
+
+The v10 diagnostic host adds a numbered fragment selector to the
+existing scoped vertex alternatives. The test package uses adopted
+microSD and the cloned checkpoint `postSariaLighting1219`; the
+3,098-entry equal-depth bundle and NPU settings are unchanged.
+Eleven material probes, a full-sum control and a packed classification
+probe for `9676e0e11d36ace4` were prepared with the original
+descriptor interface. The first run used the original shader,
+the normalized full-sum module, packed diagnostics and four
+separate contribution modules. The exact pipeline compiled with
+each selected alternative, but all recorded hot RGB values followed
+the same scene evolution. Skipping its vertex shader globally for
+the diagnostic frame also left the hot values intact.
+
+The unfiltered history at present 5182 samples every 854×480 draw
+for 1,024 events. Events 847–849 retain low HDR values. Events
+850–851 declare unavailable mesh stages and have invalid captures.
+Event 852, native mesh `f81c2abf8d1249a9`, fragment
+`0ea778b936ef88f5`, task `a5288d0a6c4971fd`, dispatches two mesh
+groups and produces RGB (600, 128, 10.25) at `(316,177)` and
+(220, 50.5, 4.625) at `(408,177)`. Event 853 repeats this pair
+with one group and produces (87, 20.5, 2.25) at `(378,148)`.
+The earlier filtered hypotheses omitted these mesh draws.
+The mesh and task modules are byte-identical in both shader bundles.
+The actual fragment module is one of the 23 recovered modules in
+the 3,091-entry equal-depth candidate, absent from the original
+3,068-entry bundle. Its provenance is pixel record 11148 of
+`Model.Product.110.product.Nin_Ounce_NVN2.bfsha.zs`, BNSH
+offset `0x11543000`, variant 144. The recovered material requires
+correctness qualification before the expanded bundle is promoted.
+
+The targeted skip/return control at presents 5842, 5882 and 5926
+holds the saved scene at identical camera depth. With the mesh
+program temporarily skipped, the later indexed draw records
+(9.5, 11.75, 13.75) at `(316,177)` instead of
+(600, 128, 10.25), with the same D32 word `3f7f59b5`.
+Restoring the mesh program restores the spike. The skip applies
+to every use of that mesh program during the diagnostic interval.
+This verifies the earliest sampled producer and its mesh dependency;
+the omission is unsuitable as a visual fix because it drops geometry.
+
+A trace at present 6555 confirms the actual fragment stage has
+an unblended B10G11R11 HDR attachment, depth EQUAL, no depth
+write or fragment-depth variant, a compatible per-vertex interface,
+and a zero mesh per-primitive output mask. The exact 3,098-entry
+bundle supplies the mesh, task and fragment programs. The fragment
+has the four previously identified material lighting contributions
+and a gated fifth red/green addition. Its recorded c6[68] is
+(1, 1, 0, 0), making that scalar addition zero; the volume gain
+c6[76] is (150000, 150000, 150000, 1). The volume-state input
+at binding 3 has the same pool offset 9224192 as the atmosphere
+trace. The captured 3D volume at binding 15 and cubemap at
+binding 14, and the light storage buffers at bindings 18–19,
+are recorded with their actual descriptor identities. Four UBO
+sets were dumped at presents 7422–7423.
+
+Evidence is under `gameplay-20261218/lighting-probes-20261219/` in
+the title work directory, including the original filtered histories,
+`unfiltered.tsv`, the mesh skip/return histories, exact UBO dumps,
+candidate hashes, build logs and `v10-final.log`. The candidate
+shader files and provenance remain under `hdr-analysis/9676-probes/`.
+The additional fragment probes for the actual mesh material are
+in `0ea-probes/`. All eleven pass Vulkan 1.2 SPIR-V validation.
+The v11 host extends the scoped fragment selector to mesh pipelines
+whose per-primitive input mask needs no rewrite.
+
+#### Recovered environment lighting and array-layer correction
+
+The v11 package uses a second adopted-volume save clone,
+`postSariaMeshLight1219`. On the actual mesh material, the normalized
+full-sum control produces the same evolving HDR values. A constant
+control writes the exact (1, 2, 3) at all three target pixels within
+the two mesh draws at present 4262. This verifies that numbered
+scoped alternatives execute on the actual mesh pipeline. The
+five-contribution classifier at present 4316 identifies contribution
+2, environment diffuse, at all three points. Red contributions are
+656, 110 and 240, while the respective positive runner-ups are
+0.129, 0.984 and 1.375. Separate term probes confirm that the
+direct diffuse, direct specular plus volume, environment specular
+and gated extra scalar are small or zero in these samples.
+
+At the settled `(316,177)` point the environment-diffuse factors
+are material red 0.1875, pre-material ambient gain 3200, and
+attenuation 1. The ambient coefficient is 4800, multiplied by
+0.65625, with a base interpolation of 0.026855. This reconstructs
+the observed environment diffuse term within packed HDR rounding.
+The upstream probe yields constant SH red 6784, base contribution
+0.6953125 and layer-2 weight 76.00. The actual guest uniforms
+give c6[34].x=0.75 and c6[5].x=101.70883 (product 76.2816), so
+the high contribution follows the wrong texture sample amplified
+by the intended light weight.
+
+The responsible resource is B24, the 1536×524, three-layer unsigned
+BC6H texture expression. It matches the original extracted
+`Tex/RBake_Scene_KokiriForest_Child_G_4_4_d1_shgi0_uf3.bntx.zs`
+asset's format, dimensions, layer count and image bytes. The GPU
+decoded all three array slices independently at present 6594;
+their PPM hashes differ. Layer 2 has a substantially darker range
+than layer 0. The original shader's layer-0 and layer-2 samples
+nevertheless agree at each hot pixel. The direct array-query
+probe at present 6926 reports all three layers, and direct LOD-0
+samples yield the following red values:
+
+| Source pixel | Original layer-2 sample | Explicit layer 0 | Explicit layer 2 |
+| --- | ---: | ---: | ---: |
+| (316,177) | 89 | 89 | 0.148438 |
+| (378,148) | 18.25 | 18.25 | 0.21875 |
+| (408,177) | 52 | 52 | 0.191406 |
+
+The translated shader carries raw integer bit patterns 1 and 2
+through floating-point Phi values `%8460` and `%8528`, then performs
+`OpBitcast` to integer and `OpConvertSToF` for the array coordinate.
+The float carriers are subnormal. On this Adreno path, the translated
+coordinate selects layer 0. The original control predicates prove
+the intended integer literal at each of the four affected sample
+sites (B24 and B25, layers 1 and 2). The corrected full-output
+module replaces the four conversions' sources with integer
+constants 1 and 2 and removes the corresponding now-unused
+bitcasts. It preserves the original numeric float Phi consumers,
+lighting arithmetic, UVs, descriptor ABI, and all color/alpha
+stores. The module passes SPIR-V validation, with SHA-256
+`5d26512287f164a7774fa13f8dc53b624f8146c9e8f6932c11bda01aeb89cf0e`.
+
+On the tablet, the corrected module is selected with the live
+fragment scope and unnumbered alternative file. The pre/post
+captures are from the same settled scene, with matching depth
+words for each compared pixel:
+
+| Source pixel | Uncorrected RGB | Corrected RGB |
+| --- | --- | --- |
+| (316,177) | (600, 128, 10.25) | (0.976563, 0.5625, 0.210938) |
+| (378,148) | (87, 20.5, 2.1875) | (2.46875, 1.53125, 0.6875) |
+| (408,177) | (220, 50.5, 4.625) | (2.78125, 1.734375, 0.828125) |
+
+Raw whole-frame captures before and after the corrected module
+show that color pass 101 (presents 7542 and 7978) falls from a
+maximum channel value of 2944 to 43. The number of HDR pixels above
+100 drops from 2024 to zero, with no nonfinite pixels in either
+capture. Subsequent scene pass 112 falls from a maximum of 2240
+to 39. Pass 117 still has one pixel above 100, and broad atmospheric
+haze remains visible in the settled screenshots. The localized
+house lighting spike is resolved in this diagnostic scene; the
+atmosphere, remaining material coverage, texture popping and
+ordinary frame pacing still require qualification.
+
+The working directory contains the raw captures, comparison
+metrics, per-draw histories, screenshots, texture layer images,
+variant manifests and the full-output corrected module. The
+bundle-wide read-only scan found the same candidate float-Phi
+array-index sequence in 34 fragment modules, four sites per
+module. This family-wide pattern motivates a proof-gated reusable
+repair and a separate candidate bundle for gameplay validation.
+
+Five affected fragment identities occur in the initial unfiltered
+gameplay history. The four additional corrected modules and the
+confirmed `0ea778b936ef88f5` module load simultaneously through
+the live stage scope, with successful pipeline creation for
+`4c9c14434643847c`, `d46980760138add4`, `e49b1d302b2d7664`
+and `dcbd3a48715040c6`. The matched-depth material samples at
+present 10593 retain the corrected HDR values. Ordinary gameplay
+remains visible with atmospheric haze across the scene. A separate
+300-present window following the single-module correction and
+outside capture activity (8100–8399) averages 61.83 ms per present
+or 16.17 presents per second. This is an observed frame interval,
+with no controlled performance comparison against the unmodified
+bundle.
+
+The reusable `phi_layer_spv.py` repair proves all 136 sites in the
+34 affected material fragments. Its candidate contains all 3,098
+shader identities and preserves original payload lengths, flags,
+binding reflection and all non-target SPIR-V bytes. The output
+bundle SHA-256 is
+`ad08347ad2199fdc11c174d10cb695e0a29b2e92d838aaf5bd68f464957f329c`.
+All changed modules pass Vulkan 1.2 validation. The candidate and
+its per-module proof manifest are archived in
+`hdr-analysis/9676-probes/0ea-probes/` and the bundle is staged at
+`shaders-post-saria-layer-index.dmsv` on the portable microSD.
+
+The full repaired bundle boots on v11 from another adopted-save
+clone, `postSariaLayerFix1219`, via the ordinary module loader with
+the scoped fragment selector disabled. At present 4152 the original
+hot draw writes (0.90625, 0.523438, 0.195313),
+(1.96875, 1.15625, 0.484375), and (2.46875, 1.5, 0.671875)
+at the three respective pixels. The scene is still evolving toward
+its settled camera position. This establishes the correction in
+the complete updated bundle, independent of diagnostic substitution.
+
+The normal NPU path remains active. Outside capture activity,
+presents 4425–4724 yield 16.15 presents per second and 75.00 ms
+p95 frame interval. The full-bundle raw HDR capture at present 4785
+has a maximum of 43.5 in pass 101, 39 in passes 112 and 117,
+zero pixels above 100 in those passes and no nonfinite pixels.
+The atmosphere remains visibly washed out, so validation of the
+entire exterior and a moving gameplay route remains open before
+defaulting to this recovered-material bundle. The normal player
+configuration retains the previous 3,068-entry bundle.
+
+Both revised APKs compile all 268 Android host sources. The
+Vulkan host suite passes 38 tests with eight skips, and the three
+new proof-transform tests pass. The independent bundle audit
+reconstructs all 136 operand changes from the original payloads
+and verifies all 3,098 reflection records, lengths, offsets and
+flags. The symptom index is regenerated. The wider documentation
+suite reports the existing missing game note, Skyrim note links
+and debugging-guide length issues outside this change.
+
+After qualification, the v11 package remains installed on adopted
+microSD and the original user save `vertexssa1218` is running at
+the post-Saria gameplay checkpoint. The restored portable `env.txt`
+matches `post-saria-play-manual-env.txt` by SHA-256, with the normal
+3,068-entry shader bundle, NPU-preferred auto backend, existing
+two vertex alternatives and no scripted input for subsequent boots.
+Present 4113 and the original-save screenshot confirm the NPU game
+view is active. The full repaired bundle and independent save clone
+remain available for the next atmosphere and motion test.
+
+### Corrected-scene performance and atmosphere attribution
+
+The next stationary post-Saria run uses the complete repaired
+3,098-entry shader bundle, adopted save clone `postSariaPerf1219`,
+three inflight submission slots and the two previously verified
+vertex range-cache modules. Both NPU and FP16 FSR EASU use the
+existing guarded auto reconstruction path. Four successive
+20-second displayed-frame windows alternate NPU, FSR, FSR, NPU
+after at least 75 presents of warmup. The same camera is held
+throughout. The 120 Hz SurfaceFlinger timestamps are independent
+of the host replay timing. Telemetry captures are disabled.
+
+| Backend | Displayed FPS A/B | Combined displayed FPS | Display interval p95 A/B | Max gap A/B |
+| --- | --- | ---: | --- | --- |
+| Direct NPU | 15.26 / 15.47 | 15.37 | 91.67 / 91.67 ms | 625 / 1000 ms |
+| FSR EASU | 16.23 / 16.18 | 16.20 | 91.67 / 91.67 ms | 133 / 150 ms |
+
+FSR leads by approximately 5.5% in these matched samples, with
+58.34 ms median displayed intervals versus 66.67 ms for NPU.
+The observed tails vary because the renderer still restores
+textures. The NPU remains useful for device-specific selection;
+its measured inference is approximately 1 ms. The reported
+input-wait time includes older graphics work on the queue, so
+improving the preceding shaders also improves the NPU path.
+
+Atmosphere probes replace only the output RGB of shader
+`888c1068ac8f7043` with the original scene sample, the intermediate
+pre- and post-3D-LUT scene, both auxiliary fog-buffer samples,
+or their packed alpha and branch flag. All seven candidates pass
+Vulkan SPIR-V validation and are checked with the existing live
+fragment scope against a normalized full-output control. In the
+dark canopy `(300,120)`, input and pre-LUT RGB are about
+(0.184, 0.152, 0.031–0.034); the post-LUT output is
+(0.922, 0.766, 0.531). Both auxiliary buffers contribute zero RGB
+and unit alpha at all six sampled points. The same depth branch
+is active at these locations. The broad washout arises within the
+3D lookup stage; the pre-LUT scene pass-through screenshot retains
+much more background detail but also changes legitimate atmosphere
+and sky effects, so it is a diagnostic only. The shader lookup
+inputs and their generators still require direct qualification.
+
+The v12 host extends the existing stage-specific shader alternatives
+to ordinary compute dispatches, enabling the following controlled
+performance experiments. Candidate generation reuses the verified
+raw-range cache transformation. Two active compute programs
+`50d3050cfa7cded5` and `9e6b00b050e30801` have 253 and 208 static
+raw helper calls respectively, with a recognized 13-bit mapping
+search, read-only physical access and unchanged physical read
+suffixes. The rest of their program bodies, local sizes, descriptor
+reflection and stage flags are identical. The 3,098-entry candidate
+bundle changes only those two modules; SHA-256
+`a708dd61689641e31627e834c481fa7787d3adfd6ba84bc8feb4898db95dda61`.
+Five additional vertex candidates and one environment fragment
+candidate are separately prepared and validated. The live scope
+preserves the original EASU file and the two existing vertex
+control modules. Actual device benefit and compute output
+qualification are separate from static validation.
+
+Evidence and scripts for this session are archived under
+`perf-corrected-20261219/` in the game work directory. The seven
+atmosphere probe modules and their detailed algebra are in
+`gameplay-20261218/perf-corrected-20261219/haze-probes/`.
+
+Version code 12 runs the same repaired bundle on the separate
+adopted save `postSariaPerf2C1219`. Repeated 20-second SurfaceFlinger
+windows with FSR preferred compare the original two verified
+vertex alternatives against the compute pair, then the added vertex
+set. Every timed compute window verifies `actual=alternate` for
+both programs. Frame instrumentation is disabled in these windows.
+
+| Live configuration | Displayed FPS samples | Mean displayed FPS |
+| --- | --- | ---: |
+| Original two vertex alternatives | 16.86, 16.71, 17.01 | 16.86 |
+| Plus two compute range-cache alternatives | 16.86, 17.18 | 17.02 |
+| Expanded compute/vertex range-cache selection | 17.73, 17.96, 17.92 | 17.87 |
+| Expanded selection, NPU preferred | 17.33 | 17.33 |
+
+The expanded FSR selection gains about 6.0% against the three
+same-run controls. The expanded NPU observation remains a single
+window. Four of the five additional vertex modules load in the
+fixed scene (`1d70ec9618fda007`, `1e85a147a97f7ebd`,
+`86c334c437f15552`, `fe056d180ca08cc1`). The additional
+`4671e5e647fc5455` vertex and `36a7367fe0cdcd6d` fragment
+modules do not have an actual-alternative load in these windows.
+The selected performance preset therefore uses the two original
+vertex modules, the four additionally observed vertex modules,
+and the two verified compute alternatives. The original EASU
+reconstruction module remains byte-identical to its deployed
+control.
+
+Separate stride-four GPU timestamp reports ending at presents
+4800 (control) and 10200 (expanded) cover 39,395/39,434 sampled
+steps out of 157,571/157,681. The model render pass sequence and
+draw counts per call match across the reports. These are GPU
+intervals that may include resource dependencies, so they should
+not be summed with the host's NPU fence wait.
+
+| GPU interval | Control ms/call | Expanded ms/call |
+| --- | ---: | ---: |
+| Leaf-effect compute `50d3050cfa7cded5` (2×1×1) | 0.89644 | 0.29893 |
+| Volume compute `9e6b00b050e30801` (5×5×7) | 2.30652 | 0.99921 |
+| Main model pass `de5aede9dff0aeb5` | 7.02163 | 5.24886 |
+| Foliage mesh pass `1f7ffb43b60aeb75` | 7.38817 | 7.47974 |
+| Full GPU timestamp span per frame | 59.15 | 55.37 |
+
+The two compute steps save about 66.7% and 56.7% of their
+respective average GPU intervals. The model pass saves 25.2%.
+The foliage remains expensive. The full measured GPU span falls
+by 3.78 ms per frame. The existing exact compute capture accepts
+single-layer 2D images only, while these shaders use sampled
+array and/or 3D images. Runtime visual checks and shader-helper
+equivalence support the experimental performance profile; exact
+same-input output comparison remains a qualification task.
+
+The used-binding descriptor memo and driver C2 cache pass a
+60-present exhaustive descriptor verification (zero mismatches)
+but deliver 17.76 FPS, so they remain disabled. A first extra
+fragment experiment inherited a previous numbered diagnostic
+and reported missing variant 9 files. That window is excluded.
+Resetting the selector to zero compiles both `eac11c8140d0b809`
+and `5ad65c0eefd09c7f` and produces 17.91 FPS, without a repeated
+mean gain over the expanded control. They remain experimental.
+
+The additional atmosphere diagnostics confirm that both shader-
+visible LUTs have shape 128×72×96. At `(300,120)` the actual
+lookup coordinate is approximately (0.1758, 0.125, 0.2891)
+with reconstructed distance 39.5 and lookup weight 1. The
+weighted additive RGB is (0.75, 0.625, 0.5) and the multiplicative
+transmittance is (0.844, 0.820, 0.797), accounting for the broad
+washout. A direct B11 sample at Z=0 gives red 0.00192, while
+the actual Z sample gives 0.8125. The sampled shape, coordinate
+formula and explicit LOD sampling agree.
+
+The compute resource traces identify the exact producer chain.
+`9e6b00b050e30801` produces coarse color and mask; `739ed28066f58ca3`
+filters the mask; `9ed48d1011f1b48b` generates scatter, optical
+depth and a scalar volume with previous LUT feedback;
+`5b2bb0924ecc403b` integrates those volumes into the sampled
+atmosphere inputs B10/B11/B8. The actual texture serial mapping
+is `5559/5555/5563` into the integrator and `5557/5553/5561` out.
+The producer's near/far/exponent `(1,500,1)` and dimension scale
+`(.5,.5,.5)` match the atmosphere consumer. No descriptor or
+size mismatch is established, and the known skipped and missing
+dispatches do not establish a gap in this chain.
+
+A targeted `9ed48d1011f1b48b` candidate changes exactly three
+conditional zero-clear Z-coordinate operands from float-Phi
+bitcasts to the proved integer global Z. The module validates,
+and the live compute selector confirms execution at present 10887.
+The canopy red value with the correction is 0.961 versus 0.859
+before and 0.945 after restoring the original, with scene
+animation between captures. The additive and transmittance terms
+remain broadly comparable. This intervention does not establish
+a haze improvement and remains disabled. The next diagnostic is
+to capture the integrator's actual 3D coefficient and cumulative
+volumes and reproduce its per-slice integration on the CPU,
+then compare against the original shader output and native
+reference before modifying the atmosphere's authored parameters.
+
+The compact performance preset was exercised on the diagnostic
+clone with both compute keys, the original two and four additionally
+observed vertex keys, fragment alternatives disabled, and FSR
+preferred. A 15-second interval includes scripted camera-right,
+camera-left, forward and backward movement. It yields 16.64
+displayed FPS, 116.67 ms p95, and 183.34 ms maximum gap; the
+gameplay screenshot and HUD remain intact. This is a motion smoke
+test, not a paired moving-route performance comparison. In this
+interval, repeated image restores include 854×480 depth/color,
+960×540 color, and ~520² D32 targets with 16–32 ms measured
+restore time; a 720×405 D32 restore spends 45.59 ms including
+the pending snapshot. These observations direct further texture-
+residency and frame-pacing work, independent of the shader math.
+
+The manual FSR and NPU performance presets are archived in
+`perf-corrected-20261219/player-perf-{fsr,npu}-env.txt` and staged
+under the portable app files with verified hashes. Both use the
+repaired 3,098-entry shader bundle and the two verified compute
+and six vertex alternatives from `perf-probes/`. The prior manual
+player environment is preserved as `player-previous-env.txt` on
+portable microSD. The selected player preset prefers FSR because
+the matched game-scene results were faster, and retains direct NPU
+as the alternate auto backend. No atmospheric bypass or upstream
+coordinate candidate is enabled. The signed v12 package compiles
+all 268 Android sources and remains on adopted microSD; the host
+suite passes 39 tests with eight skips and the targeted compute
+capture suite passes eleven with one skip using Python 3.12 with
+NumPy. The code and performance-evidence changes remain separate
+from the user's adopted save slot.
+
+The v12 app is left running the original user save `vertexssa1218`
+with the faster FSR-preferred manual performance preset. The
+launch log confirms the repaired shader bundle, both actual compute
+alternatives (presents 3772 and 3792), the four extra vertex
+modules, and FSR execution by present 4042. The gameplay screenshot
+after present 4050 shows the familiar post-Saria checkpoint at
+17.8 FPS. The portable manual `env.txt` is hash-verified against
+the selected preset and omits scripted input on later launches.
+The earlier player environment and the NPU-preferred variant
+remain available for an immediate configuration rollback or live
+backend preference change. The atmospheric washout and intermittent
+texture streaming stalls remain open.
+
+### Scene-authored foliage quality and mesh work (2026-12-19)
+
+The next performance experiment uses the actual post-Saria Kokiri Forest
+checkpoint and retains the v12 FSR-preferred reconstruction profile, the
+six vertex alternatives, two compute alternatives and the corrected
+3,098-entry shader bundle. Triforce's [foliage setting documentation](https://git.triforceproject.com/triforce/source)
+describes a reduced mode with thinner grass and selected secondary vegetation
+layers disabled while retaining trees. Ocarina's own scene resource offers
+independent grass density and undergrowth distances, so the first experiment
+uses the guest's existing foliage generation path.
+
+The child Kokiri Forest scene resource at
+`Foliage/ResFoliageScene/KokiriForest_Child.game__foliage__ResFoliageScene.bgyml`
+is a 620-byte, little-endian BYML v7 dictionary. The extracted original
+matches the bytes in the portable RomFS image (SHA-256
+`183d344395e04409e7d5a6d276d384855766922fe2d33435a9192350ed5f48b7`).
+The explicit `TurfDensity` float behaves as a divisor in the turf shader,
+and `TurfMinBlades` is a minimum count. In the reduced candidate the
+divisor increases from 150 to 300, the blade floor decreases from 16 to 8,
+and `LodSetting_hh.Dist_Undergrowth0` and `Dist_Undergrowth1` decrease
+from 20 and 40 to 15 and 30. The candidate retains the original resource
+length, all tree fields, layer-enable flags and unrelated bytes. Its SHA-256
+is `91ebf1f34d1f3055cef386359e8886b2ba87e245b08c4d2f96c530f611bee9da`.
+
+The typed overlay generator can reproduce the artifact from the extracted
+scene directory. From `nxnative` run:
+
+```sh
+python3 dm/android/tools/foliage_quality.py \
+  --source-root "$ROMFS/Foliage/ResFoliageScene" \
+  --output-root "$WORK/foliage-reduced" \
+  --scene KokiriForest_Child --quality reduced > "$WORK/foliage-reduced.json"
+```
+
+Select the generated root with `DM_ROMFS_OVERLAY` at launch. The tool also
+supports the full/control and mild presets. The 43 extracted scene resources
+round-trip through this typed reader unchanged in the full preset, and the
+28 with explicitly authored quality fields support generation of reduced
+overlays. Actual quality and performance for other scenes remain unmeasured.
+The independently imported full and sparse candidates produce the guest
+read hashes `95a19a7b45c05598` and `2b6d84bea3aae015` respectively for the
+complete 620-byte asset. Both load from the portable microSD overlay path.
+The Activity uses separate adopted-microSD clones seeded from the same
+committed post-Saria diagnostic slot. The user's committed save is preserved.
+
+The stationary control and reduced runs use the same frame-scheduled input
+to load the gameplay checkpoint. GPU timings sample every fourth step
+between presents 4800 and 5400. Displayed timing uses two consecutive
+20-second SurfaceFlinger windows after pass profiling has stopped, with
+indirect argument readback performed afterwards. The control and reduced
+test battery temperatures at the end of the windows are both about 35°C.
+
+| Measurement | Full | Reduced |
+| --- | ---: | ---: |
+| Displayed FPS, window 1 | 17.28 | 18.73 |
+| Displayed FPS, window 2 | 17.66 | 18.88 |
+| Mean displayed FPS | 17.47 | 18.81 |
+| Displayed p95 gap, both windows (ms) | 91.67 | 83.34 |
+| Mean GPU frame span (ms) | 55.60 | 52.22 |
+| Foliage color pass `fed302d791a4ba43/0fb4823639295a2d` (ms) | 7.410 | 5.218 |
+| Paired depth pass `d98076e4148db34f/31939e82a58a9fbc` (ms) | 0.219 | 0.172 |
+| Indirect mesh groups, eight readbacks | 341 | 251–252 |
+| Model color pass (ms) | 5.264 | 5.230 |
+
+The 7.7% displayed-FPS improvement accompanies a 26% decrease in the
+guest-generated mesh groups and 29.6% shorter time in the expensive foliage
+pass. The model pass stays approximately constant. The matched screenshots
+show the same checkpoint, trees, nearby floor cover and HUD. The pre-existing
+atmospheric washout limits inspection of finer detail. This comparison
+qualifies the combined turf and distance preset in this scene. The separate
+contribution of each authored field remains unmeasured.
+
+An earlier stationary mesh-stage capture had 465 complete groups out of
+491. In those complete groups all 19,804 valid triangles sample ground
+plant material layers. The exact texture-array mapping identifies Ramie
+(layer 64, 5,978 triangles), WoodSorrel (71, 2,804), Violet (69, 2,532),
+Fern (58, 2,502), Savatieri (68, 2,281), Mugwort (62, 1,754), Sanicula
+(65, 1,096), Hylomecon (60, 462), Ivy (48, 222), Hydrocotyle (59, 119)
+and LampPlant (61, 54). Some named plants have grass-cut behavior authored
+and Ivy has an `OnWall` setting. The separate `IsEnableUndergrowth4` flag
+is true in this scene. A layer-off diagnostic can measure the effect of
+disabling that authored category, with possible appearance and interaction
+changes. The measured reduced preset retains that flag and all tree flags.
+
+The independent 15-second movement smoke test on the reduced clone uses
+right-stick turns in both directions followed by forward and backward
+movement. It records 16.98 displayed FPS, a 91.67 ms p95 gap and a
+150.01 ms maximum. The resulting screenshot retains the gameplay HUD and
+position in the same area. A matched moving full-quality run and interactive
+grass-cut quality comparison remain open. The reduced profile is appropriate
+for a trial on this tablet, with full quality immediately available through
+the original resource image.
+
+The stronger layer experiment adds `--disable-undergrowth4` to the same
+reduced preset. Its 620-byte resource SHA-256 is
+`be1b403a588d5e3d47e39614423671bc9a9adf1a2689015de9460e2cb3e87fa2`.
+The actual guest read reports FNV-1a `705bc90730fe1000`. Both stationary
+windows and the scripted movement complete with the original corrected
+shader bundle. The two stationary windows measure 19.16 and 19.21
+displayed FPS (mean 19.19) and p95 gaps of 83.34 ms. The foliage color
+pass falls to 1.193 ms, the paired depth pass to 0.055 ms, and all eight
+indirect records contain 51 groups. The mean GPU frame span is 50.55 ms.
+This confirms that the independent authored category accounts for most of
+the remaining hot mesh work. The 15-second movement window measures
+17.06 FPS, with a 91.67 ms p95 and 183.34 ms maximum displayed gap.
+
+The layer-off view visibly loses ground plants on the left of the path
+and around the staircase. The captured HDR target at present 6430 after
+the foliage color pass (`foliage-sparse-layer-off-pass/pass_30.ppm`)
+shows the same loss before the atmosphere pass. Tree canopies and large
+ornament plants remain visible. Interactive plant behavior remains open.
+The additional 0.38 stationary FPS over reduced and comparable movement
+cadence favor reduced as the current Adreno 840 trial profile. The
+layer-off variant is available as a lower-quality diagnostic option.
+
+Two further mesh candidates were prepared offline from the corrected bundle.
+The compact-output pair changes only the depth and color mesh modules. The
+existing subgroup quad and triangle counts produce an actual vertex count
+of `4*quads + 3*triangles`; the captured complete workgroups allocated or
+exported 59,520 vertices for 49,518 distinct referenced vertices. Using the
+compact count in the existing mesh-output operation and vertex export loop
+would reduce those exports by 16.8% for that capture. The second family
+uniformly suppresses every fourth or every second absolute workgroup in
+both paired shaders, retaining the original indirect arguments. All raw and
+production indirect-transformed candidates pass Vulkan 1.2 SPIR-V validation
+with unchanged reflection and 3,096 untouched shader payloads. A distributed
+group gate can change visible leaf identity as guest visibility compaction
+reorders the list.
+
+The compact-only candidate (bundle SHA-256
+`9fde97cf12f6f61301d4fdf2a45bee09d9ab2cc386208247b2ebec6ae072cfb5`)
+was tested on a separate clone using the already measured reduced overlay.
+At the first exterior material compilation near present 3753, the Android
+process aborted after preparing the `fed302d791a4ba43` variant. The host
+stack reached `malloc`, `_Znwm` and `libllvm-qgl.so`; the logged Vulkan
+allocation peak was 5760 MiB. This is consistent with earlier native compiler
+allocation failures in this route. The experiment provides no gameplay or
+FPS result for the variant and leaves the shader candidates disabled. The
+corrected original bundle is restored for the layer-quality comparisons.
+The offline build, validation and bundle manifests are in
+`perf-corrected-20261219/foliage-compact-vertices/` and
+`foliage-quality-20261219/mesh-density/`. The additional authored prototype
+audit in `foliage-quality-20261219/authored-layers/` has candidate leaf-count
+edits for four original prototype resources with no explicitly enabled cut,
+wall or flower fields. Their inherited behavior, runtime count semantics and
+globally shared resource scope need qualification before use.
+
+The selected manual profile is `player-foliage-reduced-env.txt`, SHA-256
+`ddd783f44707ad573066eb4582ba1e8ac2450ff6805c60583f2f923ce9d032f6`.
+It uses the original corrected 3,098-entry shader bundle, the six vertex
+and two compute alternatives and FSR-preferred auto reconstruction,
+with `DM_ROMFS_OVERLAY` pointing to `foliage-overlays/sparse-reduced`.
+The full fallback `player-foliage-full-env.txt` is byte-identical to the
+previous manual FSR performance profile. The lower layer-off trial is
+archived separately as `player-foliage-layer-off-experimental-env.txt`.
+All three configuration files are hash-verified on the portable microSD
+app files directory. The quality selection applies to child Kokiri Forest
+only. Automatic selection for other GPUs and other scenes is pending
+measurements and title-specific asset qualification.
+
+All diagnostic saves remain in separate adopted-microSD slots. The signed
+v12 app and original `vertexssa1218` slot retain their adopted paths.
+The portable `env.txt` is restored to the manual reduced preset after
+one-time menu input on boot. The original slot successfully commits and
+reaches the same playable forest checkpoint. The first 20-second window
+at presents 4244–4606 on the player's slot measures 17.94 displayed FPS,
+with an 83.34 ms p95 gap and actual FSR reconstruction confirmed in the log.
+The subsequent warmed window at presents 5552–5909 measures 17.69 FPS
+with a 91.67 ms p95 gap. Eight indirect readbacks in the player's running
+scene each show 252 groups, confirming that the reduced resource is active.
+Despite that verified reduction, this session's full-frame cadence remains
+near the earlier original-slot observations. Mean GPU frame span during
+presents 5550–5900 is 54.87 ms versus 52.18 ms on the reduced diagnostic
+clone, and mean replay CPU time is 22.80 versus 21.42 ms. Further matched
+original-slot runs are needed to attribute that session-to-session variation.
+The 7.7% gain above is the controlled clone comparison. The player is left
+running the selected profile at the original gameplay checkpoint.
+The eight new synthetic overlay tests pass, as does the broader Android
+tool suite (62 passed, 23 skipped). The generated symptom index is current;
+the general link check reports existing missing game and Skyrim documents.
+See `foliage-quality-20261219/REPORT.md` in the game work folder for the
+reproduction scripts and capture inventory. On-device captures and test
+manifests are in the portable app files `foliage-quality-evidence/` directory.
+
+### Streaming, frame pacing and volumetric lighting checks (2026-12-19)
+
+The retained Reduced foliage overlay, corrected 3,098-stage bundle, six
+vertex and two compute alternatives, and FSR-preferred auto backend remain
+the baseline. The player's stationary long-running post-Saria save provides
+four 30-second live cache-policy windows. Both microSD volumes are verified.
+
+| Cache retention | Off A | On A | On B | Off B |
+| --- | ---: | ---: | ---: | ---: |
+| Displayed FPS | 18.18 | 17.74 | 18.00 | 17.61 |
+| Restore samples | 12 | 12 | 11 | 23 |
+| Median backing read (ms) | 8.751 | 0.307 | 0.238 | 0.841 |
+| Median CPU restore time (ms) | 16.122 | 6.922 | 8.125 | 18.571 |
+| Longest displayed gap (ms) | 116.67 | 916.72 | 341.69 | 166.68 |
+
+The 836 ms file read during On A is a previously discarded or reclaimed
+range. Retention improves ordinary reads without establishing an average-FPS
+gain, and the policy is restored afterwards. Repeated storage-offset
+`0x10e8600` D32 images of roughly 512–534 pixels square account for many
+restores. The long-lived cache expiration leaves their GPU work coupled to
+a CPU wait for the snapshot or restore fence.
+
+The v13 test package adds opt-in queued restoration and 3D compute capture.
+Four same-run 25-second windows on an independent committed post-Saria
+clone use one common retained-file-cache policy and alternate synchronous
+and queued restores. The new ring's GPU submission remains independent of
+any later refused main command buffer.
+
+| Restore mode | Sync A | Queued A | Queued B | Sync B |
+| --- | ---: | ---: | ---: | ---: |
+| Displayed FPS | 18.15 | 18.17 | 18.13 | 18.25 |
+| Actual restore count | 11 | 6 | 13 | 11 |
+| Median CPU restore (ms) | 13.847 | 0.537 | 0.665 | 7.582 |
+| Median CPU copy/fence wait (ms) | 6.410 | 0 | 0 | 7.190 |
+| Median queued submission overhead (ms) | — | 0.088 | 0.077 | — |
+
+The queue submission eliminates most measured restore-thread wait but
+retains GPU transfer work. All 19 candidate-window restores use the ring,
+with zero ring wait in the measured traces. The two modes have similar
+stationary throughput. The diagnostic images remain visually consistent.
+Further movement, byte-level and clear-overwrite validation is required
+before selecting a new default.
+
+The excessive outdoor brightness is independently measurable in the
+corrected shader bundle. Two controlled fragment alternatives reduce
+the 3D atmosphere contribution using a pre/post-LUT blend, leaving the
+downstream auxiliary contribution and alpha, and scale the tone mapper's
+powered bloom input while leaving its scene matrix and ACES formula.
+Variants 15 and 16 implement atmosphere mix 0.50/0.25 and bloom scale
+0.35/0.20 respectively under the existing per-key live selector. The
+original control, individual previews, and combined previews all execute
+in a single stationary view. The 0.25/0.20 pair improves canopy and path
+visibility, although the brightest background and foreground remain
+overexposed. A separate compute experiment scales the integrator's exact
+positive exponential slice delta, using factors 0.25 and 0.08, and leaves
+the uniform data, output storage, coordinates and reflection unchanged.
+Triforce's archived opt-in atmosphere workaround uses the same kind of
+slice-delta adjustment. Its source comments link earlier fog defects to
+incorrect upstream GPU work or raw reads. The workaround's existence
+does not establish the cause of this port's defect.
+
+The v13 volume capture of `5b2bb0924ecc403b` at present 4349 includes
+all six actual 128×72×96 images, two 32-bit packed-RGB sampled inputs and
+one R16F sampled input, matching storage outputs, actual samplers, two
+constant buffers and push data. The independent FP32 recurrence and packed
+texel reconstruction match all 65×37×49 written voxels as follows:
+
+| Output | Within 1 packed ULP | Within 2 packed ULP |
+| --- | ---: | ---: |
+| B4 extinction | 99.9989% | 100% |
+| B5 scatter | 99.9963% | 100% |
+| B6 scalar | 91.08% | 99.9745% |
+
+No texels change outside the expected output extent. At the dark canopy
+lookup the predicted scatter RGB is (.6361,.5297,.4337), versus the
+actual (.6323,.5262,.4290). The integrator and the supplied coefficients
+reproduce the excessive additive term. The independent capture and CPU
+reference for coarse mask filter `739ed28066f58ca3` at present 7619 also
+match all 15,675 written RG texels byte for byte, with unchanged padding.
+The remaining upstream contributor is `9ed48d1011f1b48b`, which generates
+coefficients and blends previous integrated history under a guest-authored
+temporal flag. The 3D capture and mask evidence narrow the diagnosis;
+they do not independently establish incorrect history or raw light-probe
+data. Keep quality attenuation optional while investigating the upstream
+inputs. See `visual-quality-20261219/` and `streaming-pacing-20261219/`
+for capture manifests, CPU scripts, previews, shader hashes and timing logs.
+
+The v14 package independently verifies four real queued restore transfers
+byte for byte, covering 11,519,440 D32 bytes at 522², 524² and 1440×810.
+The proof-only `DM_VK_IMAGE_CLEAR_PAGED=1` trace identifies 35 whole-depth
+clear opportunities before the timed trials, including the recurring
+shadow-map family at offset 17729024. The fully guarded mode `2` performs
+the guest's full-depth overwrite in an independently submitted clear,
+without loading previous pixels, and retains the normal folded clear.
+
+Four 15-second windows keep queued restore enabled and cache retention
+off, comparing proof-only and actual elision. The movement smoke test
+uses active elision and queued restoration.
+
+| Measurement | Proof A | Clear A | Clear B | Proof B | Clear motion |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Displayed FPS | 18.64 | 17.79 | 17.77 | 18.30 | 17.49 |
+| Ordinary restore calls | 8 | 0 | 0 | 8 | 3 |
+| Skipped restore calls | 0 | 8 | 7 | 0 | 1 |
+| Skipped bytes | 0 | 8,782,316 | 7,658,860 | 0 | 1,052,676 |
+| Median CPU restore or clear (ms) | 9.222 | .162 | .175 | 18.151 | .184 clear |
+
+All 24 successful elisions in the complete test omit 26,225,976 backing
+bytes with no observed visual coverage regression in the stationary
+screenshots and scripted movement. The two clear-window samples contain
+989.7 and 912.1 ms long frames at presents 5893 and
+6325. Both report approximately 31 ms of frame work and no restore at
+those presents. The precise cause of the remaining stall is open, so
+the observed skipped transfers establish a local improvement without
+establishing a whole-frame FPS gain. Enable only as a trial behind the
+explicit quality/performance environment. The queued/clear and capture
+diagnostic changes remain optional; all existing texture storage and
+full-capture fallbacks are available.
+
+The two additional read-only fragment range-cache candidates
+`d3bcaa28dad87c2b` and `9e0fe6dcac81a741` target 13 draws each in a
+previously captured 128×128 environment-face pass. The original corrected
+bundle and prepared control modules are hash-verified, and both
+alternatives pass Vulkan 1.2 validation with the non-helper code, physical
+read path and reflection unchanged. Both alternatives load on v13. An
+isolated pass-profile comparison ending at presents 10200 and 11400 shows
+shorter matching GPU intervals for the expensive 128×128 face sequences:
+
+| Draws per face | Original (ms/call) | Candidate (ms/call) |
+| ---: | ---: | ---: |
+| 145 | 25.867 | 22.804 |
+| 124 | 22.867 | 20.543 |
+| 152 | 21.344 | 18.891 |
+| 100 | 14.645 | 13.624 |
+| 102 | 4.718 | 4.662 |
+
+The sampled occurrence counts vary across the two profiles, so the
+per-call values are the direct comparison. Displayed FPS during the
+instrumented windows improves from 17.67 to 18.06 (p95 100.01 to
+83.34 ms). In four quiet 15-second windows with profiling disabled, the
+candidate displays 18.43 and 18.30 FPS around controls of 16.84 and 16.82.
+Both controls include approximately one-second display gaps, so the
+whole-frame difference cannot be attributed solely to shader throughput.
+The local GPU interval evidence supports continuing the scoped shader
+trial. The exact bundles and interface proofs remain available in
+`cubemap-model-opt-20261219/`, with live evidence in
+`streaming-pacing-20261219/model-*`.
+
+The v14 partial capture of `9ed48d1011f1b48b` at present 4352 selects
+17 of 22 reflected descriptors, preserving the actual mask, coarse
+scatter, noise, previous coefficient volumes, three generated volumes,
+and selected buffers. The mask proof identifies 49,249 masked voxels,
+all with zeroed output, and no changed output padding. The actual previous
+history samples B16/B17/B18 have the scale of the previous **coefficient**
+scatter, scalar and extinction outputs, respectively, and match the
+corresponding new coefficients closely. They have a distinct scale from
+the output target's previous integrated contents, confirming the
+intentional ping-pong relationship. Conflating image identities across
+frames would give a misleading integrated-history hypothesis.
+
+An opt-in one-word compute branch probe forces the existing direct
+no-history path without changing its direct coefficient writes or mask.
+The actual alternative runs at present 4595. Downstream integrator
+captures at 4507 (original) and 4816 (no-history) show shared nonzero
+coefficient means increasing by 4.31% for extinction, 16.53% for
+scatter, and 1.79% for the scalar. The zero occupancy agreement between
+the two scatter/extinction captures is 99.80%. Integrated canopy
+scatter changes from (.7308,.6038,.4943) to (.6459,.5375,.4495), but
+overall scatter increases. The integrator remains numerically accurate
+for both captures, and disabling history leaves the pronounced visual
+washout. Retain the authored history. The unresolved source is upstream
+local scattering inputs, scene lighting or light-probe production.
+
+The provisional outdoor lighting preset combines the 0.08 integrator
+slice scale, 0.20 powered bloom and 0.65 multiplier on the original
+exposure product. These shader edits preserve the input and output
+interfaces, actual uniform values, ACES arithmetic and HUD composition.
+In the v13 exterior clone, the dark-canopy screenshot-region median
+display luma drops from .937 to .490 and the path region from .917 to
+.734. The 0.75 exposure alternative gives .535 and .768 respectively.
+These measurements describe display-encoded screenshot regions with
+scene animation present. Bright sky leakage and material highlights
+remain visible.
+
+An independent starter-house clone on v14 checks both exposure variants
+with actual integrator and tone-map alternatives confirmed. The character,
+room details and gameplay instructions remain visible in all three
+screenshots. The 0.65 version has a darker wall-region median display
+luma (.169 versus .270 original and .193 at 0.75). Select the 0.65 trial
+for the current user's overbright forest view and retain 0.75 and original
+lighting as explicit alternatives for darker scenes. Camera movement and
+other environments still require visual qualification. See the previews,
+exact region coordinates, alternate-module source and hash manifest in
+`visual-quality-20261219/`. The broad lighting workaround is separate
+from the corrected integer-layer shader bundle and can be removed without
+restoring any broken material shader.
+
+The scene-quality inventory and device qualification proposal in
+`foliage-coverage-20261219/` verify 43 extracted scene files, with six
+additional isolated candidate overlays. Only three scene resources
+explicitly author both undergrowth distances. Seven scenes have low
+authored divisor or blade-floor values requiring special review, and 15
+inherit all quality fields. Do not apply a blanket foliage reduction.
+The exact GPU/driver and title/build fingerprint proposal leaves automatic
+selection disabled until further qualification. The device's existing
+startup mounts RomFS before Vulkan initialization, which the future
+selection mechanism must account for.
+
+The selected player environment is `player-v14-visual-65-env.txt`, with
+SHA-256 `4157e9461bf4e245916367d8ba05f3e6a2272a24de284498f629b6064b69bdfd`.
+It combines the child Kokiri Reduced overlay, the prior FSR-preferred
+reconstruction profile and original corrected bundle, the additional
+two environment-fragment range-cache candidates and the provisional
+0.08 integration, 0.20 powered bloom, 0.65 exposure control. The
+variant-13 model files are byte-identical to their validated unnumbered
+versions. Queued restores are enabled for the validated data-lifetime
+path. Complete-depth-clear elision remains disabled in the selected
+profile after its variable whole-frame measurements; the stronger clear
+trial and the 0.75/original-lighting alternatives are archived separately.
+
+Both new packages compile all 268 host sources. The targeted host tests
+pass for queued restore, full depth clear, partial binding validation and
+legacy capture parser rejection (seven checks). The broader Android tool
+suite passes 62 with 23 skips; the existing compute-capture suite passes
+11 with one skip. The documentation symptom index is regenerated.
+Version 14 is installed on the mounted adopted volume, and `env.txt`, the
+shader alternatives, captures and logs are on the mounted portable volume.
+The original adopted `vertexssa1218` save slot is used for the final
+playable check, with the one-time menu inputs stripped from the persistent
+manual environment after startup. See `streaming-pacing-20261219/REPORT.md`
+and `visual-quality-20261219/REPORT.md` for detailed evidence.
+
+The original player's slot reaches the familiar post-Saria forest view
+with the 0.08 integrator, exposure/bloom variant 13, both model fragment
+variants and actual FSR all confirmed in the startup/replay log. The
+20-second window at presents 5032–5401 measures 18.33 displayed FPS,
+83.34 ms p95 and one 850 ms maximum gap. The final screenshot reports
+19.3 FPS on the short-term HUD and shows restored scene detail around
+the trees, path, water and character. Bright sky gaps and the strong
+left-side highlight remain visible. The earlier original-slot windows
+were 17.94/17.69 FPS under a different session and build. This is an
+observed current-player result, with a controlled cross-build gain still
+to be established. The game is left running with the manual v14 preset.
+
+### Mesh shader lookup cache in the bundle build (2026-12-19)
+
+A fully sampled pass report at the post-Saria forest checkpoint (v14,
+FSR, reduced foliage overlay, the six vertex, two compute and two
+fragment lookup-cache alternatives) puts eight native mesh shaders at
+13.55 ms of GPU time a frame, all single-draw 854×480 passes:
+`fed302d791a4ba43` 5.52, `604134a5262ff670` 2.05, `edeefae4c37b0257`
+1.73, `73dc0b90c4082e43` 1.20, `17c8ab6419068d4b` 1.12,
+`3fa631a86435d3e8` 0.69, `eed1add7c89f5d34` 0.64 and
+`4c7d6be5a7717c8d` 0.60. Each holds 253 to 506 raw guest-memory reads.
+
+`cache_lookup` refused all 27 mesh shaders of the bundle that have a
+pool map. Their helper is the same 13-step search over the 8,192-row
+table, but glslang compiled each 64-bit compare with short-circuit
+branches, and the recognizer accepted a straight-line search only. It
+now accepts a closed branching search, and the bundle build applies it
+to native mesh programs. See
+[the general finding](../../../docs/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again).
+
+| Same night, same clone of the seed save, same settings | Original bundle | Cached mesh modules |
+| --- | ---: | ---: |
+| Displayed fps, two quiet 20-second windows | 19.16, 19.12 | 22.68, 22.84 |
+| Frame time p50 (presents 7200 to 7500) | 49.7 ms | 42.3 ms |
+| GPU p50 | 50.2 ms | 42.1 ms |
+| Eight mesh shaders, GPU ms a frame | 13.55 | 5.22 |
+| Other keyed steps, GPU ms a frame | 32.62 | 33.60 |
+
+Each of the eight costs 46% to 65% less a call. The screenshots show the
+same scene with all geometry present; they are not frame-matched, so the
+exactness evidence is the fixture: the short-circuit form of the two-pool
+proof passes on the Adreno 840 with ordinary and imported pools, and
+fails (128 changed bytes) when its hit test is changed from AND to OR.
+The build's output for the 27 modules is byte-identical to the modules
+measured, and for the 105 modules the earlier recognizer accepted it is
+byte-identical to the earlier output.
+
+The first run with only the bundle swapped aborted at the outdoor load:
+`malloc` under `operator new` in `libllvm-qgl.so`, straight after the
+variant line of `73dc0b90c4082e43`, Vulkan allocation peak 5760 MiB.
+A changed mesh module misses the pipeline cache and compiles cold in
+the game, which is the
+[allocator mapping limit](../../../docs/reference/shaders.md#native-compiler-exceeds-the-allocator-mapping-budget)
+already recorded above. The eight pipelines the checkpoint records were
+compiled outside the game (`vknvn2_replay --prewarm-recorded` linked
+against the installed app's host objects, mimalloc v3.6.1 preloaded,
+the app stopped): 8 of 8 created in 255 s, 9 to 57 s each, sampled peak
+8,470 MiB and at most 2,100 mappings. With that cache the game loads
+the scene with 709 confirmed cache hits. The other 19 changed mesh
+shaders have never been recorded by the app, so a scene that uses one
+compiles it cold. Not run under the validation layer.
+
+Still large in the same report: the 128×128 environment cube faces
+(about 16 ms a face, 0.7 faces a frame, 10.9 ms a frame, unchanged by
+this; the next section cuts them), the 598-draw model pass (about 5 ms)
+and about 58 compute dispatches (about 10 ms). Evidence is in
+`mesh-lookup-cache-20261219/REPORT.md`.
+
+### Vertex and pixel shader lookup cache in the bundle build (2026-12-19)
+
+The 128×128 environment cube faces are mesh passes (mesh
+`65d281ec666939bc`, task `a5288d0a6c4971fd`, neither with a pool map),
+and their cost is in the pixel shaders: `36a7367fe0cdcd6d`,
+`eac11c8140d0b809`, `239076f65dfbeb66`, `d3bcaa28dad87c2b` and
+`9e0fe6dcac81a741` each make 253 raw lookups a fragment in one basic
+block, through 69 different base pointers. The bundle has 20 pixel and
+16 vertex shaders with a pool map, all with the translator's
+straight-line read-only helper. The bundle build now caches them with
+the same rule as the mesh programs. See
+[the general finding](../../../docs/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again).
+
+| Same night, clones of the seed save, pass timing on | Mesh modules cached | Vertex and pixel modules cached too |
+| --- | ---: | ---: |
+| One environment face, GPU ms | 15.87 | 6.44 |
+| Environment faces, GPU ms a frame | 9.94 | 3.99 |
+| Other keyed steps, GPU ms a frame | 19.87 | 19.88 |
+| GPU p50 (presents 6900 to 7800) | 41.7 to 42.1 ms | 37.5 to 37.6 ms |
+| GPU p95 | 52.4 to 53.5 ms | 40.5 to 42.1 ms |
+| Frame time p50 | 40.6 to 41.1 ms | 38.0 to 38.4 ms |
+
+The second run took a screenshot every five seconds; its displayed rate
+was not measured. The ground in front of Link reads 210 to 212 (red) in
+all 20 screenshots from present 3,915 to 8,070, as in the control.
+
+43 of the 1,032 recorded graphics pipelines hold a changed module (41
+unique). `vknvn2_replay --prewarm-recorded` compiled them outside the
+game in 17.9 s (11 fresh at 1.3 to 1.9 s each, 30 cache hits, peak
+481 MiB), so the game loaded them from the pipeline cache. A build that
+changes these modules needs that step on this GPU, as for the mesh
+modules.
+
+Compute stays as it was. 69 compute shaders have a read-only helper the
+tool can cache; 11 of them run in the timed frame. Cached alone they
+changed no frame-level number (GPU p50 41.3 ms against 41.7). With every
+stage cached, three boots of five drew the forest without direct
+sunlight for the whole session: the ground reads 100 to 108 instead of
+210, Link casts no shadow, and the shadow mask pass still shows the
+ground as lit. Two of those three boots compiled 20 changed compute
+pipelines inside the game; the third loaded all of them from the cache.
+No boot with only the compute group or only the vertex and pixel group
+cached did this (two each, one with and one without pass timing).
+Swapping the 11 cached compute shaders back to their originals in a
+dark session, live through `DM_VK_SPV_ALT_CS`, did not bring the
+sunlight back, and the logs of dark and bright sessions show no
+different line. The cause is not traced, so a run that changes shaders
+needs its ground brightness checked, not only its timings.
+
+The cache is private to an invocation and starts empty. A face fragment
+therefore still makes one full 13-step search for each of the 69
+buffers it reads: this game holds about 4,100 memory pools at a time
+(4,514 made in one run, 3,452 of them under 64 KiB), so nearly every
+buffer is a pool of its own. Evidence is
+in `face-lookup-cache-20261219/`.
+
+### Frame order, command-buffer cuts and one-frame missing objects (2026-12-19)
+
+Measured on the Y700 in clone-save sessions of the test app (version 14,
+three slots, the bundle with the mesh, vertex and pixel lookup caches unless
+noted). Evidence is in `cutany-20261219/`.
+
+**How a frame is spent.** `DM_NVN_SEQ`, `DM_VK_FENCE_TRACE=1` and
+`DM_VK_SUBMIT_HITCH_MS=4` give the same order every frame. The main thread
+acquires, submits one handle, queues two fences and waits for the
+end-of-frame fence of the frame before. The presentation thread submits
+eight handles (about 104 compute dispatches, the first of them
+`5a2e37058f21c8a5`), one small handle, and one handle with the whole scene
+(23.6 ms of replay), then queues the fence and presents. The eight-handle
+submission is committed 0.4 ms after it begins, at the host sync that follows
+the raw writer, and then waits about 17 ms for the GPU to finish the frame
+before; its log of written pages was empty at every sample. So a frame is the
+GPU's tail after the last submit plus the scene's replay, 42 ms here. Of 599
+traced frames, 16 began 24 to 35 ms late because the main thread was not
+ready (frames of 51 to 63 ms): the game's own long frames.
+
+**Command-buffer cuts.** `DM_VK_X_CUTANY=1` (a cut before any pass, live)
+took a session without the raw writer from 39.3 to 32.2-33.5 ms a frame and
+its recording from 24.6 to 30.05 frames a second. `DM_VK_CB_DRAWS` from 128
+down to 32 made no difference with it and 16 uses up the 15 parts early
+(42.7 ms). `DM_VK_PASS_SPLIT=64` with `DM_VK_PASS_SPLIT_DEPTH=1` was slower
+(45.4 ms). Not in the profile: see the next finding first.
+
+**Objects missing for one frame.** Recordings show the big tree and cliff
+gone to bright sky for one frame, a rock drawn out of place, or a white
+column over the scene, often again two frames later at half the size.
+Counted as frames unlike both neighbours in 25 s recordings: 12 to 14 of
+about 445 with the player's own bundle and settings, 34 to 41 of about 550
+with the faster bundle, 1 of about 600 with `5a2e37058f21c8a5` skipped.
+`DM_VK_X_CUTANY=1` does not change the rate. Not the cause, each checked:
+`DM_VK_SUBMIT_SPLIT=0` and `DM_VK_UBO_SNAP=1` (rate unchanged); the game's
+late frames (their times do not line up with the bad frames); the render
+conditions (120 sampled frames decide the same 18 drawn and 16 skipped known
+blocks; the other 700 are unknown and draw); the completion thread's report
+writes (see below). Pass dumps of the last passes never caught a bad frame.
+
+`DM_VK_INFLIGHT=2` gave 0 bad frames in 866, and with
+`DM_VK_X_NOPRERESET=1` (the slot waits for the GPU only, not for the
+completion thread) 0 in 949 (five frames in a row were flagged for a small
+thing moving down the left edge), at 58 and 54 ms a frame. With two slots the
+eight-handle submission is not replayed before the GPU has finished the
+frame before; the extra time comes from the scene's submission waiting for
+the eight-handle one. What goes wrong when the first 0.4 ms of that
+submission is replayed and committed early is not known.
+
+Holding only that submission is not the cure. `DM_TEST_PRESENT_LAG=1,20`
+(20 ms slept before every present, so the GPU is idle when the next frame
+starts and the eight-handle submission takes under 4 ms) still gave 46 bad
+frames in 989. What two slots add is the other wait: the scene's submission
+is replayed after the GPU has finished the eight-handle one.
+
+More checks at three slots, none of which found the cause:
+
+- `DM_VK_X_RACEWATCH=1` for 75 to 90 s. Three slots: 1,590 of 2,021,005
+  constant ranges changed between their draw's replay and the end of its
+  submission (most often the 13,568-byte block that the mesh, vertex, pixel
+  and compute stages bind at register 0, which alternates between two
+  addresses), and 1,189 of 288,559 storage ranges (vertex stage register 0:
+  1,005 of 3,982; register 11: 83 of 27,146). Two slots: 0 of 2,062,564
+  constant ranges and 239 of 299,719 storage ranges (64-byte ranges of
+  `801831711ec757f4`, and the 16 KB block that the pixel stage of
+  `fb1ed54be1baced1` reads at one address, every 8 to 24 frames). The watch
+  cannot say who wrote a range.
+- `DM_VK_SHADOW_SNAPSHOT=audit`: 0 of 20,480 handle reads from memory differ
+  from the GPU's copy, and 10 of 662 frames were still bad (72 ms a frame).
+- The race watch itself on and off in one session: 11 of 681 against 21 of
+  1,103 (it slows the frame to 72 ms; the main thread still resumes as the
+  scene's replay starts).
+
+Two explanations fit every run: the scene's replay reads on the CPU
+something the frame's compute has not written yet, or a game thread changes
+something in its first 9 ms after the end-of-frame fence that the replay
+reads later than the console would. `DM_VK_X_PRESENT_SERIAL` (live, off by
+default, `gfx_vk_core.c`) separates them: 1 holds the presenting thread's
+first submission after a present until the GPU has finished the frame before
+(the run above says this is not enough), 2 makes each of that thread's
+submissions wait for its last one, 4 holds every other thread's fence wait
+until the frame being replayed is presented. Measured with test app
+versions 16 and 17: see the next section. 4 deadlocks the game and is not a
+valid test.
+
+### Slot counts, the GPU limit and the tablet's clock caps (2026-12-19)
+
+Test app versions 16 and 17 on the Y700, clone-save sessions, the bundle with
+the lookup caches, the same still view in Kokiri Forest unless noted. A frame
+is counted when 16-pixel blocks differ from both neighbouring frames outside
+the blocks that animate. Evidence is in `cutany-20261219/` (`s2t/`, `s4t/`,
+`s8t/`, `pd8/`, `s12t/`, `v17a/`, `v17t/`, `v17m/`).
+
+**Slot count decides the missing objects.** A frame has four submissions, so
+with N slots the scene's submission gets its slot back after N / gcd(4, N)
+frames.
+
+| `DM_VK_INFLIGHT` | Scene's slot comes back after | Frames with objects missing or moved | Frames a second |
+| ---: | --- | --- | ---: |
+| 2 | 1 frame (half a frame of submissions) | 1 of 1,768 | 17 to 18 |
+| 3 | 3 frames (each slot takes every kind) | about 3.4% | about 24 |
+| 4 | 1 frame | 43 of 4,412 | about 25 |
+| 4, `DM_VK_X_PRESENT_SERIAL=2` | 1 frame | 0 of 997 | about 20 |
+| 8 | 2 frames | nearly every frame (424 of 464, 426 of 465) | about 25 |
+| 12 | 3 frames | 0 of 6,176 (2 flagged: a character walking in) | 24.0 to 25.1 |
+
+At twelve slots a 30-second recording while turning the camera and moving
+shows the scene complete in the 16 consecutive frames looked at; the counter
+cannot judge frames in motion. Twelve slots leave 0.43 to 0.72 GiB of system
+memory available against 1.27 GiB at four, so the count is not in the
+profile yet.
+
+**Eight slots are a different fault, not more of the same.** Whole objects
+and terrain are missing or displaced in almost every frame, and
+`DM_VK_X_PRESENT_SERIAL=2` does not help (435 of 465). A one-frame pass dump
+(`pd8/`, `DM_VK_PASSDUMP_DEPTH=1`) shows the terrain depth pre-pass (pass 31,
+854×480, twelve strip draws of 2,814 indices, vertex shader
+`5ccdd001a21f5594`, one 260×260 R32F height tile a draw) writing a false near
+polygon as a vertical band; the passes before it are right. Skipping that
+shader leaves other large objects missing (227 of 241). Its constants as the
+replay reads them are the same in 64 presents: the game keeps two address
+sets that alternate by frame (register c4 at `0x5fe94a1600` and
+`0x5fe9411600`, c0 and c3 likewise), and only the time rows change. So a slot
+that comes back two frames later meets the same parity of the game's double
+buffers; what goes stale there is not found. Rates unchanged at eight slots
+with `DM_VK_LRZ_TOUCH=0`, `DM_VK_RD_TOUCH=0`, `DM_VK_X_NOKEEP=1`,
+`DM_VK_X_LANDCUT=1` and `DM_VK_X_CUTANY=1`. Also ruled out: the render
+conditions (a scene has 678; 644 unknown and drawn, 18 known drawn, 16 known
+skipped, the same in 7 traced frames: a once-a-frame guard), copied pools
+(every pool is zero-copy), the query pools (sized by slot count), dedicated
+primaries (recorded again at each use) and the lookup cache's private
+variable (it has a zero initializer). 5, 6, 7 and 16 slots are not measured.
+
+**The raw writer's wait is not the limit.** `5a2e37058f21c8a5` stores 10
+pages a frame, two sets within `0x5ffbdd2000` to `0x5ffbefa000` that
+alternate by frame (`DM_VK_X_GMEM_PAGES=1`), and the host waits 11.4 ms a
+frame for it in `vk_gmem_finish`. With `DM_VK_X_GMEM_NOWAIT=1` the frame's
+work falls from 37 to 29 ms and the rate stays: 25.4 to 25.8 against 24.0 to
+25.1 frames a second. The wait moves to the next place that needs the GPU.
+
+**The frame is GPU-bound.** At twelve slots `gpubusy` reads 82 to 91%; the
+presenting thread uses 51 to 65% of one core and the game's main thread 6 to
+7%. A pass report at stride 3 (276 steps a frame, 35.4 ms summed) gives, in
+ms a frame: compute 10.5 (61 dispatches), the 854×480 passes of many draws
+8.7 (the model pass `ab5204b877414894/a1a56cf6d62ae798` 5.0), the single-draw
+854×480 mesh passes 5.8, the environment cube faces 4.0 (0.63 faces a frame),
+427×240 passes 1.5, 1000×1000 shadow passes 1.2. Dropping every pass's depth
+and colour loads and stores (`DM_VK_X_DEPTH=1`, `DM_VK_X_COLOR=1`) gives
+27.2, 27.0 and 27.9 (both) against 27.1 frames a second, so the cost is the
+game's shading. After those two switches the picture stayed white with them
+off again; restart the session after using them.
+
+| Twelve slots | Frames a second |
+| --- | ---: |
+| Still view | 24.0 to 25.1 |
+| Still view, `DM_VK_X_CUTANY=1` | 26.3 to 27.1 (0 of 2,269 frames flagged); 25.2 in a second view |
+| Still view, `DM_VK_X_CUTANY=1` and `DM_VK_X_GMEM_NOWAIT=1` | 26.0 to 26.6 |
+| Turning the camera, `DM_VK_X_CUTANY=1` | 18.7 (frame p50 46 to 48 ms, p95 73 to 81; GPU p50 40 ms) |
+
+**The tablet caps its clocks by policy.** With thermal status 0 and no CPU or
+GPU cooling device active (GPU 54 to 57 °C), `scaling_max_freq` is 1,996,800
+of 3,628,800 kHz on cores 0 to 5 and 2,438,400 of 4,396,800 on cores 6 and 7,
+and the cores run at those caps. The GPU clock cannot be read (`gpuclk`,
+`devfreq` and the rest are refused; only `gpubusy` is readable). The settings
+show Lenovo's game mode on (`zui_playing_mode=GameMode`,
+`key_game_assistant_game_mode=1`); which performance level that is was not
+found. 30 frames a second is not reached: it needs about 30 ms of GPU work a
+frame where the still view takes about 34 and a turning camera 40.
+
+**With the tablet's performance level (same day, evidence `cutany-20261219/pm1/`, `pm4/`).** Lenovo's game assistant
+keeps the level per game. `game_helper_game_mode` reads 1 (balanced) or 2 (performance) for the game in front, and
+writing 2 with `settings put global` applies it at once (caps 2,496,000 and 4,608,000 kHz) until the app is started
+again. Still view, clone-save sessions of test app version 17:
+
+| Slots, performance level | Frames a second (recorded) | Frames with objects missing | Memory available |
+| --- | ---: | --- | ---: |
+| 12 | 29.1 to 29.5 (frame p50 32.5 ms, GPU p50 32.5 ms) | 0 of 2,199 (2 flagged: falling leaves) | 0.26 to 0.56 GiB |
+| 12, balanced level, same session | 24.4 to 26.2 | 0 of 1,913 | |
+| 4 | 28.4 to 29.2 | 7 of 711, 7 of 729 (trees gone to sky, a white band) | 1.25 to 1.36 GiB |
+| 4, `DM_VK_X_CUTANY=1` | 29.0 | 19 of 724 | |
+| 4, `DM_VK_X_PRESENT_SERIAL=2` | 25.3 | 0 of 633 | |
+
+`DM_VK_X_CUTANY=1` no longer changes the rate at twelve slots (29.1 and 29.3 against 29.5). Turning the camera at
+twelve slots gives 23.1 frames a second with the picture complete in 16 sampled frames; the long frames there are GPU
+time (41 to 65 ms). The twelve-slot session had 5 frames of 500 ms or more in about 15,900 (three of about 1 s, the
+time spent outside submission and present) while the app was paging from swap; the four-slot session had none in about
+6,900. Whether memory causes them is not shown. Vulkan allocations differ by only 90 MiB between the two (6,962 against
+6,872 MiB live), so the missing 0.8 GiB at twelve slots is not in the host's own allocations.
+
+
+### The missing objects were terrain tiles that were never uploaded (2026-12-20)
+
+**Cause.** The game fills its terrain tiles on the CPU, straight in pool memory after `nvnTextureInitialize` and with no
+NVN flush: per terrain patch a 260×260 R32F height tile, 260×260 material tiles (format 0x25, one or two layers) and a
+260×260 RG8 texture with nine levels that the game bakes once from the height tile at scene start (pass 5 of present
+3743, shaders `4311a2c62dbc4e67` / `0dde66011176ee8e`). The profile did not declare CPU-filled textures, so the Android
+host resolved the height and material tiles as textures nothing fills and never wrote their images. They held whatever
+memory the driver gave them. The terrain's vertex shader (`5ccdd001a21f5594`) displaces by the height tile, so garbage
+there raised the ground into the vertical bands, hid or moved what stands on it and showed other textures' texels where
+the material tiles are read.
+
+The number of submission slots never decided a race. It decided which freed memory (scratch blocks, older images) the
+driver handed to these images when the scene loaded: zeros at twelve slots, garbage at eight in 9 of 10 boots, sometimes
+at three and four. That is also why the state was entered at scene start and no live switch healed it.
+
+**The twelve-slot picture was not correct either.** With the tiles at zero the ground is flat: white strips along the
+path and the fence and open water at the lower left of the still view in Kokiri Forest, where the real tiles raise
+grass-covered ground. Nothing flickered, so the frame counter and I passed it. Compare
+`cutany-20261219/ring-at/rp12.mp4` (before) with `ct8b.mp4` (after).
+
+**Evidence** (`cutany-20261219/ring-at/`, test app version 20, twelve slots with `DM_VK_X_RING=8` as the reproducer):
+
+- `DM_VK_TEXLOG=all` (`tl8-log.txt`): 20 R32F height tiles and 28 material tiles logged as `no-layout` with distinct
+  non-zero storage hashes, `flushed 0`, and no `wrote-` line for any of them; the 19 baked RG8 textures are
+  `wrote-attach`. `packaged textures: first uploads 0` in every clean and broken log.
+- `DM_VK_B2TLOG=1` (`bt8-log.txt`): 6,117 buffer-to-texture copies at boot and scene start, none into a 260×260 texture.
+- `DM_VK_TRACE_PASS=31` in a broken session (`ps8-trace31.txt`): each of the twelve terrain draws samples one height
+  tile and one material tile of the same pool.
+
+**Fix.** `game.tsv`: `tex_flush_upload on` and `tex_dirty_upload on`, the keys Mario Kart World's profile
+(`0400C3F00006E000`) sets for the same tiles and Tears of the Kingdom's for its streamed textures. No core change.
+The tiles now log as `pkg-block` uploads (19 height, 41 material in `ct8a-log.txt`).
+
+**Result** (test app version 21 `npu-cpu-tiles`, the bundle with the lookup caches, still view, clone-save sessions):
+
+| Session | Frames with objects missing or moved | Frames a second |
+| --- | --- | ---: |
+| Twelve slots, ring 8, balanced level, three boots (`ct8a`, `ct8b`, `ct8c`) | 0 of 303, 0 of 308, 0 of 298 (broken in 9 of 10 boots before) | about 25 |
+| Four slots, performance level (`ct4a`, `ct4-perf/`) | 0 of 5,204 (2 flagged: a falling leaf); 43 of 4,412 before | 29.4, 29.0, 28.4 (frame p50 32.0 to 32.7 ms, p95 about 42) |
+| Three slots, performance level (`ct3a`, `ct3-perf/`) | 0 of 3,484 (6 flagged in a row: one falling leaf); about 3.4% before | 29.1, 29.0 (frame p50 33.3 to 34.4 ms) |
+| Six slots, performance level (`ct6a`, `ct6-perf/`) | 0 of 3,446 (13 flagged: falling leaves, single blocks moving down) | 28.6, 28.9 (frame p50 32.3 to 32.6 ms) |
+| Four slots, performance level, turning the camera for 30 s (`ct4-turn/`) | scene complete in the 9 frames looked at; the counter cannot judge motion | 21.3 (frame p50 39 to 49 ms) |
+
+So the slot count no longer decides the picture, and it does not decide the rate either: the frame is GPU-bound at about
+29 a second in the still view at 3, 4, 6 and 12 slots. Four slots left 1.36 GiB of system memory available; the three- and
+six-slot sessions that followed read 0.60 to 0.69 GiB, which is the tablet's state after several sessions and not a slot
+effect that was measured. The write-protection of the registered textures costs 608
+faults in the whole session, nearly all before the scene.
+
+**Leads that this closes** (none of them was the cause): the timing of the replay's CPU reads (race watch: 0 of
+2,360,913 words changed), stale mapped scratch (`DM_VK_X_POISON`, removed again), a lazy pool's swap losing writes
+(`DM_VK_X_POOLSWAP`: 0 of about 4,400 spans, removed again), buffer-to-texture sources read late (`DM_VK_B2T_SNAP=1`),
+the image file cache, linear texture refresh, occlusion queries, render conditions, the per-slot global-memory map and
+the presenting thread's waits (`DM_VK_X_PRESENT_SERIAL`). The 3.4% at three slots has the same look and is
+taken to be the same fault; three slots and the black bands at six slots (2026-11-23) are not measured again with the
+fix. `DM_VK_X_RING` and `DM_VK_X_RACEWATCH=2` stay as measurements.
+
+
+### The one-second stalls are microSD reads and writes of the GPU image file cache (2026-12-20)
+
+With the picture correct, the still view at four slots (performance level, test app v21, session `ct4d`) ran at about 29
+frames a second and stopped for 0.5 to 1.05 s six times in 36,000 presents (20 minutes). The same stalls are in the
+2026-12-18 session log. They are not the recorder (they happen with no recording), not a submit or fence wait
+(`DM_VK_SUBMIT_HITCH_MS=400`: none), not the present ticket's wait (`@pq_wait_ms` about 0) and not a graphics suspend
+(no such log line).
+
+**Where the time goes.** `DM_HITCH_DUMP=500:200` shows the game's main thread waiting on a condition variable and its
+'Presentation Thread' inside a host graphics call. Sampling that thread's `/proc/<pid>/task/<tid>/stat` eight times a
+second shows it in state D (uninterruptible, in the kernel) for 4.5% of 2,156 samples, and for 0.36 to 0.86 s at each
+stall. With `DM_VK_IMAGE_RESTORE_TRACE=1` (live) the stalls are of two kinds:
+
+- **A read.** Three stalls of 755 to 854 ms are each one image read back from the cache's backing file: 1 to 4.6 MiB,
+  saved 1,972 to 6,892 presents before. Reads of images saved a few seconds before take 17.6 ms a mebibyte (median of
+  47).
+- **A save.** The 479 ms stall at frame 30315 has a 0.4 ms restore beside it: a 523x523 depth image became old enough to
+  save at that present, was saved, and was read back three presents later from the kernel's cache. A save is a `pwrite`
+  and then `posix_fadvise(POSIX_FADV_DONTNEED)`, which makes the calling thread start the write to the card; which of the
+  two calls waited was not measured.
+
+**The cause is the card going to sleep.** The backing file is in the app's private folder, which is on the adopted
+microSD (f2fs) when the app is installed there. A 1 MiB read at a random offset of a file on that card, from the shell
+(`dd`; a 515 MiB file on the card and a 288 MiB one on internal storage, so the kernel's cache rarely answers):
+
+| Idle before the read | microSD | Internal storage |
+| --- | ---: | ---: |
+| 0 to 2 s | 28 to 34 ms | 13 to 22 ms |
+| 4 s | 804 ms | 13 ms |
+| 6 s | 719 ms | 24 ms |
+| 15 s | 959 ms | 29 ms |
+| 20 s | 896 ms | 16 ms |
+
+(One 10 s gap read 28 ms on the card: something else had just used it. The times include starting `dd`, about 9 ms.)
+So the card, or its controller, sleeps after about 3 s without I/O and takes 0.7 to 1.0 s to wake, whatever the size of
+the read. Any access from the thread that replays the frame after a quiet spell is one stalled frame of that length.
+
+**Why there is so much traffic.** The scene holds about 1,460 MiB of GPU images against the profile's
+`DM_VK_IMAGE_BUDGET_MB=768`, so the budget is never met and every sweep saves whatever has been idle for 60 presents:
+46.9 saves and 26.6 restores per 1,000 presents. Of 54 restores in one minute, 45 were a single square D32F target at one
+pool offset whose side steps between 514 and 526 texels: each size is an image of its own, used for a while, saved two
+seconds later and read back when its size returns (median 84 presents after its last use). 47 of the 54 read the card.
+
+`DM_RENDER_SCALE` does nothing for this title: the profile has no render-state page, so the host never applies it (no
+"3D views rendered at" line in the log). The 0.75 run of 2026-12-20 measured nothing, and the preset's `1.0` is a no-op.
+
+**What was tried** (test app, four slots, performance level, the same still view; "stalls" are frames over 300 ms after
+the scene is up, "slow reads" are backing-file reads over 5 ms):
+
+| Session | Saves / restores per 1,000 presents | Slow reads | Restores over 100 ms | Stalls | Frames over 42 ms | Frames a second |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| v21, cache on the card (`ct4d`) | 46.9 / 26.6 | 153 of 307 | 3 | 6 in 36,000 presents | 6.5% | 29.0 |
+| v22, saves backed off (`ct4e`) | 30.5 / 14.8 | 42 of 62 | 3 | 5 in 4,200, then hung (see below) | - | - |
+| v23, saves backed off, `DM_VK_IMAGE_FILE_KEEP_CACHE=1` (`ct4f`) | 31.7 / 11.2 | 17 of 141 | 7 | 7 in 12,600 | 2.9% | 29.4 |
+| v23, saves backed off, backing files on internal storage (`ct4k`) | 22.7 / 11.3 | 25 of 180 (worst 28.7 ms) | 0 | 2 in 15,900 | 2.8% | 29.9 |
+
+- **Backing off the saves** (core, quick 261220-2az): an image that came back after a save waits four times as long
+  before the next one (60, 240, 960, 3840 presents). Saves and restores halve and the frames that took an extra vsync
+  halve (6.5% to 2.9%, p95 45.8 to 39.6 ms). On the card it makes the stalls more frequent, because the traffic it
+  removes was what kept the card awake.
+- **Keeping the saved pages** (`DM_VK_IMAGE_FILE_KEEP_CACHE=1`) makes reads of recent saves free (median 0.24 ms), but
+  an image that returns after minutes is read from the card all the same (its pages were evidently dropped by then, with
+  1.3 GiB of memory available): 7 restores of 606 to 998 ms, ages 2,878 to 11,307 presents. A live flip
+  in v21 cut the thread's kernel waits from 4.5% to 1.7% of samples. It is not in the profile: it does not remove the
+  stalls.
+- **Backing files on internal storage** (`DM_TEMP=/storage/emulated/0/Android/data/<package>/files/temp` in the test
+  preset; internal storage in use grew by 236 MB): no restore took longer than 28.7 ms. Two stalls of 0.9 and 1.1 s
+  remain in nine minutes, one with the replay thread 0.88 s in state D. The cache did not read then; the log and the
+  per-frame table are still written to the card and are the likely cause, which was not measured. The recording's
+  flagged frames are a falling leaf.
+
+The test app itself was not run from internal storage: its launcher refuses a private folder outside `/mnt/expand/`
+("Benchmark private files must be on adopted microSD"), a rule of the earlier benchmark setup that was left in place.
+
+**The hang in `ct4e` was the stall dump tool.** With `DM_HITCH_DUMP=500:200` on, the session stopped presenting right
+after dump 4, every thread asleep, the 'Presentation Thread' with the same frames in dump 4 and dump 5. The Android
+`thread_suspend`/`thread_resume` (`nxnative/dm/android/compat/darwin_compat.c`) use one park slot for every thread of a
+dump and wake one waiter: a handler that has not yet seen its release can read the next thread's "parked" state, sleep
+again and lose its wake. `ct4f` and `ct4k`, without the tool, took stalls of up to 1.14 s and did not hang. Not fixed.
+
+
+### Where the camera looks decides the frame rate (2026-12-20)
+
+Test app version 23 (24 for the barrier test), four slots, the tablet's performance level, the image cache's backing
+files on internal storage. Evidence: `cutany-20261219/ring-at/tn4b*` to `tn4f*` in the work folder.
+
+**Turning the camera.** One session, 30 s clips and the frame table:
+
+| Window | Frames a second | Frame p95 | Over 42 ms | GPU mean |
+| --- | ---: | ---: | ---: | ---: |
+| Still view | 29.98 | 38.5 ms | 0.7% | 31.8 ms |
+| Turning (`RLeft~36`) | 26.0 (v21: 22.2) | 51.2 ms | 10.6% | 37.6 ms (v21: 38.3) |
+| Still, after the turn | 28.8 | 40.6 ms | 2.3% | 33.8 ms |
+
+Version 21 lost about 7 ms a frame outside the GPU while turning (frame 45.0 ms, GPU 38.3); version 23 does not
+(38.4 against 37.6). What is left is GPU work.
+
+**Not the image cache.** While turning the cache still writes about 414 images and drops 341 CPU-filled copies per 1,000
+presents, and the resident images pass 1.9 GiB for a moment (one frame of 308 ms had a GPU span of 332 ms just then,
+with nothing compiled or uploaded). A boot with `DM_VK_IMAGE_BUDGET_MB=1536` changed nothing: turning 26.1 frames a
+second, GPU 37.5 ms; resident images reached 2,164 MiB, so a turn walks through more than 2 GiB of images whatever the
+budget. Memory available fell from 1.25-1.53 to 1.15-1.22 GiB. The profile keeps 768.
+
+**Not the barriers.** Every compute dispatch sits between two full `ALL_COMMANDS` memory barriers
+(`vk_img_barrier_all` in `gfx_vk_exec.c`), and dispatches of a few groups time at 0.1 to 0.8 ms each. A measurement
+switch in test app 24 dropped the barrier before, after, or on both sides of every dispatch, live in one still view:
+GPU mean 31.2 to 31.8 ms against 31.4 to 31.6 ms in the base windows between; `DM_VK_X_NOBAR=1` (render passes) 31.5.
+No one-frame spikes in the 6 s clips either way. The barriers cost nothing measurable here; the compute time is the
+shaders' own work (indirect dispatches show as 0x0 groups). The switch was removed from the source again.
+
+**Twelve headings, standing still** (timed boot `DM_VK_PASS_TIMES`, about 0.3 ms dearer than a plain one; 42 s at each,
+turned by `RLeft~0.8` between; ms a frame from each heading's pass report):
+
+| Heading | GPU mean | 854x480 many draws | 854x480 one draw | Compute | Cube faces | Other |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 (the still view of the tables above) | 31.9 | 8.4 | 5.8 | 6.6 | 4.0 | 3.0 |
+| 1 | 36.7 | 11.9 | 5.0 | 6.8 | 4.2 | 3.3 |
+| 2 | 35.4 | 10.7 | 4.8 | 6.5 | 4.1 | 3.1 |
+| 3 | 33.0 | 8.3 | 4.8 | 6.6 | 4.1 | 3.0 |
+| 4 | 32.5 | 7.7 | 4.8 | 6.8 | 4.3 | 2.6 |
+| 5 | 34.0 | 7.6 | 4.6 | 6.8 | 4.2 | 2.8 |
+| 6 | 33.0 | 8.0 | 4.8 | 6.9 | 4.1 | 2.7 |
+| 7 | 38.0 | 8.8 | 5.2 | 7.4 | 4.2 | 3.0 |
+| 8 | 36.5 | 7.5 | 5.9 | 7.5 | 4.2 | 2.8 |
+| 9 | 38.6 | 8.3 | 6.8 | 7.9 | 4.1 | 2.7 |
+| 10 | 35.6 | 8.8 | 6.6 | 7.3 | 4.2 | 2.7 |
+| 11 | 34.5 | | | | | |
+
+Four headings of twelve fit in 33.3 ms; the mean is 35.0 ms, about 28.5 frames a second. The still view measured all
+along is the lightest one. From heading 0 to heading 9 the growth is spread out: the foliage mesh pass
+`fed302d791a4ba43` 2.0 to 3.0 ms, a many-draw pass `83c0e6f360288b46` 0 to 1.1 ms, compute 6.6 to 7.9 ms over
+several small programs; heading 1 adds 3.5 ms in the many-draw scene passes. The cube faces stay at about 4 ms
+everywhere. Thirty frames a second in every direction needs about 15% less GPU work in the heavier views; no single
+pass holds it, and the levers left either lower image quality or are shader-by-shader work.
+
+Booting the test bundle after a hand-back needs the warmed pipeline cache copied back first
+(`vk_pipeline_cache.allstage-warm-20261219.bin`): with the player's cache in place the outdoor load compiled cold and
+the Adreno compiler died in `malloc` (session `tn4a`).
+
+### Picture-quality trades, measured live (2026-12-20)
+
+Test app version 25 adds `DM_VK_X_EVERY=N/<key>,...` (live; see `switches.md`): a pass whose first draw has a listed vertex
+or mesh shader, or a listed compute program, runs in 1 frame of N and keeps its last picture in the others. Session
+`tn5a`: four slots, performance level, the current foliage overlay (`sparse-reduced`), cache files on internal storage,
+standing still after nine 0.8 s turns. That landed on a light view, not on heading 9 of the scan above (base GPU 31.0 to
+31.3 ms). Windows of 20 s with base windows between, a screenshot and a 6 s clip each: `cutany-20261219/ring-at/tn5a-ab/`,
+comparison sheets in `quality-trades-20261220/`.
+
+| Setting | GPU mean | GPU p50 | Picture in a still view |
+| --- | ---: | ---: | --- |
+| Base (4 windows) | 31.0 to 31.3 | 30.6 to 31.1 | two base shots differ in about 3% of pixels (animation) |
+| Cube faces `65d281ec666939bc` every 2nd frame | 30.0 | 28.5 | no change beyond that |
+| Cube faces every 3rd frame | 29.3 | 28.4 | no change |
+| Leaf compute `50d3050cfa7cded5` every 2nd frame | 30.7 | 30.2 | no change |
+| 427x240 pass `066f5daf12e43c71` left out | 30.8 | 30.2 | no change seen in this view |
+| 427x240 pass `3500af98dd8372cb` left out | 30.9 | 30.3 | ground darker; the plants' shadows beside the path go soft |
+| Atmosphere chain every 2nd frame (`9e6b00b050e30801`, `739ed28066f58ca3`, `9ed48d1011f1b48b`, `5b2bb0924ecc403b`) | 30.9 | 30.8 | flickers (19 one-frame spikes in 6 s, 0 to 2 in the others); sky haze brighter |
+| Cube faces and atmosphere every 2nd frame | 29.8 | 28.7 | flickers (35 spikes) |
+
+Only the cube faces buy a useful amount: 1.9 ms a frame at every 3rd frame, nothing seen in a still view. A slower
+refresh can only show while the camera or the time of day moves, which this session could not measure (below). The
+atmosphere's flicker suggests its volumes alternate by frame, so a skipped frame shows an older one; not traced.
+
+The second half of the session does not count. Another project's instrumentation tests (`dev.seven.coverageprobe`)
+opened activities over the game at 10:19, 10:20, 10:21 and 10:24. Each focus loss (`oe focus state → 3` in the log) put
+the tablet back into game mode at level 1 (`game_helper_game_mode`), and GPU time rose from 31 to 37 ms with every switch
+off; turning then ran at 22.9 to 23.6 frames a second. Before trusting a session, check `logcat | grep 'finished inst'`
+and the performance level at its end.
+
+### The trades while turning, and thinner undergrowth (2026-12-20)
+
+Three sessions back to back, the tablet to itself (no other project's runs, performance level 2 at the end of each, no
+focus changes). All three ran test app v25 with four slots and cache files on internal storage. Each started in the same
+light view and had 20 s windows: still, then a continuous right-stick turn (`RLeft~25`). "Every 3rd" is
+`DM_VK_X_EVERY=3/65d281ec666939bc,50d3050cfa7cded5` (cube faces and leaf compute). Logs, frame tables and clips are in
+`cutany-20261219/ring-at/tn6{a,b,c}*`; sheets are in `quality-trades-20261220/tn6*`.
+
+| Session | Foliage overlay | GPU °C | Still: base → every 3rd (GPU ms) | Turning base: fps (GPU ms) | Turning every 3rd: fps (GPU ms) |
+| --- | --- | --- | --- | --- | --- |
+| `tn6a` | `sparse-reduced` (current) | cool start | 31.5, 31.3 → 29.1 | 27.95 (35.1), 28.84 (34.0) | 29.81 (32.4), 29.66 (32.5) |
+| `tn6b` | `sparse-layer-off` | second run | 31.1, 31.0 → 31.2 | 25.22 (38.3), 27.38 (35.9) | 26.19 (37.5), 26.13 (37.6) |
+| `tn6c` | `sparse-reduced` (current) | 54 → 67 | 31.3, 31.5 → 29.7 | 27.75 (35.4), 26.93 (36.4) | 27.70 (35.4), 27.96 (35.1) |
+
+- Every 3rd frame saves 1.7 to 2.4 ms in the still view in three sessions of four (`tn5a` with the cube faces alone,
+  `tn6a`, `tn6c`); `tn6b` showed no saving. A still screenshot differs from the base no more than two base shots differ from
+  each other (7.4% of pixels against a 5.9 to 7.4% floor of animated grass and water). While turning it saved 2 ms in
+  the cool session and 0 to 1.3 ms in the warm one. No reflection lag was seen in the turning clips; the one clip with
+  many one-frame spikes (37) is Navi flying across close to the camera.
+- The undergrowth layer off (`sparse-layer-off`) bought nothing measurable: still GPU 31.1 ms, turning slower than the
+  warm current-preset run. It visibly strips the ground plants (clover round the ferns, the bushes by the path). Dropped.
+- Heat costs about 1 frame a second while turning: the third session in a row (GPU 54 to 67 °C) turned at 26.9 to 28.0
+  fps against 28.0 to 28.8 cool. Real play is the warm case.
+- Thin white dotted edges along tree trunks while turning are there with every switch off (`tn6a-turns.png`): not a
+  trade.
+- No setting reaches a steady 30 while turning. The best window (cool, every 3rd) ran at 29.8 fps with GPU p90 at
+  36.2 ms. A steady 30 needs the turning GPU p90 (38 to 41 ms with the current preset) under 33 ms, about 15% less GPU work, which the picture
+  trades left (cube faces, leaf, undergrowth) cannot buy.
+
+The user chose the every-3rd trade: `android.tsv` carries `env DM_VK_X_EVERY=3/65d281ec666939bc,50d3050cfa7cded5`.
+
+### The translator's indexed pool lookup does not help (2026-12-20)
+
+Raw-memory compute shaders have no per-invocation lookup cache, so each raw access runs the 13-step binary search over
+the pool table. The translator already has a faster path, `shader_vk.py --indexed-gmem-map`: before the search it tries
+one of 1,024 hashed 2 MiB address buckets, which the host fills only for the sparse table (`gmem_index_buckets`).
+
+Test (quick 261220-nw6, work folder `pool-lookup-20261220/`). Built from current source, the translator reproduced
+`bisect.dmsv`'s code for all 73 raw compute shaders byte for byte. 69 of them took the indexed code; the 4 mixed
+read/write ones kept their lookup cache, which the indexed search, a loop, no longer gets. Test app v26 added a live host
+switch that filled the buckets for the plain table. Session `tn7a`, with the tablet to itself and four slots: 30 s
+windows alternating the switch, still and turning, then four more with pass sampling (`DM_VK_PASS_STRIDE=1`, which the
+boot sets to 0).
+
+- The buckets named 27 of 4,511 ranges and reached 2,031 of 5,320 MiB in one step: each bucket keeps the largest range
+  of the pages hashed to it, so the few large pools take nearly all of them.
+- Changed compute, per frame: 5.97 ms with the buckets off, 6.26 ms with them on. Every program was equal or slower;
+  the two that run as the test app's FP64-free alternates were unchanged.
+- Frame GPU: still 31.5 to 31.9 ms off against 31.8 to 31.9 on; turning 34.9 to 36.4 off against 35.1 on. The indexed
+  bundle with the buckets off is about 0.3 ms over the original bundle's sessions (`tn6a`, `tn6c`), within the noise.
+- The picture is unchanged (sunlit ground 183 to 190 red in every still window, as before; the dark-ground fault reads
+  about 105).
+
+The switch was removed again. A gain would need an exact page index (every range reachable in one step), and the
+ceiling is small: the raw compute outside the alternates is about 2.6 ms a frame, and the vertex and pixel hints of
+2026-12-19 took a reflection face only from 6.44 to 5.99 ms.
+
+### Cuts before any pass take turning to 98% of frames on time (2026-12-20)
+
+Where a turning frame's time goes (session `tn8b`, `DM_VK_FENCE_TRACE=1`, `DM_VK_SUBMIT_HITCH_MS=1`, `DM_NVN_SEQ`):
+the presenting thread's first raw compute writer waits about 13 ms on the host for the frame before (`vk_gmem_finish`).
+The scene's replay then stays ahead of the GPU. The GPU has nothing queued for only about 0.9 ms a frame, right after that
+wait. The kgsl busy reading (83 to 88% while turning) is idle inside the GPU's own work, not gaps between submissions.
+`@gpu_ms` counts submission spans, so it reads close to the frame time whatever the GPU does inside them.
+
+The cut rule waits for a pass with a new depth buffer, so the scene's first part reaches the GPU about 3 ms into its replay.
+`DM_VK_X_CUTANY=1` cuts before any pass after 128 draws. Passes that go on with an earlier depth buffer still get their
+LRZ touch (`LRZ_CUT`). Session `tn8c`: test app v26, four slots, performance level 2 written before the windows, the
+`sparse-reduced` foliage overlay and the every-3rd trade. It used 20 s windows alternating the switch, a continuous
+right-stick turn, and no other project's runs. The 120 Hz panel shows a frame that misses its 33.3 ms slot for 41.7 ms.
+
+| Window | fps | Frames on screen at 33 ms | GPU p90 (ms) | kgsl busy |
+| --- | ---: | ---: | ---: | ---: |
+| Still, base | 30.00 | 100% | 33.9 | 84.5% |
+| Still, cut before any pass | 30.00 | 100% | 34.6 | 84.7% |
+| Turning, base (first turn, cool caches) | 26.29 | 83.6% | 39.2 | 83.2% |
+| Turning, cut before any pass | 29.97 | 98.3% | 36.0 | 88.2% |
+| Turning, base | 29.29 | 91.0% | 37.5 | 86.6% |
+| Turning, cut before any pass | 29.90 | 98.5% | 36.0 | 87.7% |
+| Turning, base | 29.43 | 92.2% | 37.3 | 86.4% |
+| Turning, cut before any pass | 28.58 | 97.6% | 36.4 | 87.4% |
+
+The last window's lower rate is one stall of 0.85 s (one frame's GPU span 872 ms), the kind the microSD cache file
+causes (above). Without it, that window runs at about 30 fps. `tn8a` agrees: turning with the switch 29.96 fps and 98.5% on time, base
+29.35 to 29.45 fps and 91.0 to 91.6%. `DM_VK_X_GMEM_NOWAIT=1` reached 96.1%, but no check covers its CPU reads after the
+writer, so it stays off.
+
+Picture: still clips have 0 one-frame changes in 181 frames with either setting. In turning clips, the one-frame block
+changes not near Navi number 231 to 526 per window for base and 306 to 494 with the switch, from motion. Navi flying close to the
+camera accounts for most of the rest. The earlier "19 of 724 frames with objects missing" with the switch (2026-12-19)
+was the terrain tiles that were never uploaded, fixed since.
+
+`android.tsv` now carries `env DM_VK_X_CUTANY=1`. Evidence: `cutany-20261219/ring-at/tn8{a,b,c}*`.
+
+### The remaining stalls were the microSD dozing; the cold first turn is swap-ins (2026-12-20)
+
+**Stalls.** The stalls of 0.8 to 1 s left in play (one to three a session, 805 to 960 ms, almost no CPU time,
+the presenting thread in state D, the GPU idle) are the microSD waking. A 4 KB read of `RomFS.img` from adb took
+19 to 60 ms after 2 s or less of idle and 656 to 818 ms after 3 s or more. The data pack (`RomFS.img`, 26 GB), the shader
+bundle (292 MB, mapped from the card) and the adopted app's private files are all on it. The lines logged before
+the stalls name bundle lookups, missing-shader checks against `captured_shaders/` and alternative shader files. Stalls
+spent outside the replay fit the game's own `RomFS.img` reads.
+
+The Android front end now keeps removable storage awake (quick 261220-so8, uncommitted, test app v27). While the
+game is in front it reads 4 KB of `RomFS.img` every 1.5 s, with the page dropped first; `DM_STORAGE_KEEPAWAKE=0`
+turns it off live. Inside the running game (session `tn9b`), probe reads took 12 to 15 ms with it and 694 to 805 ms
+with it off (three of five; the other two found the card already awake). Over about 10 minutes of play with it on, the
+one stall was 468 ms, outside the replay, during the largest swap-in burst of the session: not a card wake.
+
+**The cold first turn.** The first turn after boot takes about 3,600 to 7,600 major faults on the presenting thread;
+later turns take 1 to 210. System-wide, major faults match swap-ins (`pswpin` 14,000 against `pgmajfault` 14,200 in
+`tn9a`'s first turn): the game's memory comes back from swap (12 GB on this tablet, with zram writeback). Card
+reads are not the cause, and the keep-awake does not change the turn. With command-buffer cuts before any pass,
+the first turn holds almost all of its frames anyway.
+
+| Session, window | Keep-awake | fps | Frames on screen at 33 ms | Presenting-thread major faults |
+| --- | --- | ---: | ---: | ---: |
+| `tn8c`, first turn (no cuts before any pass) | off | 26.29 | 83.6% | 3,931 |
+| `tn9a`, first turn | off | 28.96 | 96.1% | 3,641 |
+| `tn9b`, first turn | on | 29.48 | 96.3% | 7,635 |
+| `tn9a`, second turn | off | 29.88 | 98.5% | 118 |
+| `tn9b`, eight 30 s turns | off / on alternating | 29.90 to 30.06 | 98.0 to 99.8% | 1 to 20 |
+
+Both sessions ran test app v27 with four slots, performance level 2, `DM_TEMP` on internal storage, the
+`sparse-reduced` foliage overlay, the every-3rd trade and `DM_VK_X_CUTANY=1` from boot. Evidence: `cutany-20261219/ring-at/tn9{a,b}*`.
+
+The user's preset now sets `DM_TEMP` on internal storage too (`streaming-pacing-20261219/player-v14-visual-65-env.txt`).
+
+### Where the memory goes, and why the first turn swaps (2026-12-20)
+
+Memory session `tn10a` (test app v27, `DM_VK_MEMORY_CENSUS=1`), after a still view and two 20 s turns:
+
+| Where | MiB |
+| --- | ---: |
+| The game's NVN pools, mapped zero-copy for the GPU (not swappable) | 5,320 |
+| of which textures and buffers (flags 0x24) / render targets (0xa1, 0x21) / shader code (0x64) / sparse pages (0x18c) | 3,590 / 841 / 317 / 305 |
+| Vulkan images, apart from the pools (images 1,043, image pages 640) | 1,683 |
+| of which GPU-written / copied from packaged textures | 664 / 678 |
+| Guest memory (Android's "Unknown"): in RAM / swapped | 334 / 1,886 (2,059 / 158 before the turns) |
+| Native heap: in RAM / swapped | 230 / 313 |
+
+The largest image is a 288 MiB 12288x12288 two-byte depth target (likely the shadow map). `dumpsys meminfo` counts the
+pools as "EGL mtrack" (5,382 MiB, the same before and after the turns) and appears to leave the images out.
+
+**The first turn.** In its 20 s the GPU-written images grew from 731 to 1,339 MiB and the Vulkan total from 6.83 to
+7.58 GB. With about 760 MB available the kernel swapped out 1.98 GB of the game, which then faults back in. Test app v29's
+census (`tn12a`) placed the growth: 905 idle GPU-written images at the peak, 677 MiB of them in a CPU-less virtual pool
+(flags 0x2a1), 676 MiB written over later by an image at another offset. The game places its per-frame targets at
+shifting offsets there, each placement is an image of its own, and `evict_overlaps` keeps an overlapped one 60 presents.
+
+**Dropping them sooner trades frame pacing for memory** (quick 261220-tjy, uncommitted, `DM_VK_IMAGE_SUPERSEDED_KEEP`,
+off by default). An image that another image over its memory was written after (through the 8 overlap links) is dropped
+once it has been unused for that many presents. In `tn14a` (test app v30, a cool start, the same state as `tn10a`), with 8:
+
+| Window | Swapped out | Vulkan peak | Frames on screen at 33 ms |
+| --- | ---: | ---: | ---: |
+| First turn, v27 (`tn10a`) / v29 (`tn12a`) | 1,978 / 1,749 MiB | 7.58 / 7.57 GB | 94.8 / 93.0% |
+| First turn, v30 with 8 (`tn14a`; `tn13a` 6.91 GB) | 14 MiB | 6.95 GB (7.56 GB in the next turn with 0) | 93.9% |
+| 40 s turns, 0 / 8 alternating (`tn14a` a, b, c) | - | - | 89.0 / 86.3, 92.2 / 85.6, 88.7 / 87.3% |
+
+The first turn's frames did not improve without the swap, so swap-ins are not what costs it. With the drop on, the
+late frames were spread over the window, the GPU was no slower (median 31.6 to 31.9 ms against 32.3 to 32.7) and the
+frame p90 rose 0.5 to 1 ms: the game comes back to its offsets and the images are made again (43,902 drops in ten
+minutes). Off by default; on a device that runs short of memory it is the switch to try. Dropping only images written
+over at the same start (v28, `tn11a`) freed little (16 to 19 MiB) but cut restores from the image file from 96 to 9 by
+frame 9,000. The census lines it added stay: the idle GPU-written images by what lies over them, and by pool flags.
+
+These memory sessions ran with the census on and their 40 s turns reached heavier views (GPU median 31.6 to 32.7 ms
+against 30.1 in the 20 s turns), so their frames on time do not compare with `tn9b`'s. Evidence: `cutany-20261219/ring-at/tn1{0,1,2,3,4}a*`.
+
+### The first turn builds its pipelines (2026-12-20)
+
+The first camera turn after a boot was the late one (93 to 95% of frames on time against 98 to 100% in later turns). It
+builds about 169 Vulkan pipelines on demand: the pipeline cache's `creation feedback` line goes from 711 to 880 during
+the turn (`@pso_new` and `[longframe]` count 0 for these). The profile had `DM_VK_NOPREWARM=1` since bring-up (a2626e24),
+when cold compute and mesh compiles hit Scudo mapping failures; with it off, the recorded pipelines
+(`vk_pipelines.bin`, 914) are built on three background threads at boot.
+
+Quick 261220-wph, test app v31, four slots, performance level, each session from a cool start, first 20 s turn:
+
+| Session | Warm-up | Image drop | On time | Over 45 ms | Worst | Built in the turn | Swapped out |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `tn15a` | on | off | 96.6% | 18 | 110 ms | 8 | 1,062 MiB |
+| `tn15b` | off | off | 95.2% | 27 | 257 ms | 169 | 2,023 MiB |
+| `tn15c` | on | off | 96.7% | 10 | 109 ms | 8 | 700 MiB |
+| `tn16a` | on | 8 presents | 95.2% | 7 | 71 ms | 8 | 0 |
+
+A later 30 s turn has 7 to 12 frames over 45 ms, the worst 60 to 86 ms. With the warm cache the warm-up finishes before
+boot frame 300 (17 builds without a cache hit) and adds about 40 MB of native heap; later turns are unchanged. The rest of
+the first turn is the swap: with both gone (`tn16a`) the first turn is like the later ones, but the image drop costs
+every later turn (84 to 87% on time), so it stays off. `tn15c` and `tn16a`, the third and fourth sessions in a row, ran
+the replay about 11% slower in every later frame (median 19.3 against 17.4 ms), likely heat; not verified.
+
+`env DM_VK_NOPREWARM=1` is out of `android.tsv`. A boot of the player's preset with its own bundle and cache (`tn17a`,
+`shaders-post-saria-layer-index.dmsv`) also built 17 without a cache hit and reached gameplay with no compiler abort. A
+cache made invalid (a driver update, a new bundle) would have all 914 built cold at boot; that is not tested. Evidence:
+`cutany-20261219/ring-at/tn15{a,b,c}*`, `tn16a*`, `cut-tn17a-env.txt`.
+
+### Screen images sized to the picture (2026-12-21)
+
+The game draws its scene at 854x480, FSR takes it to 1920x1080, the game composes the HUD into that 1920x1080 crop of its
+2560x1440 window textures, and the app stretched the crop into 3040x1904 swapchain images. That stretch (a blit plus the
+border clear) took 0.54 ms of GPU a frame (`DM_VK_PRESENT_TIMES=1`). Smaller swapchain images are scaled up by the display
+hardware: SurfaceFlinger shows the layer as `DEVICE` at every size, so no GPU work moves to the compositor.
+
+Two sessions on the player's preset (test apps v32 and v33, clone save slots, performance level 2), A-B-B-A with the live
+`DM_VK_PRESENT_CONTROL` file, 30 s windows of about 900 frames:
+
+| Size | Stretch GPU | Still: on time | Turning: on time (two windows) | Picture |
+|---|---|---|---|---|
+| 3040x1904 (full) | 0.54 ms | 100% | 98.6-99.3% (tn18a), 98.8-98.9% (tn19a) | |
+| 1920x1203 (`fit`) | 0.31 ms | 100% | 99.6-99.7% (tn19a) | same as full |
+| 1520x952 (divisor 2) | 0.23 ms | 100% | 99.7-100% (tn18a) | softer, overlay text too |
+
+`android.tsv` now has `env DM_VK_PRESENT_DIVISOR=fit` (`fit` added in quick task 261221-2dj). Evidence:
+`cutany-20261219/ring-at/tn18a*`, `tn19a*` (SurfaceFlinger dumps `*-sf-*.txt`, present timings `*-present.tsv`).
+
+### Environment probes drawn: speculative handle reads (2026-12-22)
+
+The stream route drew without 135 shaders in tn27b (bundle `bisect-route96.dmsv`, test app v36). 39 of them, all 25 missing
+128x128 draws among them, were refused at "texture handle extraction": their pixel shaders read the material's texture handle from
+storage inside a branch, or keep it as a float. `texture_expr.py` now reads such a handle speculatively (a failed read is 0, as robust
+buffer access gives) and converts float indexes (`OpConvertFToS`). Of the 47 refused keys seen on the route in tn26a-tn27b, 27 cook; the
+other 20 pick the texture per pixel (GLSL.std.450 math on per-pixel inputs) and need nonuniform descriptor indexing.
+
+tn28a (test app v37, bundle `bisect-route96-tex.dmsv` = route96 plus those 27, same slot and starting cache as tn27b):
+
+| Run | Missing draws | 128x128 | Turning minute on time (<= 50 ms) | Present p95 | GPU span |
+|---|---|---|---|---|---|
+| tn27b (v36) | 128 | 25 | 98.3% | 40.7 ms | 28.6-32.5 ms |
+| tn28a (v37) | 105 | 1 | 97.7% | 45.2 ms | 28.6-30.9 ms |
+
+One run each (A-B, not A-B-A): the frame-time difference is inside the 98-99.8% spread seen before. The picture changes: at the same
+boot frame the ambient light is warmer and the shadows are lifted, and mid-route the stream reflects bright gold. A pass dump of
+the 128x128 passes (tn28p, `DM_VK_PASSDUMP_SIZE=128x128`) shows the probe faces drawing trees, ground and sky with their own textures, then
+the game's blur chain down to 1x1; the target is HDR (format 122, as the scene), so the dump clips sunlit parts to yellow. Whether the
+probe's brightness matches the real game is not checked. The other 96 route gaps are shaders in the full bundle but not in route96.
+Evidence: `cutany-20261219/ring-at/tn28a*`, `tn28p-pd/` (`sheet.png`), `tn28a-cmp/boot-6s.png`, `tn27b-vs-tn28a.png`.
+
+### All route shaders present: the walk runs out of memory (2026-12-22)
+
+Adding the 158 shaders that the stream route drew without in tn26a-tn28p and that the full cook has (61 vertex, 97 pixel, 30 MB
+of SPIR-V; bundle `bisect-route96-tex-full158.dmsv`, 3,379 shaders) takes the route's missing draws from 105 to 6-17, and the ~23
+draws a frame that were skipped for lack of a program now all draw. But the turning minute collapses: 8.5 fps (tn29a), 6.6 (tn29b),
+6.9 (tn30b, the game killed by the system with available memory 0 and 67 MB left of 12 GB swap). tn30a, the tn28a bundle on the same
+session order, holds 29.7 fps with 1.6 GB available. Not the cause: the game's own memory (5,2xx address regions, 2.6 GB mapped in
+every run), the CPU image cache (1.9-2.2 GB peak in every run), heat (tn27b had the same CPU caps at 30 fps), and pipeline builds (tn29a
+collapses with none in that window; its 147 builds came earlier at 30 fps). Up to frame 6000 the walk holds 30 fps with the new
+shaders; past it something takes memory faster than swap can absorb. Not yet measured: which part of the process grows
+(`dumpsys meminfo` during the walk). So part of the 29.6 fps of tn28a came from draws it skipped. Evidence: `ring-at/tn29a*`,
+`tn29b*`, `tn30a*` (`tn30a-mem.txt`), `tn30b*`.
+
+Measured (tn31a, the same bundle, `dumpsys meminfo` every 5 s: `ring-at/tn31a-mem.txt`; control tn30a every 10 s: `tn30a-mem.txt`).
+tn31a held 29.1 fps this time, at 250 MB available at worst. The game's own total does not grow on the walk: 8.54-8.61 GB with the
+158 shaders against 8.43-8.47 GB without (+90 MB native heap, +40 MB `Gfx dev`), of which 5.35 GB is GPU memory (`EGL mtrack`, flat
+from the scene load on). In both runs, available memory drops 0.6-0.9 GB within seconds of the walk starting while the game's total stays
+put, and the system pushes the game's pages to swap (swapped share 1.25 -> 2.5 GB). What takes that memory is outside the game's
+accounting and not yet known. Before the walk, tn31a had 1.15 GB available and tn30a 1.8 GB, more than the 0.15 GB the shaders add,
+so the state of the rest of the tablet decides much of whether a run thrashes. The game fits with about 1-2 GB to spare on this
+16 GB tablet; the shaders take only a little of it.
+
+Whole-tablet memory (tn32a with the 158, tn32b without; system-wide `dumpsys meminfo` and `/proc/meminfo` every ~3 s:
+`ring-at/tn32a-sysmem.txt`, `tn32b-sysmem.txt`). The memory the walk takes is kernel memory charged to no process ("Lost RAM"),
+where GPU driver allocations the memory tracker does not see end up. Before the walk both runs carry about the same (3.3 / 3.05 GB).
+Within 8 s of the walk starting it rises to 4.9-5.4 GB with the 158 shaders, against 3.3-3.7 GB without them: the 158 shaders cost
+about 1.3-1.5 GB of uncharged GPU-driver memory once they run, and no process grows (the game +63 MB, the rest shrink). Android makes
+room by pushing nearly all app memory to swap (anonymous pages 2.4 -> 0.09 GB, compressed swap +1 GB); tn32a then ran at 12.2 fps
+and the game was killed, tn32b held 29.6 fps. Not yet known: which of the 158 do it, and whether it is the scratch memory a shader
+that runs out of registers gets from the driver (a guess that would fit: the memory appears at first use, not when the pipeline is
+built, and the new pixel shaders are large, up to 0.45 MB of SPIR-V).
+
+Optimizing the 158 does not change it (tn33a, `tn33a-sysmem.txt`). `--optimize-large` only takes modules of 256 KiB or more (2 of the
+158); with every module through the same `spirv-opt -O` (a scratch copy of `shader_vk.py` with the threshold at 0; 153 smaller, the pixel
+shaders 27.5 -> 16.2 MB, reflections the same bindings in another order, 5 texture recipes one step shorter) the walk still adds 1.6-2.0
+GB of uncharged kernel memory (5.2-5.6 GB against 3.3-3.7 GB without the 158) and runs at 11.2 fps. SPIR-V size is not what the driver
+spends it on. The Adreno driver offers `VK_KHR_pipeline_executable_properties` and `VK_EXT_device_memory_report`, and `dumpsys gpu`
+lists each process's GPU memory as the kernel counts it: the tools to name the allocation.
+
+Named: descriptor pools (tn34a, 2026-12-22, test app v38 with `DM_VK_MEMREPORT=1`, the same bundle and cache as tn32a;
+`ring-at/tn34a-log.txt`, `tn34a-sysmem.txt` with `dumpsys gpu`). The driver's own report puts the walk's memory in descriptor pools:
+66 MB before the walk, 3,004 MB at the end, 45 new pools of 64 MB each, none freed; device memory moves +0.2 GB, pipelines stay at
+48 MB, no allocation failed. At the same moment the kernel's count of the game's GPU memory (`dumpsys gpu`) goes 8.05 -> 10.45 GB and
+Lost RAM 3.46 -> 5.9 GB; the walk ran at 6.4 fps. Why the 158 do it: 64 of them are shadow texture-pool pixel shaders (17 of the
+other 3,221 are), and each draw of one gets its own set of 256 sampled images and 256 samplers (`gfx_vk_shadow_pool.inc`), while a
+backend pool holds 1,024 of each (`DP_CAP` in `gfx_vk_core.c`): 4 such draws fill a 64 MB pool. A submission slot keeps every pool it
+has made (reset, never freed), so with 4 slots the walk's busiest submissions leave about 12 pools a slot. Not yet measured: the same
+report without the 158 (control), and what a pool sized for these sets costs on Adreno.
+
+Pools sized for those sets (tn35a, 2026-12-22, test app v39): with the backend's caps for sampled images and samplers raised from 1,024
+to 16,384 (`DP_CAP` in `gfx_vk_core.c`, a pool now holds 64 shadow texture-pool sets), the same walk (same bundle, cache and switches
+as tn34a) ends with 4 descriptor pools of 72 MB (298 MB, against 47 of 64 MB and 3,004 MB), the game's kernel GPU memory peaks at
+8.30 GB (10.56), Lost RAM at 3.63 GB (5.79; tn32b without the 158: 3.78), and the lowest available memory is 633 MB (0; tn32b 808).
+The walk runs at 29.2 fps with 96.4% of frames on time, 27 over 45 ms (tn34a: 6.4 fps, 26.3%; the walks without the 158, tn27b and
+tn28a: 98.3% and 97.7%), GPU p50 28.5 ms; 1-5 draws a frame are still missing their shader. The picture is golden on both 158-bundle
+walks (tn34a, tn35a) at different points of the route; whether that is the game's own light is not checked.
+
+First play test on that default (tn36a, 2026-12-22, test app v39, 30-minute soak50 stopped at the user's request after 3 minutes):
+21.6 / 29.8 / 23.7 fps with 92.9 / 98.7 / 96.9% of frames on time, but two whole-game freezes of 8.9 s (m00) and 10.7 s (m02),
+cause not looked at. The user, watching the tablet: Link moves in slow motion, like 15-20 fps, while the counter shows 30, and the
+colours are still far off. Neither shows in these measurements: "on time" counts how evenly frames are shown, not how fast game
+time runs; the game's speed against real time and its colours against real hardware are not measured yet.

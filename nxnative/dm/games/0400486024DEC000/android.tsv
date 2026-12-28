@@ -9,7 +9,6 @@ setting	overlay=1
 setting	fps=1
 setting	docked=0
 env	DM_VK_METRICS=1
-env	DM_VK_NOPREWARM=1
 # Leaf prepass and forest meshes in primaries of their own (they wrote long false triangles otherwise), and a 9728 MiB application pool
 # with game.tsv mem_map_limit for memory headroom: both from the private benchmark host, matched on the TB323FU 2026-11-23
 env	DM_VK_ISOLATE_MESH=d98076e4148db34f/31939e82a58a9fbc,0c1ffecd02018fb0,25c4a740753e7d7a,101ecb327aafe9b1,a667b8bba94befa2,839241636fce850a,a934ed1af79131cc,eebdb9347d09b344,5b737961ae3e1b10
@@ -31,3 +30,17 @@ env	DM_VK_CPU_BACKING=file
 env	DM_VK_COMPILER_PURGE=1
 env	DM_VK_IMAGE_BUDGET_MB=768
 env	DM_PIN_REPLAY=prime
+# A picture-quality trade the user chose (2026-12-20): the reflections (128x128 environment cube faces, mesh shader 65d281ec666939bc)
+# and the leaf compute 50d3050cfa7cded5 run in one frame of three. GPU 1.7-2.4 ms less standing still, 0-2 ms less while turning;
+# no change seen in still screenshots or turning clips (TB323FU, sessions tn5a and tn6a-c, test app v25)
+env	DM_VK_X_EVERY=3/65d281ec666939bc,50d3050cfa7cded5
+# Command-buffer cuts before any pass, not only before a pass with a new depth buffer: the GPU starts on the scene sooner. Turning
+# the camera, frames on screen on time (33 ms on the 120 Hz panel) went from 91-92% to 97.6-98.5% and 29.3-29.4 fps to 29.9-30.0;
+# still views 30.0 fps either way with 0 flagged frames of 181, turning clips no more one-frame changes than without (TB323FU,
+# performance level 2, four slots, the sparse-reduced foliage overlay, sessions tn8a and tn8c, test app v26). Passes that go on
+# with an earlier depth buffer after a cut keep their LRZ touch
+env	DM_VK_X_CUTANY=1
+# Screen images sized to the game's 1920x1080 picture (1920x1203 on the 3040x1904 panel): the present copies it 1:1 and the display
+# hardware scales it (SurfaceFlinger DEVICE composition, no GPU). The final stretch 0.54 -> 0.31 ms a frame; turning, frames on time
+# 98.8-98.9% -> 99.6-99.7% (A-B-B-A, session tn19a, test app v33, TB323FU); the scene looks the same as at full size
+env	DM_VK_PRESENT_DIVISOR=fit

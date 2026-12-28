@@ -1232,6 +1232,9 @@ uint32_t dm_a32_fs_create_save_file(const char *path, int64_t size) {
 }
 #endif
 HLE_FORCE("_ZN2nn2fs10DeleteFileEPKc", "fsp-srv → unlink(2)", Result, h_fs_DeleteFile, const char *path) { dm_thread_service_request(); HP(path); RW(); return unlink(hp) ? err_res("unlink", hp) : RES_OK; }
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_delete_save_file(const char *path) { return h_fs_DeleteFile(path); }
+#endif
 HLE_FORCE("_ZN2nn2fs15CreateDirectoryEPKc", "fsp-srv → mkdir(2)", Result, h_fs_CreateDirectory, const char *path) { dm_thread_service_request();
     int mi; int64_t k; if (img_path(path, &mi, &k)) return k >= 0 ? RES_PATH_EXISTS : RES_FAIL;
     HP_EX(path, 1); RW_CREATE();
@@ -1309,6 +1312,9 @@ static Result rename_entry(const char *from, const char *to) {
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn2fs10RenameFileEPKcS2_", "fsp-srv → rename(2)", Result, h_fs_RenameFile, const char *from, const char *to) { dm_thread_service_request(); return rename_entry(from, to); }
+#ifdef DM_AARCH32_BOOT
+uint32_t dm_a32_fs_rename_save_file(const char *from, const char *to) { return h_fs_RenameFile(from, to); }
+#endif
 // The Great Ace Attorney Chronicles (SDK 10) imports it; a directory carries its guest name the same way as a file
 HLE_FORCE("_ZN2nn2fs15RenameDirectoryEPKcS2_", "fsp-srv → rename(2) of a directory", Result, h_fs_RenameDir, const char *from, const char *to) { dm_thread_service_request(); return rename_entry(from, to); }
 static Result fs_get_entry_type(int32_t *out, const char *path, enum fs_access access) {

@@ -1,0 +1,4 @@
+name	kind	once	pair	note
+Set money to 1,000,000	set	1		Use after loading a save. Saving keeps the changed balance.
+Max kinship	patch-on		Restore normal kinship	Returns 100 from two battle kinship reads.
+Restore normal kinship	patch-off		Max kinship

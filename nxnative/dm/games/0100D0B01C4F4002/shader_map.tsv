@@ -1,8 +1,21 @@
 # kind: evidence  METAL GEAR SOLID 4: Guns of the Patriots - Master Collection Version shaders ( in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)
 # column 5 records where each key first appears; no PC shader pairing supplied
 package	index	stage	dm_ctl_sha16	source
+vs_main.bin	0	vertex	d3156f8a37bf2608	main#RAW@0x120c485
+vs_main.bin	1	vertex	9423170690822865	main#RAW@0x120cf4b
 ps_main.bin	0	pixel	f8fd92a7ed69aa89	main#RAW@0x120db34
-vs_main.bin	0	vertex	ef404bb16a4dd33e	main#RAW@0x1210be8
+ps_main.bin	1	pixel	7573e62faec151e5	main#RAW@0x120e5f1
+vs_main.bin	2	vertex	ef404bb16a4dd33e	main#RAW@0x1210be8
+vs_main.bin	3	vertex	12d73d178c7e4e52	main#RAW@0x12115b7
+ps_main.bin	2	pixel	97251e1bd41d377f	main#RAW@0x1211f72
+ps_main.bin	3	pixel	083eb76ee300d0c2	main#RAW@0x121292a
+ps_main.bin	4	pixel	7ebd987df49e8d3e	main#RAW@0x12133e2
+ps_main.bin	5	pixel	b98d3af963edc74c	main#RAW@0x1213e9a
+ps_main.bin	6	pixel	f731ab631628e7d6	main#RAW@0x1214952
+ps_main.bin	7	pixel	ccfc73d65a8b98f0	main#RAW@0x121540a
+ps_main.bin	8	pixel	e0b08d7dd77e8965	main#RAW@0x1215ec2
+ps_main.bin	9	pixel	d54f9ba6d5ab9633	main#RAW@0x121697a
+ps_main.bin	10	pixel	b7e16b30e311770a	main#RAW@0x1217541
 vs_other.bin	0	vertex	9fc033d946413ae3	/common/shaders/vfp_Switch.1.pak#VPAK@0x102785
 vs_other.bin	1	vertex	c90c122512f034b6	/common/shaders/vfp_Switch.1.pak#VPAK@0x103f49
 vs_other.bin	2	vertex	ef0293be8ff760e4	/common/shaders/vfp_Switch.1.pak#VPAK@0x1053e

@@ -82,6 +82,7 @@ typedef struct thr {
     // Pausing (SetThreadActivity, used by IL2CPP's garbage collector to stop the world): pause_req = requested, paused = stopped; when stopped inside an SVC the context comes from the gate frame svc_regs (registered on SVC entry),
     // when stopped in guest code the signal handler saves it into ctx_*; pcv lets the requester wait for "stopped" and the paused thread wait for "resume"
     _Atomic int pause_req; int paused;
+    const struct thr *paused_by; uint64_t lent_addr;   // who requested the pause; the lock this stopped thread may run on to release (lock_lend)
     uint64_t *_Atomic svc_regs; uint64_t svc_pc, svc_x18;   // svc_x18: the guest's x18 at SVC entry (its thread slot; the gate frame holds the Apple platform register)
     // SVC exit without G: bit 0 = inside an SVC, bit 1 = a pause was requested. The exit clears bit 0 with one compare-and-swap when bit 1 is clear, and takes G only otherwise;
     // the requester sets bit 1 and treats the thread as stopped only if bit 0 was set, so a thread it counts as stopped in an SVC cannot leave the SVC without G (svc_regs stays valid for GetThreadContext3)
@@ -213,6 +214,13 @@ void dm_host_lock(pthread_mutex_t *m) {
     pthread_mutex_lock(m);
     dm_thread_native_wait(0);
 }
+// The same for a lock that a gate takes in the middle of the game's own code (OBS_LOCK), where the collector may stop the owner. The thread that waits counts as inside an SVC, with the gate's frame as
+// its context, so the collector can stop it too. Waiting in plain host code it could not be stopped: the collector waited for it, it waited for the stopped owner, and the game stood still for good
+void dm_gate_lock(pthread_mutex_t *m, uint64_t *regs) {
+    void thr_svc_enter(uint64_t *, uint64_t), thr_svc_leave(void);
+    if (!pthread_mutex_trylock(m)) return;
+    thr_svc_enter(regs, regs[30]); dm_host_lock(m); thr_svc_leave();
+}
 
 // ---------- Wait primitives (called holding G) ----------
 static void wait_unlink(thr_t *t) {
@@ -275,13 +283,26 @@ static inline uint64_t ld64(uint64_t a) { return __atomic_load_n((uint64_t *)a, 
 static inline void st32(uint64_t a, uint32_t v) { __atomic_store_n((uint32_t *)a, v, __ATOMIC_SEQ_CST); }
 static inline int cas32(uint64_t a, uint32_t *exp, uint32_t v) { return __atomic_compare_exchange_n((uint32_t *)a, exp, v, 0, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST); }
 
+// Holding G; waiter waits for the lock at addr. If its owner is stopped, and by waiter itself, waiter can never resume it: the owner runs on until it releases this lock and stops again there (lock_handoff).
+// The same goes for an owner that such a thread needs on its way. IL2CPP's collector doubles its mark stack with memalign while it has every other thread stopped: MOUSE: P.I. For Hire's
+// Loading.PreloadManager (main+0xad2c60 > 0xad8a60 > memalign) then waited for good for the C heap's lock, which a job worker it had stopped had just been handed (a level load that never ended, once
+// in some 45). Only the rest of the lock's own section runs, so what the collector has read of the thread stays true
+static void lock_lend(uint64_t addr, const thr_t *waiter) {
+    thr_t *o = h_peek(ld32(addr) & ~WAITERS_BIT, O_THREAD);
+    if (!o || !o->pause_req || o->lent_addr || !(waiter->lent_addr || o->paused_by == waiter)) return;
+    o->lent_addr = addr; pthread_cond_broadcast(&o->pcv);
+    { static int n; if (n++ < 4) LOG("stopped thread %#x runs on to release lock %#llx for %#x", o->handle, addr, waiter->handle); }
+}
 // Release the lock at addr: hand it to the first thread waiting on it, or clear it to zero (holding G)
 static void lock_handoff(uint64_t addr) {
+    thr_t *me = pthread_getspecific(g_keythr);
+    if (me && me->lent_addr == addr) { me->lent_addr = 0; me->paused = 1; }   // stopped again, in this SVC
     thr_t *w = pick(1, addr); int more = 0;
     if (!w) { st32(addr, 0); return; }
     for (thr_t *t = g_wait; t; t = t->next) if (t != w && t->wkind == 1 && t->waddr == addr) { more = 1; break; }
     st32(addr, w->wtag | (more ? WAITERS_BIT : 0));
     wake(w, 0);
+    for (thr_t *t = g_wait; more && t; t = t->next) if (t->wkind == 1 && t->waddr == addr) lock_lend(addr, t);
 }
 // Make t take the lock at addr: if free, it gets it directly and is woken, otherwise set the waiters bit and turn into a lock wait (holding G)
 static void lock_acquire_for(thr_t *t, uint64_t addr, uint32_t tag) {
@@ -372,9 +393,10 @@ module_t *module_of(const void *p);
 static void on_pause_sig(int sig, siginfo_t *si, void *uc_) {
     (void)sig; (void)si;
     thr_t *t = pthread_getspecific(g_keythr);
-    if (!t || !atomic_load(&t->pause_req) || atomic_load(&t->svc_regs)) return;
+    if (!t || atomic_load(&t->svc_regs)) return;
     ucontext_t *uc = uc_; const struct __darwin_arm_thread_state64 *ss = DM_UC_SS(uc);
     if (!module_of((void *)__darwin_arm_thread_state64_get_pc(*ss))) return;   // in host code: do not stop; the requester resends
+    if (!atomic_load(&t->pause_req)) return;
     pthread_mutex_lock(&G);
     if (t->pause_req) {
         for (int i = 0; i < 29; i++) t->ctx_x[i] = ss->__x[i];
@@ -386,7 +408,7 @@ static void on_pause_sig(int sig, siginfo_t *si, void *uc_) {
         t->ctx_sp = __darwin_arm_thread_state64_get_sp(*ss) - 32; t->ctx_pc = __darwin_arm_thread_state64_get_pc(*ss); t->ctx_pstate = ss->__cpsr;
         memcpy(t->ctx_v, DM_UC_V(uc), sizeof t->ctx_v); t->ctx_fpcr = DM_UC_FPCR(uc); t->ctx_fpsr = DM_UC_FPSR(uc);
         t->ctx_ok = 1; t->paused = 1; pthread_cond_broadcast(&t->pcv);
-        while (t->pause_req) pthread_cond_wait(&t->pcv, &G);
+        while (t->pause_req && !t->lent_addr) pthread_cond_wait(&t->pcv, &G);
         t->paused = 0; t->ctx_ok = 0;
     }
     pthread_mutex_unlock(&G);
@@ -404,7 +426,7 @@ void thr_svc_leave(void) {
     thr_t *t = pthread_getspecific(g_keythr); if (!t) return;
     int in = 1; if (atomic_compare_exchange_strong(&t->svc_state, &in, 0)) { atomic_store(&t->svc_regs, NULL); return; }   // no pause requested: G is not needed (every other thread's SVC takes it)
     pthread_mutex_lock(&G);
-    while (t->pause_req) { t->paused = 1; pthread_cond_broadcast(&t->pcv); pthread_cond_wait(&t->pcv, &G); }
+    while (t->pause_req && !t->lent_addr) { t->paused = 1; pthread_cond_broadcast(&t->pcv); pthread_cond_wait(&t->pcv, &G); }
     t->paused = 0; atomic_fetch_and(&t->svc_state, ~1); atomic_store(&t->svc_regs, NULL);
     pthread_mutex_unlock(&G);
 }
@@ -653,7 +675,7 @@ static void thr_bt(thr_t *t) {
                         stk[r], stk[r + 1], stk[r + 2], stk[r + 3], stk[r + 4], stk[r + 5], stk[r + 6], stk[r + 7]); }
         char line[1024]; int p = snprintf(line, sizeof line, "[dm]   %#x backtrace:", t->handle), nf = 0;
         for (int k = 0; k < 64 && fp && nf < 20 && p < (int)sizeof line - 40; k++) {
-            module_t *m = module_of((void *)lr);
+            lr = code_address(lr); module_t *m = module_of((void *)lr);
             if (m) { p += snprintf(line + p, sizeof line - p, " %s+%#llx", m->name, lr - (uint64_t)m->base); nf++; }
             uint64_t fr[2]; vm_size_t g2 = 0;
             if (vm_read_overwrite(mach_task_self(), fp, 16, (vm_address_t)fr, &g2) || g2 != 16 || fr[0] <= fp) break;
@@ -704,7 +726,7 @@ void svc_thread_dump(void) {
                 got += n; }
             if (got >= 16 && atomic_load(&t->svc_regs) == saved_regs) {   // still in that SVC: the words are its stack, not a later frame's
                 char sl[1100]; int q = snprintf(sl, sizeof sl, "[dm]   %#x guest stack:", t->handle), nfr = 0;
-                for (int i = 0; i < (int)(got / 8) && nfr < 16 && q < (int)sizeof sl - 40; i++) { module_t *m2 = module_of((void *)stk[i]);
+                for (int i = 0; i < (int)(got / 8) && nfr < 16 && q < (int)sizeof sl - 40; i++) { stk[i] = code_address(stk[i]); module_t *m2 = module_of((void *)stk[i]);
                     if (m2 && stk[i] - (uint64_t)m2->base < m2->text_end) { q += snprintf(sl + q, sizeof sl - q, " [%d]%s+%#llx", i * 8, m2->name, stk[i] - (uint64_t)m2->base); nfr++; } }
                 q += snprintf(sl + q, sizeof sl - q, " | x19=%#llx x20=%#llx x21=%#llx x22=%#llx x23=%#llx x24=%#llx x25=%#llx x26=%#llx x27=%#llx x28=%#llx", sr[19], sr[20], sr[21], sr[22], sr[23], sr[24], sr[25], sr[26], sr[27], sr[28]);
                 fprintf(stderr, "%s\n", sl); } }
@@ -727,7 +749,7 @@ void svc_thread_dump(void) {
                         else p += snprintf(line + p, sizeof line - p, " %#llx", pc);
                         uint64_t fr[2]; vm_size_t g2 = 0;
                         if (!fp || vm_read_overwrite(mach_task_self(), fp, 16, (vm_address_t)fr, &g2) || g2 != 16 || fr[0] <= fp) break;
-                        fp = fr[0]; pc = fr[1];
+                        fp = fr[0]; pc = code_address(fr[1]);
                     }
                     fprintf(stderr, "%s\n", line);
                 }
@@ -979,7 +1001,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
         if (!t) r = R_BAD_HANDLE;
         else if (t == me) r = R_BAD_STATE;
         else if (act == 1) {
-            atomic_store(&t->pause_req, 1);
+            atomic_store(&t->pause_req, 1); t->paused_by = me;
             int st = atomic_fetch_or(&t->svc_state, 2);
             if (!t->started || t->exited || (st & 1)) t->paused = 1;
             uint64_t t0 = now_ns(); int warned = 0;
@@ -990,7 +1012,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
                 pthread_cond_timedwait(&t->pcv, &G, &dl);
                 if (!warned && now_ns() - t0 > 1000000000ull) { warned = 1; LOG("[RED] thread %#x still not suspended after more than 1 second (stuck in host code?)", t->handle); }
             }
-        } else { atomic_store(&t->pause_req, 0); atomic_fetch_and(&t->svc_state, ~2); pthread_cond_broadcast(&t->pcv); }
+        } else { atomic_store(&t->pause_req, 0); t->lent_addr = 0; atomic_fetch_and(&t->svc_state, ~2); pthread_cond_broadcast(&t->pcv); }
         pthread_mutex_unlock(&G);
         { static int n; if (n++ < 4) LOG("SetThreadActivity %#x → %s (%s)", (uint32_t)regs[0], act ? "pause" : "resume", r ? "failed" : "ok"); }
         regs[0] = (uint64_t)r; return 1;
@@ -1015,6 +1037,7 @@ static int svc_thread_impl(int num, uint64_t *regs) {
             // waiter is never held up by a utility-class owner on a slow core
             thr_t *o = g_qos_map ? h_peek((uint32_t)regs[0], O_THREAD) : NULL;
             pthread_override_t ov = o && o->pt && !o->exited && t->qos > o->qos ? pthread_override_qos_class_start_np(o->pt, (qos_class_t)t->qos, 0) : NULL;
+            lock_lend(addr, t);
             r = block(t, 1, -1);
             if (ov) pthread_override_qos_class_end_np(ov); }
         pthread_mutex_unlock(&G);
@@ -1160,10 +1183,10 @@ static int svc_thread_impl(int num, uint64_t *regs) {
 }
 
 // ---------- SystemEvent of the service layer ----------
-uint32_t hle_new_event(uint32_t *write_end) {
+uint32_t hle_new_event(uint32_t *write_end) {   // write_end NULL: nobody signals it (the camera's event in hle_sf.c; Mario Kart World wrote through a NULL here)
     uint64_t regs[31] = {0};
     svc_thread_impl(0x45, regs);
-    *write_end = (uint32_t)regs[1];
+    if (write_end) *write_end = (uint32_t)regs[1];
     return (uint32_t)regs[2];
 }
 int hle_signal_event_handle(uint32_t write_end) {

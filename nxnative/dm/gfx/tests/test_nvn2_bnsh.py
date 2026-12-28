@@ -95,5 +95,47 @@ class Stage(unittest.TestCase):   # nvn2_stage: the control section's stage byte
         self.assertEqual(S.nvn2_stage(self.ctl(1), struct.pack('<I', sph(PS)) + bytes(0x20)), 'ps')
 
 
+class UnityPrograms(unittest.TestCase):
+    """Unity's program code: arrays of a debug, offset, control length and code length int per stage slot, then the blocks (6 slots and 0x60 on Switch, 9 and 0x94 on Switch 2)"""
+    def program(self, nvn2, stages, ctl_size, code_len=0x200):
+        n, start = (9, 0x94) if nvn2 else (6, 0x60)
+        h, blocks = [-1] * 4 * n + [0] * (start // 4 - 4 * n), b''
+        for i in stages:
+            h[i], h[n + i], h[2 * n + i], h[3 * n + i] = 0, len(blocks), ctl_size, code_len
+            c = bytearray(ctl_size); c[0:4] = CTL_MAGIC; struct.pack_into('<I', c, 4, 0xc9 if nvn2 else 1)
+            struct.pack_into('<I', c, 0x44 if nvn2 else 0x704, code_len)
+            if not nvn2: struct.pack_into('<I', c, 0x20, ctl_size)
+            blocks += bytes(c) + (b'' if nvn2 else GFX_MAGIC) + bytes([i + 1]) * (code_len - (0 if nvn2 else 4))
+        return struct.pack(f'<{len(h)}i', *h) + blocks
+
+    def test_both_consoles_give_their_stages(self):
+        for nvn2, ctl_size in ((False, 0x880), (True, 0xe0)):
+            with self.subTest(nvn2=nvn2):
+                got = S.unity_program(self.program(nvn2, (0, 1), ctl_size), 'fixture')
+                self.assertEqual([(st, len(ctl), code[-1]) for st, ctl, code in got], [('vs', ctl_size, 1), ('ps', ctl_size, 2)])
+
+    def test_a_task_or_mesh_stage_is_refused(self):
+        with self.assertRaises(SystemExit): S.unity_program(self.program(True, (0, 6), 0xe0), 'fixture')
+
+
+class Glslc(unittest.TestCase):
+    """An NVN2 GLSLC output ends at its GPU section (0x22.4, the 11 in Unity 6000.3's player) or goes on with sections behind it, whose start +0x144 names (0x20.31)"""
+    def output(self, version, tail):
+        ctl = bytearray(0xd0); ctl[0:4] = CTL_MAGIC; struct.pack_into('<I', ctl, 4, 0xc9)
+        struct.pack_into('<I', ctl, 0x30, len(ctl)); struct.pack_into('<I', ctl, 0x44, 0x200)
+        code = struct.pack('<I', sph(PS)) + bytes(0x1fc)
+        h = bytearray(0x270); h[0:4] = bytes.fromhex('91688619'); h[8:12] = version; h[0x30] = 0xc9
+        end = len(h) + len(ctl) + len(code)
+        for at, v in ((0x5c, end + tail), (0x60, len(h)), (0xa8, len(ctl) + len(code)), (0xac, len(h)), (0xdc, len(ctl)), (0xe0, len(code)), (0x144, end if tail else 0)):
+            struct.pack_into('<I', h, at, v)
+        return bytes(h + ctl + code + bytes(tail))
+
+    def test_both_versions_give_their_shader(self):
+        for version, tail in ((b'\x1f\0\x20\0', 0x40), (b'\x04\0\x22\0', 0)):
+            with self.subTest(version=version.hex()):
+                got = S.glslc_shaders(bytes(0x20) + self.output(version, tail), 'main')
+                self.assertEqual([(st, len(ctl), len(code)) for _, st, ctl, code in got], [('ps', 0xd0, 0x200)])
+
+
 if __name__ == '__main__':
     unittest.main()

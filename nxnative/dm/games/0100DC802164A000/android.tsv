@@ -1,0 +1,10 @@
+# Big Buck Hunter: Ultimate Trophy 0.1.2 on Android.
+status	wip
+tested	0.1.2 Lenovo Legion Y700 TB323FU
+package	org.nx2a.bigbuckhunter
+orientation	landscape
+requires	bcn
+# periodic reports are written off the render thread: a log write to the microSD card takes milliseconds
+env	DM_ANDROID_DEFER_REPORTS=1
+# After one heavy moment (a site loading) the adaptive rate dropped to 40 fps and stayed there for about 100 s, though a frame needs 12-16 ms of the 16.7
+env	DM_FPS_PIN=60

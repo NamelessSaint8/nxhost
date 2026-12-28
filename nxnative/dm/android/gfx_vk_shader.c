@@ -16,6 +16,8 @@
 #include "gfx_vk_spv_limits.inc"
 #include "gfx_vk_spv_gmem.inc"
 #include "gfx_vk_spv_mesh_indirect.inc"
+#include "gfx_vk_spv_alpha.inc"
+_Static_assert(VK_ALPHA_PUSH_OFFSET == (int)SPV_ALPHA_PUSH_OFFSET, "alpha test push constant");
 
 typedef struct __attribute__((packed)) { uint64_t key; uint32_t stage, spv_off, spv_len, refl_off, refl_len, pad; } bent_v1;
 typedef struct __attribute__((packed)) { uint64_t key; uint32_t stage; uint64_t spv_off; uint32_t spv_len; uint64_t refl_off; uint32_t refl_len, pad; } bent;
@@ -25,6 +27,22 @@ static const uint8_t *g_bundle;
 static uint32_t g_nent;
 static size_t g_bundle_size, g_ent_size;
 static int g_bundle_payload_fd = -1;
+#ifdef __ANDROID__
+// Removable storage goes to sleep when nothing reads it, and a shader's first use reads its payload on the replay thread. On the Legion Y700 the first
+// 4 KB read of a microSD left alone for 5 s or more took 0.73-0.80 s (11-57 ms after 0-3 s): Stellar Blade's picture froze for 0.85 s at a compute
+// shader's first use in 15 of 17 runs. While shaders are being looked up (frames are replayed) one block of the bundle is read every 2 s, and that
+// first use then read in 3.4 ms. DM_VK_STORAGE_AWAKE=0 turns it off.
+// shortcut: a block already in the page cache does not reach the card, so each read takes another block and a small bundle cached whole lets the card
+// sleep again; upgrade to O_DIRECT reads if a game with a small bundle on a card shows the freeze.
+static uint64_t g_shader_lookups;
+static void *storage_awake(void *arg) {
+    int fd = (int)(intptr_t)arg; char c; pthread_setname_np(pthread_self(), "vk storage");
+    for (uint64_t seen = 0, off = 0, now;;) {
+        sleep(2); now = __atomic_load_n(&g_shader_lookups, __ATOMIC_RELAXED); if (now == seen) continue;
+        seen = now; off = (off + 4096ull * 7919) % g_bundle_size; if (pread(fd, &c, 1, (off_t)off) < 0) return NULL;
+    }
+}
+#endif
 void vk_shader_atlas_info(const vkshader_t *s,uint64_t active,VkSpecializationInfo *info,VkSpecializationMapEntry entries[64],uint32_t values[64]) {
     memset(info,0,sizeof *info);memset(values,0,64*sizeof *values);uint32_t n=0;
     for(unsigned i=0;i<64;i++)if(s->atlas_specs>>i&1){entries[n++]=(VkSpecializationMapEntry){VK_ATLAS_SPEC_BASE+i,i*4,4};values[i]=(uint32_t)(active>>i&1);}
@@ -70,11 +88,19 @@ void vk_shaders_open(const char *path) {
         }
     }
 #endif
-    close(fd);
     g_bundle = bundle;
     g_bundle_size = size;
     g_ent_size = entry_size;
     g_nent = count;
+#ifdef __ANDROID__
+    const char *awake = getenv("DM_VK_STORAGE_AWAKE");
+    if (!awake || atoi(awake)) {   // a narrow bundle is read through its mapping: the thread gets a description of its own
+        int awake_fd = g_bundle_payload_fd; pthread_t thread;
+        if (awake_fd < 0 && (awake_fd = dup(fd)) >= 0) posix_fadvise(awake_fd, 0, 0, POSIX_FADV_RANDOM);
+        if (awake_fd >= 0 && !pthread_create(&thread, NULL, storage_awake, (void *)(intptr_t)awake_fd)) pthread_detach(thread);
+    }
+#endif
+    close(fd);
     VKLOG("shader bundle %s: %u shaders, %.1f MB", path, g_nent, st.st_size / 1048576.0);
 }
 static uint64_t g_shader_hitch_ns;
@@ -315,7 +341,7 @@ static uint64_t spv_compare_arrays(const vkshader_t *s, const uint32_t *w, uint3
 static uint64_t spv_float_storage_texels(const vkshader_t *s, const uint32_t *w, uint32_t nw) {
     uint64_t candidates = 0;
     for (int b = 0; b < s->nbind && b < 64; b++)
-        if (s->b[b].kind == RK_IMG_TBUF) candidates |= 1ull << b;
+        if (s->b[b].desc == RD_STORAGE_TBUF) candidates |= 1ull << b;
     if (!candidates || nw < 5 || !w[3] || w[3] > 1u << 24) return 0;
     uint8_t *type = calloc(w[3], sizeof *type);
     if (!type) die("[RED] cannot allocate SPIR-V texel type index");
@@ -439,6 +465,9 @@ static int vertex_needs_builtins(const uint32_t *words, uint32_t count) {
 }
 vkshader_t *vk_shader(uint64_t key, int stage) {
     bundle_auto();
+#ifdef __ANDROID__
+    __atomic_add_fetch(&g_shader_lookups, 1, __ATOMIC_RELAXED);   // storage_awake reads only while this moves
+#endif
     struct { uint64_t key; uint64_t stage; } hk = {key, (uint64_t)stage};
     uint64_t lock_start = g_shader_hitch_ns ? shader_load_ns() : 0;
     pthread_mutex_lock(&g_sh_mu);
@@ -666,6 +695,7 @@ vkshader_t *vk_shader(uint64_t key, int stage) {
     }
     { uint32_t count=0,*flat=spv_flat_interface(w,nw,stage,&count);if(flat){free(w);w=flat;nw=count;} }
     spv_io_locs(w, nw, &s->in_locs, &s->out_locs);
+    { spva_info info; s->alpha_out = stage == 1 && spva_scan(w, nw, &info); }
     s->compare_arrays = spv_compare_arrays(s, w, nw);
     s->float_storage_texels = spv_float_storage_texels(s, w, nw);
     VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
@@ -822,13 +852,19 @@ static uint32_t *spv_frag_depth(const uint32_t *w, uint32_t nw, uint32_t *onw) {
 }
 // DM_VK_SPV_DIR=<dir> with DM_VK_SPV_ALT=1 (live, debugging): pipelines made while it is on use <dir>/<key>.spv in place of the bundle's code where the file
 // exists (same bindings), so two compilations of a shader can be compared in one run: the translator's module through spirv-opt, its GLSL through glslc...
-static VkShaderModule alt_module(vkshader_t *s) {
+// The file is used as it is, whatever variant the pipeline asked for: a skinned mesh's integer vertex inputs are the file's to declare. No file: s->mod.
+// Numbered, scoped fragment variants use <key>.<id>.spv and retain separate cached modules so an experiment can change probes live.
+static VkShaderModule alt_module(vkshader_t *s, unsigned id) {
     const char *dir = getenv("DM_VK_SPV_DIR"); char path[512]; if (!dir) return s->mod;
-    snprintf(path, sizeof path, "%s/%016llx.spv", dir, (unsigned long long)s->key); FILE *f = fopen(path, "rb"); if (!f) return s->mod;
+    if (id) snprintf(path, sizeof path, "%s/%016llx.%u.spv", dir, (unsigned long long)s->key, id);
+    else snprintf(path, sizeof path, "%s/%016llx.spv", dir, (unsigned long long)s->key);
+    FILE *f = fopen(path, "rb");
+    if (!f) { if (id) VKLOG("shader %016llx: alternative %u unavailable at %s", (unsigned long long)s->key, id, path); return s->mod; }
     fseek(f, 0, SEEK_END); long n = ftell(f); fseek(f, 0, SEEK_SET); uint32_t *w = n > 20 && !(n & 3) ? malloc((size_t)n) : NULL; VkShaderModule m = s->mod;
     if (w && fread(w, 1, (size_t)n, f) == (size_t)n) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)n, w};
         for (uint32_t i = 5, nw = (uint32_t)(n / 4); i < nw;) { uint32_t k = w[i] >> 16; if (!k) break; if ((w[i] & 0xffff) == 71 && k >= 4 && w[i + 2] == 34) w[i + 3] = (uint32_t)s->set; i += k; }   // the stage's set, as at load
         if (vkCreateShaderModule(V.dev, &ci, NULL, &m)) m = s->mod; else VKLOG("shader %016llx: alternative code from %s", (unsigned long long)s->key, path); }
+    if (id && m == s->mod) VKLOG("shader %016llx: alternative %u failed to load from %s", (unsigned long long)s->key, id, path);
     free(w); fclose(f); return m;
 }
 // A pixel program can serve both vertex and mesh draws. Qualify only the variant's
@@ -867,13 +903,21 @@ static uint32_t *spv_perprimitive(const uint32_t *w, uint32_t nw, uint32_t mask,
     free(input); free(selected); *onw = no; return o;
 }
 #include "gfx_vk_spv_outputs.inc"
-VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint32_t pm, uint32_t ou, uint32_t oi, int mi) {
+VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint32_t pm, uint32_t ou, uint32_t oi, int mi, uint32_t at) {
     um &= ~s->compare_arrays;
     im &= ~s->compare_arrays;
     if (s->stage != 1 && s->stage != 0) ou = oi = 0;
     if (fd && (s->stage != 1 || s->depth_repl)) fd = 0;
     if(s->stage!=6 && s->stage!=7)mi=0;
-    if (!(um | im | xo | (uint32_t)fd | pm | ou | oi | (uint32_t)mi)) return s->mod;
+    if (!s->alpha_out) at = 0;
+    const uint32_t alternate_marker = 1u << 31;
+    unsigned alternate_id = s->stage == 1 && (xo & alternate_marker) ? xo & ~alternate_marker : 0;
+    // Numbered alternatives are prepared fragment modules with the existing
+    // interface. If any runtime transformation is required, keep the normal
+    // module path and never interpret the variant number as an output mask.
+    if (alternate_id && (alternate_id > 16 || um || im || fd || pm || ou || oi || mi || at))
+        xo = 0;
+    if (!(um | im | xo | (uint32_t)fd | pm | ou | oi | (uint32_t)mi | at)) return s->mod;
     if (!s->spv) return VK_NULL_HANDLE;
     // Cache every created module. A fixed eight-entry array leaked later variants.
     pthread_mutex_lock(&g_sh_mu);
@@ -883,11 +927,15 @@ VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_
         if (!v) { pthread_mutex_unlock(&g_sh_mu); VKLOG("[RED] shader variant cache allocation failed"); return VK_NULL_HANDLE; }
         s->var = v; s->capvar = cap;
     }
-    if (xo == 1u << 31 && !(ou | oi) && !mi) {   // DM_VK_SPV_ALT
-        for (int i = 0; i < s->nvar; i++) if (s->var[i].um == 0 && s->var[i].im == 0 && s->var[i].xo == xo) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
-        VkShaderModule m = alt_module(s); s->var[s->nvar++] = (vkshader_variant){.xo = xo, .mod = m}; pthread_mutex_unlock(&g_sh_mu); return m; }
-    xo &= ~(1u << 31);
-    for (int i = 0; i < s->nvar; i++) if (s->var[i].um == um && s->var[i].im == im && s->var[i].xo == xo && s->var[i].fd == fd && s->var[i].pm == pm && s->var[i].ou == ou && s->var[i].oi == oi && s->var[i].mi==(uint32_t)mi) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
+    if (xo & alternate_marker) {   // DM_VK_SPV_ALT: the shader's file if it has one, else the bundle's code and the variant asked for
+        uint32_t want = alternate_id ? xo : alternate_marker;
+        for (int i = 0; i < s->nvar; i++) if (s->var[i].um == 0 && s->var[i].im == 0 && s->var[i].xo == want) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
+        VkShaderModule m = mi ? s->mod : alt_module(s, alternate_id);
+        if (m != s->mod || alternate_id) { s->var[s->nvar++] = (vkshader_variant){.xo = want, .mod = m}; pthread_mutex_unlock(&g_sh_mu); return m; }
+        xo &= ~alternate_marker;
+        if (!(um | im | xo | (uint32_t)fd | pm | ou | oi | (uint32_t)mi | at)) { pthread_mutex_unlock(&g_sh_mu); return s->mod; }
+    }
+    for (int i = 0; i < s->nvar; i++) if (s->var[i].um == um && s->var[i].im == im && s->var[i].xo == xo && s->var[i].fd == fd && s->var[i].pm == pm && s->var[i].ou == ou && s->var[i].oi == oi && s->var[i].mi==(uint32_t)mi && s->var[i].at == at) { VkShaderModule m = s->var[i].mod; pthread_mutex_unlock(&g_sh_mu); return m; }
     uint16_t bind[64]; uint8_t kind[64]; int nb = 0;
     for (int i = 0; i < s->nbind && i < 64; i++) if ((um | im) >> i & 1) { bind[nb] = s->b[i].binding; kind[nb++] = um >> i & 1 ? 1 : 2; }
     uint32_t nw = s->nspv, *w = nb ? spv_int_images(s->spv, s->nspv, bind, kind, nb, &nw) : NULL; VkShaderModule m = s->mod;
@@ -896,13 +944,14 @@ VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_
     if (pm && (w || !(nb || xo || fd))) { uint32_t n2 = 0, *w2 = spv_perprimitive(w ? w : s->spv, nw, pm, &n2); free(w); w = w2; nw = n2; }
     if ((ou || oi) && (w || !(nb || xo || fd || pm))) { uint32_t n2 = 0, *w2 = (s->stage==0?spv_int_inputs:spv_int_outputs)(w ? w : s->spv, nw, ou, oi, &n2); free(w); w = w2; nw = n2; }
     if(mi && (w || !(nb || xo || fd || pm || ou || oi))){uint32_t n2=0,*w2=spv_mesh_indirect(w?w:s->spv,nw,&n2);free(w);w=w2;nw=n2;}
+    if (at && (w || !(nb || xo || fd || pm || ou || oi || mi))) { uint32_t n2 = 0, *w2 = spv_alpha_test(w ? w : s->spv, nw, at, &n2); free(w); w = w2; nw = n2; }
     if (w) { VkShaderModuleCreateInfo ci = {VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, NULL, 0, (size_t)nw * 4, w};
-        if (vkCreateShaderModule(V.dev, &ci, NULL, &m)) { m = VK_NULL_HANDLE; VKLOG("[RED] shader %016llx: its variant was refused (bindings %#llx / %#llx, outputs %#x, fragment depth %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd); }
-        else VKLOG("shader %016llx: variant for bindings %#llx (uint texels) %#llx (int texels), outputs added %#x, fragment depth written %d", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd);
+        if (vkCreateShaderModule(V.dev, &ci, NULL, &m)) { m = VK_NULL_HANDLE; VKLOG("[RED] shader %016llx: its variant was refused (bindings %#llx / %#llx, outputs %#x, fragment depth %d, alpha test %u)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, at); }
+        else VKLOG("shader %016llx: variant for bindings %#llx (uint texels) %#llx (int texels), outputs added %#x, fragment depth written %d, alpha test %u", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, at);
         free(w); }
-    else { m = VK_NULL_HANDLE; VKLOG("[RED] shader %016llx: no variant could be made (bindings %#llx / %#llx, outputs %#x, fragment depth %d)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd); }
+    else { m = VK_NULL_HANDLE; VKLOG("[RED] shader %016llx: no variant could be made (bindings %#llx / %#llx, outputs %#x, fragment depth %d, alpha test %u)", (unsigned long long)s->key, (unsigned long long)um, (unsigned long long)im, xo, fd, at); }
     if (ou || oi) VKLOG("shader %016llx: integer interface uint=%#x sint=%#x %s", (unsigned long long)s->key, ou, oi, m ? "ready" : "FAILED");
-    s->var[s->nvar++] = (vkshader_variant){um, im, xo, fd, m, pm, ou, oi,(uint32_t)mi};
+    s->var[s->nvar++] = (vkshader_variant){um, im, xo, fd, m, pm, ou, oi,(uint32_t)mi, at};
     pthread_mutex_unlock(&g_sh_mu);
     return m;
 }
@@ -930,7 +979,7 @@ VkShaderModule vk_shader_compute_module(vkshader_t *s,uint64_t um,uint64_t im,in
         vkshader_t *copy=s->coherent;pthread_mutex_unlock(&g_sh_mu);
         if(copy)s=copy;
     }
-    return vk_shader_module(s,um,im,0,0,0,0,0,0);
+    return vk_shader_module(s,um,im,0,0,0,0,0,0,0);
 }
 // static buffers: Ryujinx's support buffer (render scales 1.0, nothing else set: as nvn_mtl.m support_buf) and 64 KB of zeros (unbound uniform slots, driver segments nobody reads)
 static VkBuffer static_buf(int which) {
@@ -964,16 +1013,18 @@ void vk_shader_c1(vkshader_t *s, VkBuffer *buf, VkDeviceSize *off, VkDeviceSize 
     *buf = s->c1_buf; *off = 0; *len = (s->c1_len + 255) & ~255u;
 }
 // pipeline layouts by the set layouts of their stages (an empty layout fills the sets of absent stages)
-VkPipelineLayout vk_pipeline_layout(VkDescriptorSetLayout sets[5], int nsets, int mesh) {
-    typedef struct { VkDescriptorSetLayout sets[5]; uint64_t mesh; } layout_key;
+VkPipelineLayout vk_pipeline_layout(VkDescriptorSetLayout sets[5], int nsets, int mesh, int atest) {
+    typedef struct { VkDescriptorSetLayout sets[5]; uint32_t mesh, atest; } layout_key;
     static VkDescriptorSetLayout empty; static nvn_hmap cache = {.klen = sizeof(layout_key)}; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_lock(&mu);
     if (!empty) { VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; VKCHK(vkCreateDescriptorSetLayout(V.dev, &li, NULL, &empty)); }
-    layout_key k = {.mesh = mesh}; for (int i = 0; i < 5; i++) { k.sets[i] = i < nsets && sets[i] ? sets[i] : (i < nsets ? empty : VK_NULL_HANDLE); if (i < nsets) sets[i] = k.sets[i]; }
+    layout_key k = {.mesh = (uint32_t)mesh, .atest = atest != 0}; for (int i = 0; i < 5; i++) { k.sets[i] = i < nsets && sets[i] ? sets[i] : (i < nsets ? empty : VK_NULL_HANDLE); if (i < nsets) sets[i] = k.sets[i]; }
     VkPipelineLayout pl = nvn_hm_get(&cache, &k);
     if (!pl) {
-        VkPushConstantRange draw = {VK_SHADER_STAGE_MESH_BIT_EXT | (V.has_task ? VK_SHADER_STAGE_TASK_BIT_EXT : 0), 0, 8};
-        VkPipelineLayoutCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, (uint32_t)nsets, k.sets, mesh ? 1u : 0u, mesh ? &draw : NULL};
+        VkPushConstantRange push[2]; uint32_t npush = 0;
+        if (mesh) push[npush++] = (VkPushConstantRange){VK_SHADER_STAGE_MESH_BIT_EXT | (V.has_task ? VK_SHADER_STAGE_TASK_BIT_EXT : 0), 0, 8};
+        if (atest) push[npush++] = (VkPushConstantRange){VK_SHADER_STAGE_FRAGMENT_BIT, VK_ALPHA_PUSH_OFFSET, 4};
+        VkPipelineLayoutCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, (uint32_t)nsets, k.sets, npush, npush ? push : NULL};
         VKCHK(vkCreatePipelineLayout(V.dev, &ci, NULL, &pl)); nvn_hm_put(&cache, &k, pl);
     }
     pthread_mutex_unlock(&mu);

@@ -1,0 +1,17 @@
+status	wip
+tested	1.2.0 Lenovo Legion Y700 TB323FU (Adreno 840)
+package	org.nx2a.t0100ed000d390000
+orientation	landscape
+requires	bcn
+
+# The guest rotates its own user interface between Daily Training and Quick Play.
+setting	overlay=0
+# The game requests present interval 1.
+env	DM_FRAME_RATE_MENU=game
+env	DM_FPS_PIN=60
+env	DM_PIN_REPLAY=prime
+# Many short submissions benefit from recycling their command buffers on the submit thread.
+env	DM_VK_X_NOPRERESET=1
+env	DM_ANDROID_DEFER_REPORTS=1
+
+benchmark	countdown v196608 45 Start capture after the first number appears in Daily Training's Continuous Countdown Test.

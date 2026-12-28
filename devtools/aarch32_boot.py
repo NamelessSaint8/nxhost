@@ -81,6 +81,9 @@ def build(args, staging):
 
     if android:
         profiles = android.game.dir.parent
+        for name_in_pack, path in datapack.matching_cheat_files(None, exefs / 'main', android.game.dir).items():
+            (data / name_in_pack).parent.mkdir(exist_ok=True)
+            shutil.copyfile(path, data / name_in_pack)
     else:
         profiles = out / 'boot-profile'
         profile = profiles / title
@@ -97,21 +100,28 @@ def build(args, staging):
                     '--ndk', args.ndk, '--out', host, '--lib', '--jobs', str(args.jobs),
                     '--aarch32-dynarmic', args.dynarmic, *release_flags], env=env, check=True)
     apk = staging / 'AArch32Boot.apk'
+    icon = []
+    if (source := extracted / 'icon.jpg').is_file():
+        from PIL import Image
+        Image.open(source).convert('RGB').resize((256, 256), Image.LANCZOS).save(staging / 'icon.png')
+        icon = ['--icon', staging / 'icon.png']
     label = name if android else f'{name} AArch32 Boot Test'
     version = android.game.get('package') if android else 'v0'
     display = android.game.builds()[version]['display'] if android else nacp.version(control) or '1.0'
     subprocess.run([sys.executable, DM / 'android/apk/mkapk.py', host / 'libdmhost.so', apk,
                     signing_key(), '--package', package, '--label', label, '--version-name', display,
                     '--version-code', str(nsp.vnum(version) + 1), '--lib', 'dmhost',
-                    *(['--landscape'] if not android or android.landscape else []), *release_flags], check=True)
+                    *(['--landscape'] if not android or android.landscape else []), *icon, *release_flags], check=True)
     notices = args.dynarmic / 'share/licenses/dynarmic'
     if notices.is_dir():
         shutil.copytree(notices, staging / 'dynarmic-notices')
     (data / 'env.txt').write_text(''.join(f'{setting}\n' for setting in settings), encoding='utf-8')
     if android and android.settings:
         (data / 'settings.txt').write_text(''.join(f'{key}={value}\n' for key, value in android.settings.items()), encoding='utf-8')
-    manifest = {'package': package, 'title_id': title, 'version': version,
-                'status': android.status if android else 'aarch32-boot-test'}
+    files = [path for path in data.rglob('*') if path.is_file()]
+    manifest = {'package': package, 'title_id': title, 'name': label, 'version': version, 'display': display,
+                'requires': android.requires if android else [], 'files': len(files), 'bytes': sum(path.stat().st_size for path in files),
+                'status': android.status if android else 'aarch32-boot-test'}   # what `porter install` reads
     (data / 'nx2a-data.json').write_text(json.dumps(manifest) + '\n', encoding='utf-8')
     artifacts = out / 'artifacts'
     nsp.swap_in(staging, artifacts)

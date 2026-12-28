@@ -7,6 +7,8 @@
 #include <time.h>
 
 HLE_FORCE("_ZN2nn6socket10InitializeERKNS0_6ConfigE", "connects to the bsd socket service; offline, creates no session (cut)", Result, h_socket_Initialize, const void *cfg) { (void)cfg; return RES_OK; }
+// SDK 21 (Star Fox) inlines nn::socket::Initialize(const Config &) into the game, and the service connection is this call
+HLE_FORCE("_ZN2nn6socket8internal10InitializeEi", "connects to the bsd socket service; offline, creates no session (cut)", Result, h_socket_InitializeInternal, int n) { (void)n; return RES_OK; }
 HLE_FORCE("_ZN2nn4nifm10InitializeEv", "connects to the nifm network management service; offline (cut)", Result, h_nifm_Initialize, void) { return RES_OK; }
 #ifdef DM_AARCH32_BOOT
 uint32_t dm_a32_socket_initialize(const void *host_config) { return h_socket_Initialize(host_config); }
@@ -41,7 +43,17 @@ HLE_FORCE("nnsslFinalize", "pairs with nnsslInitialize (cut)", Result, h_ssl_Fin
 // Not cut: Inet* / nnsocketInet* byte order and address text conversion (pure computation).
 #define SK_ENETDOWN 50                  // Horizon sockets use FreeBSD error codes
 static __thread int t_skerr = SK_ENETDOWN;
-static int sk_fail(void) { t_skerr = SK_ENETDOWN; return -1; }
+// nn::socket's last error is the C library's errno on hardware (SDK 21's GetLastError, sdk+0x189570, reads __errno_location), and the SDK's own socket calls
+// set it when they fail. libuv's loopback socketpair stand-in in Star Fox (main+0xbe32700) returns -errno after socket() fails: with errno left at 0 it
+// reported success, its async pipe kept two uninitialised stack words, and the SDK's poll() refused them with EFAULT, which libuv aborts on
+static int sk_error(int error) {
+    static int *(*_Atomic loc)(void);
+    int *(*f)(void) = atomic_load(&loc);
+    if (!f) atomic_store(&loc, f = (int *(*)(void))guest_sym("__errno_location"));   // none (no C library in the loaded modules): the host's copy only
+    if (f) *f() = error;
+    t_skerr = error; return -1;
+}
+static int sk_fail(void) { return sk_error(SK_ENETDOWN); }
 #define SKF(m, cname, ...) HLE_FORCE(m, "bsd socket service (cut): returns -1/ENETDOWN", int, cname, __VA_ARGS__)
 // Poll / Select with nothing to wait on: the host creates no socket, so a game's descriptors are all -1, or it passes none. POSIX and Horizon's bsd service ignore negative
 // descriptors and wait out the timeout, returning 0. Failing at once made Dark Souls Remastered's network thread ("NexusRevolution Socket", main+0x92c7c4) spin a core at 100%
@@ -56,11 +68,15 @@ typedef struct { int32_t fd; int16_t events, revents; } sk_pollfd;
 // descriptors, starting at zero, never host file descriptors.
 enum { SK_EFD_MAX = 64, SK_EBADF = 9, SK_EAGAIN = 35, SK_EINVAL = 22,
        SK_EFD_SEMAPHORE = 1, SK_EFD_NONBLOCK = 2, SK_EFD_CLOEXEC = 4,
-       SK_POLLIN = 1, SK_POLLOUT = 4, SK_POLLNVAL = 0x20, SK_POLLRDNORM = 0x40 };
-static struct { uint64_t count, generation; int used, flags; } g_efd[SK_EFD_MAX];
+       SK_POLLIN = 1, SK_POLLOUT = 4, SK_POLLHUP = 0x10, SK_POLLNVAL = 0x20, SK_POLLRDNORM = 0x40 };
+// Loopback TCP works offline, as the bsd service gives it to a game without a network: libuv builds its wakeup pipes from a pair over 127.0.0.1
+// (socket twice, bind to port 0, listen, getsockname, connect, accept; Star Fox main+0xbe32700). Those descriptors share this table: count is the
+// bytes waiting in rx, peer the other end (-2 never connected, -1 closed: end of file), listener the socket a connection waits on until accepted.
+// Whatever would leave the device still fails with ENETDOWN, at socket (not TCP) or at connect.
+enum { SK_EVENT, SK_STREAM, SK_LISTEN, SK_RX = 512, SK_EPIPE = 32, SK_EISCONN = 56, SK_ENOTCONN = 57, SK_ECONNREFUSED = 61, SK_EADDRINUSE = 48, SK_NONBLOCK_TYPE = 0x20000000 };
+static struct { uint64_t count, generation; int used, flags, kind, peer, listener; uint16_t port; uint8_t rx[SK_RX]; } g_efd[SK_EFD_MAX];
 static pthread_mutex_t g_efd_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_efd_cv = PTHREAD_COND_INITIALIZER;
-static int sk_error(int error) { t_skerr = error; return -1; }
 static int efd_valid(int fd) { return fd >= 0 && fd < SK_EFD_MAX && g_efd[fd].used; } // mutex held
 static void efd_wait(int64_t ns) { // mutex held; recheck the guest clock after every wake
     if (dm_detclock_enabled() && ns > 1000000) ns = 1000000;
@@ -73,22 +89,33 @@ static void efd_wait(int64_t ns) { // mutex held; recheck the guest clock after 
     pthread_cond_timedwait(&g_efd_cv, &g_efd_mu, &until);
     dm_thread_native_wait(0);
 }
+static int sk_slot(int kind, int flags) { // mutex held; -1 when the table is full
+    for (int fd = 0; fd < SK_EFD_MAX; fd++) if (!g_efd[fd].used) {
+        g_efd[fd].used = 1; g_efd[fd].count = 0; g_efd[fd].flags = flags; g_efd[fd].kind = kind; g_efd[fd].peer = -2; g_efd[fd].listener = -1; g_efd[fd].port = 0;
+        if (!++g_efd[fd].generation) ++g_efd[fd].generation;
+        return fd;
+    }
+    return -1;
+}
+static int sk_bound(uint16_t port) { for (int i = 0; port && i < SK_EFD_MAX; i++) if (g_efd[i].used && g_efd[i].port == port) return i; return -1; } // mutex held
+static int sk_pending(int l) { for (int i = 0; i < SK_EFD_MAX; i++) if (g_efd[i].used && g_efd[i].listener == l) return i; return -1; } // mutex held
+static void sk_drop(int fd) { // mutex held: the other end reads end of file; a listener's connections not yet accepted close with it
+    g_efd[fd].used = 0;
+    if (g_efd[fd].kind == SK_STREAM && g_efd[fd].peer >= 0) g_efd[g_efd[fd].peer].peer = -1;
+    for (int c; g_efd[fd].kind == SK_LISTEN && (c = sk_pending(fd)) >= 0;) sk_drop(c);
+}
 static int efd_create(uint64_t value, int flags) {
     if ((flags & ~7) || value == UINT64_MAX) return sk_error(SK_EINVAL);
     dm_host_mutex_lock(&g_efd_mu);
-    for (int fd = 0; fd < SK_EFD_MAX; fd++) if (!g_efd[fd].used) {
-        g_efd[fd].used = 1; g_efd[fd].count = value; g_efd[fd].flags = flags;
-        if (!++g_efd[fd].generation) ++g_efd[fd].generation;
-        pthread_mutex_unlock(&g_efd_mu);
-        return fd;
-    }
+    int fd = sk_slot(SK_EVENT, flags);
+    if (fd >= 0) g_efd[fd].count = value;
     pthread_mutex_unlock(&g_efd_mu);
-    return sk_error(24); // EMFILE
+    return fd >= 0 ? fd : sk_error(24); // EMFILE
 }
 static int efd_close(int fd) {
     dm_host_mutex_lock(&g_efd_mu);
     int valid = efd_valid(fd);
-    if (valid) { g_efd[fd].used = 0; pthread_cond_broadcast(&g_efd_cv); }
+    if (valid) { sk_drop(fd); pthread_cond_broadcast(&g_efd_cv); }
     pthread_mutex_unlock(&g_efd_mu);
     return valid ? 0 : sk_fail(); // retain the offline answer for other socket descriptors
 }
@@ -99,7 +126,7 @@ static int efd_transfer(int fd, uint64_t *value, int writing) {
     uint64_t generation = efd_valid(fd) ? g_efd[fd].generation : 0;
     int result = -1;
     for (;;) {
-        if (!generation || !efd_valid(fd) || g_efd[fd].generation != generation) { sk_error(SK_EBADF); break; }
+        if (!generation || !efd_valid(fd) || g_efd[fd].generation != generation || g_efd[fd].kind != SK_EVENT) { sk_error(SK_EBADF); break; }
         uint64_t count = g_efd[fd].count;
         if (writing ? *value <= UINT64_MAX - 1 - count : count != 0) {
             if (writing) g_efd[fd].count += *value;
@@ -134,9 +161,14 @@ int dm_sk_poll(void *fds, uint64_t n, int ms) {   // also hle_offline.c's plain 
             int fd = p[i].fd; p[i].revents = 0;
             if (fd < 0) continue;
             if (!efd_valid(fd) || g_efd[fd].generation != generations[fd]) p[i].revents = SK_POLLNVAL;
-            else {
+            else if (g_efd[fd].kind == SK_EVENT) {
                 if (g_efd[fd].count) p[i].revents |= p[i].events & (SK_POLLIN | SK_POLLRDNORM);
                 if (g_efd[fd].count < UINT64_MAX - 1) p[i].revents |= p[i].events & SK_POLLOUT;
+            } else {
+                int peer = g_efd[fd].peer;
+                if (g_efd[fd].kind == SK_LISTEN ? sk_pending(fd) >= 0 : g_efd[fd].count || peer == -1) p[i].revents |= p[i].events & (SK_POLLIN | SK_POLLRDNORM);
+                if (peer >= 0 && g_efd[peer].count < SK_RX) p[i].revents |= p[i].events & SK_POLLOUT;
+                if (peer == -1) p[i].revents |= SK_POLLHUP;
             }
             if (p[i].revents) ready++;
         }
@@ -173,17 +205,106 @@ int dm_sk_select(int nfds, uint64_t *r, uint64_t *w, uint64_t *e, const int64_t 
     }
     return result;
 }
-SKF("_ZN2nn6socket6SocketENS0_6FamilyENS0_4TypeENS0_8ProtocolE", h_sk_Socket, int a, int b, int c) { (void)a; (void)b; (void)c; return sk_fail(); }
-SKF("_ZN2nn6socket4BindEiPKNS0_8SockAddrEj", h_sk_Bind, int s, const void *a, unsigned n) { (void)s; (void)a; (void)n; return sk_fail(); }
-SKF("_ZN2nn6socket7ConnectEiPKNS0_8SockAddrEj", h_sk_Connect, int s, const void *a, unsigned n) { (void)s; (void)a; (void)n; return sk_fail(); }
-SKF("_ZN2nn6socket6ListenEii", h_sk_Listen, int s, int n) { (void)s; (void)n; return sk_fail(); }
-SKF("_ZN2nn6socket6AcceptEiPNS0_8SockAddrEPj", h_sk_Accept, int s, void *a, unsigned *n) { (void)s; (void)a; (void)n; return sk_fail(); }
+// Horizon's sockaddr_in: length, family 2, then port and address in network byte order. 127.0.0.1 and 0.0.0.0 are this device
+static int sk_local(const uint8_t *a, unsigned n) { return a && n >= 8 && a[1] == 2 && ((a[4] == 127 && !a[5] && !a[6] && a[7] == 1) || !(a[4] | a[5] | a[6] | a[7])); }
+static void sk_addr(void *a, unsigned *n, uint16_t port) {
+    if (!a || !n || *n < 16) return;
+    uint8_t *b = a; memset(b, 0, 16); b[0] = 16; b[1] = 2; b[2] = (uint8_t)(port >> 8); b[3] = (uint8_t)port; b[4] = 127; b[7] = 1; *n = 16;
+}
+HLE_FORCE("_ZN2nn6socket6SocketENS0_6FamilyENS0_4TypeENS0_8ProtocolE", "TCP for loopback; other sockets return -1/ENETDOWN", int, h_sk_Socket, int a, int b, int c) {
+    (void)c;
+    if (a != 2 || (b & 0xffff) != 1) return sk_fail();   // AF_INET, SOCK_STREAM; the type's upper bits are the NonBlock / CloExec flags
+    dm_host_mutex_lock(&g_efd_mu); int fd = sk_slot(SK_STREAM, b & SK_NONBLOCK_TYPE ? SK_EFD_NONBLOCK : 0); pthread_mutex_unlock(&g_efd_mu);
+    return fd >= 0 ? fd : sk_error(24);
+}
+HLE_FORCE("_ZN2nn6socket4BindEiPKNS0_8SockAddrEj", "binds TCP to loopback (port 0: a free one); other addresses return -1/ENETDOWN", int, h_sk_Bind, int s, const void *a, unsigned n) {
+    if (!sk_local(a, n)) return sk_fail();
+    uint16_t port = (uint16_t)(((const uint8_t *)a)[2] << 8 | ((const uint8_t *)a)[3]);
+    dm_host_mutex_lock(&g_efd_mu);
+    int e = !efd_valid(s) ? SK_ENETDOWN : g_efd[s].kind != SK_STREAM || g_efd[s].peer != -2 || g_efd[s].port ? SK_EINVAL : sk_bound(port) >= 0 ? SK_EADDRINUSE : 0;
+    if (!e && !port) for (port = 49152; sk_bound(port) >= 0; port++) {}
+    if (!e) g_efd[s].port = port;
+    pthread_mutex_unlock(&g_efd_mu);
+    return e ? sk_error(e) : 0;
+}
+HLE_FORCE("_ZN2nn6socket6ListenEii", "listens on a bound loopback TCP socket", int, h_sk_Listen, int s, int n) {
+    (void)n;   // shortcut: no backlog limit, and an unbound socket is refused rather than given a port
+    dm_host_mutex_lock(&g_efd_mu);
+    int e = !efd_valid(s) ? SK_ENETDOWN : g_efd[s].kind == SK_EVENT || g_efd[s].peer != -2 || !g_efd[s].port ? SK_EINVAL : 0;
+    if (!e) g_efd[s].kind = SK_LISTEN;
+    pthread_mutex_unlock(&g_efd_mu);
+    return e ? sk_error(e) : 0;
+}
+HLE_FORCE("_ZN2nn6socket7ConnectEiPKNS0_8SockAddrEj", "connects TCP to a loopback listener at once; other addresses return -1/ENETDOWN", int, h_sk_Connect, int s, const void *a, unsigned n) {
+    if (!sk_local(a, n)) return sk_fail();
+    dm_host_mutex_lock(&g_efd_mu);
+    int e = !efd_valid(s) ? SK_ENETDOWN : g_efd[s].kind != SK_STREAM ? SK_EINVAL : g_efd[s].peer != -2 ? SK_EISCONN : 0, c = -1;
+    int l = e ? -1 : sk_bound((uint16_t)(((const uint8_t *)a)[2] << 8 | ((const uint8_t *)a)[3]));
+    if (!e && (l < 0 || g_efd[l].kind != SK_LISTEN || (c = sk_slot(SK_STREAM, 0)) < 0)) e = SK_ECONNREFUSED;
+    if (!e) { g_efd[c].peer = s; g_efd[c].listener = l; g_efd[s].peer = c; pthread_cond_broadcast(&g_efd_cv); }
+    pthread_mutex_unlock(&g_efd_mu);
+    return e ? sk_error(e) : 0;
+}
+HLE_FORCE("_ZN2nn6socket6AcceptEiPNS0_8SockAddrEPj", "takes a loopback connection off a listener", int, h_sk_Accept, int s, void *a, unsigned *n) {
+    dm_host_mutex_lock(&g_efd_mu);
+    uint64_t gen = efd_valid(s) ? g_efd[s].generation : 0; int c = -1, e = gen ? 0 : SK_ENETDOWN;
+    while (!e) {
+        if (!efd_valid(s) || g_efd[s].generation != gen) e = SK_EBADF;
+        else if (g_efd[s].kind != SK_LISTEN) e = SK_EINVAL;
+        else if ((c = sk_pending(s)) >= 0) { g_efd[c].listener = -1; break; }
+        else if (g_efd[s].flags & SK_EFD_NONBLOCK) e = SK_EAGAIN;
+        else efd_wait(100000000);
+    }
+    pthread_mutex_unlock(&g_efd_mu);
+    if (e) return sk_error(e);
+    sk_addr(a, n, 0);
+    return c;
+}
+// Read / Write on a loopback TCP descriptor: as many bytes as are waiting or fit, end of file once the other end closed
+static long sk_stream_io(int s, void *b, unsigned long n, int writing) {
+    dm_host_mutex_lock(&g_efd_mu);
+    uint64_t gen = efd_valid(s) && g_efd[s].kind == SK_STREAM ? g_efd[s].generation : 0; long r = -1; int e = gen ? 0 : SK_ENETDOWN;
+    while (!e) {
+        if (!efd_valid(s) || g_efd[s].generation != gen) { e = SK_EBADF; break; }
+        int p = g_efd[s].peer, k;
+        if (writing && p < 0) { e = p == -1 ? SK_EPIPE : SK_ENOTCONN; break; }
+        if (!writing && p == -2) { e = SK_ENOTCONN; break; }
+        if (writing && (g_efd[p].count < SK_RX || !n)) {
+            k = (int)(n < SK_RX - g_efd[p].count ? n : SK_RX - g_efd[p].count);
+            memcpy(g_efd[p].rx + g_efd[p].count, b, (size_t)k); g_efd[p].count += (uint64_t)k; r = k; break;
+        }
+        if (!writing && (g_efd[s].count || !n || p == -1)) {
+            k = (int)(n < g_efd[s].count ? n : g_efd[s].count);
+            memcpy(b, g_efd[s].rx, (size_t)k); memmove(g_efd[s].rx, g_efd[s].rx + k, g_efd[s].count - (uint64_t)k); g_efd[s].count -= (uint64_t)k; r = k; break;
+        }
+        if (g_efd[s].flags & SK_EFD_NONBLOCK) e = SK_EAGAIN;
+        else efd_wait(100000000);
+    }
+    if (r >= 0) pthread_cond_broadcast(&g_efd_cv);
+    pthread_mutex_unlock(&g_efd_mu);
+    return e ? sk_error(e) : r;
+}
 HLE_FORCE("_ZN2nn6socket5CloseEi", "closes local event descriptors; other sockets remain offline", int, h_sk_Close, int s) { return efd_close(s); }
 SKF("_ZN2nn6socket11GetPeerNameEiPNS0_8SockAddrEPj", h_sk_GetPeerName, int s, void *a, unsigned *n) { (void)s; (void)a; (void)n; return sk_fail(); }
-SKF("_ZN2nn6socket11GetSockNameEiPNS0_8SockAddrEPj", h_sk_GetSockName, int s, void *a, unsigned *n) { (void)s; (void)a; (void)n; return sk_fail(); }
+HLE_FORCE("_ZN2nn6socket11GetSockNameEiPNS0_8SockAddrEPj", "a loopback TCP socket's address; others return -1/ENETDOWN", int, h_sk_GetSockName, int s, void *a, unsigned *n) {
+    dm_host_mutex_lock(&g_efd_mu);
+    int ok = efd_valid(s) && g_efd[s].kind != SK_EVENT; uint16_t port = ok ? g_efd[s].port : 0;
+    pthread_mutex_unlock(&g_efd_mu);
+    if (!ok) return sk_fail();
+    if (!a || !n || *n < 16) return sk_error(SK_EINVAL);
+    sk_addr(a, n, port);
+    return 0;
+}
 SKF("_ZN2nn6socket10GetSockOptEiNS0_5LevelENS0_6OptionEPvPj", h_sk_GetSockOpt, int s, int l, int o, void *v, unsigned *n) { (void)s; (void)l; (void)o; (void)v; (void)n; return sk_fail(); }
 SKF("_ZN2nn6socket10SetSockOptEiNS0_5LevelENS0_6OptionEPKvj", h_sk_SetSockOpt, int s, int l, int o, const void *v, unsigned n) { (void)s; (void)l; (void)o; (void)v; (void)n; return sk_fail(); }
 SKF("_ZN2nn6socket5FcntlEiNS0_12FcntlCommandEz", h_sk_Fcntl, int s, int c) { (void)s; (void)c; return sk_fail(); }
+// SDK 21 overloads Star Fox imports: plain sockaddr, the ShutdownMethod enum, Read / Write and a name lookup without options; SetAllocator keeps nothing, as no session is created
+SKF("_ZN2nn6socket11GetPeerNameEiP8sockaddrPj", h_sk_GetPeerName21, int s, void *a, unsigned *n) { (void)s; (void)a; (void)n; return sk_fail(); }
+SKF("_ZN2nn6socket8ShutdownEiNS0_14ShutdownMethodE", h_sk_Shutdown21, int s, int how) { (void)s; (void)how; return sk_fail(); }
+HLE_FORCE("_ZN2nn6socket4ReadEiPvm", "reads loopback TCP; other descriptors return -1/ENETDOWN", long, h_sk_Read, int s, void *b, unsigned long n) { return sk_stream_io(s, b, n, 0); }
+HLE_FORCE("_ZN2nn6socket5WriteEiPKvm", "writes loopback TCP; other descriptors return -1/ENETDOWN", long, h_sk_Write, int s, const void *b, unsigned long n) { return sk_stream_io(s, (void *)b, n, 1); }
+HLE_FORCE("_ZN2nn6socket16GetHostEntByNameEPKc", "name resolution (cut): NULL", void *, h_sk_GetHostEnt21, const char *n) { (void)n; t_skerr = SK_ENETDOWN; return NULL; }
+HLE_FORCE("_ZN2nn6socket12SetAllocatorEPNS_14MemoryResourceE", "socket library allocator; no session is created, ignored", void, h_sk_SetAlloc, void *r) { (void)r; }
 HLE_FORCE("_ZN2nn6socket4PollEPNS0_6PollFdEmi", "waits for local event descriptors or an empty timeout", int, h_sk_Poll, void *f, unsigned long n, int t) { return dm_sk_poll(f, n, t); }
 HLE_FORCE("_ZN2nn6socket6SelectEiPNS0_5FdSetES2_S2_PNS0_7TimeValE", "waits for local event descriptors and returns ready sets", int, h_sk_Select, int n, void *r, void *w, void *e, void *t) { return dm_sk_select(n, r, w, e, t); }
 HLE_FORCE("_ZN2nn6socket7EventFdEmNS0_12EventFdFlagsE", "local wakeup counter, available offline", int, h_sk_EventFd, unsigned long v, int f) { return efd_create(v, f); }

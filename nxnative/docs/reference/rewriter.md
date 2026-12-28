@@ -56,6 +56,14 @@ To enroll a cut for any game's own module:
 - **Found on:** [Fire Emblem Engage](../../dm/games/0100A6301214E000/README.md) `main`: 7 jump tables (beside 1 call and 1 `sp` write).
 - **Check:** [Super Mario Bros. Wonder](../../dm/games/010015100B514000/README.md)'s output stays byte-identical.
 
+### Offset jump tables with instructions scheduled around the guard
+
+- **Symptom:** `AssertionError: jump table 7a352c` while rewriting Resident Evil 6 1.0.2.
+- **Cause:** The compiler schedules stores between `cmp w18, #3` and `b.hi`, then prepares case arguments between the table load and `br x18`. The compare falls outside the existing search immediately before the branch.
+- **Fix:** After the existing recognizers fail, `jump_offsets` searches for the bounds check immediately before `ldrsw`. It requires an uninterrupted guarded path with intact flags, index and branch target. It verifies the decoded targets and rejects known entries that bypass the check.
+- **Found on:** [Resident Evil 6](../../dm/games/01002A000CD48000/README.md) 1.0.2. The dispatch at `main+0x7a352c` reads four entries from `main+0x216e040`.
+- **Check:** `test_jump_copies.py` covers the four targets and rejects an intervening flag write, register clobbers and a branch that bypasses the guard.
+
 ### Offset jump tables with the bounds check on another register
 
 - **Symptom:** `jump table <addr>` assertion in `patch_nso.py`, in a `subsdk`.

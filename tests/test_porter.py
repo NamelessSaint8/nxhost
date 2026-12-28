@@ -605,8 +605,8 @@ class FpsLocker(unittest.TestCase):   # porter/fpslocker.py: FPSLocker-Warehouse
         import hashlib
         from types import SimpleNamespace
         from unittest import mock
-        port = pipeline.Port.__new__(pipeline.Port); said = []
-        port.env, port.o, port.aw, port.game, port.package = {}, SimpleNamespace(fps60=True), aw, aw, 'com.example.game'
+        port = pipeline.Port(pipeline.Options(folder=aw, fps60=True)); said = []
+        port.env, port.aw, port.game, port.package = {}, aw, aw, 'com.example.game'
         port.g = SimpleNamespace(id=self.TID, get=lambda k, d=None: d)
         fetch = mock.Mock(side_effect=got) if isinstance(got, Exception) else mock.Mock(return_value=got)
         with mock.patch.object(pipeline.fpslocker, 'nso_image', return_value=(b'', self.BID)), mock.patch.object(pipeline.fpslocker, 'fetch', fetch), \

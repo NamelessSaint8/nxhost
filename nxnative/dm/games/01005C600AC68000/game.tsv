@@ -1,0 +1,43 @@
+# Game profile of Valkyria Chronicles 4 (Switch, 1.0.0 = v0, the only version). Brought up on Android
+# Format: see dm/games/README.md
+# SEGA's own engine on SDK 4.5.0, NVN. Files are in CRI CPK archives; the shaders are 6,712 gzip-compressed BNSH files in FENRIR_SHADER_NEW_NX64_.HSG
+
+# ---- Identity ----
+title_id	01005C600AC68000
+program_id	01005C600AC68000
+
+# ---- App ----
+name	Valkyria Chronicles 4
+ipa	ValkyriaChronicles4.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v0	1.0.0	main=3758602aa47add37a4a44b2ec770adce	subsdk0=73f98f5f7a34d4c520bda7c1a19cd9bd	sdk=d95547528dcd684e2813ec83d338a472
+package	v0
+shader_versions	v0
+
+# ---- Files ----
+# every module main imports from
+modules	main subsdk0 sdk
+romfs_marker	FEN_0000.CPK
+zip_store	.cpk:.metallib
+
+# ---- Memory ----
+# main sets a heap of at most the pool − 64 MB: a 3328 MB heap region
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 0 MB of system resource: IsVirtualAddressMemoryEnabled is false, as on Horizon (Big Brain Academy: Brain vs. Brain sets a heap only then)
+sys_resource	0x0
+
+# ---- Shader split ----
+shader_groups	/=romfs
+shader_note	Valkyria Chronicles 4 shaders
+
+# ---- Frame rate ----
+# 30 fps with a fixed step on the Switch; the frame step stubs of patches.py hand the game the vsyncs each frame really takes, so its speed is right at any rate
+fps_target	60
+# Three late frames in a row would hold the next ones at 30 fps until a trial at 60. Running and turning in the first battle, a frame's work often takes a little over a vsync and the next one catches up:
+# with the holds 47.6 fps and 298 frames shown for two vsyncs in 24 s, without them 60.0 and none (Legion Y700, 2026-12-27). The pause menu's 30 still holds an even 30
+fps_hold	off

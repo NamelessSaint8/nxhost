@@ -51,6 +51,8 @@ static class SwshXlate
         public int[] QueryAmpereComputeC0Layout() => _job["nvn2_cs"] is JsonArray l ? l.Select(v => (int)v).ToArray() : null;
         public int[] QueryAmpereStageBuffers() => _job["nvn2_stage"] is JsonArray l ? l.Select(v => (int)v).ToArray() : null;
         public bool QueryAmpereAttributeBridge() => _job["ampere_attribute_bridge"] is JsonNode n && (bool)n;
+        public bool QueryUboHandles() => _job["ubo_handles"] is JsonNode n && (bool)n;
+        public bool QueryUboTexelBuffers() => _job["ubo_texel_buffers"] is JsonNode n && (bool)n;
         public uint ConstantBuffer1Read(int offset) { if (offset >= 0 && offset + 4 <= _c1.Length) return BitConverter.ToUInt32(_c1, offset); Notes.Add($"c1 read out of bounds +{offset:X} (c1 length {_c1.Length})"); return 0; }
         // All resources go into set 0, each with a distinct binding number (spirv-cross emits them as one argument buffer); the translator's convention of giving the buffer of constant segment number index binding = index+1 is not relied on
         // The translator's own messages (a bindless read it resolved, or could not and removed, its result 0; an invalid encoding) go into the notes, marked, which dmsh_build.py counts apart
@@ -203,6 +205,10 @@ static class SwshXlate
                 var acc = new Accessor(code, job);
                 // Job debug = false: turn off DebugMode (DebugMode skips the AST optimizer and the output is full of temporaries; semantics unchanged)
                 var flags = TranslationFlags.MetalImageAtomics | (job["debug"] is JsonNode dbg && !(bool)dbg ? 0 : TranslationFlags.DebugMode) | ((string)job["stage"] == "cs" ? TranslationFlags.Compute : 0) | ((string)job["arch"] == "sm86" ? TranslationFlags.Ampere : 0);
+                if (job["uniform_image_handles"] is JsonNode uniformImages && (bool)uniformImages)
+                {
+                    flags |= TranslationFlags.UniformImageHandles;
+                }
                 var ctx = Translator.CreateContext(0, acc, new TranslationOptions(TargetLanguage.Spirv, TargetApi.Vulkan, flags));
                 bool geometry = job["geometry_topology"] != null;
                 ShaderProgram p = ctx.Translate(geometry);

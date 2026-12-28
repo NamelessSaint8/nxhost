@@ -1,0 +1,8 @@
+# Resident Evil 6 1.0.2, main 061d2a06cd700785e987c42ce2d72231.
+name	kind	pair	note
+Rapid fire	patch-on	Restore normal firing
+Restore normal firing	patch-off	Rapid fire
+Prevent enemy grabs	patch-on	Restore enemy grabs
+Restore enemy grabs	patch-off	Prevent enemy grabs
+Infinite health	freeze		Restores living player characters to their current maximum health.
+Infinite stamina	freeze		Refills player characters' stamina to 800 when it falls below that level.

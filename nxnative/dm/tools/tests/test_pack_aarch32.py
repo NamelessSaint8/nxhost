@@ -19,6 +19,7 @@ def make_nso(payload, ro_offset=0x2000, data_offset=0x3000, bss=0x1800):
         struct.pack_into('<III', header, 0x10 + 0x10 * index, 0x100 + len(body), address, len(segment))
         body.extend(segment)
     struct.pack_into('<I', header, 0x3c, bss)
+    header[0x40:0x50] = payload * 16   # the start of the build ID
     return header + body
 
 
@@ -51,7 +52,7 @@ class PackAArch32(unittest.TestCase):
 
         self.assertEqual(packer.pack(self.exefs, self.output), 15)
         image = self.output.read_bytes()
-        self.assertEqual(packer.HEADER.unpack_from(image), (packer.MAGIC, 2, 15, 0x200000, 2, 44, 0x100000))
+        self.assertEqual(packer.HEADER.unpack_from(image), (packer.MAGIC, 3, 15, 0x200000, 2, 44, 0x100000, b'M' * 16))
         guest_base, payload_at = 0x200000, packer.HEADER.size + 15 * 20
         for module_index, text in enumerate(b'RM38S'):
             for segment_index, (delta, span, perm, contents) in enumerate(

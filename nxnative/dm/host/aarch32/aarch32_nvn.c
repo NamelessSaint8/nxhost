@@ -80,6 +80,13 @@ enum nvn_entry {
     COMMAND_ALPHA_REF, COMMAND_POLYGON_OFFSET_CLAMP, COMMAND_DEPTH_CLAMP,
     COMMAND_BLEND_COLOR, COMMAND_LINE_WIDTH,
     COMMAND_STENCIL_MASK, COMMAND_STENCIL_REF, COMMAND_STENCIL_VALUE_MASK,
+    TEXTURE_GET_TARGET, TEXTURE_VIEW_LAYERS, TEXTURE_VIEW_SWIZZLE,
+    TEXTURE_VIEW_GET_LAYERS, TEXTURE_VIEW_GET_LEVELS, TEXTURE_VIEW_GET_TARGET,
+    WINDOW_GET_PRESENT_INTERVAL, MEMORY_POOL_GET_FLAGS, BUFFER_FLUSH,
+    MULTISAMPLE_DEFAULTS, MULTISAMPLE_ENABLE, MULTISAMPLE_SAMPLES, MULTISAMPLE_ALPHA_TO_COVERAGE,
+    COMMAND_BIND_MULTISAMPLE, COMMAND_CLEAR_TEXTURE, COMMAND_DRAW_ELEMENTS_BASE_VERTEX,
+    COMMAND_CONSERVATIVE_RASTER, COMMAND_RASTERIZER_DISCARD, COMMAND_SAMPLE_MASK,
+    COMMAND_SET_SCISSORS, COMMAND_SET_VIEWPORTS, COMMAND_SET_DEPTH_RANGES,
     ENTRY_COUNT,
 };
 
@@ -287,6 +294,28 @@ static const char *const entry_names[ENTRY_COUNT] = {
     [COMMAND_STENCIL_MASK] = "nvnCommandBufferSetStencilMask",
     [COMMAND_STENCIL_REF] = "nvnCommandBufferSetStencilRef",
     [COMMAND_STENCIL_VALUE_MASK] = "nvnCommandBufferSetStencilValueMask",
+    [TEXTURE_GET_TARGET] = "nvnTextureGetTarget",
+    [TEXTURE_VIEW_LAYERS] = "nvnTextureViewSetLayers",
+    [TEXTURE_VIEW_SWIZZLE] = "nvnTextureViewSetSwizzle",
+    [TEXTURE_VIEW_GET_LAYERS] = "nvnTextureViewGetLayers",
+    [TEXTURE_VIEW_GET_LEVELS] = "nvnTextureViewGetLevels",
+    [TEXTURE_VIEW_GET_TARGET] = "nvnTextureViewGetTarget",
+    [WINDOW_GET_PRESENT_INTERVAL] = "nvnWindowGetPresentInterval",
+    [MEMORY_POOL_GET_FLAGS] = "nvnMemoryPoolGetFlags",
+    [BUFFER_FLUSH] = "nvnBufferFlushMappedRange",
+    [MULTISAMPLE_DEFAULTS] = "nvnMultisampleStateSetDefaults",
+    [MULTISAMPLE_ENABLE] = "nvnMultisampleStateSetMultisampleEnable",
+    [MULTISAMPLE_SAMPLES] = "nvnMultisampleStateSetSamples",
+    [MULTISAMPLE_ALPHA_TO_COVERAGE] = "nvnMultisampleStateSetAlphaToCoverageEnable",
+    [COMMAND_BIND_MULTISAMPLE] = "nvnCommandBufferBindMultisampleState",
+    [COMMAND_CLEAR_TEXTURE] = "nvnCommandBufferClearTexture",
+    [COMMAND_DRAW_ELEMENTS_BASE_VERTEX] = "nvnCommandBufferDrawElementsBaseVertex",
+    [COMMAND_CONSERVATIVE_RASTER] = "nvnCommandBufferSetConservativeRasterEnable",
+    [COMMAND_RASTERIZER_DISCARD] = "nvnCommandBufferSetRasterizerDiscard",
+    [COMMAND_SAMPLE_MASK] = "nvnCommandBufferSetSampleMask",
+    [COMMAND_SET_SCISSORS] = "nvnCommandBufferSetScissors",
+    [COMMAND_SET_VIEWPORTS] = "nvnCommandBufferSetViewports",
+    [COMMAND_SET_DEPTH_RANGES] = "nvnCommandBufferSetDepthRanges",
 };
 
 // Teardown walks this list in reverse dependency order.
@@ -505,21 +534,25 @@ static void finalize_pool(struct dm_a32_nvn *nvn, struct nvn_object *pool)
     pool->live = 0;
 }
 
+// Empties the slots whose texture lies in pool, or every slot when pool is NULL.
+static void clear_texture_descriptors(struct dm_a32_nvn *nvn, struct nvn_object *descriptors, const struct nvn_object *pool)
+{
+    if (!descriptors->texture_storage) return;
+    for (uint32_t i = 0; i < descriptors->descriptor_count; ++i) {
+        struct nvn_object *storage = descriptors->texture_storage[i];
+        if (!storage || (pool && storage != pool)) continue;
+        ((NVNT_nvnTexturePoolRegisterTexture)nvn->native[TEXTURE_POOL_REGISTER])(descriptors->host, (int)i, NULL, NULL);
+        descriptors->texture_storage[i] = NULL;
+        --storage->users;
+    }
+}
+
 static void finalize_descriptor_pool(struct dm_a32_nvn *nvn, struct nvn_object *descriptors)
 {
     if (descriptors->kind == TEXTURE_POOL) {
-        NVNT_nvnTexturePoolRegisterTexture register_texture =
-            (NVNT_nvnTexturePoolRegisterTexture)nvn->native[TEXTURE_POOL_REGISTER];
-        if (descriptors->texture_storage) {
-            for (uint32_t i = 0; i < descriptors->descriptor_count; ++i) {
-                struct nvn_object *storage = descriptors->texture_storage[i];
-                if (!storage) continue;
-                register_texture(descriptors->host, (int)i, NULL, NULL);
-                --storage->users;
-            }
-            free(descriptors->texture_storage);
-            descriptors->texture_storage = NULL;
-        }
+        clear_texture_descriptors(nvn, descriptors, NULL);
+        free(descriptors->texture_storage);
+        descriptors->texture_storage = NULL;
         ((NVNT_nvnTexturePoolFinalize)nvn->native[TEXTURE_POOL_FINALIZE])(descriptors->host);
     } else {
         ((NVNT_nvnSamplerPoolFinalize)nvn->native[SAMPLER_POOL_FINALIZE])(descriptors->host);
@@ -638,13 +671,8 @@ static int command_uses_pool(const struct command_resource *resources, const str
 
 static int has_tracked_pool_users(const struct dm_a32_nvn *nvn, const struct nvn_object *pool)
 {
-    for (const struct nvn_object *object = nvn->objects[TEXTURE_POOL]; object; object = object->next) {
-        if (!object->live) continue;
-        if (object->memory_pool == pool) return 1;
-        if (object->texture_storage)
-            for (uint32_t i = 0; i < object->descriptor_count; ++i)
-                if (object->texture_storage[i] == pool) return 1;
-    }
+    for (const struct nvn_object *object = nvn->objects[TEXTURE_POOL]; object; object = object->next)
+        if (object->live && object->memory_pool == pool) return 1;
     for (const struct nvn_object *object = nvn->objects[SAMPLER_POOL]; object; object = object->next)
         if (object->live && object->memory_pool == pool) return 1;
     for (const struct nvn_object *object = nvn->objects[TEXTURE]; object; object = object->next)
@@ -827,8 +855,8 @@ static int physical_pool_flags(uint32_t flags)
     const uint32_t cpu = flags & cpu_modes, gpu = flags & gpu_modes;
     if (flags & ~(cpu_modes | gpu_modes | compressible | shader_code) || !cpu || (cpu & (cpu - 1)) || !gpu || (gpu & (gpu - 1)))
         return 0;
-    if (flags & shader_code)
-        return !(flags & compressible) && cpu != NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS && gpu != NVN_MEMORY_POOL_FLAGS_GPU_NO_ACCESS;
+    // CPU_NO_ACCESS too: Valkyria Chronicles writes its code before it makes the pool (flags 0x61).
+    if (flags & shader_code) return !(flags & compressible) && gpu != NVN_MEMORY_POOL_FLAGS_GPU_NO_ACCESS;
     // Presentable textures use a physical compressible pool with no CPU access.
     if (flags & compressible)
         return cpu == NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS && gpu == NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
@@ -1264,8 +1292,7 @@ static uint32_t texture_copy_size(const tex_t *texture, const view_t *view, cons
     const unsigned level = view->set_levels ? view->base_level : 0;
     if (level >= 32 || level >= texture->d.levels ||
         (view->set_levels && (!view->nlevels || view->nlevels > texture->d.levels - level)) ||
-        view->set_layers || view->set_format || view->set_target || view->set_swizzle || view->set_dsmode ||
-        texture->d.samples > 1 || texture->d.target == NVN_TEXTURE_TARGET_BUFFER ||
+        view->set_swizzle || view->set_dsmode || texture->d.samples > 1 || texture->d.target == NVN_TEXTURE_TARGET_BUFFER ||
         region->xoffset < 0 || region->yoffset < 0 || region->zoffset < 0 ||
         region->width <= 0 || region->height <= 0 || region->depth <= 0) return 0;
 
@@ -1274,13 +1301,18 @@ static uint32_t texture_copy_size(const tex_t *texture, const view_t *view, cons
     const uint32_t mip_width = mip_dimension(texture->d.width, level);
     const uint32_t mip_height = mip_dimension(texture->d.height, level);
     const uint32_t mip_depth = texture->d.target == NVN_TEXTURE_TARGET_3D
-        ? mip_dimension(texture->d.depth, level) : texture->L.layers;
+        ? mip_dimension(texture->d.depth, level) : view->set_layers ? view->nlayers : texture->L.layers;
+    if (view->set_layers && (view->min_layer >= texture->L.layers ||
+                             view->nlayers > texture->L.layers - view->min_layer)) return 0;
     if (x >= mip_width || width > mip_width - x || y >= mip_height || height > mip_height - y ||
         z >= mip_depth || depth > mip_depth - z) return 0;
 
     int block_width, block_height;
     const int block_bytes = nvn_fmt_bpb(texture->d.format, &block_width, &block_height);
     if (block_bytes <= 0 || block_width <= 0 || block_height <= 0) return 0;
+    int view_width, view_height;   // a view may rename the format, never the size of a texel block
+    if (view->set_format && (nvn_fmt_bpb(view->format, &view_width, &view_height) != block_bytes ||
+                             view_width != block_width || view_height != block_height)) return 0;
     const uint32_t bw = (uint32_t)block_width, bh = (uint32_t)block_height;
     if (x % bw || y % bh || (width % bw && width != mip_width - x) ||
         (height % bh && height != mip_height - y)) return 0;
@@ -1367,6 +1399,50 @@ static int copy_texture_to_texture(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cp
     ((NVNT_nvnCommandBufferCopyTextureToTexture)nvn->native[COMMAND_COPY_TEXTURE_TO_TEXTURE])(
         command->host, source->host, regs[2] ? &views[0] : NULL, &regions[0],
         destination->host, destination_view ? &views[1] : NULL, &regions[1], (int)flags);
+    return 0;
+}
+
+static int clear_texture(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, const uint32_t regs[16])
+{
+    struct nvn_object *command = find_object(nvn, regs[0], COMMAND_BUFFER);
+    struct nvn_object *texture = find_object(nvn, regs[1], TEXTURE);
+    struct nvn_object *storage = live_texture_storage(texture);
+    const uint32_t stack = regs[13];
+    uint8_t args[2][4];
+    float rgba[4];
+    if (!command || !command->live || !command->recording || !storage ||
+        !stack || (stack & 3) || dm_a32_cpu_read(cpu, stack, args, sizeof args)) return -1;
+    const uint32_t color = load_word(args[0]), mask = load_word(args[1]);
+    if (!color || (color & 3) || mask > 0xf || dm_a32_cpu_read(cpu, color, rgba, sizeof rgba)) return -1;
+
+    _Alignas(uint64_t) NVNtextureView view = {0};
+    NVNcopyRegion region;
+    if (!read_texture_copy(cpu, texture->host, regs[2], regs[3], &view, &region) ||
+        retain_command_resource(command, storage)) return -1;
+    ((NVNT_nvnCommandBufferClearTexture)nvn->native[COMMAND_CLEAR_TEXTURE])(
+        command->host, texture->host, regs[2] ? &view : NULL, &region, rgba, (int)mask);
+    return 0;
+}
+
+// SetViewports, SetScissors and SetDepthRanges: (first, count, array of 4, 4 or 2 words each).
+static int set_command_ranges(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, enum nvn_entry entry,
+                              const uint32_t regs[16])
+{
+    enum { RANGE_LIMIT = 16 };
+    const struct nvn_object *command = find_object(nvn, regs[0], COMMAND_BUFFER);
+    const uint32_t first = regs[1], count = regs[2], width = entry == COMMAND_SET_DEPTH_RANGES ? 2 : 4;
+    union { float f[RANGE_LIMIT * 4]; int i[RANGE_LIMIT * 4]; } values;
+    if (!command || !command->live || !command->recording || count > RANGE_LIMIT || first > RANGE_LIMIT - count) return -1;
+    if (!count) return 0;
+    if (!regs[3] || (regs[3] & 3) || dm_a32_cpu_read(cpu, regs[3], &values, count * width * 4)) return -1;
+    void *native = nvn->native[entry];
+    if (entry == COMMAND_SET_SCISSORS) {
+        ((NVNT_nvnCommandBufferSetScissors)native)(command->host, (int)first, (int)count, values.i);
+        return 0;
+    }
+    for (uint32_t i = 0; i < count * width; ++i) if (!isfinite(values.f[i])) return -1;
+    // The two calls share one signature.
+    ((NVNT_nvnCommandBufferSetViewports)native)(command->host, (int)first, (int)count, values.f);
     return 0;
 }
 
@@ -1516,7 +1592,17 @@ static int set_texture_view(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         if (dm_a32_cpu_read(cpu, address, &view, TEXTURE_VIEW_SIZE)) return -1;
         if (entry == TEXTURE_VIEW_FORMAT)
             ((NVNT_nvnTextureViewSetFormat)nvn->native[entry])(&view, (NVNformat)regs[1]);
-        else {
+        else if (entry == TEXTURE_VIEW_LAYERS) {
+            if (regs[1] > UINT16_MAX || regs[2] > UINT16_MAX) return -1;
+            ((NVNT_nvnTextureViewSetLayers)nvn->native[entry])(&view, (int)regs[1], (int)regs[2]);
+        } else if (entry == TEXTURE_VIEW_SWIZZLE) {
+            uint8_t alpha[4];
+            if (!regs[13] || (regs[13] & 3) || dm_a32_cpu_read(cpu, regs[13], alpha, sizeof alpha) ||
+                (regs[1] | regs[2] | regs[3] | load_word(alpha)) > 7) return -1;
+            ((NVNT_nvnTextureViewSetSwizzle)nvn->native[entry])(
+                &view, (NVNtextureSwizzle)regs[1], (NVNtextureSwizzle)regs[2], (NVNtextureSwizzle)regs[3],
+                (NVNtextureSwizzle)load_word(alpha));
+        } else {
             if (regs[1] > NVN_TEXTURE_TARGET_BUFFER) return -1;
             if (entry == TEXTURE_VIEW_TARGET)
                 ((NVNT_nvnTextureViewSetTarget)nvn->native[entry])(&view, (NVNtextureTarget)regs[1]);
@@ -1526,6 +1612,24 @@ static int set_texture_view(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         }
     }
     return dm_a32_cpu_write(cpu, address, &view, TEXTURE_VIEW_SIZE);
+}
+
+static int get_texture_view(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
+                            enum nvn_entry entry, uint32_t regs[16])
+{
+    _Alignas(uint64_t) NVNtextureView view = {0};
+    int32_t first = 0, second = 0;
+    NVNtextureTarget target = 0;
+    if (!regs[0] || (regs[0] & 3) || dm_a32_cpu_read(cpu, regs[0], &view, TEXTURE_VIEW_SIZE)) return -1;
+    const uint32_t outputs[2] = {regs[1], regs[2]};
+    if (entry == TEXTURE_VIEW_GET_TARGET) {
+        regs[0] = ((NVNT_nvnTextureViewGetTarget)nvn->native[entry])(&view, &target) != 0;
+        first = (int32_t)target;
+    } else {   // GetLayers and GetLevels share one signature.
+        regs[0] = ((NVNT_nvnTextureViewGetLayers)nvn->native[entry])(&view, &first, &second) != 0;
+        if (!outputs[1] || (outputs[1] & 3) || dm_a32_cpu_write(cpu, outputs[1], &second, 4)) return -1;
+    }
+    return !outputs[0] || (outputs[0] & 3) || dm_a32_cpu_write(cpu, outputs[0], &first, 4) ? -1 : 0;
 }
 
 static int register_texture_descriptor(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu, const uint32_t regs[16])
@@ -1553,8 +1657,8 @@ static int register_texture_descriptor(struct dm_a32_nvn *nvn, struct dm_a32_cpu
     }
 
     // Vulkan copies the texture and view, including the texture's backing
-    // address. Only the backing pool is retained here. Translated boot uses
-    // synchronous replay, so replaced slots have no queued versions.
+    // address. Only the backing pool is retained here. A queued job keeps its own
+    // version of the slot, and finalizing a pool first drains the queue.
     ((NVNT_nvnTexturePoolRegisterTexture)nvn->native[TEXTURE_POOL_REGISTER])(
         descriptors->host, (int)index, native_texture, view_address ? &view : NULL);
     if (descriptors->texture_storage) {
@@ -1645,6 +1749,7 @@ union render_state {
     NVNblendState blend;
     NVNvertexAttribState attrib;
     NVNvertexStreamState stream;
+    NVNmultisampleState multisample;
 };
 _Static_assert(sizeof(NVNpolygonState) == sizeof(poly_st) && sizeof(NVNcolorState) == sizeof(color_st) &&
                sizeof(NVNchannelMaskState) == sizeof(chmask_st) &&
@@ -1774,6 +1879,19 @@ static int set_render_state(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case VERTEX_ATTRIB_FORMAT:
         ((NVNT_nvnVertexAttribStateSetFormat)native)(&state.attrib, (NVNformat)regs[1], (int32_t)regs[2]);
         break;
+    case MULTISAMPLE_DEFAULTS:
+        ((NVNT_nvnMultisampleStateSetDefaults)native)(&state.multisample);
+        break;
+    case MULTISAMPLE_ENABLE:
+        ((NVNT_nvnMultisampleStateSetMultisampleEnable)native)(&state.multisample, regs[1]);
+        break;
+    case MULTISAMPLE_SAMPLES:
+        if (regs[1] > 16) return -1;
+        ((NVNT_nvnMultisampleStateSetSamples)native)(&state.multisample, (int)regs[1]);
+        break;
+    case MULTISAMPLE_ALPHA_TO_COVERAGE:
+        ((NVNT_nvnMultisampleStateSetAlphaToCoverageEnable)native)(&state.multisample, regs[1]);
+        break;
     case VERTEX_ATTRIB_STREAM:
         ((NVNT_nvnVertexAttribStateSetStreamIndex)native)(&state.attrib, (int32_t)regs[1]);
         break;
@@ -1798,6 +1916,7 @@ static int bind_render_state(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case COMMAND_BIND_CHANNEL_MASK: ((NVNT_nvnCommandBufferBindChannelMaskState)native)(command->host, &state.channels); break;
     case COMMAND_BIND_DEPTH_STENCIL: ((NVNT_nvnCommandBufferBindDepthStencilState)native)(command->host, &state.depth_stencil); break;
     case COMMAND_BIND_BLEND: ((NVNT_nvnCommandBufferBindBlendState)native)(command->host, &state.blend); break;
+    case COMMAND_BIND_MULTISAMPLE: ((NVNT_nvnCommandBufferBindMultisampleState)native)(command->host, &state.multisample); break;
     default: return -1;
     }
     return 0;
@@ -2145,10 +2264,13 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         object->live = 1;
         return 0;
     case MEMORY_POOL_BUILDER_DEVICE:
+        // Before or after SetDefaults, as for the other builders (Valkyria Chronicles sets the device first).
         device = live_object(nvn, regs[1], DEVICE);
-        object = find_object(nvn, regs[0], MEMORY_POOL_BUILDER);
-        if (!device || !object || !object->live) return -1;
+        if (!device) return -1;
+        object = ensure_object(nvn, cpu, regs[0], MEMORY_POOL_BUILDER);
+        if (!object) return -1;
         ((NVNT_nvnMemoryPoolBuilderSetDevice)native)(object->host, device);
+        object->live = 1;
         return 0;
     case MEMORY_POOL_BUILDER_FLAGS:
         object = find_object(nvn, regs[0], MEMORY_POOL_BUILDER);
@@ -2184,6 +2306,9 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         object = find_object(nvn, regs[0], MEMORY_POOL);
         if (!object || !object->live) return -1;
         if (object->users && snapshot_shader_pool(nvn, object)) return -1;
+        // A slot nothing draws with may outlive its texture and the memory: Ni no Kuni frees a pool that slot 8246 still names, on the way to its title.
+        for (struct nvn_object *descriptors = nvn->objects[TEXTURE_POOL]; object->users && descriptors; descriptors = descriptors->next)
+            if (descriptors->live) clear_texture_descriptors(nvn, descriptors, object);
         if (object->users && !has_tracked_pool_users(nvn, object)) {
             for (struct nvn_object *builder = nvn->objects[TEXTURE_BUILDER]; builder; builder = builder->next)
                 if (builder->memory_pool == object) builder->memory_pool = NULL;
@@ -2275,10 +2400,12 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case TEXTURE_GET_FORMAT:
     case TEXTURE_GET_WIDTH:
     case TEXTURE_GET_HEIGHT:
-    case TEXTURE_GET_DEPTH: {
+    case TEXTURE_GET_DEPTH:
+    case TEXTURE_GET_TARGET: {
         const NVNtexture *texture = live_object(nvn, regs[0], TEXTURE);
         if (!texture) return -1;
-        regs[0] = entry == TEXTURE_GET_FORMAT
+        regs[0] = entry == TEXTURE_GET_TARGET ? (uint32_t)((NVNT_nvnTextureGetTarget)native)(texture)
+            : entry == TEXTURE_GET_FORMAT
             ? (uint32_t)((NVNT_nvnTextureGetFormat)native)(texture)
             : (uint32_t)((NVNT_nvnTextureGetLevels)native)(texture);  // The other four getters return int.
         return 0;
@@ -2288,7 +2415,13 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case TEXTURE_VIEW_FORMAT:
     case TEXTURE_VIEW_TARGET:
     case TEXTURE_VIEW_DEPTH_STENCIL:
+    case TEXTURE_VIEW_LAYERS:
+    case TEXTURE_VIEW_SWIZZLE:
         return set_texture_view(nvn, cpu, entry, regs);
+    case TEXTURE_VIEW_GET_LAYERS:
+    case TEXTURE_VIEW_GET_LEVELS:
+    case TEXTURE_VIEW_GET_TARGET:
+        return get_texture_view(nvn, cpu, entry, regs);
     case WINDOW_BUILDER_DEVICE:
         device = live_object(nvn, regs[1], DEVICE);
         if (!device) return -1;
@@ -2334,6 +2467,12 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         NVNwindow *window = live_object(nvn, regs[0], WINDOW);
         if (!window) return -1;
         ((NVNT_nvnWindowSetPresentInterval)native)(window, (int32_t)regs[1]);
+        return 0;
+    }
+    case WINDOW_GET_PRESENT_INTERVAL: {
+        const NVNwindow *window = live_object(nvn, regs[0], WINDOW);
+        if (!window) return -1;
+        regs[0] = (uint32_t)((NVNT_nvnWindowGetPresentInterval)native)(window);
         return 0;
     }
     case WINDOW_ACQUIRE:
@@ -2391,6 +2530,11 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case VERTEX_STREAM_STRIDE:
     case VERTEX_STREAM_DIVISOR:
         return set_render_state(nvn, cpu, entry, regs, sizeof(uint64_t));
+    case MULTISAMPLE_DEFAULTS:
+    case MULTISAMPLE_ENABLE:
+    case MULTISAMPLE_SAMPLES:
+    case MULTISAMPLE_ALPHA_TO_COVERAGE:
+        return set_render_state(nvn, cpu, entry, regs, sizeof(ms_st));   // the game's own is 24 bytes
     case VERTEX_STREAM_GET_STRIDE:
     case VERTEX_STREAM_GET_DIVISOR: {
         NVNvertexStreamState state;
@@ -2456,6 +2600,18 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
             offset < 0 || (uint32_t)offset > pool->storage.size || regs[2] > pool->storage.size - (uint32_t)offset)
             return -1;
         ((NVNT_nvnMemoryPoolFlushMappedRange)native)(pool->host, offset, regs[2]);
+        return 0;
+    }
+    case MEMORY_POOL_GET_FLAGS: {
+        const struct nvn_object *pool = find_object(nvn, regs[0], MEMORY_POOL);
+        if (!pool || !pool->live) return -1;
+        regs[0] = pool->storage.flags;   // as the game set them, not the host's own pool
+        return 0;
+    }
+    case BUFFER_FLUSH: {
+        const NVNbuffer *buffer = live_object(nvn, regs[0], BUFFER);
+        if (!buffer) return -1;
+        ((NVNT_nvnBufferFlushMappedRange)native)(buffer, (int32_t)regs[1], regs[2]);
         return 0;
     }
     case PROGRAM_INITIALIZE:
@@ -2574,6 +2730,8 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         return copy_buffer_to_texture(nvn, cpu, regs);
     case COMMAND_COPY_TEXTURE_TO_TEXTURE:
         return copy_texture_to_texture(nvn, cpu, regs);
+    case COMMAND_CLEAR_TEXTURE:
+        return clear_texture(nvn, cpu, regs);
     case COMMAND_SET_RENDER_TARGETS:
         return set_render_targets(nvn, cpu, regs);
     case COMMAND_BIND_PROGRAM: {
@@ -2592,6 +2750,8 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
     case COMMAND_BIND_DEPTH_STENCIL:
     case COMMAND_BIND_BLEND:
         return bind_render_state(nvn, cpu, entry, regs, 8);
+    case COMMAND_BIND_MULTISAMPLE:
+        return bind_render_state(nvn, cpu, entry, regs, sizeof(ms_st));
     case COMMAND_ALPHA_REF: {
         object = find_object(nvn, regs[0], COMMAND_BUFFER);
         if (!object || !object->live || !object->recording || !fp_regs) return -1;
@@ -2627,6 +2787,21 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         ((NVNT_nvnCommandBufferSetBlendColor)native)(object->host, color);
         return 0;
     }
+    case COMMAND_CONSERVATIVE_RASTER:
+    case COMMAND_RASTERIZER_DISCARD:   // both take an NVNboolean, whose low byte counts
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        if (!object || !object->live || !object->recording) return -1;
+        ((NVNT_nvnCommandBufferSetRasterizerDiscard)native)(object->host, regs[1] & UINT8_MAX);
+        return 0;
+    case COMMAND_SAMPLE_MASK:
+        object = find_object(nvn, regs[0], COMMAND_BUFFER);
+        if (!object || !object->live || !object->recording) return -1;
+        ((NVNT_nvnCommandBufferSetSampleMask)native)(object->host, (int)regs[1]);
+        return 0;
+    case COMMAND_SET_SCISSORS:
+    case COMMAND_SET_VIEWPORTS:
+    case COMMAND_SET_DEPTH_RANGES:
+        return set_command_ranges(nvn, cpu, entry, regs);
     case COMMAND_LINE_WIDTH:
         object = find_object(nvn, regs[0], COMMAND_BUFFER);
         if (!object || !object->live || !object->recording || !fp_regs ||
@@ -2813,19 +2988,27 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         ((NVNT_nvnCommandBufferDrawArrays)native)(object->host, (NVNdrawPrimitive)regs[1],
                                                   (int)regs[2], (int)regs[3]);
         return 0;
-    case COMMAND_DRAW_ELEMENTS: {
+    case COMMAND_DRAW_ELEMENTS:
+    case COMMAND_DRAW_ELEMENTS_BASE_VERTEX: {
         object = find_object(nvn, regs[0], COMMAND_BUFFER);
         if (!object || !object->live || !object->recording || regs[1] > NVN_DRAW_PRIMITIVE_PATCHES ||
             regs[2] > NVN_INDEX_TYPE_UNSIGNED_INT || regs[3] > INT32_MAX) return -1;
         if (!regs[3]) return 0;
         const uint32_t stack = regs[13], index_size = UINT32_C(1) << regs[2];
-        uint8_t index_address[8];
+        const int based = entry == COMMAND_DRAW_ELEMENTS_BASE_VERTEX;
+        uint8_t index_address[12];   // the 64-bit index address, then the base vertex
         if (!stack || (stack & 7) || regs[3] > UINT32_MAX / index_size ||
-            dm_a32_cpu_read(cpu, stack, index_address, sizeof index_address) || load_word(index_address + 4)) return -1;
+            dm_a32_cpu_read(cpu, stack, index_address, based ? 12 : 8) || load_word(index_address + 4)) return -1;
         const uint32_t address = load_word(index_address);
         if (address % index_size) return -1;
         NVNbufferAddress native_address;
         if (command_buffer_address(nvn, object, address, regs[3] * index_size, &native_address)) return -1;
+        if (based) {
+            ((NVNT_nvnCommandBufferDrawElementsBaseVertex)native)(
+                object->host, (NVNdrawPrimitive)regs[1], (NVNindexType)regs[2], (int)regs[3], native_address,
+                (int32_t)load_word(index_address + 8));
+            return 0;
+        }
         ((NVNT_nvnCommandBufferDrawElements)native)(object->host, (NVNdrawPrimitive)regs[1],
                                                     (NVNindexType)regs[2], (int)regs[3], native_address);
         return 0;
@@ -2840,7 +3023,9 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
         device = live_object(nvn, regs[0], DEVICE);
         const uint64_t token = regs[2] | (uint64_t)regs[3] << 32;
         struct command_record **where = find_command_record(nvn, token);
-        if (!device || !*where) return -1;
+        if (!device || !token || token > nvn->next_command_token) return -1;
+        // Finished work already dropped its record: the game frees the handle when it records again (Valkyria Chronicles).
+        if (!*where) return 0;
         ((NVNT_nvnDeviceFinalizeCommandHandle)native)(device, (*where)->native);
         retire_command_record(where);
         return 0;

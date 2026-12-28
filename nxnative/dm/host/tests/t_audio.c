@@ -51,6 +51,31 @@ static int test_surround_output(void) {
     puts("surround callback: all six channels audible, saturation and split-buffer release verified");
     return 0;
 }
+static int test_virtual_stream_rear_copies(void) {
+    enum { FRAMES = 4800 };
+    int16_t in[FRAMES * 6] = {0}, out[FRAMES * 2];
+    for (int f = 0; f < FRAMES; f++) {
+        in[6 * f] = f & 1 ? 10000 : -10000;
+        in[6 * f + 1] = f & 2 ? 8000 : -8000;
+        in[6 * f + 4] = in[6 * f] / 2;
+        in[6 * f + 5] = in[6 * f + 1] / 2;
+    }
+    if (!rear_is_front_copy(in, FRAMES, 0) || !rear_is_front_copy(in, FRAMES, 1)) return 1;
+    gbuf b = {in, sizeof in, sizeof in};
+    aout a = {.ch = 6, .backend = BK_AU, .filter_rear_copies = true, .rear_gain = 32768};
+    atomic_init(&a.state, STATE_STARTED); atomic_init(&a.vol, 0x3f800000u);
+    a.q[0] = (typeof(a.q[0])){.b = &b, .ptr = b.ptr, .size = b.size};
+    atomic_init(&a.q_tail, 1);
+    pull_device(&a, (uint8_t *)out, sizeof out);
+    if (out[2 * FRAMES - 2] != in[6 * FRAMES - 6] || out[2 * FRAMES - 1] != in[6 * FRAMES - 5]) {
+        puts("FAIL virtual stream: copied rear channels should fade out of the stereo downmix"); return 1;
+    }
+    for (int f = 0; f < FRAMES; f++) in[6 * f + 4] = f & 2 ? 5000 : -5000;
+    if (rear_is_front_copy(in, FRAMES, 0)) {
+        puts("FAIL virtual stream: independent rear content was classified as a copy"); return 1;
+    }
+    return 0;
+}
 // The guest AudioOut's front as the SDK fills it (au_info), and its lifetime under a guard like the middleware's: open, play, go to the background, close only if the first word says open,
 // make the PCM inaccessible (a consumer left running would fault on it) and come back, 12 times (PR #109). Old pages stay mapped PROT_NONE, so no new buffer lands at a stale address
 static int test_output_lifetime(void) {
@@ -83,7 +108,7 @@ static int test_output_lifetime(void) {
 }
 int main(void) {
     setenv("DM_AUDIO_RING_MS", "0", 1);   // release timing is measured at playback, with the smoothing ring disabled
-    if (test_surround_output() || test_output_lifetime()) return 1;
+    if (test_surround_output() || test_virtual_stream_rear_copies() || test_output_lifetime()) return 1;
     char out[64], ev[64]; uint8_t prm[16]; gbuf b[3]; static int16_t pcm[3][4800 * 2];
     h_au_InitParam(prm);
     if (h_au_Open(out, ev, NULL, prm)) return 1;

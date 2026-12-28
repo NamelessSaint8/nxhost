@@ -98,7 +98,8 @@ static int swap_make(void) {
     if (g_sext.width == UINT32_MAX || g_sext.height == UINT32_MAX)
         g_sext = (VkExtent2D){(uint32_t)ANativeWindow_getWidth(w), (uint32_t)ANativeWindow_getHeight(w)};
     if (!g_sext.width || !g_sext.height) g_sext = caps.currentExtent;
-    g_sext.width /= g_present_divisor; g_sext.height /= g_present_divisor;
+    if (g_present_divisor) { g_sext.width /= g_present_divisor; g_sext.height /= g_present_divisor; }
+    else { g_fit_for[0] = g_source_size[2]; g_fit_for[1] = g_source_size[3]; g_sext = present_fit_extent(g_sext, g_fit_for[0], g_fit_for[1]); }
     if (g_sext.width < caps.minImageExtent.width) g_sext.width = caps.minImageExtent.width;
     if (g_sext.height < caps.minImageExtent.height) g_sext.height = caps.minImageExtent.height;
     if (g_sext.width > caps.maxImageExtent.width) g_sext.width = caps.maxImageExtent.width;
@@ -735,6 +736,7 @@ static int pic_view(vkimg_t *im) {   // a view of the whole window image for the
     if (r) { VKRED_ONCE(96, "window view for the present flip failed: %d", r); im->full = VK_NULL_HANDLE; return 0; }
     return 1;
 }
+#include "gfx_vk_keep.inc"
 static void present_window(vkimg_t *im, const int crop[4], double period, uint64_t ticket) {   // period: the game's frame period (s); < 0 for a redraw (ticket 0)
     uint32_t k = g_pi++ % 8;
     vkWaitForFences(V.dev, 1, &g_pfence[k], 1, UINT64_MAX);
@@ -749,6 +751,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}; vkBeginCommandBuffer(cb, &bi);
     if (g_present_queries) vkCmdResetQueryPool(cb, g_present_queries, k * 2, 2);
     vk_img_barrier_all(cb);   // after everything submitted before on this queue
+    keep_record(cb, k, im, ticket);
     barrier(cb, g_simg[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     // Start after producer dependencies and image acquisition (the submit waits
     // at TRANSFER), so earlier guest rendering is outside the measured interval.
@@ -800,7 +803,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     vkEndCommandBuffer(cb);
     VkPipelineStageFlags ws = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo si = {VK_STRUCTURE_TYPE_SUBMIT_INFO, NULL, 1, &g_acq[k], &ws, 1, &cb, 1, &g_done_sem[k]};
-    extern pthread_mutex_t g_vk_queue_mu;
+    extern pthread_mutex_t g_vk_queue_mu; extern VkQueue g_vk_present_q; int own = g_vk_present_q != V.q;   // own: only this thread uses the present queue (g_present_mu)
     pthread_mutex_lock(&g_vk_queue_mu);
     if (vkQueueSubmit(V.q, 1, &si, g_pfence[k])) { pthread_mutex_unlock(&g_vk_queue_mu); VKRED_ONCE(91, "present submit failed"); return; }
     if (g_present_queries) {
@@ -816,9 +819,10 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     VkPresentTimeGOOGLE ptm = {++g_pace_id, period >= 0 ? pace_desired(period, trace) : 0};
     VkPresentTimesInfoGOOGLE pti = {VK_STRUCTURE_TYPE_PRESENT_TIMES_INFO_GOOGLE, NULL, 1, &ptm};
     if (V.has_dtiming) pi.pNext = &pti;
-    r = vkQueuePresentKHR(V.q, &pi);
+    if (own) pthread_mutex_unlock(&g_vk_queue_mu);   // the blit is queued after the frame on V.q; the present waits for it by g_done_sem and may sleep in queueBuffer
+    r = vkQueuePresentKHR(g_vk_present_q, &pi);
     if (V.has_dtiming && r >= 0) present_time_map(ptm.presentID, ticket);
-    pthread_mutex_unlock(&g_vk_queue_mu);
+    if (!own) pthread_mutex_unlock(&g_vk_queue_mu);
     if (trace) pace_trace_write(trace, ptm, ticket, r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) swap_destroy();
 }
@@ -917,6 +921,7 @@ static uint64_t present_enqueue(vkimg_t *im, const int crop[4], uint64_t n, doub
 void dm_perf_frame(double period); void dm_perf_window(ANativeWindow *w, double fps); void dm_perf_frame_cost(int64_t ns);   // perf_android.c
 uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     vk_init();
+    { void vk_present_serial_mark(void); vk_present_serial_mark(); }   // DM_VK_X_PRESENT_SERIAL (gfx_vk_core.c)
     { uint64_t vk_replay_ns(void); double vk_gpu_ms_recent(void);   // what else the frame costs: its replay and its GPU time
       static uint64_t last_exec; uint64_t ex = vk_replay_ns(), rp = ex - last_exec; last_exec = ex; double g = vk_gpu_ms_recent(); int64_t gn = g > 0 ? (int64_t)(g * 1e6) : 0;
       dm_perf_frame_cost((int64_t)rp > gn ? (int64_t)rp : gn); }
@@ -924,6 +929,7 @@ uint64_t mtl_present(const tex_t *t, double period, const int crop[4]) {
     static ANativeWindow *rate_win; static double rate_period;
     if (g_win && (g_win != rate_win || period != rate_period)) { rate_win = g_win; rate_period = period; dm_perf_window(g_win, period > 0 ? 1.0 / period : 60); }
     uint64_t n = ++g_presents;
+    { uint64_t mtl_last_fence(void); keep_presented(n, mtl_last_fence()); }
     // without display times (no VK_GOOGLE_display_timing, no window, or none came back) the hand-over time stands in, as before: the governor's late check needs readings
     { int disp = V.has_dtiming && dm_front_window() && (n <= 240 || g_pres_recorded); struct timespec ts; if (!disp) clock_gettime(CLOCK_MONOTONIC, &ts);
       present_time_begin(n, disp ? 0 : (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec); }
@@ -985,4 +991,7 @@ int mtl_has_window(void) { return dm_front_window() != NULL; }
 int mtl_display_hz(void) { return 60; }
 int mtl_fps_target(void) { return DM_GAME_FPS_TARGET > 0 ? DM_GAME_FPS_TARGET : 60; }
 void mtl_xv_window_tex(uint64_t serial) { (void)serial; }
+// The window textures get their images when the window is made, in their own format. An image takes the format of the texture that touches its memory first, and Kingdoms of Amalur
+// draws into its RGBA8_SRGB window through UNORM textures over the same memory: two of its three images came out SRGB and one UNORM, so two presents in three built a new swapchain
+void vk_window_tex(const tex_t *t) { vk_init(); vk_tex(t); }
 void mtl_prog_release(prog_t *p) { (void)p; }

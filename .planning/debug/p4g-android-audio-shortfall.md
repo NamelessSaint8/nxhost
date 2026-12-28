@@ -1,16 +1,16 @@
 ---
-status: verifying
+status: resolved
 trigger: "now fix the audio please (Persona 4 Golden on Android: audio crackles because too few audio blocks reach the device in the foreground)"
 created: 2026-11-18
-updated: 2026-11-18
+updated: 2026-12-25
 ---
 
 ## Current Focus
 
-hypothesis: confirmed by measurement (see Resolution.root_cause); the fix's device measurement is still needed.
+hypothesis: confirmed by measurement (see Resolution.root_cause); the fix is measured on the device (2026-12-25).
 test: Install the paced debug APK, then cold-launch with DM_AUDIO_LOG=1 several times until a Path A launch (fast track refused at open, 20 ms wakes) is logged, and read blocks/s, underruns, ms padded, and the paced line's device-short frames for t=15-40 s in the opening credits. Then the same with DM_AUDIO_PACE=0.
 expecting: Paced, Path A: 200 blocks/s, underruns near 0, 0 device-short frames after start-up. DM_AUDIO_PACE=0, Path A: about 150 blocks/s and 25% padding again.
-next_action: CHECKPOINT: ask the user to approve installing .gamedump/Persona4Golden/Persona4Golden.apk (11,881,122 bytes, sha256 cb0b6ec151283ad5...) as org.nx2a.p4g.test on HA2M2W71 with `porter install` (no uninstall).
+next_action: none for the shortfall. The same runs showed the game 80 blocks (0.4 s) ahead of playback; that is the smoothing ring, see nxnative/docs/reference/audio.md "The PCM smoothing ring let the guest run 400 ms ahead".
 
 ## Symptoms
 
@@ -127,7 +127,7 @@ verification:
   mutation_check:     { result: pass, reason: "no Stryker for C; manual mutants of pace_blocks (always 1, always 2, no cap) and pace_limits (begin without burst, cap = begin) each fail the test by assertion" }
   no_op_deletion:     { result: pass, note: "92 insertions, 4 deletions, all additive; no behaviour removed" }
   adjacent_tests:     { result: pass, suites_run: ["python -m unittest discover tests: 500 tests OK", "build.py --only-compile: 267 sources, 0 failed"] }
-  revert_and_reconfirm: { result: pending, plan: "on the device, same build: DM_AUDIO_PACE=0 must bring back about 150 blocks/s on a Path A launch, and the default must give 200" }
-  device_check:       { result: pending, reason: "installing needs the user's approval" }
-  guardrail_verdict:  pending
+  revert_and_reconfirm: { result: pass, note: "2026-12-25, same build, Path A: DM_AUDIO_PACE=0 154 blocks/s and about 23% silence; default 200 blocks/s, 0 underruns, 0 frames short" }
+  device_check:       { result: pass, note: "3 of 3 cold launches, opening movie; logs in .gamedump/Persona4Golden/audio-check-20261225. Not measured in gameplay." }
+  guardrail_verdict:  pass
 files_changed: [nxnative/dm/android/compat/audiotoolbox_aaudio.c, tests/test_audio_pace.py, .claude/skills/switch-android-port/references/switches.md]

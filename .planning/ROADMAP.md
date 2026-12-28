@@ -29,6 +29,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [ ] **Phase 12: One command that verifies a change** - Suite, warm re-ports and a device smoke give one verdict before a host commit
 - [x] **Phase 13: Guards from past incidents** - Each class of bug this repo has already paid for is locked out by a test (completed 2026-11-05)
 - [ ] **Phase 14: Keep the upstream pick cheap** - The distance to upstream is visible on every push and warned before it becomes a wall
+- [ ] **Phase 15: One project layout** - `nxnative/` is lifted into `engine/`, `games/`, `porttools/` and `devtools/`, with a way to keep taking games and tooling from the original
 
 ## Phase Details
 
@@ -383,3 +384,20 @@ Plans:
   3. `devtools/nuget_pins.py` regeneration is exercised in CI, so a pinned hash cannot go stale unnoticed.
 
 **Plans**: TBD
+
+### Phase 15: One project layout
+
+**Goal**: The repository reads as one project: what runs on the device, the games, the tools a port runs and the tools run by hand each have one home, and games or tooling can still be taken from seedds/nxnative
+**Depends on**: No phase. Needs a clean working tree and the open branches merged into `main` first (15-CONTEXT.md, "Before the first move")
+**Requirements**: TBD
+**Replaces**: Phase 14's criteria 1 and 2 (the distance report and the import checklist), which assume the `nxnative/` subtree. Its criterion 3 (`nuget_pins.py` in CI) stands
+**Success Criteria** (what must be TRUE):
+
+  1. `nxnative/` is gone. `engine/`, `games/`, `porttools/` and `devtools/` hold its contents, and the README says in one line each what they are for.
+  2. Every tool in `porttools/` is run or imported by a port or its build; every tool only a person runs is in `devtools/`.
+  3. The full suite and the CI host builds pass as before, and one game ported before and after the move gives the same data pack and the same native library, or each difference is explained.
+  4. `git log --follow` on a moved file still reaches its history from before the move.
+  5. One command copies a new game profile from seedds/nxnative and names any setting this engine does not know; another applies one of their commits onto the new folders and lists its conflicts.
+  6. No rule in the repository tells an agent to commit under another author's name.
+
+**Plans**: TBD (run `/gsd-plan-phase 15`)

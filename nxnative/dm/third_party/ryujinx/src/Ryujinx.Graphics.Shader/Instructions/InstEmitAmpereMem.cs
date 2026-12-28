@@ -39,6 +39,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
             x(0x988, InstName.Sts, AStLocalShared, N, writesRd: false);
             x(0x38c, InstName.Atoms, AAtoms, N);
             x(0x38d, InstName.Atoms, AAtomsCas, N);
+            x(0xf8c, InstName.Atoms, AAtomsOne, N, writesRd: false);
             x(0x992, InstName.Membar, AMembar, N, writesRd: false);
             x(0x9ab, InstName.Membar, AErrbar, N, writesRd: false);
 
@@ -46,7 +47,10 @@ namespace Ryujinx.Graphics.Shader.Instructions
             x(0x361, InstName.Tex, ATex, InstProps.Tex);
             x(0xf60, InstName.Tex, ATex, InstProps.Tex);
             x(0xb66, InstName.Tld, ATex, InstProps.Tex);
+            x(0x367, InstName.Tld, ATex, InstProps.Tex);
+            x(0xf66, InstName.Tld, ATex, InstProps.Tex);
             x(0xb63, InstName.Tld4, ATex, InstProps.Tex);
+            x(0x364, InstName.Tld4, ATex, InstProps.Tex);
             x(0xf63, InstName.Tld4, ATex, InstProps.Tex);
             x(0xb69, InstName.Tmml, ATex, InstProps.Tex);
             x(0xf69, InstName.Tmml, ATex, InstProps.Tex);
@@ -55,12 +59,18 @@ namespace Ryujinx.Graphics.Shader.Instructions
             x(0xf6c, InstName.Txd, ATex, InstProps.Tex);
             x(0xb6f, InstName.Txq, ATxq, InstProps.Tex);
             x(0x370, InstName.Txq, ATxq, InstProps.Tex);
+            x(0xf6f, InstName.Txq, ATxq, InstProps.Tex);
             x(0xb97, InstName.Suld, ASurface, N);
             x(0xb99, InstName.Suld, ASurface, N);
+            x(0x998, InstName.Suld, ASurface, N);
             x(0xb9b, InstName.Sust, ASurface, N, writesRd: false);
             x(0xb9d, InstName.Sust, ASurface, N, writesRd: false);
+            x(0x99c, InstName.Sust, ASurface, N, writesRd: false);
+            x(0xf9b, InstName.Sust, ASurface, N, writesRd: false);
             x(0x593, InstName.Suatom, ASuatom, N);
+            x(0x394, InstName.Suatom, ASuatom, N);
             x(0x59f, InstName.Sured, ASured, N, writesRd: false);
+            x(0x3a0, InstName.Sured, ASured, N, writesRd: false);
             x(0x923, InstName.Isberd, AIsbe, N);
             x(0x927, InstName.Isberd, AIsbe, N, writesRd: false);
             x(0xb1d, InstName.Bar, ABar, N, writesRd: false);
@@ -426,6 +436,24 @@ namespace Ryujinx.Graphics.Shader.Instructions
             ASet(context, x, res);
         }
 
+        // 0xf8c: ATOMS with no data register and no result, on [Ra + offset] as 0x38c's: counts one. Stellar Blade's 256-bin counting shader (c7907bd589c55a4e:
+        // each thread clears 10 counters, runs this on counter texel * 10 + thread % 10 for four texels a pass, then adds each row of 10 into an image) has
+        // nothing else it could add. All 5 uses in the game have Rd RZ, the uniform register at 64..70 URZ, operation 10 at 87..91 and size 0; the
+        // meaning is read from that shader, not from a disassembler, so any other encoding stays unimplemented
+        public static void AAtomsOne(EmitterContext context)
+        {
+            AmpereOp x = new(context.CurrOp);
+            if (x.Rd != RegisterConsts.RegisterZeroIndex || x.Bits(64, 70) != RegisterConsts.UniformZeroIndex || x.Bits(87, 91) != 10 || x.Bits(73, 76) != 0)
+            {
+                AUnsupported(context);
+            }
+
+            Operand ra = x.Ra >= RegisterConsts.RegisterZeroIndex ? Const(0) : AStride(context, x, Register(x.Ra, RegisterType.Gpr));
+            Operand offset = context.ShiftRightU32(context.IAdd(ra, Const((int)x.SignedField(40, 64))), Const(2));
+
+            context.AtomicAdd(StorageKind.SharedMemory, Const(context.ResourceManager.SharedMemoryId), offset, Const(1));
+        }
+
         // MEMBAR: the order of this thread's memory operations
         public static void AMembar(EmitterContext context)
         {
@@ -497,35 +525,52 @@ namespace Ryujinx.Graphics.Shader.Instructions
         // ---- surfaces ----
 
         // SULD Rd, [Ra] (0xb97 formatted with a channel mask at 72..76, 0xb99 binary with a size at 73..76) and SUST [Ra], Rb (0xb9b, 0xb9d): the handle as
-        // a texture's (40..59), the dimension at 61..64 (1D, 1D buffer, 1D array, 2D, 2D array, 3D: Maxwell's SuDim)
+        // a texture's (40..59), the dimension at 61..64 (1D, 1D buffer, 1D array, 2D, 2D array, 3D: Maxwell's SuDim). 0xf9b is 0xb9b with the handle in a
+        // uniform register (40..46, as TEX 0xf60): 90 of Stellar Blade's compute shaders, among them Unreal's patch of the volumetric lightmap's indirection
+        // texture (0b951b24d840eed2); without it every brick size reads 0 and what the lightmap lights divides by it and turns NaN
         public static void ASurface(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
-            (int handle, int cbufSlot) = ATexHandle(context, x);
-            bool formatted = x.Opcode is 0xb97 or 0xb9b;
+            bool load = x.Opcode is 0xb97 or 0xb99 or 0x998;
+            bool uniformHandle = x.Opcode == 0xf9b;
+            bool bindless = uniformHandle || x.Opcode is 0x998 or 0x99c;
+            bool formatted = bindless || x.Opcode is 0xb97 or 0xb9b;
             SuDim dim = (SuDim)x.Bits(61, 64);
             SuSize size = formatted ? 0 : (SuSize)x.Bits(73, 76);
             SuRgba mask = formatted ? (SuRgba)x.Bits(72, 76) : 0;
+            (int handle, int cbufSlot) = bindless ? (0, TextureOperation.DefaultCbufSlot) : ATexHandle(context, x);
+            int handleRegister = uniformHandle ? x.Bits(40, 46) : bindless ? x.Bits(64, 72) : 0;
 
-            if (x.Opcode is 0xb97 or 0xb99)
+            // The register-handle .P forms observed here use IGN addressing.
+            if (bindless && (x.Bits(76, 96) != (load ? 0x1e0 : uniformHandle ? 0x8100 : 0x100) || mask == 0))
             {
-                EmitSuld(context, CacheOpLd.Ca, dim, size, handle, mask, x.Ra, x.Rd, 0, formatted, false, false, cbufSlot);
+                throw AFail(context, "formatted surface register-handle mode");
+            }
+
+            if (load)
+            {
+                EmitSuld(context, CacheOpLd.Ca, dim, size, handle, mask, x.Ra, x.Rd, handleRegister, formatted, false, bindless, cbufSlot);
             }
             else
             {
-                EmitSust(context, CacheOpSt.Wb, dim, size, handle, mask, x.Ra, x.Rb, 0, formatted, false, false, cbufSlot);
+                EmitSust(context, CacheOpSt.Wb, dim, size, handle, mask, x.Ra, x.Rb, handleRegister, formatted, false, bindless, cbufSlot, uniformHandle ? RegisterType.Uniform : RegisterType.Gpr);
             }
         }
 
         // SUATOM Rd, [Ra], Rb (0x593): an atomic on an image through a handle, laid out as SUST's (handle 40..59, dimension 61..64) and as ATOMG's (operation
         // 87..91, size 73..76, Pu 81..83). Donkey Kong Bananza's append compute shaders take a counter with it (SUATOM.ADD.U32 on a 1D image, the old value
-        // shuffled to the warp) before their SUST. Another handle bank or a predicate result is not met in a game: refused.
+        // shuffled to the warp) before their SUST. A user uniform buffer may also supply a handle for a typed image atomic. 0x394 takes the handle in a register
+        // (64..72) and is otherwise the same: Unreal's append counters, in 11,842 of Stellar Blade's 13,011 compute shaders (its light grid adds and exchanges with it).
         public static void ASuatom(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
-            (int handle, int cbufSlot) = ATexHandle(context, x);
+            bool bindless = x.Opcode == 0x394;
+            (int handle, int cbufSlot) = bindless ? (0, TextureOperation.DefaultCbufSlot) : ATexHandle(context, x);
+            SuatomSize size = (SuatomSize)x.Bits(73, 76);
 
-            if (cbufSlot != TextureOperation.DefaultCbufSlot)
+            if (cbufSlot != TextureOperation.DefaultCbufSlot &&
+                (!context.TranslatorContext.Options.Flags.HasFlag(TranslationFlags.UniformImageHandles) ||
+                 cbufSlot is < 3 or > 16 || size is not (SuatomSize.U32 or SuatomSize.S32)))
             {
                 throw AFail(context, $"SUATOM handle in bank {cbufSlot}");
             }
@@ -535,24 +580,29 @@ namespace Ryujinx.Graphics.Shader.Instructions
                 throw AFail(context, "SUATOM with a predicate result");
             }
 
-            EmitSuatom(context, (SuDim)x.Bits(61, 64), 0, (SuatomOp)x.Bits(87, 91), (SuatomSize)x.Bits(73, 76), handle, x.Ra, x.Rb, 0, x.Rd, false, isBindless: false, compareAndSwap: false);
+            EmitSuatom(context, (SuDim)x.Bits(61, 64), 0, (SuatomOp)x.Bits(87, 91), size, handle, x.Ra, x.Rb, bindless ? x.Rc : 0, x.Rd, false,
+                isBindless: bindless, compareAndSwap: false, cbufSlot: cbufSlot);
         }
 
         // SURED.D.2D.ADD.STRONG.GPU.IGN U32 (0x59f): a reduction into an image, at the descriptor bits 54..59 (bank) and 40..54 (word offset) name as a
         // texture's, with the coordinates at 24..32 and the value at 32..40; dimension 61..64, size 73..76 (U32 at 0), operation 87..91 (ADD at 0).
-        // Maxwell's SURED is the same operation over the same three sources (EmitSured), where the reduction itself lives.
+        // Maxwell's SURED is the same operation over the same three sources (EmitSured), where the reduction itself lives. 0x3a0 is to 0x59f as 0x394 to 0x593.
         public static void ASured(EmitterContext context)
         {
             AmpereOp x = new(context.CurrOp);
-            (int handle, int cbufSlot) = ATexHandle(context, x);
+            bool bindless = x.Opcode == 0x3a0;
+            (int handle, int cbufSlot) = bindless ? (0, TextureOperation.DefaultCbufSlot) : ATexHandle(context, x);
+            SuatomSize size = (SuatomSize)x.Bits(73, 76);
 
-            if (cbufSlot != TextureOperation.DefaultCbufSlot)
+            if (cbufSlot != TextureOperation.DefaultCbufSlot &&
+                (!context.TranslatorContext.Options.Flags.HasFlag(TranslationFlags.UniformImageHandles) ||
+                 cbufSlot is < 3 or > 16 || size is not (SuatomSize.U32 or SuatomSize.S32)))
             {
                 throw AFail(context, $"SURED handle in bank {cbufSlot}");
             }
 
-            EmitSured(context, (SuDim)x.Bits(61, 64), Clamp.Ign, (RedOp)x.Bits(87, 91), (SuatomSize)x.Bits(73, 76), handle,
-                x.Bits(24, 32), x.Bits(32, 40), 0, byteAddress: false, isBindless: false);
+            EmitSured(context, (SuDim)x.Bits(61, 64), Clamp.Ign, (RedOp)x.Bits(87, 91), size, handle,
+                x.Bits(24, 32), x.Bits(32, 40), bindless ? x.Rc : 0, byteAddress: false, isBindless: bindless, cbufSlot: cbufSlot);
         }
 
         // ISBERD / ISBEWR (0x923 / 0x927): a task or mesh program's stage buffer. NVN2 draws some geometry with task and mesh programs: while
@@ -723,13 +773,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
             AmpereOp x = new(context.CurrOp);
             int opcode = x.Opcode;
 
-            // Register-backed TEX, TLD4, TMML and TXD use the bindless handle path.
-            // Uniform forms put the handle in bits 40..46. TEX.B and TXD.B
-            // put it at the start of the second and first source blocks, respectively.
+            // Register-backed texture stages use the bindless handle path.
+            // Uniform forms put the handle in bits 40..46. TEX.B, TLD4.B and TLD.B
+            // put it at the start of the second source block, TXD.B of the first.
             Operand boundHandle = null;
             bool handleInA = opcode == 0x36d;
-            bool handleInB = opcode == 0x361;
-            bool uniformHandle = opcode is 0xf60 or 0xf63 or 0xf69 or 0xf6c;
+            bool handleInB = opcode is 0x361 or 0x364 or 0x367;
+            bool uniformHandle = opcode is 0xf60 or 0xf63 or 0xf66 or 0xf69 or 0xf6c;
             bool bindless = handleInA || handleInB || uniformHandle;
 
             if (uniformHandle)
@@ -742,7 +792,7 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             if (handleInB)
             {
-                opcode = 0xb60;
+                opcode += 0x7ff; // 0x361 to 0xb60, 0x364 to 0xb63, 0x367 to 0xb66
             }
             else if (handleInA)
             {
@@ -946,7 +996,11 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
                 if (opcode == 0xb66 && type == SamplerType.Texture1D && lod == 1 && !offset)
                 {
-                    if (context.TranslatorContext.GpuAccessor.QuerySamplerType(handle) == SamplerType.TextureBuffer)
+                    // A register handle has no slot to ask about; NVN2 compute's handle tables hold texel buffers here (Unreal's Buffer<> reads)
+                    IGpuAccessor gpu = context.TranslatorContext.GpuAccessor;
+
+                    // and so do the handles a graphics shader names in its game's uniform buffer: Unreal's vertex fetch reads every mesh's normals and texture coordinates there
+                    if (bindless ? gpu.QueryUboHandles() : cbufSlot != TextureOperation.DefaultCbufSlot && gpu.QueryUboTexelBuffers() || gpu.QuerySamplerType(handle) == SamplerType.TextureBuffer)
                     {
                         type = SamplerType.TextureBuffer;
                         sources.RemoveAt(sources.Count - 1);
@@ -1015,10 +1069,13 @@ namespace Ryujinx.Graphics.Shader.Instructions
             int query = x.Bits(62, 64);
             int mask = x.Bits(72, 76);
             // 0x370 is to 0xb6f as 0x361 to 0xb60: the handle in a register, Ra, with the LOD after it (Fire Emblem Fortune's Weave's lighting: MOV R1c, R64; MOV R1d, RZ; TXQ R1d, R1c). The shape
-            // has no field here and the size query does not depend on it, so 2D, as Maxwell's bindless TXQ
-            bool bindless = x.Opcode == 0x370;
+            // has no field here and width and height do not depend on it, so 2D, as Maxwell's bindless TXQ. A third size is a volume's depth: as 2D it read 0, and the patch of
+            // Unreal's lightmap indirection texture (Stellar Blade's 0b951b24d840eed2, the one such query of its 13,011 compute shaders) found every texel out of bounds
+            // shortcut: a 2D array's layer count looks the same, take the shape from the handle's other uses when a shader asks for one
+            bool uniformHandle = x.Opcode == 0xf6f;
+            bool bindless = uniformHandle || x.Opcode == 0x370;
             (int handle, int cbufSlot) = bindless ? (0, TextureOperation.DefaultCbufSlot) : ATexHandle(context, x);
-            SamplerType type = bindless ? SamplerType.Texture2D : context.TranslatorContext.GpuAccessor.QuerySamplerType(handle);
+            SamplerType type = bindless ? (query == 0 && (mask & 4) != 0 ? SamplerType.Texture3D : SamplerType.Texture2D) : context.TranslatorContext.GpuAccessor.QuerySamplerType(handle);
             TextureFlags flags = bindless ? TextureFlags.Bindless : TextureFlags.None;
 
             int count = BitOperations.PopCount((uint)mask);
@@ -1031,7 +1088,12 @@ namespace Ryujinx.Graphics.Shader.Instructions
 
             Operand Src(int reg) => reg >= RegisterConsts.RegisterZeroIndex ? Const(0) : context.Copy(Register(reg, RegisterType.Gpr));
 
-            Operand[] sources = bindless ? [Src(x.Ra), Src(x.Ra + 1)] : [Src(x.Ra)];
+            Operand[] sources = x.Opcode switch
+            {
+                0xf6f => [context.Copy(Register(x.Bits(40, 46), RegisterType.Uniform)), Src(x.Ra)],
+                0x370 => [Src(x.Ra), Src(x.Ra + 1)],
+                _ => [Src(x.Ra)],
+            };
 
             if (query == 0)
             {

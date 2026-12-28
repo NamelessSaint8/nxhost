@@ -1,0 +1,10 @@
+# Phoenix Wright: Ace Attorney Trilogy 1.1.0 on Android.
+status	wip
+tested	1.1.0 Lenovo Legion Y700 TB323FU (Adreno 840, Android 16)
+package	org.nx2a.t0100cb000a142000
+orientation	landscape
+requires	bcn
+setting	docked=1
+env	DM_FRAME_RATE_MENU=game
+
+benchmark	first-turnabout v196608 45 Start capture on Mia's first line in the defendant lobby in The First Turnabout.

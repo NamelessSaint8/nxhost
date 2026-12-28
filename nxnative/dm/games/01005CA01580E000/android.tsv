@@ -7,7 +7,9 @@
 # PSS 2.53 GiB).
 # On 2026-12-04, chain 8eaaffb6eb47 rendered the casino hall, chandelier, menu and first battle on the same tablet.
 # A clean host rebuild on chain 7ddfcd8519c3 completed the fight and measured 60.00 FPS with a 16.67 ms longest gap.
-# Part of the casino hall and the chandelier render dark in the opening shot on that host.
+# On 2026-12-25 a build of 2646170e drew the whole casino hall (dark before linear writeback, d2fdbcc6) and played past the
+# first fight into the backstage rooms: 60.00 FPS at two spots there in Balance Mode, 10 of 15,897 frames dropped. Later
+# battles and save/load are not tested yet.
 # The opening victory benchmark uses docked adaptive 60 FPS and Lenovo Game Assistant's Performance Mode.
 status	wip
 tested	v65536 Lenovo Legion Y700 TB323FU (Snapdragon 8 Elite Gen 5, Adreno 840, Android 16)

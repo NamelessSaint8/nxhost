@@ -153,9 +153,10 @@ def call_json(parent, args, done, timeout=None):
         if obj is not None and not st['timeout'] and not (isinstance(obj, dict) and 'error' in obj): end(obj, code, None); return
         tail = '\n'.join(st['err'].decode('utf-8', 'replace').strip().splitlines()[-8:])
         end(None, code, {'timeout': st['timeout'], 'error': str(obj['error']) if isinstance(obj, dict) and obj.get('error') else '', 'stderr': tail})
-    def started(): st['pid'] = p.processId(); timer.start(int(limit * 1000))
+    def started():
+        if isValid(p): timer.start(int(limit * 1000))   # destroying a starting process still delivers this signal
     def failed(e):   # FailedToStart brings no finished signal
         if e == QProcess.FailedToStart: end(None, -1, {'timeout': 0, 'error': p.errorString() if isValid(p) else '', 'stderr': ''})
     timer.timeout.connect(hit); p.started.connect(started); p.readyReadStandardError.connect(err); p.errorOccurred.connect(failed); p.finished.connect(fin)
-    p.start()
+    p.start(); st['pid'] = p.processId()   # known at once, not from the started signal: the owner may go before that signal comes, and the children must go too
     return p

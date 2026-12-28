@@ -7,6 +7,10 @@ def _parser():
     ap = argparse.ArgumentParser(prog='porter', description='Port your own Switch game files to an Android app (docs/ARCHITECTURE.md).')
     sub = ap.add_subparsers(dest='cmd', required=True)
     d = sub.add_parser('doctor', help='check the tools a port needs'); d.add_argument('--json', action='store_true'); d.add_argument('-k', '--keys')
+    from porter import frame_pacing
+    bench = sub.add_parser('benchmark', help='record displayed frame pacing on Android')
+    frame_pacing.add_arguments(bench)
+    bench.add_argument('--progress', default='off', choices=('json', 'off'))
     p = sub.add_parser('profiles', help='list the games the tool can port'); p.add_argument('--all', action='store_true', help='also the iOS profiles not ported to Android'); p.add_argument('--json', action='store_true')
     i = sub.add_parser('inspect', help='what a game folder holds and whether it can be ported'); i.add_argument('folder'); i.add_argument('--title-id', default='', help='the game to look at when the folder holds several'); i.add_argument('--json', action='store_true')
     tr = sub.add_parser('triage', help='boot a built game on a device N times and read every log (the bring-up loop)')
@@ -26,6 +30,7 @@ def _parser():
                          'both = the APK and the Mac app in one run, Android first (a Mac app needs a Mac)')
     po.add_argument('-p', '--version', default='', help='version to pack, v<N> (default: the newest in the folder)')
     po.add_argument('--benchmark', default='', metavar='NAME', help='build the update selected by a named Android profile benchmark')
+    po.add_argument('--recipe', default='', metavar='TITLE_ID', help='build the tested Android version and options for a recipe from the Games catalog')
     po.add_argument('-l', '--language', default='', help='game language, a code or a name (default: English)')
     po.add_argument('--app-name', default='', help='the app\'s name on the device (default: the game\'s name)')
     po.add_argument('--install', action='store_true', help='install on the connected device afterwards')
@@ -47,6 +52,7 @@ def _parser():
     po.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'), help='json: one JSON event per line, for the GUI')
     ins = sub.add_parser('install', help='install a port made earlier'); ins.add_argument('data', help='the data pack folder (<App>-data)'); ins.add_argument('--apk', help='the APK (default: <App>.apk beside the pack)')
     ins.add_argument('--device', default=''); ins.add_argument('--replace-signer', action='store_true'); ins.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'))
+    ins.add_argument('--microsd', action='store_true', help="put the data on the device's microSD card, and the app there too when part of the card is adopted storage")
     dv = sub.add_parser('devices', help='the devices adb sees'); dv.add_argument('--json', action='store_true')
     t = sub.add_parser('tools', help='list, or download, the missing tools (Android NDK, .NET SDK, platform-tools) from Google and Microsoft')
     t.add_argument('--download', action='store_true', help='download and unpack them into the nx2android folder (you accept their licenses)')
@@ -69,6 +75,34 @@ def cmd_triage(a):
     if a.json: _print_json(r)
 
 
+def cmd_benchmark(a):
+    from porter import frame_pacing
+    from porter.adb import AdbError
+    from porter.upstream import BuildError, PROG
+
+    def go():
+        streaming = a.progress == 'json'
+        if streaming:
+            PROG.plan(1)
+            PROG.stage('Benchmark', step='measuring displayed frames')
+        try:
+            adb, report = frame_pacing.measure(frame_pacing.configure(a))
+        except (AdbError, frame_pacing.CaptureError, EOFError, OSError) as error:
+            if a.progress == 'off': print(f'benchmark: {error}', file=sys.stderr)
+            raise BuildError(str(error)) from error
+        try:
+            report['device'] = frame_pacing.device_details(adb, a.package)
+        except AdbError:
+            report['device'] = None
+        if streaming:
+            PROG.end(f'{report["displayed_fps"]:.2f} displayed FPS')
+            PROG._json({'ev': 'result', 'report': report})
+        else:
+            _print_json(report)
+
+    return _with_progress(a.progress, go)
+
+
 def cmd_doctor(a):
     from porter import toolchain
     rows = toolchain.checks(keys=a.keys)
@@ -89,9 +123,12 @@ def cmd_desktop(a):
 
 
 def cmd_profiles(a):
-    from porter import profiles
+    from porter import profiles, recipes
     rows = profiles.all_entries(android_only=not a.all)
-    if a.json: _print_json([r.as_dict() for r in rows]); return 0
+    catalog = recipes.load()
+    if a.json:
+        _print_json([dict(r.as_dict(), recipe=catalog[r.id].as_dict()) if r.id in catalog else r.as_dict() for r in rows])
+        return 0
     for r in rows: print(f'{r.id}  {r.status:12} {r.name}' + (f'  ({r.tested})' if r.tested else ''))
     return 0
 
@@ -145,7 +182,7 @@ def cmd_port(a):
                             app_name=a.app_name, install=a.install, device=a.device, replace_signer=a.replace_signer, debug=a.debug, experimental=a.experimental, package=a.package, fps60=a.fps60, jobs=a.jobs, title_id=a.title_id,
                             program_index=a.program_index, program_romfs=tuple(a.program_romfs), guest_vulkan_shaders=a.guest_vulkan_shaders,
                             tool_device=getattr(a, 'tool_device', ''), platform=getattr(a, 'platform', 'android'), allow_other_metal=getattr(a, 'allow_other_metal', False),
-                            benchmark=getattr(a, 'benchmark', ''))
+                            benchmark=getattr(a, 'benchmark', ''), recipe=getattr(a, 'recipe', ''))
     def go():   # D-06/Pitfall 6: a failed target is the exit code, never a raise (raising would put an error event after result and lose the other target's outcome)
         res = pipeline.Port(opts).run()
         pipeline.emit_result(res)
@@ -163,7 +200,7 @@ def cmd_install(a):
         apk = Path(a.apk) if a.apk else data.with_name(data.name.removesuffix('-data') + '.apk')
         PROG.plan(1)
         cfg = config.load()
-        install.install(apk, data, toolchain.find_adb(cfg), a.device or cfg.get('device'), replace_signer=a.replace_signer)
+        install.install(apk, data, toolchain.find_adb(cfg), a.device or cfg.get('device'), replace_signer=a.replace_signer, microsd=a.microsd)
     return _with_progress(a.progress, go)
 
 
@@ -228,4 +265,4 @@ def main(argv):
     if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')   # game names and progress bars on a Windows console
     a = _parser().parse_args(argv)
     from porter import runlog
-    return runlog.run(a, {'doctor': cmd_doctor, 'profiles': cmd_profiles, 'inspect': cmd_inspect, 'triage': cmd_triage, 'port': cmd_port, 'install': cmd_install, 'devices': cmd_devices, 'tools': cmd_tools, 'config': cmd_config, 'setup': cmd_setup, 'desktop-entry': cmd_desktop}[a.cmd])
+    return runlog.run(a, {'doctor': cmd_doctor, 'profiles': cmd_profiles, 'inspect': cmd_inspect, 'triage': cmd_triage, 'port': cmd_port, 'install': cmd_install, 'devices': cmd_devices, 'tools': cmd_tools, 'config': cmd_config, 'setup': cmd_setup, 'desktop-entry': cmd_desktop, 'benchmark': cmd_benchmark}[a.cmd])

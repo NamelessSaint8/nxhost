@@ -4,6 +4,8 @@ The Android profile builds update 1.0.3 (`v196608`) from the base and update NSP
 
 ## Build for Android
 
+For a pinned source build and a step-by-step replay of the tablet benchmark, use the [Android reproduction recipe](../../../../docs/ANDROID_PORT_RECIPE.md#tomb-raider-definitive-edition-103).
+
 Place the base NSP and the 1.0.3 update NSP in one folder. From the repository root, run the porter with your own keys. The named benchmark selects update `v196608`. [Repository setup](../../../../README.md#setup-from-the-repository)
 
 ```sh

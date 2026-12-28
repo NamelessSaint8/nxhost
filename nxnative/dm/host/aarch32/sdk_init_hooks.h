@@ -83,6 +83,7 @@ void dm_a32_hid_permit_vibration(unsigned enabled);
 void dm_a32_hid_get_vibration_device_info(void *host_out, uint32_t handle);
 enum { DM_A32_HID_VIBRATION_BATCH_CAPACITY = 12 };
 uint32_t dm_a32_hid_send_vibration_values(const uint32_t *handles, const dm_vibration *values, int count);
+uint32_t dm_a32_hid_show_controller_support(int32_t *host_info, const int8_t *host_players);
 
 void dm_a32_nv_initialize_graphics(void *host_pool, size_t size);
 void dm_a32_nv_init_check(void);

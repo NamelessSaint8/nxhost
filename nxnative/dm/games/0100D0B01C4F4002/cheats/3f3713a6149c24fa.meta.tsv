@@ -1,0 +1,9 @@
+name	kind	pair
+Infinite reserve ammo	patch-on	Restore infinite reserve ammo
+Restore infinite reserve ammo	patch-off	Infinite reserve ammo
+Unlimited shots before reloading	patch-on	Restore unlimited shots before reloading
+Restore unlimited shots before reloading	patch-off	Unlimited shots before reloading
+Prevent health loss	patch-on	Restore prevent health loss
+Restore prevent health loss	patch-off	Prevent health loss
+Prevent stamina loss	patch-on	Restore prevent stamina loss
+Restore prevent stamina loss	patch-off	Prevent stamina loss

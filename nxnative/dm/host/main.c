@@ -158,9 +158,9 @@ int main(int argc, char **argv) {
         flags_init();
         // The shared renderer uses this fault handler for write tracking.
         crash_install();
-        // Keep pinned translated memory in its original host mapping.
-        if (setenv("DM_VK_NO_ZEROCOPY", "1", 1)) die("cannot configure translated Vulkan pool backing");
         hid_keys_init();
+        // This thread runs every translated guest thread, so DM_PIN_REPLAY places it as well.
+        void dm_perf_replay_thread(void); dm_perf_replay_thread();
         return dm_a32_boot(argv[1]);
     }
     fprintf(stderr, "usage: dmhost <directory containing aarch32.dma>\n");

@@ -1,0 +1,3 @@
+name	kind	pair	note
+Show 1,000 coins	patch-on	Restore normal coin count	Overrides the coin readout. Use offline.
+Restore normal coin count	patch-off	Show 1,000 coins

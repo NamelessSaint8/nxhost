@@ -28,7 +28,7 @@ static struct {
     uint32_t read_result, size_result;
     size_t max_read;
     int64_t file_size;
-    unsigned ensures, mounts, creates, save_entries, writes, flushes, resizes, commits;
+    unsigned ensures, mounts, creates, renames, save_entries, writes, flushes, resizes, commits;
     int save_exists;
     uint32_t write_option;
     uint64_t save_handle;
@@ -152,6 +152,21 @@ uint32_t dm_a32_fs_create_save_file(const char *path, int64_t size)
     if (backend.save_exists) return RESULT_EXISTS;
     backend.save_exists = 1;
     backend.file_size = size;
+    return 0;
+}
+
+uint32_t dm_a32_fs_delete_save_file(const char *path)
+{
+    assert(backend.mounts && !strcmp(path, "SaveData:/1.sav"));
+    if (!backend.save_exists) return RESULT_NOT_FOUND;
+    backend.save_exists = 0;
+    return 0;
+}
+
+uint32_t dm_a32_fs_rename_save_file(const char *from, const char *to)
+{
+    assert(backend.mounts && !strcmp(from, "SaveData:/1.sav") && !strcmp(to, "SaveData:/2.sav"));
+    ++backend.renames;
     return 0;
 }
 
@@ -543,6 +558,11 @@ static void test_save(void)
     put_u32(&cpu, UID, 0x180);
     assert(save_call(&fs, &cpu, DM_A32_FS_MOUNT_SAVE, PATH, UID, 0) == RESULT_FS_FAILURE);
     assert(backend.mounts == 1);
+    // Unmounting another name changes nothing; unmounting this one lets another user mount it.
+    save_call(&fs, &cpu, DM_A32_FS_UNMOUNT, UID, 0, 0);
+    assert(save_call(&fs, &cpu, DM_A32_FS_MOUNT_SAVE, PATH, UID, 0) == RESULT_FS_FAILURE);
+    save_call(&fs, &cpu, DM_A32_FS_UNMOUNT, PATH, 0, 0);
+    assert(save_call(&fs, &cpu, DM_A32_FS_MOUNT_SAVE, PATH, UID, 0) == 0 && backend.mounts == 2);
 
     memcpy(cpu.bytes + (PATH - BASE), "SaveData:/1.sav", sizeof "SaveData:/1.sav");
     put_u32(&cpu, OUTPUT, 0xdeadbeef);
@@ -587,6 +607,15 @@ static void test_save(void)
     assert(save_call(&fs, &cpu, DM_A32_FS_FLUSH, writer, 0, 0) == 0 && backend.flushes == 1);
     close_file(&fs, &cpu, writer);
     assert(save_call(&fs, &cpu, DM_A32_FS_FLUSH, writer, 0, 0) == RESULT_FS_FAILURE);
+    const uint32_t other = BASE + 0x600;
+    memcpy(cpu.bytes + (other - BASE), "rom:/2.sav", sizeof "rom:/2.sav");
+    assert(save_call(&fs, &cpu, DM_A32_FS_RENAME_FILE, PATH, other, 0) == RESULT_NOT_FOUND && !backend.renames);
+    assert(save_call(&fs, &cpu, DM_A32_FS_DELETE_FILE, other, 0, 0) == RESULT_NOT_FOUND && backend.save_exists);
+    memcpy(cpu.bytes + (other - BASE), "SaveData:/2.sav", sizeof "SaveData:/2.sav");
+    assert(save_call(&fs, &cpu, DM_A32_FS_RENAME_FILE, PATH, 0, 0) == RESULT_INVALID_POINTER);
+    assert(save_call(&fs, &cpu, DM_A32_FS_RENAME_FILE, PATH, other, 0) == 0 && backend.renames == 1);
+    assert(save_call(&fs, &cpu, DM_A32_FS_DELETE_FILE, PATH, 0, 0) == 0 && !backend.save_exists);
+    assert(save_call(&fs, &cpu, DM_A32_FS_DELETE_FILE, PATH, 0, 0) == RESULT_NOT_FOUND);
     memcpy(cpu.bytes + (PATH - BASE), "rom", sizeof "rom");
     assert(save_call(&fs, &cpu, DM_A32_FS_COMMIT, PATH, 0, 0) == RESULT_NOT_FOUND && !backend.commits);
     memcpy(cpu.bytes + (PATH - BASE), "SaveData", sizeof "SaveData");

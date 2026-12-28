@@ -104,6 +104,12 @@ uint32_t dm_a32_audio_host_state(void *output)
     return host.state;
 }
 
+int dm_a32_audio_host_has_released(void *output)
+{
+    assert(output == &host && host.open);
+    return host.played != host.head;
+}
+
 static const char open_name[] = "_ZN2nn5audio19OpenDefaultAudioOutEPNS0_8AudioOutERKNS0_17AudioOutParameterE";
 static const char start_name[] = "_ZN2nn5audio13StartAudioOutEPNS0_8AudioOutE";
 static const char stop_name[] = "_ZN2nn5audio12StopAudioOutEPNS0_8AudioOutE";
@@ -179,12 +185,15 @@ int main(void)
         assert(dispatch(audio, &cpu, append_name, OUT, descriptor, 1) == 1);
     }
     describe(&cpu, BUF + 64 * 0x28, PCM, 8, 8);
+    void *output = dm_a32_audio_output(audio, OUT);
+    assert(output && !dm_a32_audio_output(audio, OUT + 4) && !dm_a32_audio_poll_released(output));
     host.played = host.tail;
+    assert(dm_a32_audio_poll_released(output));
     assert(!dispatch(audio, &cpu, append_name, OUT, BUF + 64 * 0x28, 1));
     assert(dispatch(audio, &cpu, release_name, OUT, 0, 1) == BUF);
     assert(dispatch(audio, &cpu, append_name, OUT, BUF + 64 * 0x28, 1) == 1);
     assert(dispatch(audio, &cpu, close_name, OUT, 0, 1) == OUT);
-    assert(!host.open && host.closes == 1);
+    assert(!host.open && host.closes == 1 && !dm_a32_audio_poll_released(output));
     assert(dispatch(audio, &cpu, release_name, OUT, 0, -1) == OUT);
 
     assert(!dispatch(audio, &cpu, open_name, OUT, PARAM, 1));

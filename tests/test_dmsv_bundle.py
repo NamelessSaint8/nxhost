@@ -44,6 +44,30 @@ class ShaderBundles(unittest.TestCase):
         self.assertEqual(path.read_bytes(), expected)
         self.assertEqual(size, len(expected))
 
+    def test_streaming_writer_takes_entries_in_any_order(self):
+        path = self.root / 'streamed.dmsv'
+        bundle = shader.BundleWriter(path)
+        payloads = {key: (b'spv %x' % key, b'refl %x' % key) for key in (0x87, 0x24, 0x55)}
+        for key, (spv, refl) in payloads.items(): bundle.add(key, 1, spv, refl, key & 3)
+        size = bundle.close()
+        data = path.read_bytes()
+        self.assertEqual(size, len(data))
+        self.assertEqual([p.name for p in self.root.iterdir()], ['streamed.dmsv'])   # the payload file is gone
+        self.assertEqual(struct.unpack_from('<4sII', data), (b'DMSV', 1, 3))
+        index = [shader.DMSV_ENTRY_V1.unpack_from(data, 12 + i * 32) for i in range(3)]
+        self.assertEqual([e[0] for e in index], [0x24, 0x55, 0x87])
+        for key, stage, spv_off, spv_len, refl_off, refl_len, flags in index:
+            self.assertEqual((data[spv_off:spv_off + spv_len], data[refl_off:refl_off + refl_len], stage, flags), (*payloads[key], 1, key & 3))
+
+    def test_spv_files_keep_one_file_per_key(self):
+        spvs = shader.SpvFiles(self.root)
+        spvs['a'] = b'first'; spvs['a'] = b'second'; spvs['b'] = b'other'
+        self.assertEqual((spvs['a'], list(spvs), 'a' in spvs, 'c' in spvs), (b'second', ['a', 'b'], True, False))
+        self.assertEqual(sorted(p.name for p in self.root.iterdir()), ['a.cur.spv', 'b.cur.spv'])
+        self.assertEqual(spvs.pop('a'), b'second')
+        del spvs['b']
+        self.assertEqual((len(spvs), list(self.root.iterdir())), (0, []))
+
     @unittest.skipUnless(sys.platform != 'win32' and shutil.which('cc'), 'a POSIX host C compiler is required')
     def test_runtime_lookup_in_both_versions(self):
         small = self.root / 'small.dmsv'

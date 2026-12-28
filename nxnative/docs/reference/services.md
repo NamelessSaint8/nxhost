@@ -30,7 +30,7 @@ SDK calls and system services the host answers (`dm/host/hle_*.c`). Each entry: 
 Most service calls can be found before they crash, before the first boot or the next one: the calls that would abort in `sm::Initialize` (or read a null service object) are in the import list.
 
 - **Procedure:** list `main`'s `nn::` imports (its undefined imports) that no host hook names, by namespace: the survey's import table (`nso_syms.py`), then `main`'s undefined `nn::` symbols that no hook (`HLE` / `HLE_FORCE`) names ([02](../agents/02-survey.md#imports-vs-host-hooks)), and read each one's SDK code. This gives the calls a game will make before they are met. The import list itself says where to look: diff the undefined symbols against the closest title the host already runs (and every other game's imports), drop what the host hooks, and the rest are the candidates. To find which `sdk` function aborted, map the backtrace offsets to the nearest exported symbol ([The Legend of Zelda: Tears of the Kingdom](../../dm/games/0100F2C0115B6000/README.md) 1.4.3).
-- **What needs nothing:** most `nn::os` / `nn::mem` imports run natively in `sdk`. Calls that are pure computations need nothing, nor do socket calls behind a `Socket()` that already fails offline, nor library helpers that only fill the game's own structures.
+- **What needs nothing:** most `nn::os` / `nn::mem` imports run natively in `sdk`. Calls that are pure computations need nothing, nor do socket calls behind a `Socket()` or `Connect()` that already fails offline, nor library helpers that only fill the game's own structures.
 - **Hook names:** hooks are `HLE_FORCE`, `SSF`, `SKF`, `IKB_IGNORE` across `dm/host` and `dm/gfx`. `strings` misses names the symbol table stores as the tail of a longer one, so list them with `nso_syms.dynsyms`.
 - **The survey table's blind spots:** it counts only names given to `HLE` / `HLE_FORCE` directly: hooks made through macros (`SKF` and `SSF` in `hle_net.c`, `TOUCH(N)` in `hle_hid.c`) show as missing. The touch-screen states (`GetTouchScreenState<16>`) were already hooked by such a macro, which the import table does not see. It once listed every vi call as unhooked: `nso_syms.py host_hooks` read only `dm/host`, and the vi hooks are in `dm/gfx` (it reads `dm/gfx` and `dm/gfx/nvn` now; found on [Absolum](../../dm/games/0100A83022A22000/README.md)).
 - **What it found** (the calls themselves are in the entries of their service below):
@@ -308,6 +308,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** Skyrim on the Y700 with a GameSir G8+ (MFi, vendor logs as a gamepad with `KEYBOARD | GAMEPAD | JOYSTICK`): the position mapping is right for it and the swap would be wrong for a Switch pad. The Nintendo branch is unverified on hardware — no Switch pad has been attached yet.
 - **Check:** with a pad attached, `grep 'controller attached' <log>` names the layout the host chose; press the button printed A and confirm the UI treats it as confirm.
 
+### Android D-pad movement in the software keyboard
+
+- **Symptom:** the same D-pad can move the pause-menu highlight and leave the on-screen keyboard highlight in place.
+- **Cause:** Android sends some D-pads as joystick hat motion. The text-entry overlay consumed these motion events before reading the hat axes.
+- **Fix:** `front_android.c` moves the text-entry highlight on a new hat direction and clears the previous direction when a text field opens. The existing D-pad key-event path handles controllers that report discrete buttons.
+- **Found on:** [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md#controller-and-cheats) during character creation on Android.
+
 ### History reads fill every requested entry
 
 - **Symptom:** buttons and menus work, the sticks do nothing in play (Super Mario Odyssey: its first hint, "Look Around", waited forever); an `nn::diag` abort with Result 0x2aca in the first frames of `nnMain` (Hollow Knight: Silksong, Unity 6000.0.50f1: `bt: sdk+0x514580 main+0x1296c64 …`).
@@ -366,6 +373,20 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** The SDK probes the infrared camera over HIPC and reads connection state from shared memory.
 - **Fix:** `irs` returns an IR camera handle and a copy of the status-memory handle. The SVC layer maps the status read-only in guest alias memory. The status reports a disconnected camera, and the mapping participates in the usual collision and unmap checks.
 - **Found on:** [L.A. Noire](../../dm/games/0100830004FB6000/README.md).
+
+### Touchscreen sensitivity requested during startup
+
+- **Symptom:** `[RED] sf: the game connects to service hid itself` followed by `Break#1 reason=0 Result=0xe15` in `nn::hid::SetTouchScreenConfigurationForNx`.
+- **Cause:** The SDK requests Switch panel sensitivity through `hid` command 1002. The host receives touch and stylus contacts from the front end after the device has processed them. [HID command and mode definitions](https://switchbrew.org/wiki/HID_services#SetTouchScreenConfiguration)
+- **Fix:** `hle_hid.c` handles the configuration call at the SDK boundary. The front end continues to supply touch points to the game.
+- **Found on:** [Dr Kawashima’s Brain Training for Nintendo Switch](../../dm/games/0100ED000D390000/README.md).
+
+### Application alarm notifications during startup
+
+- **Symptom:** The game faults in `nn::notification::GetNotificationSystemEvent()` when starting without a service session.
+- **Cause:** The SDK dereferences the application notification service object before looking for a launch parameter from a scheduled alarm.
+- **Fix:** `hle_misc.c` returns a bound, unsignalled SystemEvent and an empty queue. The offline host lists no registered alarms and declines new alarm registrations.
+- **Found on:** [Dr Kawashima’s Brain Training for Nintendo Switch](../../dm/games/0100ED000D390000/README.md).
 
 ### SDK 20 six-axis sensor and amiibo (`nfp`) calls
 
@@ -577,6 +598,21 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Fix:** hooked (`hle_oe.c`): `oe::DisableAlbumImageTakenNotification`; `oe::IsInStoreDemoModeEnabled` (no); `oe::GetDefaultDisplayResolution` and its change event; `oe::SendServerMaintenanceOverlayNotification`; `oe::SetUserInactivityDetectionTimeExtendedUnsafe`; `oe::GetPerformanceConfiguration`; `oe::SetAlbumImageOrientation`; `oe::Begin` / `EndAutoSleepDisabledSection` and `IsAutoSleepDisabled` (counted); `oe::ExecuteProgram` (logged red: the host runs one program). The ones with a symptom of their own follow: [The startup logo](#the-startup-logo), [Copyright frame buffer overlay](#copyright-frame-buffer-overlay), [Applet resource user ID, launch parameters and VR mode](#applet-resource-user-id-launch-parameters-and-vr-mode), [CPU overclock calls without an apm session](#cpu-overclock-calls-without-an-apm-session), [Focus handling mode decides whether focus changes are notified](#focus-handling-mode-decides-whether-focus-changes-are-notified).
 - **Found on:** [Monster Hunter Rise](../../dm/games/0100B04011742000/README.md) (SDK 11: `GetDefaultDisplayResolution`, `SendServerMaintenanceOverlayNotification`); [13 Sentinels: Aegis Rim](../../dm/games/01003FC01670C000/README.md) (SDK 11: `SetUserInactivityDetectionTimeExtendedUnsafe`); [Super Mario 3D World + Bowser's Fury](../../dm/games/010028600EBDA000/README.md) (SDK 10: `GetPerformanceConfiguration`, `SetAlbumImageOrientation`); [DRAGON QUEST XI S](../../dm/games/01006C300E9F0000/README.md) (SDK 7.3.2: the auto-sleep calls); [Octopath Traveler 0](../../dm/games/01005270232F2000/README.md) (`oe::ExecuteProgram`); [The Great Ace Attorney Chronicles](../../dm/games/010036E00FB20000/README.md) (SDK 10.4.1, Capcom's MT Framework: `DisableAlbumImageTakenNotification`, then `IsInStoreDemoModeEnabled` from the import list); [Donkey Kong Country: Tropical Freeze](../../dm/games/0100C1F0051B6000/README.md) (SDK 4.4.0: `GetUserInactivityDetectionTimeExtensionMode`, a null read at `sdk+0x15b73c` when the first level's cinematic camera starts, `CScreenDimmingUtil::DisableScreenDimming`). After all of its fixes The Great Ace Attorney Chronicles runs its frame loop at 30 fps; the black screen it showed was its textures, never uploaded (CPU-written textures, the profile's `tex_flush_upload` and `tex_dirty_upload`: [Mapped-range flushes taken as uploads (`tex_flush_upload`)](nvn-objects.md#mapped-range-flushes-taken-as-uploads-tex_flush_upload), [CPU writes with no flush, caught by page protection (`tex_dirty_upload`)](nvn-objects.md#cpu-writes-with-no-flush-caught-by-page-protection-tex_dirty_upload)).
 
+### The controller strap guide has a second overload on Switch 2
+
+- **Symptom:** a null read on the main thread in `nn::applet::StartLibraryAppletImmediately`, called from `nn::hid::ShowControllerStrapGuide(StrapGuideArg const&)`, right after the first-run pages (language, licence, auto-save notice).
+- **Cause:** as for the other `Show…` calls, the library applet needs the applet proxy the host never made. The overload without an argument had a stand-in; SDK 20+ titles import the one that takes a `StrapGuideArg`.
+- **Fix:** `hle_hid.c` answers both overloads with success, as if the player had closed the guide.
+- **Found on:** MOUSE: P.I. For Hire (Nintendo Switch 2).
+
+### A Switch 2 game draws at a Switch 1 panel's size
+
+- **Symptom:** a Switch 2 title's handheld picture and interface are soft: it renders for 1280x720 although the console's own panel is 1920x1080.
+- **Cause:** `oe::GetDefaultDisplayResolution` answers 1280x720 in handheld mode, the first Switch's panel.
+- **Fix:** `DM_HANDHELD_HEIGHT=1080` in the profile's `env` (`hle_oe.c`; 16:9, 360 to 2160). The default stays 720, which the earlier Switch 2 profiles were tuned with.
+- **Check:** `[nvn] WindowCrop` in the log shows the size the game presents. MOUSE: P.I. For Hire draws at 83.3 % of the panel: 1066x599 with 720 and 1599x899 with 1080, which is the 900p Nintendo states for handheld play.
+- **Found on:** MOUSE: P.I. For Hire (Nintendo Switch 2).
+
 ### The startup logo
 
 - **Symptom:** abort in `nn::sm::Initialize` under `nn::oe::FinishStartupLogo`, right after the first frames.
@@ -659,6 +695,13 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Found on:** [DRAGON QUEST XI S](../../dm/games/01006C300E9F0000/README.md) (SDK 7.3.2: the game then runs its opening movie at 30 fps); [DRAGON QUEST VII Reimagined](../../dm/games/0100A9D01C446000/README.md) (SDK 19.3.1: `FinalizeForShopServiceAccessors`, `Cancel`, `GetErrorCode`, `ShowShopSubscriptionDetails`, found by the import list).
 - **Note:** the shop's `Show…` pages are under [System applets opened by `Show…` calls](#system-applets-opened-by-show-calls).
 
+### Offline purchase notification queue
+
+- **Symptom:** the title crashes in `nn::ec::InitializePurchasedEvent` at `sdk+0x3f39e8`.
+- **Cause:** SDK 21 tries to open a notification queue through the unavailable shop-service object and reads through a null pointer.
+- **Fix:** the host exposes an empty queue and a borrowed, unsignalled `SystemEvent`. Initialization, finalization, and popping notifications can run without a shop session.
+- **Found on:** [Star Fox](../../dm/games/0400E88025B1A000/README.md) on Android.
+
 ### Parental controls and free communication
 
 - **Symptom:** abort in `nn::sm::Initialize` under `nn::pctl::IsFreeCommunicationAvailable` (Engage, entering its first battle map).
@@ -703,9 +746,38 @@ Most service calls can be found before they crash, before the first boot or the 
 - **Cause:** its poll factory probes `nn::socket::EventFd`. This provides local synchronization, but the host returned ENETDOWN as for network sockets.
 - **Fix:** `hle_net.c` provides guest-numbered counters, drain/semaphore reads, nonblocking errors, overflow protection, poll/select readiness and
   close notifications. Blocking native waits release the guest core. Generations prevent old waiters from consuming a descriptor reused after close.
-  C and C++ close calls share the table; network sockets remain offline.
+  C and C++ close calls share the table; network sockets remain offline, except TCP over loopback (next section).
 - **Found on:** [Ocarina of Time, SDK 22.2.8](../../dm/games/0400486024DEC000/README.md#follow-up-2026-11-15-startup-fixes-and-the-native-compiler).
 - **Check:** `dm/host/tests/t_net_eventfd.c`: 33 checks normally and with ASan/UBSan; the tablet reaches dispatcher/timer creation.
+
+### Loopback TCP and the C library's errno work offline
+
+- **Symptom:** an empty-save boot aborts about 4 s in, before the first frame. The abort is libuv's `uv__io_poll` (`main+0xbe2efc4`): `poll()` returned -1
+  with errno 14 (EFAULT), and libuv aborts on anything but EINTR. Whether it aborts depends on stale stack contents, so some boots and saves got through.
+- **Cause:** libuv makes its signal and async wakeup pipes from a TCP pair over 127.0.0.1 (`main+0xbe32700`). It calls `socket` twice, then binds to
+  port 0, listens, reads the port with `getsockname`, connects and accepts. It returns `-errno` on failure.
+  - The host's offline `Socket` failed but set only its own last-error copy.
+  - On hardware, nn::socket's last error is the C library's errno (SDK 21's `GetLastError`, `sdk+0x189570`, reads `__errno_location`, which is
+    ThreadLocalRegion+0x1d8). The SDK's socket calls set it when they fail.
+  - With errno still 0, the stand-in reported success, and the async pipe kept two uninitialised stack words.
+  - nnmusl's `poll()` (`sdk+0xb6320`) refuses any descriptor without its `0x0303xxxx` tag with EFAULT.
+  - Setting errno alone is not enough: libuv then fails cleanly, but the game ignores `uv_loop_init`'s result and crashes in `uv_run`
+    (`main+0xbe2ce6c`).
+- **Fix:** `hle_net.c` does what the bsd service does for a game without a network.
+  - Every socket failure also writes the guest's errno, through the C library's own `__errno_location` when a loaded module has one.
+  - TCP over 127.0.0.1 or 0.0.0.0 works in the EventFd table:
+    - `Socket` (AF_INET, SOCK_STREAM, honouring the NonBlock flag), `Bind` (port 0 picks a free one), `Listen` and `GetSockName`.
+    - `Connect` to a local listener, which completes at once, and `Accept`.
+    - `Read` and `Write`, with a 512-byte buffer per end.
+    - `Poll`/`Select`: readable when bytes or a connection wait, or after the other end closed (end of file and `POLLHUP`).
+    - `Close`.
+  - UDP sockets, connections to other addresses, and `Fcntl` / `Get`/`SetSockOpt` / `Recv` / `Send` still fail with ENETDOWN.
+  - Shortcut: no backlog limit, and `Listen` on an unbound socket is refused rather than given a port.
+- **Found on:** [Star Fox, SDK 21.4.4](../../dm/games/0400E88025B1A000/README.md) (Viper engine; empty save after a reinstall).
+- **Check:**
+  - `dm/host/tests/t_net_eventfd.c`: 43 checks normally and with ASan/UBSan, covering libuv's pair, end of file, a refused connect, remote addresses
+    and UDP staying offline, and the errno.
+  - On the Y700, Star Fox with an empty save reaches its title at 30 fps and goes into the prologue after one A press.
 
 ### Socket `Poll` and `Select` with nothing to wait on
 
@@ -933,8 +1005,8 @@ Most service calls can be found before they crash, before the first boot or the 
 ### The Joy-Con mouse pointer
 
 - **Symptom:** an abort in `nn::hid` at boot, in a Switch 2 game that sets up the Joy-Con's mouse mode.
-- **Cause:** `InitializeNmouse` opens the hid service, and the host has neither the service nor the sensor.
-- **Fix:** `InitializeNmouse`, `GetNmouseHandles` (none) and the button configuration calls are hooked (`hle_hid.c`).
+- **Cause:** `InitializeNmouse` opens the HID service. A title can also query a pointer state after receiving an empty handle list. The SDK then tries to read the absent transfer memory.
+- **Fix:** `hle_hid.c` handles the pointer lifecycle and button configuration. Enumeration returns zero handles, and state and type queries for an unavailable handle return false.
 - **Found on:** [Fire Emblem Fortune's Weave](../../dm/games/04007EF01F8AE000/README.md).
 
 ### The display's largest buffer

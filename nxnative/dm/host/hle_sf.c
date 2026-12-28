@@ -135,6 +135,30 @@ uint32_t sf_session(const char *name, sf_answer answer, void *ctx, void (*close)
     pthread_mutex_unlock(&g_sf_mu);
     return SF_H0 + i;
 }
+
+static Result sf_camera(sf_req *req) {
+    switch (req->cmd) {
+    case 3:   // Open the default camera context. Connection status is queried separately.
+    case 4:   // Finalize the context, including when no device was connected.
+        return RES_OK;
+    case 21:
+        req->out_copy = hle_new_event(NULL);
+        return RES_OK;
+    default:
+        return 0x7c4u;   // No camera device detected.
+    }
+}
+
+HLE_FORCE("_ZN2nn6camera3sdk19CreateCameraContextEPNS_5gsdrv18UniqueNativeHandleE",
+          "open a camera service session with no attached device", Result, h_cam_Context, uint32_t *out) {
+    *out = sf_session("camera", sf_camera, NULL, NULL);
+    if (!*out) return RES_FAIL;
+    LOG("sf: camera context → host session %#x (no camera)", *out);
+    return RES_OK;
+}
+HLE_FORCE("_ZN2nn6camera3sdk20DestroyCameraContextEv", "camera context released by CloseHandle", Result, h_cam_ContextEnd, void) { return RES_OK; }
+HLE_FORCE("_ZN2nn6applet24BeginUsingCameraResourceEv", "reserve the applet camera resource", Result, h_applet_CamBegin, void) { return RES_OK; }
+HLE_FORCE("_ZN2nn6applet22EndUsingCameraResourceEv", "release the applet camera resource", Result, h_applet_CamEnd, void) { return RES_OK; }
 static uint32_t sf_new(const char *name, int domain) {
     uint32_t h = sf_session(name, NULL, NULL, NULL);
     if (!h) die("sf: more than %d host service sessions", SF_MAX);

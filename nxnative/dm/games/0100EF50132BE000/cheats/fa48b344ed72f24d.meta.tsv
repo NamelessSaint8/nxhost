@@ -1,0 +1,30 @@
+# Kingdoms of Amalur: Re-Reckoning 1.0.7, main fa48b344ed72f24d04d6e68aac012f76
+name	kind	pair	note
+Infinite HP	patch-on	Normal HP	Hits on you take no health.
+Normal HP	patch-off	Infinite HP	
+Invincible	patch-on	Not invincible	Community code. Another way to take no damage.
+Not invincible	patch-off	Invincible	
+Invincible, second way	patch-on	Not invincible, second way	Community code. Use it if the other two do not help.
+Not invincible, second way	patch-off	Invincible, second way	
+One-hit kills	patch-on	Normal kills	Any hit of yours does 77,777 damage.
+Normal kills	patch-off	One-hit kills	
++31 damage per hit	patch-on	Normal damage per hit	Every hit does about 31 more, also the hits you take.
+Normal damage per hit	patch-off	+31 damage per hit	
+Move at double speed	patch-on	Normal speed	Changes the next time you swing your weapon.
+Normal speed	patch-off	Move at double speed	
+Mana never drops	patch-on	Normal mana	
+Normal mana	patch-off	Mana never drops	
+No skill cooldown	patch-on	Normal skill cooldown	
+Normal skill cooldown	patch-off	No skill cooldown	
+Full Fate meter	patch-on	Normal Fate meter	The meter fills up as soon as it changes.
+Normal Fate meter	patch-off	Full Fate meter	
+2,000,000 XP per reward	patch-on	Normal XP	Every reward of XP raises you one level.
+Normal XP	patch-off	2,000,000 XP per reward	
+99,999,999 gold	patch-on	Normal gold	Set the next time your gold changes.
+Normal gold	patch-off	99,999,999 gold	
+Best drop rate	patch-on	Normal drop rate	
+Normal drop rate	patch-off	Best drop rate	
+Infinite items	patch-on	Normal items	Using an item or splitting a stack takes nothing away.
+Normal items	patch-off	Infinite items	
+Gear never wears out	patch-on	Normal wear	
+Normal wear	patch-off	Gear never wears out	

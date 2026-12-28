@@ -24,6 +24,8 @@ A release ships when every row of the results below has been ported by the bundl
 
 ## Reproducing a gameplay benchmark
 
+The [Android port recipe and profile template](ANDROID_PORT_RECIPE.md) provides a worked example and a section to copy into a game profile.
+
 Record the tested title ID, update, device, display mode, and storage layout in the game's profile note. Give a build command that works from a clean checkout with the player's own dumps. Put the benchmark's runtime defaults in the profile. Describe how a returning player can verify those settings since an update preserves their pause-menu choices.
 
 Add a `benchmark` row in `android.tsv` with the update, capture duration, and start cue. Show the build and recorder commands in the profile note. Record the scene or replay and cache state. For a cold-cache test, use a fresh package or move `vk_pipelines.bin` and `vk_pipeline_cache.bin` aside while the app is stopped. For a shipped seed, check that the fresh data pack contains it and that the startup log confirms prewarm. For a warm benchmark, describe how to train the caches on the device under test. Record the clean build and on-device results separately.

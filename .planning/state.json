@@ -1,7 +1,7 @@
 {
   "contract": "1.0.0",
   "flavor": "core",
-  "milestone": null,
+  "milestone": "v1.0",
   "phases": [
     {
       "number": "1",
@@ -32,12 +32,52 @@
       "number": "6",
       "name": "Switch-Over and Tester Verification",
       "status": "pending"
+    },
+    {
+      "number": "7",
+      "name": "Measure what a port costs",
+      "status": "pending"
+    },
+    {
+      "number": "8",
+      "name": "Make the cold shader stage predictable",
+      "status": "pending"
+    },
+    {
+      "number": "9",
+      "name": "One port entry point for Android and Mac",
+      "status": "pending"
+    },
+    {
+      "number": "10",
+      "name": "Move saves between devices",
+      "status": "pending"
+    },
+    {
+      "number": "11",
+      "name": "Compile the C host in CI",
+      "status": "complete"
+    },
+    {
+      "number": "12",
+      "name": "One command that verifies a change",
+      "status": "pending"
+    },
+    {
+      "number": "13",
+      "name": "Guards from past incidents",
+      "status": "complete"
+    },
+    {
+      "number": "14",
+      "name": "Keep the upstream pick cheap",
+      "status": "pending"
     }
   ],
   "next": {
     "command": "/gsd-progress --next",
-    "label": "Advance to the next step (verify)",
-    "reason": "Phase 3 of 6 · 33% · ready to verify"
+    "label": "Advance to the next step (plan phase 12)",
+    "reason": "Phase 12 of 15 — needs a plan"
   },
-  "updated_at": "2026-10-31T19:08:51.176Z"
+  "updated_at": "2026-12-28T21:26:40.230Z"
 }

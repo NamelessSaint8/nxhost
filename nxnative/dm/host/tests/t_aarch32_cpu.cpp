@@ -8,6 +8,9 @@
 #include <memory>
 #include <optional>
 #include <vector>
+#include <signal.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 #if defined(__aarch64__)
 #include <dynarmic/interface/A32/a32.h>
@@ -28,6 +31,14 @@ void record_write_prepare(void *destination, size_t size) {
     ++preparation.count;
     preparation.destination = destination;
     std::memcpy(&preparation.previous, destination, size);
+}
+
+// What host/crash.c and nvn_dirty.c do for a page under watch: note the write, open the page, retry it.
+uint8_t *watched_page;
+unsigned watch_faults;
+void open_watched_page(int, siginfo_t *info, void *) {
+    if (static_cast<uint8_t *>(info->si_addr) - watched_page >= 0x1000 || mprotect(watched_page, 0x1000, PROT_READ | PROT_WRITE)) _exit(3);
+    ++watch_faults;
 }
 
 void test_write_prepare(dm_a32_cpu *cpu, uint8_t *code) {
@@ -59,10 +70,16 @@ void test_write_prepare(dm_a32_cpu *cpu, uint8_t *code) {
     dm_a32_cpu_start(cpu, 0x200500, 0x302000, 0, 0x301000);
     regs[0] = word;
     regs[1] = high;
+    // Translated stores reach a watched page directly: one fault opens it for both of them.
+    watched_page = backing + 2 * page;
+    struct sigaction watch{}, before{};
+    watch.sa_sigaction = open_watched_page;
+    watch.sa_flags = SA_SIGINFO;
+    assert(!sigaction(SIGSEGV, &watch, &before) && !mprotect(watched_page, page, PROT_READ));
     auto event = dm_a32_cpu_run(cpu, 64);
+    assert(!sigaction(SIGSEGV, &before, nullptr));
     assert(event.reason == DM_A32_SVC && event.detail == 11);
-    assert(preparation.count == 2 && preparation.destination == backing + 2 * page);
-    assert(preparation.previous == 0);
+    assert(watch_faults == 1 && preparation.count == 1);
     uint32_t value = 0;
     assert(dm_a32_cpu_read(cpu, high + sizeof word, &value, sizeof value) == 0 && value == word);
 
@@ -71,20 +88,20 @@ void test_write_prepare(dm_a32_cpu *cpu, uint8_t *code) {
     regs[1] = high;
     event = dm_a32_cpu_run(cpu, 64);
     assert(event.reason == DM_A32_SVC && event.detail == 11 && regs[2] == word && regs[3] == 0);
-    assert(preparation.count == 3 && preparation.destination == backing + 2 * page);
+    assert(preparation.count == 2 && preparation.destination == backing + 2 * page);
     assert(preparation.previous == word);
     uint32_t result = 0;
     assert(dm_a32_cpu_read(cpu, high, &result, sizeof result) == 0 && result == word + 1);
 
     dm_a32_cpu_unpin_span(cpu, low, page);
     assert(dm_a32_cpu_write(cpu, low, &word, sizeof word) == 0);
-    assert(preparation.count == 3);
+    assert(preparation.count == 2);
     assert(dm_a32_cpu_write(cpu, high, &word, sizeof word) == 0);
-    assert(preparation.count == 4 && preparation.destination == backing + 2 * page);
+    assert(preparation.count == 3 && preparation.destination == backing + 2 * page);
     assert(preparation.previous == word + 1);
     dm_a32_cpu_unpin_span(cpu, high, page);
     assert(dm_a32_cpu_write(cpu, high, &word, sizeof word) == 0);
-    assert(preparation.count == 4);
+    assert(preparation.count == 3);
     dm_a32_cpu_set_write_prepare(cpu, nullptr);
 }
 
@@ -249,6 +266,46 @@ void test_return_after_cache_wrap() {
     assert(guest.svc == 31 && jit.Regs()[6] == blocks && jit.Regs()[7] == 0x5a);
 }
 #endif
+
+// The float flags live in the host register from block to block, and indirect branches go through a table of entries.
+void test_float_flags_and_branches(dm_a32_cpu *cpu, uint8_t *code) {
+    const uint32_t program[] = {
+        0xee000a10, 0xee001a90, 0xee801a20,  // vmov s0, r0; vmov s1, r1; vdiv.f32 s2, s0, s1
+        0xeaffffff,                          // b to the next instruction: a new block
+        0xeef14a10,                          // vmrs r4, fpscr
+        0xe3a05000, 0xeee15a10, 0xeef15a10,  // mov r5, #0; vmsr fpscr, r5; vmrs r5, fpscr
+        0xe3a02000,                          // mov r2, #0
+        0xe28f3004, 0xe12fff13, 0xe320f000,  // loop: add r3, pc, #4; bx r3; nop
+        0xe2822001, 0xe3520064, 0x1afffff9,  // add r2, r2, #1; cmp r2, #100; bne loop
+        0xef00000b,                          // svc #11
+    };
+    std::memcpy(code + 0xc00, program, sizeof program);
+    auto *regs = dm_a32_cpu_regs(cpu);
+    const auto divide_by_zero = [&](uint64_t ticks) {
+        dm_a32_cpu_start(cpu, 0x200c00, 0x302000, 0, 0x301000);
+        regs[0] = 0x3f800000;
+        regs[1] = 0;
+        return dm_a32_cpu_run(cpu, ticks);
+    };
+    auto event = divide_by_zero(4096);
+    assert(event.reason == DM_A32_SVC && event.detail == 11);
+    assert((regs[4] & 0x9f) == 2 && !(regs[5] & 0x9f) && regs[2] == 100);
+    dm_a32_cpu_context context{};
+    dm_a32_cpu_save(cpu, &context);
+    assert(!(context.fpscr & 0x9f));
+
+    // A slice that ends between the division and the read keeps the flag with its thread.
+    event = divide_by_zero(4);
+    assert(event.reason == DM_A32_BUDGET && regs[15] < 0x200c14);
+    dm_a32_cpu_save(cpu, &context);
+    assert((context.fpscr & 0x9f) == 2);
+
+    // A hook on a branch target already in the table takes effect.
+    assert(dm_a32_cpu_add_hook(cpu, 0x200c30, program[12], 65, 1) == 0);
+    event = divide_by_zero(4096);
+    assert(event.reason == DM_A32_HOSTCALL && event.detail == 65 && regs[2] == 0);
+    dm_a32_cpu_remove_hook(cpu, 0x200c30);
+}
 }  // namespace
 
 int main() {
@@ -310,6 +367,20 @@ int main() {
     assert(event.reason == DM_A32_HOSTCALL && event.detail == 9 && event.pc == 0x200100);
     event = dm_a32_cpu_run(cpu.get(), 64);
     assert(event.reason == DM_A32_SVC && event.detail == 7 && regs[0] == 123);
+    // An inline host call returns to the caller in the same slice; a nonzero result ends the slice instead.
+    int inline_result = 0;
+    dm_a32_cpu_set_inline_hostcall(cpu.get(), 9, [](void *context, uint32_t id, uint32_t *r, const uint32_t *) {
+        r[1] = id;
+        return *static_cast<int *>(context);
+    }, &inline_result);
+    for (const uint32_t reason : {uint32_t{DM_A32_SVC}, uint32_t{DM_A32_HOSTCALL}}) {
+        dm_a32_cpu_start(cpu.get(), 0x200000, 0x302000, 0, 0x301000);
+        regs[14] = 0x200101;
+        event = dm_a32_cpu_run(cpu.get(), 64);
+        assert(event.reason == reason && event.detail == (reason == DM_A32_SVC ? 7 : 9) && regs[1] == 9);
+        inline_result = 1;
+    }
+    dm_a32_cpu_set_inline_hostcall(cpu.get(), 0, nullptr, nullptr);
     dm_a32_cpu_remove_hook(cpu.get(), 0x200000);
     assert(dm_a32_cpu_add_hook(cpu.get(), 0x200000, arm[0], 10, 0) == 0);
     dm_a32_cpu_start(cpu.get(), 0x200000, 0x302000, 0, 0x301000);
@@ -426,4 +497,5 @@ int main() {
     test_write_prepare(cpu.get(), code);
     test_scalar_pages();
     test_vector_loads(cpu.get(), code);
+    test_float_flags_and_branches(cpu.get(), code);
 }

@@ -677,14 +677,21 @@ def finish(work, out):
     return [x['name'] for x in meta['archives']]
 
 def lslg(s):
-    """A decoded Switch shader (LSLG): 'LSLG', a stage tag (SV vertex, SP pixel, SC compute, ...), a header with the shader's source name, then u32 code length, the code area,
-    u32 control length and the control section (0x880 bytes), and a short tail (24 or 29 bytes). → (tag, control section, code area), or None if the layout differs"""
+    """Read the stage tag, control section and code area from a decoded Unreal shader.
+
+    Both layouts prefix the code and control sections with their lengths. NVN2
+    stores the code length at control +0x44, where NVN uses +0x704. Stellar Blade
+    uses NVN2 control sections of varying lengths followed by a 44-byte tail.
+    """
     if s[:4] != b'LSLG': return None
     k = s.find(b'\x34\x12\x76\x98')
-    if k < 8 or k + 0x708 > len(s): return None
-    nctl, ncode = struct.unpack_from('<I', s, k - 4)[0], struct.unpack_from('<I', s, k + 0x704)[0]
+    if k < 8 or k + 8 > len(s): return None
+    code_length_offset = 0x44 if s[k + 4:k + 8] == b'\xc9\0\0\0' else 0x704
+    nctl = struct.unpack_from('<I', s, k - 4)[0]
+    if nctl < code_length_offset + 4 or k + nctl > len(s): return None
+    ncode = struct.unpack_from('<I', s, k + code_length_offset)[0]
     c = k - 4 - ncode
-    if c < 4 or struct.unpack_from('<I', s, c - 4)[0] != ncode or k + nctl > len(s): return None
+    if not ncode or c < 10 or struct.unpack_from('<I', s, c - 4)[0] != ncode: return None
     return s[4:6].decode('latin1'), s[k:k + nctl], s[c:c + ncode]
 
 if __name__ == '__main__':

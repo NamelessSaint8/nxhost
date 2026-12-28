@@ -1,0 +1,24 @@
+#version 450
+layout(local_size_x = 128) in;
+layout(binding = 0) uniform sampler2D source;
+layout(binding = 1, std430) writeonly buffer Tensor { uint words[]; } tensor;
+const uint Width = 854;
+const uint Height = 480;
+const uint PlaneWords = Width * Height / 4;
+
+void main() {
+    uint group = gl_GlobalInvocationID.x;
+    if (group >= PlaneWords) return;
+    vec4 red, green, blue;
+    for (uint offset = 0; offset < 4; ++offset) {
+        uint pixel = group * 4 + offset;
+        vec3 rgb = texelFetch(source, ivec2(pixel % Width, pixel / Width), 0).rgb;
+        red[offset] = rgb.r;
+        green[offset] = rgb.g;
+        blue[offset] = rgb.b;
+    }
+    uint word = group * 3;
+    tensor.words[word] = packUnorm4x8(vec4(red.x, green.x, blue.x, red.y));
+    tensor.words[word + 1] = packUnorm4x8(vec4(green.y, blue.y, red.z, green.z));
+    tensor.words[word + 2] = packUnorm4x8(vec4(blue.z, red.w, green.w, blue.w));
+}

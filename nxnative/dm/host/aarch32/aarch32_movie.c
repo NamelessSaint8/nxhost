@@ -13,7 +13,7 @@ enum {
     INPUT_BYTES = DM_MOVIE_INPUT_COUNT * DM_MOVIE_INPUT_CAPACITY,
     DECODER_COUNT = 8,
     SCRATCH_SIZE = 0x2000,
-    BUFFER_CAPACITY = 5, BUFFER_BASE = 8, BUFFER_SYNC = 10, BUFFER_WORDS = 11,
+    BUFFER_CAPACITY = 5, BUFFER_BASE = 8, BUFFER_WORDS = 9, BUFFER_SYNC = 10, // the sync word exists only in SDKs with mode 2
     BAD_ARGUMENT = 0x100b, UNAVAILABLE = 0x1000,
     CODE_STATE = 3, DATA_STATE = 4,
     CALLBACK_CAPACITY = 16,
@@ -135,6 +135,9 @@ static int prepare_callbacks(struct dm_a32_movie *movie)
     return 0;
 }
 
+// The earliest event of any decoder: dm_a32_movie_deliver runs before every guest slice.
+static uint64_t next_due = UINT64_MAX;
+
 static void notify(void *opaque, int event, uint64_t due)
 {
     struct decoder *decoder = opaque;
@@ -142,6 +145,7 @@ static void notify(void *opaque, int event, uint64_t due)
         memset(decoder->due, 0, sizeof decoder->due);
     } else {
         if (!due) due = 1;
+        if (due < next_due) next_due = due;
         if (!decoder->due[event] || due < decoder->due[event]) decoder->due[event] = due;
     }
 }
@@ -364,9 +368,11 @@ static int output_buffer(struct dm_a32_movie *movie, struct dm_a32_nvn *nvn, str
     const uint32_t base = words[BUFFER_BASE], capacity = words[BUFFER_CAPACITY];
     size_t written;
     if (decoder->mode == 2) {
-        if ((uint64_t)base + words[0] > UINT32_MAX) return BAD_ARGUMENT;
+        uint32_t guest_sync;
+        if ((uint64_t)base + words[0] > UINT32_MAX ||
+            dm_a32_cpu_read(movie->cpu, buffer + BUFFER_SYNC * 4, &guest_sync, sizeof guest_sync)) return BAD_ARGUMENT;
         void *texture = dm_a32_nvn_movie_texture(nvn, base + words[0]);
-        void *sync = dm_a32_nvn_movie_sync(nvn, words[BUFFER_SYNC]);
+        void *sync = dm_a32_nvn_movie_sync(nvn, guest_sync);
         return dm_movie_bridge_output(decoder->host, (int32_t)index, texture, capacity, sync, &written);
     }
     if (!base || !dm_a32_cpu_writable_span(movie->cpu, buffer, 8)) return BAD_ARGUMENT;
@@ -454,12 +460,17 @@ int dm_a32_movie_dispatch(struct dm_a32_movie *movie, struct dm_a32_nvn *nvn,
 
 int dm_a32_movie_deliver(struct dm_a32_movie *movie, struct dm_a32_cpu_context *thread, uint64_t now)
 {
-    if (!movie || !movie->ready || find_callback(movie, thread->tls_readonly)) return 0;
+    if (now < next_due || !movie || !movie->ready || find_callback(movie, thread->tls_readonly)) return 0;
     struct callback *batch = NULL;
+    uint64_t later = UINT64_MAX;
     for (unsigned i = 0; i < DECODER_COUNT; ++i) {
         struct decoder *decoder = &movie->decoders[i];
         for (unsigned e = 0; e < 4; ++e) {
-            if (!decoder->due[e] || decoder->due[e] > now) continue;
+            if (!decoder->due[e]) continue;
+            if (decoder->due[e] > now) {
+                if (decoder->due[e] < later) later = decoder->due[e];
+                continue;
+            }
             uint32_t event;
             if (decoder->events && decoder->events <= UINT32_MAX - 12 &&
                 !dm_a32_cpu_read(movie->cpu, decoder->events + e * 4, &event, sizeof event) &&
@@ -472,5 +483,6 @@ int dm_a32_movie_deliver(struct dm_a32_movie *movie, struct dm_a32_cpu_context *
             decoder->due[e] = 0;
         }
     }
+    next_due = later;
     return batch ? start_callback(movie, thread, batch) : 0;
 }
