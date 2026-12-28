@@ -62,6 +62,8 @@ The map needs one row per tool file once `porttools/` and `devtools/` split a fo
 
 ## Order
 
-One folder at a time, each stage ending green: `games/`, then `porttools/` and `devtools/`, then `engine/`, then docs and rules. In each stage, one commit of pure `git mv` and a second one with only the path fixes, so history follows and the review stays small. No other code change in this phase.
+One folder at a time, each stage ending green: `nxnative/` to the root (15-01), `games/` out of the engine (15-02), the tools split (15-03), docs and rules (15-04), the way to take from the original (15-05). In each stage, one commit of pure `git mv` and a second one with only the path fixes, so history follows and the review stays small. No other code change in this phase.
+
+Changed 2026-12-28 while planning: `games/` was to go first. Lifting `nxnative/dm` to `engine/` keeps the folder depth, so that stage is a prefix change and no reference passes through a `../..` form.
 
 Rules to rewrite in the last stage: `nxnative/AGENTS.md:32` (tells agents to commit as seedds; at least 62 commits from 2026-11-02 to 2026-12-16 in the fork's own layout carry that name), `tests/arch_rules.py`, `.claude/CLAUDE.md`, both project skills, `docs/ARCHITECTURE.md`, `README.md`. Do not rewrite the pushed history.
