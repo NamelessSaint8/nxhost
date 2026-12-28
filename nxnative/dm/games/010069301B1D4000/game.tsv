@@ -1,0 +1,26 @@
+# Monster Hunter Stories 1.2.2, Capcom MT Framework and Nintendo SDK 16.2.4.
+title_id	010069301B1D4000
+program_id	010069301B1D4000
+name	Monster Hunter Stories
+ipa	MonsterHunterStories.ipa
+app_category	public.app-category.games
+
+build	v262144	1.2.2	main=df1181b06f19b049d1d7e2ec249882ff	subsdk0=091bc184412bfb0ec5e395eafa4f7dd1	sdk=12f161039300861f1054371f0e36b8c9
+package	v262144
+shader_versions	v262144
+# subsdk0 is NintendoSDK_movie.
+modules	main subsdk0 sdk
+romfs_marker	nativeNXx64/archive/gui/museum/texture/museum.arc
+zip_store	.arc:.mp4:.metallib
+
+# The NPDM declares zero system resource. The boot heap uses the 4 GiB layout.
+mem_reserve	0x100000000
+mem_alias	0x10000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# Include the rewritten modules in the startup memory report before the SDK sizes its heap.
+mem_used	0x4a00000
+sys_resource	0x0
+
+shader_groups	/nativeNXx64/=nativenxx64
+shader_note	Monster Hunter Stories shaders

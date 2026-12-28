@@ -1,0 +1,14 @@
+# Monster Hunter Stories 1.2.2 on Android.
+status	wip
+tested	1.2.2 Secret Path and Hakum Village on Lenovo Legion Y700 TB323FU (Adreno 840, Android 16)
+package	org.nx2a.t010069301b1d4000
+orientation	landscape
+requires	bcn
+setting	docked=0
+env	DM_FRAME_RATE_MENU=game
+env	DM_FPS_PIN=60
+env	DM_PIN_REPLAY=prime
+env	DM_VK_PCACHE_DEFER=1
+env	DM_ANDROID_DEFER_REPORTS=1
+
+benchmark	secret-path v262144 30 Start once the rider can move and the Secret Path minimap is visible.
