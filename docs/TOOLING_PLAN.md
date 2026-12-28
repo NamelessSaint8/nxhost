@@ -47,8 +47,8 @@ Vulkan/GL replay (other plan), Switch 2 (deferred in the other plan).
 2. **One pipeline, two targets.** A target is a parameter and a stage list, never a second script.
 3. **A guard per incident.** Every bug that cost a device session becomes a test, not a paragraph.
    The tree already does this in `tests/arch_rules.py`; this plan extends the habit.
-4. **Upstream-first.** Anything under `nxnative/` is shared with the iOS host: fix there, offer
-   upstream, keep the fork's delta to `porter/` glue.
+4. **One engine.** `engine/` and `porttools/` are shared with the iOS host: fix there, not in
+   `porter/` glue. (Until 2026-12 this rule was "upstream-first"; the engine is now our own.)
 5. **Cheap and reversible.** Each phase must be shippable alone, and droppable after its own
    measurement if the numbers don't justify it.
 
@@ -168,6 +168,9 @@ Each is small and each closes a class this repo has already paid for:
 | A test that every `engine/android` `gfx_vk_*` counter either is implemented or is named in a stub list | A zero counter is not evidence; make that structural, not folklore |
 
 ### T7 — Upstream cadence, kept cheap (S, continuous)
+
+Dropped 2026-12-28: the engine is no longer merged with nxnative. Games and large tool updates are
+taken with `devtools/from_nxnative.py`. The text below is the earlier plan.
 
 Goal: the 417-commit wall never happens again.
 

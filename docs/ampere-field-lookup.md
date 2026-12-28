@@ -45,7 +45,7 @@ are reusable, its code is not, and neither belongs in this tree.
 4. **Fix narrowly, then prove no regression**: rebuild the chain, and check that the programs which already built
    still compile and hash identically. A field change touches many programs at once.
 5. **Confirm on the picture**, not on the build: `DM_VDRAW_SKIP` the program in and out, or `DM_VDRAW_PASSSHOT`
-   its target, and compare with `tools/pngstat.py`. A chain that builds 11,577 of 11,603 says nothing about whether
+   its target, and compare with `devtools/pngstat.py`. A chain that builds 11,577 of 11,603 says nothing about whether
    the ones it built are right.
 
 ## The lesson worth keeping from Eglantine's own triage skill

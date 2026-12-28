@@ -3887,6 +3887,7 @@ def main():
                                             ('Snowdrop shader objects', any('#SNOWDROP@' in r[4] for r in rows)),
                                             ('Unreal Engine shader code archives', any('#UE' in r[4] for r in rows)),
                                             ('Creation Engine .fxp packages', any('#FXP@' in r[4] for r in rows))) if hit)
+        # these headers keep this file's path from before 2026-12: the shader library stamps hash the whole tables, header included
         f.write(f'# kind: evidence  {NOTE} ({kinds} in RomFS + main) → control section + code area keys (dm/gfx/tools/shader_split.py)\n')
         f.write('# column 5 records where each key first appears; no PC shader pairing supplied\n')
         f.write('package\tindex\tstage\tdm_ctl_sha16\tsource\n')

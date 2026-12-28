@@ -10,23 +10,23 @@ porter/  (headless port pipeline, also a CLI)
   │  inputs → extract → rewrite → shaders → host → apk → data pack → [install]
   │  reuses porttools/build_ipa_from_nsp.py's steps (imported, not copied)
   ▼
-nxnative/  (git subtree of seedds/nxnative + the Android port)
-  ├─ engine/host, engine/gfx, porttools        core: Horizon host, NVN layer, rewriter, shader split   (shared with iOS)
-  ├─ engine/android                       core: Android runtime (Vulkan backend, front end, build.py, mkapk.py)
-  └─ games/<title ID>/             profiles: game.tsv + shader tables (+ patches.py) + android.tsv
+porttools/  the tools the pipeline runs: extraction, code rewriter, shader split and translation
+engine/     what is built for the device: host/ (Horizon services) and gfx/ (NVN), shared with iOS and the Mac; android/ (Vulkan backend, front end, build.py, mkapk.py)
+games/<title ID>/   profiles: game.tsv + shader tables (+ patches.py) + android.tsv
 ```
 
 ## Layers and their rules
 
 | Layer | Where | Holds | Must not hold |
 |---|---|---|---|
-| **Core, shared** | `engine/{host,gfx,tools,third_party}` | What every game and both platforms need. Android differences behind `DM_ANDROID` / `__APPLE__` / `DM_TARGET`. | Game-specific branches. Keep the diff to upstream small: it is merged with `git subtree pull`. |
-| **Core, Android runtime** | `engine/android/` | Vulkan replay backend (`gfx_vk_*`), the NativeActivity front end (on-screen gamepad, pause menu, settings, text entry with an on-screen keyboard, haptics, audio, performance hints, a keep-awake read for a data pack on removable storage), the NDK build (`build.py`), the APK writer (`apk/mkapk.py`), the Vulkan shader bundle (`tools/shader_vk.py`), the profile's Android header (`tools/android_profile.py`), the gamepad's default layout (`overlay_default.tsv`). | Code that depends on a game: no title IDs, game names or per-game branches in code (comments may name the game a rule was found with, as upstream's do). A game that needs something different gets a profile key. |
+| **Core, shared** | `engine/{host,gfx,third_party}` | What every game and every platform needs. Android differences behind `DM_ANDROID` / `__APPLE__` / `DM_TARGET`. | Game-specific branches. |
+| **Core, Android runtime** | `engine/android/` | Vulkan replay backend (`gfx_vk_*`), the NativeActivity front end (on-screen gamepad, pause menu, settings, text entry with an on-screen keyboard, haptics, audio, performance hints, a keep-awake read for a data pack on removable storage), the NDK build (`build.py`), the APK writer (`apk/mkapk.py`), the gamepad's default layout (`overlay_default.tsv`). | Code that depends on a game: no title IDs, game names or per-game branches in code (comments may name the game a rule was found with, as upstream's do). A game that needs something different gets a profile key. |
 | **Game profile** | `games/<title ID>/` | Data only: `game.tsv` (upstream keys), shader tables, `patches.py` (per-build rewriter cuts), and `android.tsv` (Android keys, below). | Code paths. |
 | **Port pipeline** | `porter/` | The stages that turn game files into the APK and the data pack, the Mac app, or both in one run; the toolchain check; the profile registry; installing over adb. Runs headless. | UI. |
 | **GUI** | `gui/` | Screens over `porter`: setup check, game folder, profile status, options, progress, install. | Pipeline logic: everything it does, the CLI does too. |
-| **Distribution** | `packaging/` | The player's bundle (`build_bundle.py`, PyInstaller): one executable that is the GUI and the Python the pipeline runs the engine's tools with (`nx2android.py`), the committed `nxnative/` and an `ENGINE` id in its resource root (beside it, or `Contents/Resources` of `nx2android.app`), the install guide (`INSTALL.md`); `smoke_bundle.py` checks a built bundle from a read-only copy, `glibc_floor.py` measures a Linux bundle's glibc floor. Four bundles: Windows x64 zip, macOS arm64 DMG, Linux x64 and arm64 tar.gz, built by `.github/workflows/fork-release.yml` (the DMG signed with the Developer ID and notarized inside the protected `release` environment; a `v*-ns.*` tag drafts a GitHub Release). The resource root is read-only: a port builds from a copy of its engine in `<user dir>/engine/<ENGINE id>` (`porter/paths.py`). | Pipeline logic or toolchains. |
-| **Dev tools** | `devtools/` | Scripts for bringing up a game on a connected device (pushing files, screen recording, soak tests, pass traces). The device comes from `devtools/device.json` or `NX2A_DEVICE`. | Anything the port needs. |
+| **Distribution** | `packaging/` | The player's bundle (`build_bundle.py`, PyInstaller): one executable that is the GUI and the Python the pipeline runs the engine's tools with (`nx2android.py`), the committed `engine/`, `games/` and `porttools/` in `src/` and an `ENGINE` id in its resource root (beside it, or `Contents/Resources` of `nx2android.app`), the install guide (`INSTALL.md`); `smoke_bundle.py` checks a built bundle from a read-only copy, `glibc_floor.py` measures a Linux bundle's glibc floor. Four bundles: Windows x64 zip, macOS arm64 DMG, Linux x64 and arm64 tar.gz, built by `.github/workflows/fork-release.yml` (the DMG signed with the Developer ID and notarized inside the protected `release` environment; a `v*-ns.*` tag drafts a GitHub Release). The resource root is read-only: a port builds from a copy of its engine in `<user dir>/engine/<ENGINE id>` (`porter/paths.py`). | Pipeline logic or toolchains. |
+| **Port tools** | `porttools/` | The tools a port or its build runs: extraction (`nx_extract/`), the rewriter (`patch_nso.py`), the shader split and translation (`shaders/`), the Android shader bundle and profile header (`android/`), and the tests of both tool folders (`tests/`). | Tools nothing in a port runs: `tests/arch_rules.py` fails on one. |
+| **Dev tools** | `devtools/` | Tools run by hand: bringing up a game on a connected device (pushing files, screen recording, soak tests, pass traces), analysis, linting, generated documentation pages. The device comes from `devtools/device.json` or `NX2A_DEVICE`. The bundle does not carry them. | Anything the port needs. |
 
 The game profile is compiled into the host (`game_profile.h` and `android_profile.h`, generated by `build.py`), as upstream does: porting a game builds its host with the player's NDK, which takes seconds.
 
@@ -119,7 +119,7 @@ With `--platform both` the `stage`, `step`, `progress` and `stage_end` events al
 - With `--progress json` the first line is `{"ev": "log", "path": …}`. A failed run ends with `{"ev": "error", "msg", "type", "log"}` (`type` is `BuildError` for a reported error, `PythonError` when the Python lacks the tarfile fix, else the exception's class), and `result` carries `log`.
 - A one-shot `--json` command (`doctor`, `setup`, `config`, `profiles`, `inspect`, `devices`, `tools`) that crashes prints `{"error": "<Type>: <message>"}` on stdout, keeps the traceback on stderr and exits 1.
 - `devices --json` rows are `serial`, `state`, `info`, `detail` and `fix`. `detail` is adb's own state text, which testers quote; `state` is its kind, so the whole `no permissions (…); see […]` family reads `no permissions`; a serial can be `(no serial number)`. `fix` is one line, empty for a ready device: Allow on the USB debugging prompt for `unauthorized`, replug or another cable for `offline`, wait for `authorizing` / `connecting`, and for `no permissions` the distribution's udev rules command (Debian/Ubuntu `sudo apt install android-sdk-platform-tools-common`, Fedora `sudo dnf install android-tools`, Arch `sudo pacman -S android-udev`, all three for another distribution) plus joining `plugdev` when adb says the user is not in it (`porter/distro.py`; the text comes from porter's own literals, never from adb or the device). porter runs none of these commands and never restarts the adb server. With no adb found `devices --json` answers `{"error"}` with the adb row's install hint.
-- `progress` events in bytes (`unit` `B`) that have an `eta` carry `rate`, bytes per second at upstream's last-minute rate (`(total - done) / eta`), added by porter's log wrapper (`runlog._wrap`), not in the engine subtree. Other events are unchanged.
+- `progress` events in bytes (`unit` `B`) that have an `eta` carry `rate`, bytes per second at upstream's last-minute rate (`(total - done) / eta`), added by porter's log wrapper (`runlog._wrap`), not in the engine's own code. Other events are unchanged.
 - On macOS a privacy denial (`PermissionError` with `EPERM`, never `EACCES`) reads `macOS did not let nx2android open <path>: allow nx2android in System Settings › Privacy & Security › Files and Folders (or Full Disk Access), then try again`, in a one-shot's `{"error"}` and a long run's `error` event and log.
 - `tools --prepare` (`porter/prepare.py`, the tools page's **Prepare .NET tools**) restores the shader translator's and nx_extract's NuGet packages and checks them against `pins.NUGET` (the port's `nuget.restored`, under the shared tools lock), builds the translator into `<user dir>/tools/dmsh_xlate-<key>` through the pipeline's own `Port.translator` (so the first port reuses it by the same key), and builds nx_extract once in a temporary folder (its binary is per game; this warms the NuGet cache and the engine's `obj/`). Its dotnet children get `porter/childenv.py`'s env. No .NET SDK 10 stops naming the fix; a failure is a note, it never changes `ready`. Per-tool logs go to `<user dir>/logs/prepare/`.
 - `tools --download` resumes: each archive is fetched into `<toolchains>/<file>.part`. A `.part` left by a dropped link, a Cancel or a restart is re-hashed first, then the rest is asked for with `Range: bytes=<size>-`; it is appended to only on a `206` whose `Content-Range` starts at that size. A `200` (the server ignored Range) rewrites it from zero, a `206` for another offset is discarded and the file asked for again whole, and a `416` leaves the hash to decide. A dropped link is retried up to 3 times, each retry a `say` line; a body shorter than the length the server announced (a clean close mid-file) or a chunked answer cut short counts as a dropped link, retried and resumed, never hashed; Cancel keeps the `.part` and every tool already installed in that run, and removes a half-unpacked folder. A final hash mismatch deletes the `.part` and stops naming both hashes, with no second download. Other archives' `.part` files (a pin bump's) are deleted when the next download starts. Too little free space stops naming the toolchains folder and its drive.
@@ -152,17 +152,20 @@ nxhost/
   docs/ARCHITECTURE.md   this file
   porter/                port pipeline (python -m porter)
   gui/                   desktop app (python -m gui; the new shell, python -m gui.shell)
-  devtools/              device bring-up scripts
+  devtools/              tools run by hand
   packaging/             the player's bundle: build_bundle.py, build_bootloader.py, nx2android.spec, hooks/ (PyInstaller hook overrides: no gtk3 theme on Linux), nx2android.py, smoke_bundle.py, smoke_gui.py, glibc_floor.py, INSTALL.md
   .github/workflows/     fork-ci.yml (tests, four hosts), fork-release.yml (bundles)
   tests/                 unit tests (python -m unittest discover tests); arch_rules.py checks this file's layer rules
   requirements.txt       the Python modules the tool needs
   probes/                first on-device probes (research)
-  nxnative/              subtree: engine, Android runtime, profiles
+  engine/                what is built for the device: host/, gfx/, android/, ios/, mac/, third_party/
+  games/                 game profiles, one folder per title ID
+  porttools/             the tools a port or its build runs; shaders/, android/, nx_extract/, tests/
+  recipes/               step-by-step rebuilds of single games
   RESEARCH.md            feasibility study
 ```
 
-Updating the engine from upstream: `git subtree pull --prefix nxnative https://github.com/seedds/nxnative.git main --squash`.
+The engine started as a copy of seedds/nxnative and is no longer merged with it. `devtools/from_nxnative.py` copies a game profile or applies one of its commits here (README, Taking work from nxnative).
 
 ## Adding a game
 

@@ -69,13 +69,19 @@ Open **Pause → Cheats** in the app and tap a cheat to toggle it. With a contro
 
 ## Layout
 
-- `porter/`: the port pipeline (`python -m porter`).
-- `gui/`: the desktop app (`python -m gui`).
-- `nxnative/`: nxnative, kept as a git subtree of `seedds/nxnative` (squashed), with the Android runtime in `engine/android/` and the game profiles in `games/`.
-- `packaging/`: the player's bundle (`python packaging/build_bundle.py`).
-- `devtools/`: scripts for bringing up a game on a connected device (`devtools/device.json` names the device: `{"serial": "...", "package": "..."}`).
-- `probes/`, `RESEARCH.md`: the feasibility study and the first on-device probes.
-- `.githooks/`: the commit-msg hook (see Commit messages).
+| Folder | What is in it |
+|---|---|
+| `gui/` | The desktop app (`python -m gui`). |
+| `porter/` | The port pipeline (`python -m porter`). The app runs it; it also works alone. |
+| `engine/` | What runs on the device: the Switch system services (`host/`), graphics (`gfx/`), and the Android, iPhone and Mac sides. |
+| `games/` | One folder per game, named by title ID. |
+| `porttools/` | The tools a port runs for you: extraction, the code rewriter, the shader tools. |
+| `devtools/` | The tools you run by hand: bringing up a game on a device, measuring, checking, making documentation pages. `devtools/device.json` names the device: `{"serial": "...", "package": "..."}`. |
+| `recipes/` | Step-by-step rebuilds of single games. |
+| `packaging/` | The player's bundle (`python packaging/build_bundle.py`). |
+| `tests/` | The tests. The engine's own are beside it (`engine/*/tests/`) and in `porttools/tests/`. |
+| `docs/` | How things work; `docs/engine/` is about the engine. |
+| `probes/`, `RESEARCH.md` | The feasibility study and the first experiments on a device. |
 
 ## Building the bundle
 
@@ -87,7 +93,7 @@ python packaging/build_bundle.py
 
 On Windows, `build_bootloader.py` compiles PyInstaller's launcher on this PC (it needs the Microsoft C++ Build Tools), because a few antivirus engines flag the prebuilt one every PyInstaller app shares. Run it again after installing or upgrading PyInstaller. macOS and Linux use PyInstaller's own launcher.
 
-`build_bundle.py` builds for the host it runs on: `dist/nx2android-<version>-<os>-<arch>.<zip|dmg|tar.gz>` (`windows-x64.zip`, `macos-arm64.dmg` holding `nx2android.app`, `linux-x64.tar.gz`, `linux-arm64.tar.gz`), with the app, the committed `nxnative/` and the install guide; no toolchains, keys or game files. `python packaging/smoke_bundle.py <archive or bundle folder>` checks it from a read-only copy.
+`build_bundle.py` builds for the host it runs on: `dist/nx2android-<version>-<os>-<arch>.<zip|dmg|tar.gz>` (`windows-x64.zip`, `macos-arm64.dmg` holding `nx2android.app`, `linux-x64.tar.gz`, `linux-arm64.tar.gz`), with the app, the committed `engine/`, `games/` and `porttools/`, and the install guide; no toolchains, keys or game files. `python packaging/smoke_bundle.py <archive or bundle folder>` checks it from a read-only copy.
 
 ## Tests
 
@@ -129,12 +135,17 @@ It sets `core.hooksPath` to `.githooks` for this clone.
 
 The commits before 2026-10-28 predate the rule.
 
-## Updating nxnative
+## Taking work from nxnative
+
+The engine and many of the game profiles started as a copy of [nxnative](https://github.com/seedds/nxnative). The two projects are no longer merged. What still comes from there is game profiles and large tool updates, such as Switch 2 support:
 
 ```
-git subtree pull --prefix nxnative https://github.com/seedds/nxnative.git main --squash
+python devtools/from_nxnative.py game <title ID>
+python devtools/from_nxnative.py pick <commit>
 ```
+
+`game` copies one game's folder. `pick` applies one commit, with its paths changed to the folders used here. Neither commits anything.
 
 ## License
 
-MIT, as nxnative (see `engine/LICENSE`). Third-party code keeps its own license.
+MIT. `engine/LICENSE` is nxnative's license, and it covers the code taken from nxnative wherever it is now: `engine/`, `games/`, `porttools/`, `devtools/` and `docs/engine/`. Third-party code keeps its own license.

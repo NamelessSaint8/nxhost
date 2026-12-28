@@ -121,8 +121,8 @@ The port refuses at the shader split: **"no BNSH / BAHS at the top level: the sh
 
 ## What "done" means, and the rules
 
-- Success = the game boots on the Y700, and every fix along the way is a **general rule**, not a Skyrim patch: engine-level in the host/rewriter, a reader in the split, a key in `profile_guess.py`. `nxnative/AGENTS.md` and `docs/engine/agents/03-bringup.md` (upstream's failure catalogue) are the canon; classify every crash against the catalogue before inventing anything new.
-- Repo rules: English everywhere; `python -m unittest discover tests` (450/450 today) green before commits; commit style is `type(scope): summary` with a body of facts (see `git log`); never commit keys or game files; changes under `nxnative/` should be written to be offerable upstream.
+- Success = the game boots on the Y700, and every fix along the way is a **general rule**, not a Skyrim patch: engine-level in the host/rewriter, a reader in the split, a key in `profile_guess.py`. `engine/AGENTS.md` and `docs/engine/agents/03-bringup.md` (the failure catalogue) are the canon; classify every crash against the catalogue before inventing anything new.
+- Repo rules: English everywhere; `python -m unittest discover tests` (450/450 today) green before commits; commit style is `type(scope): summary` with a body of facts (see `git log`); never commit keys or game files.
 - The three merge-era regressions found this session (unresolved `mtl_*` symbols, the `dm_tsd` TSD bug that broke every Android build, the tool boot's missing shader bundle) are all fixed and committed — `git log --oneline -12` tells the story. If a device boot draws nothing, check for `[vk] [RED]` lines first.
 - The debug loop that works: add `LOG(">>> step")` markers where the boot stalls, rebuild (`engine/android/build.py --game 01000A10041EA000 --ndk <NDK> --out <build>/android/host --lib --exe`), push, run, read. Each cycle is ~3 minutes.
 

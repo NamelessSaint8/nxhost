@@ -1,5 +1,7 @@
 # Universal game support — implementation plan
 
+> Since 2026-12-28 the engine is this project's own and is no longer merged with nxnative. Where this plan says `nxnative/`, subtree or upstream-first, read: the code is in `engine/`, `games/` and `porttools/`, and games or large tool updates are taken with `devtools/from_nxnative.py`.
+
 Status: draft (2026-11-03, revised same day after surveying the upstream checkout and borrowing sources). Owner: nxhost. Companion to the GUI milestone in `.planning/ROADMAP.md`; this plan covers the porter and the host, not the GUI.
 
 ## What "works with every game" means

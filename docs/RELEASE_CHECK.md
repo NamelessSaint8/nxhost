@@ -12,7 +12,7 @@ A release ships when every row of the results below has been ported by the bundl
 |---|---|
 | A new game profile (`games/<title ID>/` only) | that game: add its row |
 | A game's profile (its `android.tsv`, `game.tsv`, `patches.py`) | that game |
-| The core (`porter/`, `packaging/`, `engine/{host,gfx,tools,android,third_party}`, `porttools/`), or the NDK or .NET version | every game |
+| The core (`porter/`, `packaging/`, `engine/{host,gfx,android,third_party}`, `porttools/`), or the NDK or .NET version | every game |
 | `gui/` or docs only | nothing (start the app once) |
 
 ## How

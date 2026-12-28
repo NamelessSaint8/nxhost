@@ -207,7 +207,7 @@ With them the port gets further than the shader tables alone suggested:
 
 | | |
 |---|---|
-| `tools/patch_nso.py` | accepts all four Switch 2 NSOs unchanged — `main` 35,422 sites, 1.5 MB patch area; `sdk` 22,637; `subsdk0` 3,231; `subsdk1` 492 |
+| `porttools/patch_nso.py` | accepts all four Switch 2 NSOs unchanged — `main` 35,422 sites, 1.5 MB patch area; `sdk` 22,637; `subsdk0` 3,231; `subsdk1` 492 |
 | loader | maps and relocates all four (`main`: 275,810 `relr`, 3,986 abs/glob, 1,220 jump; `sdk`: 922 symbols bound to `main`) |
 | execution | `guest_main` runs and makes 33 supervisor calls, then faults |
 
@@ -532,7 +532,7 @@ if (!(isPerPatch ? _attributesPerPatch : _attributes).TryGetValue(offset, out At
 So in 2,838 shaders the machine code loads a vertex attribute at byte offset **0x5C that the translator's attribute map has no entry for**, and gets 0 back with no
 error. That is the shape of the picture: a component read as zero rather than a draw failing, so nothing reports it.
 
-`tools/shader_notes.py` now lists the keys behind a note (read from the built reflections, so it never costs a retranslation):
+`devtools/shader_notes.py` now lists the keys behind a note (read from the built reflections, so it never costs a retranslation):
 
 ```
 11577 shaders in .../b-e768d85cea2b
@@ -1181,7 +1181,7 @@ First real run: that line appears **once**, and `[RED] texture type mismatch` is
 
 - **`DM_CTL` takes bare button names** (`A`, `L+R`, `A~0.5`), not `key A`: `dm_ctl_exec` has no command prefix, so every `key A` line logged `[RED] DM_KEYS unknown key name: key A` and pressed mask 0. MKW's title also asks for **`L+R`**, not `A`. A scripted run that "did nothing" may be pressing nothing.
 - **A rebuild after a same-minute `git checkout` restore can be skipped**: the restored file's mtime can be older than the object `make` compares it with, so the binary silently keeps the old build. `touch` the file before `make`, then `grep -ac <the new log string> dmhost` and check the timestamp before trusting a run.
-- **`Attribute offset 0x5C is not valid`** -- benign: no guest draw binds that offset, and it lies past every vertex stride. `tools/shader_notes.py` lists the keys behind any translator note without a retranslation.
+- **`Attribute offset 0x5C is not valid`** -- benign: no guest draw binds that offset, and it lies past every vertex stride. `devtools/shader_notes.py` lists the keys behind any translator note without a retranslation.
 - **`N` in `nvn_fmt_mtl.c`** is a *texture* verdict; `vfmt()` is the vertex table and covers both leftovers (`0x22` -> `Float3`, `0x69` -> `Int1010102Normalized`, now CPU-unpacked).
 - **Mario Kart World's sparse atlas copies must persist through the physical page table**: updating only the Metal image loses copied content on re-upload and can restore invalid ASTC bytes. The fix removes the broad pink course wash and reduces the dense race footprint; see [the current game measurements](../games/0400C3F00006E000/README.md#current-rendering-diagnosis-2026-11-08).
 - **Mario Kart World's sparse heaps use the non-offset texture constructor**: the old offset-based probe falsely reported no support. Direct sparse GPU tests pass, but the full-game prototype still faults and remains opt-in.

@@ -5,7 +5,7 @@ from pathlib import Path
 R = Path(sys.argv[1] if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent).resolve()
 tracked = subprocess.run(['git', '-C', str(R), 'ls-files', '-z'], capture_output=True, text=True, check=True).stdout.split('\0')
 files = [f for f in tracked if f and (R / f).exists()]
-fails, notes = [], []
+fails = []
 def check(name, ok, detail=''):
     print(f"{'PASS' if ok else 'FAIL'}  {name}" + (f": {detail}" if detail else ''))
     if not ok: fails.append(name)
@@ -52,8 +52,6 @@ for f in files:
     code = strip_c((R / f).read_text(encoding='utf-8', errors='replace'))
     if re.search(r'DM_ANDROID|__ANDROID__', code) and re.search(r'0100[0-9A-Fa-f]{12}', code): hits.append(f)
 check('shared core: no title-ID branch in Android-guarded code', not hits, ', '.join(hits))
-diff = subprocess.run(['git', '-C', str(R), 'log', '--format=%h', '--', 'engine/host', 'engine/gfx', 'porttools', 'engine/third_party'], capture_output=True, text=True).stdout.split()
-notes.append(f'{len(diff)} commits touch the shared core since the subtree')
 
 # 3. Game profiles: data only, android.tsv keys from the documented set
 KEYS = {'status', 'tested', 'package', 'orientation', 'runtime', 'requires', 'setting', 'env', 'overlay', 'benchmark'}
@@ -246,6 +244,5 @@ stub_bad += [f'{n}: a function in {GC_PATH} is neither listed nor exempt (add it
 stub_bad += [f'{n}: listed but does not call STUB0' for n in sorted(listed & set(gc_fns)) if 'STUB0' not in gc_fns[n]]
 check(f'Android stub counters call STUB0 and are listed ({len(listed)} counters)', not stub_bad, '; '.join(stub_bad[:5]))
 
-for n in notes: print('note ', n)
 print(f'\n{len(fails)} failed' if fails else '\nall checks passed')
 sys.exit(1 if fails else 0)
