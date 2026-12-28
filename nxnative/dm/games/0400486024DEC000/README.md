@@ -30,6 +30,40 @@ covers current ReLink and Triforce releases and Swap2-Native's Adreno measuremen
 **Target order: Android first, Metal/Mac second.** Android has a profile and an observed-path Vulkan bundle. The tablet has 15.2 GB usable memory;
 the guest's reported 12 GiB application pool and virtual reservations do not establish its resident-memory requirements.
 
+## Resume here (2026-12-22)
+
+**Paused by the user on 2026-12-22.** The full handover is outside the repo, with the kept builds, shaders, data pack and test
+scripts: `/Volumes/Data/Switch/Zelda Ocarina of Time/0400486024DEC000-work/kept-20261222/RESUME.md`.
+
+**Where it stands.**
+- Presentation reaches 30 fps: tn35a walked the stream route at 29.2 fps with 96.4% of frames on time, and turning measured
+  98-99.7% (tn19a, tn20a).
+- The user reports that Link moves in slow motion (looks 15-20 fps) while the counter says 30, and that the colours are far off.
+  Neither has been measured: on-time frames show present cadence, not the game's own speed.
+- tn36a had two freezes of 9-11 s.
+
+**Best recipe.** Test app v39, the player preset `player-v39-full158-env.txt`, bundle `bisect-route96-tex-full158.dmsv` and pipeline
+cache `vk_pipeline_cache.player-20261222-full158.bin`. What each part of it buys:
+- the terrain tile uploads in `game.tsv` (the black bands);
+- `DM_VK_X_CUTANY=1` (39 to 33 ms a frame);
+- cube faces and leaf compute every third frame;
+- four slots and `DM_VK_PRESENT_DIVISOR=fit`;
+- internal storage with the keep-awake read (the 1 s microSD stalls);
+- pipeline warm-up on;
+- lookup caches in vertex, pixel and mesh shaders;
+- the missing route shaders (white Link) once the 256-key cap was lifted;
+- speculative texture-handle reads;
+- descriptor pool caps of 16,384 (the 3 GB of driver memory that `DM_VK_MEMREPORT=1` named).
+
+**Next, in order.**
+1. Game speed against wall time: time one action, `DM_FPS_PIN` 30 vs 60, and the vsync events the game waits on.
+2. Colours against the real game.
+3. The freezes.
+4. The ~15% GPU gap in heavy views.
+5. Bindless for the 1,404 per-pixel texture shaders.
+
+The dead ends are listed in RESUME.md and in the dated sections below.
+
 ## What it needs
 
 | Setting | Where | Why |
@@ -252,10 +286,12 @@ headless over adb.
   `dm/third_party/dav1d` plus its arm64 assembly with the NDK (a small `android/dav1d/config.h` clears the Apple build's symbol prefix). A run
   reports `AV1: dav1d 1.5.4 decoding` and `decoder 1: first picture 1920x1080 into buffer 0`.
 - **The shader bundle** covered the 2,376 keys the boot asked for; the title asks for 23 more (`vs_layout`/`ps_layout`), all in `shader_map.tsv`,
-  and a title bundle with them loads (2,386 of 2,397). The full 56,339-key build reached the end of translation but the process died while wrapping
-  the 847 task/mesh programs with every SPIR-V resident (the temp directory held 169,093 files / 5.8 GB); 13 of the first 94 mesh programs also
-  failed `glslangValidator` with exit 2. The practical path is the boot+title bundle plus the keys the game captures at run time; a full build needs
-  a streaming writer and those failures keyed. Three boot shaders (`TerrainGround`, `Model`) use the NVN2 `_cb0_40000000` texture pool array,
+  and a title bundle with them loads (2,386 of 2,397). The full build (56,334 keys, 2026-12-22) completes: 52,417 shaders, a 4.9 GB v2 bundle,
+  in 56 min on a 16-core Mac. `shader_vk.py` now keeps each module in a file and streams the bundle (`SpvFiles`, `BundleWriter`): Python peaks at
+  1.7 GB, against 7.6 GB with every module resident, and the bundle is byte-identical. Left out: 3,868 pixel shaders with pooled texture handles
+  (2,462 read the handle from storage inside a branch or convert a float index; 1,404 pick the texture per pixel), 32 task/mesh programs whose
+  constant-buffer bindings `glslangValidator` refuses ("binding is too large"), 17 with no translator output, and 7 non-triangle mesh programs.
+  The task/mesh wrap takes 43 of the 56 minutes. Three boot shaders (`TerrainGround`, `Model`) use the NVN2 `_cb0_40000000` texture pool array,
   which the Android chain does not implement yet: their reflection does not fit the bundle ABI and they are skipped.
 
 Run recipe:
@@ -8698,3 +8734,88 @@ Two sessions on the player's preset (test apps v32 and v33, clone save slots, pe
 
 `android.tsv` now has `env DM_VK_PRESENT_DIVISOR=fit` (`fit` added in quick task 261221-2dj). Evidence:
 `cutany-20261219/ring-at/tn18a*`, `tn19a*` (SurfaceFlinger dumps `*-sf-*.txt`, present timings `*-present.tsv`).
+
+### Environment probes drawn: speculative handle reads (2026-12-22)
+
+The stream route drew without 135 shaders in tn27b (bundle `bisect-route96.dmsv`, test app v36). 39 of them, all 25 missing
+128x128 draws among them, were refused at "texture handle extraction": their pixel shaders read the material's texture handle from
+storage inside a branch, or keep it as a float. `texture_expr.py` now reads such a handle speculatively (a failed read is 0, as robust
+buffer access gives) and converts float indexes (`OpConvertFToS`). Of the 47 refused keys seen on the route in tn26a-tn27b, 27 cook; the
+other 20 pick the texture per pixel (GLSL.std.450 math on per-pixel inputs) and need nonuniform descriptor indexing.
+
+tn28a (test app v37, bundle `bisect-route96-tex.dmsv` = route96 plus those 27, same slot and starting cache as tn27b):
+
+| Run | Missing draws | 128x128 | Turning minute on time (<= 50 ms) | Present p95 | GPU span |
+|---|---|---|---|---|---|
+| tn27b (v36) | 128 | 25 | 98.3% | 40.7 ms | 28.6-32.5 ms |
+| tn28a (v37) | 105 | 1 | 97.7% | 45.2 ms | 28.6-30.9 ms |
+
+One run each (A-B, not A-B-A): the frame-time difference is inside the 98-99.8% spread seen before. The picture changes: at the same
+boot frame the ambient light is warmer and the shadows are lifted, and mid-route the stream reflects bright gold. A pass dump of
+the 128x128 passes (tn28p, `DM_VK_PASSDUMP_SIZE=128x128`) shows the probe faces drawing trees, ground and sky with their own textures, then
+the game's blur chain down to 1x1; the target is HDR (format 122, as the scene), so the dump clips sunlit parts to yellow. Whether the
+probe's brightness matches the real game is not checked. The other 96 route gaps are shaders in the full bundle but not in route96.
+Evidence: `cutany-20261219/ring-at/tn28a*`, `tn28p-pd/` (`sheet.png`), `tn28a-cmp/boot-6s.png`, `tn27b-vs-tn28a.png`.
+
+### All route shaders present: the walk runs out of memory (2026-12-22)
+
+Adding the 158 shaders that the stream route drew without in tn26a-tn28p and that the full cook has (61 vertex, 97 pixel, 30 MB
+of SPIR-V; bundle `bisect-route96-tex-full158.dmsv`, 3,379 shaders) takes the route's missing draws from 105 to 6-17, and the ~23
+draws a frame that were skipped for lack of a program now all draw. But the turning minute collapses: 8.5 fps (tn29a), 6.6 (tn29b),
+6.9 (tn30b, the game killed by the system with available memory 0 and 67 MB left of 12 GB swap). tn30a, the tn28a bundle on the same
+session order, holds 29.7 fps with 1.6 GB available. Not the cause: the game's own memory (5,2xx address regions, 2.6 GB mapped in
+every run), the CPU image cache (1.9-2.2 GB peak in every run), heat (tn27b had the same CPU caps at 30 fps), and pipeline builds (tn29a
+collapses with none in that window; its 147 builds came earlier at 30 fps). Up to frame 6000 the walk holds 30 fps with the new
+shaders; past it something takes memory faster than swap can absorb. Not yet measured: which part of the process grows
+(`dumpsys meminfo` during the walk). So part of the 29.6 fps of tn28a came from draws it skipped. Evidence: `ring-at/tn29a*`,
+`tn29b*`, `tn30a*` (`tn30a-mem.txt`), `tn30b*`.
+
+Measured (tn31a, the same bundle, `dumpsys meminfo` every 5 s: `ring-at/tn31a-mem.txt`; control tn30a every 10 s: `tn30a-mem.txt`).
+tn31a held 29.1 fps this time, at 250 MB available at worst. The game's own total does not grow on the walk: 8.54-8.61 GB with the
+158 shaders against 8.43-8.47 GB without (+90 MB native heap, +40 MB `Gfx dev`), of which 5.35 GB is GPU memory (`EGL mtrack`, flat
+from the scene load on). In both runs, available memory drops 0.6-0.9 GB within seconds of the walk starting while the game's total stays
+put, and the system pushes the game's pages to swap (swapped share 1.25 -> 2.5 GB). What takes that memory is outside the game's
+accounting and not yet known. Before the walk, tn31a had 1.15 GB available and tn30a 1.8 GB, more than the 0.15 GB the shaders add,
+so the state of the rest of the tablet decides much of whether a run thrashes. The game fits with about 1-2 GB to spare on this
+16 GB tablet; the shaders take only a little of it.
+
+Whole-tablet memory (tn32a with the 158, tn32b without; system-wide `dumpsys meminfo` and `/proc/meminfo` every ~3 s:
+`ring-at/tn32a-sysmem.txt`, `tn32b-sysmem.txt`). The memory the walk takes is kernel memory charged to no process ("Lost RAM"),
+where GPU driver allocations the memory tracker does not see end up. Before the walk both runs carry about the same (3.3 / 3.05 GB).
+Within 8 s of the walk starting it rises to 4.9-5.4 GB with the 158 shaders, against 3.3-3.7 GB without them: the 158 shaders cost
+about 1.3-1.5 GB of uncharged GPU-driver memory once they run, and no process grows (the game +63 MB, the rest shrink). Android makes
+room by pushing nearly all app memory to swap (anonymous pages 2.4 -> 0.09 GB, compressed swap +1 GB); tn32a then ran at 12.2 fps
+and the game was killed, tn32b held 29.6 fps. Not yet known: which of the 158 do it, and whether it is the scratch memory a shader
+that runs out of registers gets from the driver (a guess that would fit: the memory appears at first use, not when the pipeline is
+built, and the new pixel shaders are large, up to 0.45 MB of SPIR-V).
+
+Optimizing the 158 does not change it (tn33a, `tn33a-sysmem.txt`). `--optimize-large` only takes modules of 256 KiB or more (2 of the
+158); with every module through the same `spirv-opt -O` (a scratch copy of `shader_vk.py` with the threshold at 0; 153 smaller, the pixel
+shaders 27.5 -> 16.2 MB, reflections the same bindings in another order, 5 texture recipes one step shorter) the walk still adds 1.6-2.0
+GB of uncharged kernel memory (5.2-5.6 GB against 3.3-3.7 GB without the 158) and runs at 11.2 fps. SPIR-V size is not what the driver
+spends it on. The Adreno driver offers `VK_KHR_pipeline_executable_properties` and `VK_EXT_device_memory_report`, and `dumpsys gpu`
+lists each process's GPU memory as the kernel counts it: the tools to name the allocation.
+
+Named: descriptor pools (tn34a, 2026-12-22, test app v38 with `DM_VK_MEMREPORT=1`, the same bundle and cache as tn32a;
+`ring-at/tn34a-log.txt`, `tn34a-sysmem.txt` with `dumpsys gpu`). The driver's own report puts the walk's memory in descriptor pools:
+66 MB before the walk, 3,004 MB at the end, 45 new pools of 64 MB each, none freed; device memory moves +0.2 GB, pipelines stay at
+48 MB, no allocation failed. At the same moment the kernel's count of the game's GPU memory (`dumpsys gpu`) goes 8.05 -> 10.45 GB and
+Lost RAM 3.46 -> 5.9 GB; the walk ran at 6.4 fps. Why the 158 do it: 64 of them are shadow texture-pool pixel shaders (17 of the
+other 3,221 are), and each draw of one gets its own set of 256 sampled images and 256 samplers (`gfx_vk_shadow_pool.inc`), while a
+backend pool holds 1,024 of each (`DP_CAP` in `gfx_vk_core.c`): 4 such draws fill a 64 MB pool. A submission slot keeps every pool it
+has made (reset, never freed), so with 4 slots the walk's busiest submissions leave about 12 pools a slot. Not yet measured: the same
+report without the 158 (control), and what a pool sized for these sets costs on Adreno.
+
+Pools sized for those sets (tn35a, 2026-12-22, test app v39): with the backend's caps for sampled images and samplers raised from 1,024
+to 16,384 (`DP_CAP` in `gfx_vk_core.c`, a pool now holds 64 shadow texture-pool sets), the same walk (same bundle, cache and switches
+as tn34a) ends with 4 descriptor pools of 72 MB (298 MB, against 47 of 64 MB and 3,004 MB), the game's kernel GPU memory peaks at
+8.30 GB (10.56), Lost RAM at 3.63 GB (5.79; tn32b without the 158: 3.78), and the lowest available memory is 633 MB (0; tn32b 808).
+The walk runs at 29.2 fps with 96.4% of frames on time, 27 over 45 ms (tn34a: 6.4 fps, 26.3%; the walks without the 158, tn27b and
+tn28a: 98.3% and 97.7%), GPU p50 28.5 ms; 1-5 draws a frame are still missing their shader. The picture is golden on both 158-bundle
+walks (tn34a, tn35a) at different points of the route; whether that is the game's own light is not checked.
+
+First play test on that default (tn36a, 2026-12-22, test app v39, 30-minute soak50 stopped at the user's request after 3 minutes):
+21.6 / 29.8 / 23.7 fps with 92.9 / 98.7 / 96.9% of frames on time, but two whole-game freezes of 8.9 s (m00) and 10.7 s (m02),
+cause not looked at. The user, watching the tablet: Link moves in slow motion, like 15-20 fps, while the counter shows 30, and the
+colours are still far off. Neither shows in these measurements: "on time" counts how evenly frames are shown, not how fast game
+time runs; the game's speed against real time and its colours against real hardware are not measured yet.
