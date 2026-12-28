@@ -33,7 +33,7 @@ static struct {
     float vp[16][4]; float dnear, dfar; p_scissor sc; int sc_set; uint8_t vp_sw[16][4];   // vp_sw: viewport swizzles XOR the identity (p_vp_swizzle)
     const dpool_t *tex_pool,*samp_pool;int tex_base,samp_base;
     int sref[2], smask[2], swmask[2];
-    p_poly_offset pofs; float blendc[4]; int depth_clamp, rast_discard, prim_restart, patch_size;
+    p_poly_offset pofs; float blendc[4], alpha_ref; int depth_clamp, rast_discard, prim_restart, patch_size;
     tex_t rt_col[8], rt_dep; view_t rt_cview[8], rt_dview; uint8_t rt_has_col[8], rt_has_cview[8], rt_has_dep, rt_has_dview; int rt_n; uint32_t rt_bad[8];   // rt_bad: the first word of a colour slot that is not a texture object (traces)
     int rt_set, rt_bad_dep;
     int64_t row_stride, image_stride;
@@ -126,6 +126,7 @@ static int g_x_keep_dup_col;   // diagnostic A/B: attach identical colour views 
 uint64_t vk_replay_ns(void) { return g_vkst.ns_exec; }   // the replay time so far (gfx_vk_present.c: a frame's cost for the adaptive rate)
 // flicker experiments (DM_CTL env lines, read every submission): DM_VK_X_NOSETC no descriptor set reuse, DM_VK_X_NODRVC no driver segment reuse, DM_VK_X_LANDCUT deferred
 // uniform updates land at each cut, DM_VK_X_NOKEEP no pass kept for the same targets, DM_VK_X_NOSHC no shadow reuse
+static int g_atest = 1;  // DM_VK_ATEST (live): the alpha test (pipeline key atest)
 static int g_fdz = 1;  // DM_VK_FDZ (live): fragment-depth variants for draws on depth written by fragment shaders (pipeline key fdz)
 enum { LRZ_LOAD = 1, LRZ_SWITCH = 2, LRZ_CUT = 4, LRZ_CLEAR = 8, LRZ_ALL = 15 };
 static int g_x_nosetc, g_x_nodrvc, g_x_landcut, g_x_nokeep, g_x_nobc, g_x_cutany, g_lrz_touch_mask, g_xfb_on = 1, g_x_nogs, g_spv_alt; int g_x_noshc;   // g_xfb_on: DM_VK_XFB=0 captures no transform feedback (A/B)
@@ -347,6 +348,7 @@ static void x_read(void) { const char *c = getenv("DM_VK_CB_DRAWS"); g_x_cbdraws
         if (end != e && !*end && mask >= 0 && mask <= LRZ_ALL) g_lrz_touch_mask = (int)mask;
     }
     if ((e = getenv("DM_VK_LRZ_TOUCH")) && !atoi(e)) g_lrz_touch_mask = 0;
+    g_atest = !((e = getenv("DM_VK_ATEST")) && !atoi(e));
     g_fdz = !((e = getenv("DM_VK_FDZ")) && !atoi(e)); g_xfb_on = !((e = getenv("DM_VK_XFB")) && !atoi(e));
     g_psplit = (e = getenv("DM_VK_PASS_SPLIT")) ? atoi(e) : 0; g_setsplit = (e = getenv("DM_VK_SETSPLIT")) && atoi(e); g_psplit_depth = (e = getenv("DM_VK_PASS_SPLIT_DEPTH")) && atoi(e);
     g_x_zalways = (e = getenv("DM_VK_X_ZALWAYS")) && atoi(e); g_x_clamp = (e = getenv("DM_VK_X_CLAMP")) && atoi(e); g_x_clearpass = (e = getenv("DM_VK_X_CLEARPASS")) && *e ? atoi(e) : -1;
@@ -1557,7 +1559,7 @@ typedef struct {
     uint32_t dt, dw, df, st, sf[2], sfail[2], szfail[2], szpass[2];
     uint32_t nattr; struct { uint32_t loc, binding, fmt, off; } attr[16];
     uint32_t nbind; struct { uint32_t binding, stride, rate, divisor; } bind[17];
-    uint32_t ncol, cfmt[8], dfmt, samples, a2c, blend_en, logic_en, logic_op, wmask[8];
+    uint32_t ncol, cfmt[8], dfmt, samples, a2c, blend_en, atest, logic_op, wmask[8];   // atest: the alpha test function, 0 without a test (the word was logic_en, always 0, so the PPE3 files keep their meaning)
     struct { uint32_t src, dst, srca, dsta, eq, eqa; } bl[8];
     uint32_t clip_neg1, alt, fdz, depth_only;   // fdz: the fragment shader's variant that writes gl_FragDepth = gl_FragCoord.z; depth_only: no pixel shader, depth written from the vertex stage (a depth prepass)
     uint64_t um[3], im[3], atlas[3];   // integer views and mapped/native atlas modes per stage
@@ -1706,7 +1708,7 @@ static int prewarm_pipeline(const pkey *k, int seed) {
     VkPipeline p = pipeline_claim(k, seed, 0);
     if (p) return p != (VkPipeline)1 && p != (VkPipeline)2;
     vk_shader_lead_trace("prewarm_begin", k->key[0], k->key[1], k->key[2]);
-    p = build_pipeline(k, vk_pipeline_layout(dsl, nsets, k->mesh), stg);
+    p = build_pipeline(k, vk_pipeline_layout(dsl, nsets, k->mesh, k->atest != 0), stg);
     if (p && p != (VkPipeline)1) {
         vk_shader_lead_trace("prewarm_ready", k->key[0], k->key[1], k->key[2]);
         pipeline_publish(k, p, 0);
@@ -1805,12 +1807,12 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
             // This diagnostic module retains the bundle's bindings and interface.
             // A mesh with per-primitive outputs needs input qualifiers rewritten too.
             // When the original fragment needs a runtime transform, keep that transform.
-            if (!k->tess.points && (k->mesh || !k->key[2]) && !pm && !um && !im && !xo[i] && !k->fdz && !(ou | oi))
+            if (!k->tess.points && (k->mesh || !k->key[2]) && !pm && !um && !im && !xo[i] && !k->fdz && !k->atest && !(ou | oi))
                 stage_xo = (1u << 31) | variant;
             else VKLOG("shader %016llx: scoped fragment alternative %u skipped (bindings %#llx/%#llx, outputs %#x, fragment depth %u, integer outputs %#x/%#x, mesh primitive mask %#x)",
                        (unsigned long long)stg[i]->key, variant, (unsigned long long)um, (unsigned long long)im, xo[i], k->fdz, ou, oi, pm);
         }
-        VkShaderModule mod = vk_shader_module(stg[i], um, im, stage_xo, i == 1 && k->fdz, pm, i == 1 ? ou : i==0?vu:0, i == 1 ? oi : i==0?v_int:0, (k->mesh&2)!=0 && i!=1);
+        VkShaderModule mod = vk_shader_module(stg[i], um, im, stage_xo, i == 1 && k->fdz, pm, i == 1 ? ou : i==0?vu:0, i == 1 ? oi : i==0?v_int:0, (k->mesh&2)!=0 && i!=1, i == 1 ? k->atest : 0);
         if (!mod) return VK_NULL_HANDLE;
         vk_shader_atlas_info(stg[i],atlas,&atlas_info[i],atlas_entries[i],atlas_values[i]);
         ss[ns++] = (VkPipelineShaderStageCreateInfo){VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, NULL, 0, fl[i], mod, "main", stg[i]->atlas_specs?&atlas_info[i]:NULL};
@@ -1859,7 +1861,7 @@ static VkPipeline build_pipeline(const pkey *k, VkPipelineLayout layout, vkshade
     // written: the depth comes from the vertex stage's position, as on the hardware
     for (uint32_t i = 0; i < k->ncol; i++) cba[i] = (VkPipelineColorBlendAttachmentState){k->depth_only ? 0 : (noblend ? 0 : ((k->blend_en >> i) & 1)), bfac(k->bl[i].src), bfac(k->bl[i].dst), bop(k->bl[i].eq),
         bfac(k->bl[i].srca), bfac(k->bl[i].dsta), bop(k->bl[i].eqa), k->depth_only ? 0 : (nowmask ? 0xf : k->wmask[i])};
-    VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, k->logic_en, (VkLogicOp)k->logic_op, k->ncol, cba, {0, 0, 0, 0}};
+    VkPipelineColorBlendStateCreateInfo cb = {VK_STRUCTURE_TYPE_PIPELINE_COLOR_BLEND_STATE_CREATE_INFO, NULL, 0, VK_FALSE, (VkLogicOp)k->logic_op, k->ncol, cba, {0, 0, 0, 0}};
     VkDynamicState dyn[] = {VK_DYNAMIC_STATE_VIEWPORT, VK_DYNAMIC_STATE_SCISSOR, VK_DYNAMIC_STATE_BLEND_CONSTANTS, VK_DYNAMIC_STATE_STENCIL_COMPARE_MASK,
                             VK_DYNAMIC_STATE_STENCIL_WRITE_MASK, VK_DYNAMIC_STATE_STENCIL_REFERENCE, VK_DYNAMIC_STATE_DEPTH_BIAS, VK_DYNAMIC_STATE_LINE_WIDTH};
     VkPipelineDynamicStateCreateInfo dy = {VK_STRUCTURE_TYPE_PIPELINE_DYNAMIC_STATE_CREATE_INFO, NULL, 0, sizeof dyn / sizeof *dyn, dyn};
@@ -3303,7 +3305,7 @@ static int index_batch_state_op(unsigned op) {
     case OP_BIND_VBUF: case OP_BIND_VBUF1: case OP_BIND_UBO: case OP_BIND_UBO_SMALL: case OP_BIND_SSBO:
     case OP_BIND_TEX: case OP_BIND_TEX1: case OP_BIND_SAMP: case OP_BIND_IMG:
     case OP_VIEWPORTS: case OP_SCISSOR: case OP_DEPTH_RANGE: case OP_STENCIL: case OP_POLY_OFFSET:
-    case OP_BLEND_COLOR: case OP_DEPTH_CLAMP: case OP_PRIM_RESTART: case OP_PATCH_SIZE: case OP_VP_SWIZZLE:
+    case OP_BLEND_COLOR: case OP_ALPHA_REF: case OP_DEPTH_CLAMP: case OP_PRIM_RESTART: case OP_PATCH_SIZE: case OP_VP_SWIZZLE:
     case OP_SET_TEX_POOL: case OP_SET_SAMP_POOL:
         return 1;
     default:
@@ -3641,8 +3643,12 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
     if (need_zero) k.bind[k.nbind++] = (typeof(k.bind[0])){16, 0, 0, 0};
     // attachments and blending
     k.ncol = (uint32_t)S.ncol; k.dfmt = S.dfmt; k.samples = S.samples ? S.samples : 1; k.a2c = S.ms.a2c;
-    k.logic_en = S.color.logic_op != 3 && S.color.logic_op != 0 && 0;   // logic ops: not on mobile render targets in version 1
-    k.logic_op = S.color.logic_op;
+    k.logic_op = S.color.logic_op;   // not enabled: logic ops are not on mobile render targets in version 1
+    // the alpha test (gfx_vk_spv_alpha.inc); as in OpenGL, none when colour 0 goes to an integer target. DM_VK_ATEST=0 (live): never
+    if (g_atest && !k.raster_discard && draw_sh[1] && S.color.alpha_func && S.color.alpha_func != NVN_ALPHA_FUNC_ALWAYS && !(S.cfmt[0] && vk_color_num(S.cfmt[0]))) {
+        if (draw_sh[1]->alpha_out) k.atest = S.color.alpha_func;
+        else VKRED_ONCE(147, "shader %016llx draws with alpha function %u but writes no float alpha to colour 0: drawn without the test", (unsigned long long)draw_sh[1]->key, (unsigned)S.color.alpha_func);
+    }
     if (!k.raster_discard && draw_sh[1]) for (int i = 1; i < S.rt_n; i++) {
         if (P_color_slot[i] != i && (draw_sh[1]->out_locs >> i & 1) && (S.chmask.mask >> (4 * i) & 0xf))
             VKRED_ONCE(145, "fragment writes duplicate colour slot %d (same attachment as %d)", i, P_color_slot[i]);
@@ -3665,9 +3671,9 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
     for (int st = 0; st < stage_count; st++) if (draw_sh[st] && !(st == 1 && k.raster_discard)) { dsl[draw_sh[st]->set] = draw_sh[st]->dsl; if (draw_sh[st]->set + 1 > nsets) nsets = draw_sh[st]->set + 1; }
     // the last draw's set layouts and what vk_pipeline_layout made of them (it fills absent stages with the empty layout): its lock and hash took ~10% of the
     // replay thread on Unicorn Overlord's battle map. Pipeline layouts are never destroyed
-    static VkDescriptorSetLayout l_in[5], l_out[5]; static int l_n = -1, l_mesh = -1; static VkPipelineLayout l_lay; VkPipelineLayout layout;
-    if (mesh == l_mesh && nsets == l_n && !memcmp(dsl, l_in, sizeof l_in)) { memcpy(dsl, l_out, sizeof l_out); layout = l_lay; }
-    else { memcpy(l_in, dsl, sizeof l_in); l_n = nsets; l_mesh = mesh; layout = l_lay = vk_pipeline_layout(dsl, nsets, mesh); memcpy(l_out, dsl, sizeof l_out); }
+    static VkDescriptorSetLayout l_in[5], l_out[5]; static int l_n = -1, l_mesh = -1, l_atest; static VkPipelineLayout l_lay; VkPipelineLayout layout;
+    if (mesh == l_mesh && !!k.atest == l_atest && nsets == l_n && !memcmp(dsl, l_in, sizeof l_in)) { memcpy(dsl, l_out, sizeof l_out); layout = l_lay; }
+    else { memcpy(l_in, dsl, sizeof l_in); l_n = nsets; l_mesh = mesh; l_atest = !!k.atest; layout = l_lay = vk_pipeline_layout(dsl, nsets, mesh, l_atest); memcpy(l_out, dsl, sizeof l_out); }
     // descriptor sets first: the views they are given decide which shader variants the pipeline takes (integer texels, vk_shader_module)
     g_var_now = var;
     VkDescriptorSet sets[5] = {0};
@@ -3691,8 +3697,8 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
     if(shader_recipe_only(&k))return 0;
     uint64_t tdesc = tick() - t1d; g_vkst.ns_desc += tdesc;
     if (g_tracing) {
-        VKLOG("  pipeline: topology %u restart %u discard %u cull %u front %u mode %u clamp %u bias %u; depth test %u write %u func %u stencil %u; attributes %u bindings %u; colour %u (format %u) samples %u a2c %u; blend enable %#x logic %u/%u; fragment depth variant %u (depth written by a shader at present %llu, now %llu)",
-              k.topo, k.restart, k.raster_discard, k.cull, k.front, k.mode, k.depth_clamp, k.bias_en, k.dt, k.dw, k.df, k.st, k.nattr, k.nbind, k.ncol, k.cfmt[0], k.samples, k.a2c, k.blend_en, k.logic_en, k.logic_op,
+        VKLOG("  pipeline: topology %u restart %u discard %u cull %u front %u mode %u clamp %u bias %u; depth test %u write %u func %u stencil %u; attributes %u bindings %u; colour %u (format %u) samples %u a2c %u; blend enable %#x logic %u; alpha test %u against %g; fragment depth variant %u (depth written by a shader at present %llu, now %llu)",
+              k.topo, k.restart, k.raster_discard, k.cull, k.front, k.mode, k.depth_clamp, k.bias_en, k.dt, k.dw, k.df, k.st, k.nattr, k.nbind, k.ncol, k.cfmt[0], k.samples, k.a2c, k.blend_en, k.logic_op, k.atest, S.alpha_ref,
               k.fdz, has_depth && P_att[8].im ? (unsigned long long)P_att[8].im->fdz_frame : 0ull, (unsigned long long)g_tex_frame + 1);
         if (k.st) VKLOG("  stencil: func %u/%u fail %u/%u zfail %u/%u pass %u/%u; compare mask %#x/%#x write mask %#x/%#x reference %#x/%#x", k.sf[0], k.sf[1], k.sfail[0], k.sfail[1], k.szfail[0], k.szfail[1], k.szpass[0], k.szpass[1],
                         (unsigned)S.smask[0], (unsigned)S.smask[1], (unsigned)S.swmask[0], (unsigned)S.swmask[1], (unsigned)S.sref[0], (unsigned)S.sref[1]);
@@ -3724,6 +3730,7 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
     pass_dump_note_draw(k.key[0], k.key[1], k.key[2]);
     if (p != S.bound_pipe) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, p); S.bound_pipe = p; }
     set_dynamic(cb, (int)k.raster_discard);
+    if (k.atest) vkCmdPushConstants(cb, layout, VK_SHADER_STAGE_FRAGMENT_BIT, VK_ALPHA_PUSH_OFFSET, 4, &S.alpha_ref);
     if (var == 1) { vkCmdSetDepthBias(cb, 0, 0, 0); memset(&g_bc.po, 0xff, sizeof g_bc.po); }
     uint32_t at[6] = {0};   // where each set's dynamic offsets start in dall
     for (int i = 0; i < nsets; i++) { at[i] = ndofs; for (int st = 0; st < stage_count; st++)   // the dynamic offsets: by set, then binding
@@ -4212,7 +4219,7 @@ int vk_compute_probe_tool(void) {
         if (end == keys || (*end && *end != ',')) die("invalid compute probe key: %s", keys);
         vkshader_t *cs = vk_shader(key, 5);
         if (!cs) die("compute probe shader %016llx is unavailable", (unsigned long long)key);
-        VkDescriptorSetLayout dsl[5] = {cs->dsl}; VkPipelineLayout layout = vk_pipeline_layout(dsl, 1, 0);
+        VkDescriptorSetLayout dsl[5] = {cs->dsl}; VkPipelineLayout layout = vk_pipeline_layout(dsl, 1, 0, 0);
         const char *coherent=getenv("DM_VK_COMPUTE_PROBE_COHERENT");int no_log=coherent && atoi(coherent);
         VkSpecializationInfo specialization;
         VkSpecializationMapEntry entries[64];
@@ -4479,7 +4486,7 @@ static VkPipeline scoped_compute_pipeline(vkshader_t *cs, VkPipelineLayout layou
                     g_feedback_used, scratch, cs->workgroup_spill, cs->raw_writer);
             return VK_NULL_HANDLE;
         }
-        VkShaderModule alternative = vk_shader_module(cs, 0, 0, 1u << 31, 0, 0, 0, 0, 0);
+        VkShaderModule alternative = vk_shader_module(cs, 0, 0, 1u << 31, 0, 0, 0, 0, 0, 0);
         if (!alternative || alternative == cs->mod) {
             if (spv_alt_cs_report_once(i, 2))
                 VKLOG("scoped compute alternative %016llx module unavailable, using original", (unsigned long long)cs->key);
@@ -4539,7 +4546,7 @@ static void dispatch(const p_dispatch *d) {
     }
     if (every_skip(cs->key)) { g_vkst.skip_cs++; return; }   // DM_VK_X_EVERY: this frame keeps the program's last output
     vk_end_pass_land();
-    VkDescriptorSetLayout dsl[5] = {cs->dsl}; VkPipelineLayout layout = vk_pipeline_layout(dsl, 1, 0);
+    VkDescriptorSetLayout dsl[5] = {cs->dsl}; VkPipelineLayout layout = vk_pipeline_layout(dsl, 1, 0, 0);
     g_dispatch_ind=d->ind;g_dispatch[0]=(uint32_t)d->x;g_dispatch[1]=(uint32_t)d->y;g_dispatch[2]=(uint32_t)d->z;
     if(cs->workgroup_spill && d->ind){
         // A GPU-produced count is needed to size per-group storage. This slow
@@ -4607,7 +4614,7 @@ static void dispatch(const p_dispatch *d) {
         VkShaderModule alternative = VK_NULL_HANDLE;
         if (mode == OOT_FSR) {
             if (fsr_disabled) continue;
-            alternative = vk_shader_module(cs, 0, 0, 1u << 31, 0, 0, 0, 0, 0);
+            alternative = vk_shader_module(cs, 0, 0, 1u << 31, 0, 0, 0, 0, 0, 0);
             if (!alternative || alternative == cs->mod) {
                 // The alternative-module cache retains a missing or
                 // rejected override for the life of the renderer.
@@ -5421,6 +5428,7 @@ static void exec_ops(const uint8_t *p) {
             break; }
         case OP_POLY_OFFSET: S.pofs = *(const p_poly_offset *)a; break;
         case OP_BLEND_COLOR: memcpy(S.blendc, ((const p_blend_color *)a)->rgba, 16); break;
+        case OP_ALPHA_REF: S.alpha_ref = ((const p_alpha_ref *)a)->ref; break;
         case OP_DEPTH_CLAMP: S.depth_clamp = ((const p_depth_clamp *)a)->on;
             if (g_x_tracepass == -2) VKLOG("--- depth clamp %d after pass %d", S.depth_clamp, g_sub_pass - 1);   // (listed with the passes, as dispatches are)
             break;

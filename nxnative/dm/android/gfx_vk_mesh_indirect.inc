@@ -26,7 +26,7 @@ static int draw_mesh_indirect_gpu(const uint8_t *op,uint64_t args,VkBuffer sourc
     vkshader_t *mesh=S.sh[7],*task=S.sh[6];
     if(!V.has_mesh || !mesh || mesh->mesh.task_input!=(task!=NULL) ||
        (task && (!V.has_task || task->mesh.payload_bytes!=mesh->mesh.payload_bytes)))return 0;
-    if(!vk_shader_module(mesh,0,0,0,0,0,0,0,1) || (task && !vk_shader_module(task,0,0,0,0,0,0,0,1))){
+    if(!vk_shader_module(mesh,0,0,0,0,0,0,0,1,0) || (task && !vk_shader_module(task,0,0,0,0,0,0,0,1,0))){
         VKRED_ONCE(106,"native mesh push ABI cannot use device arguments; retaining ordered readback");return 0;
     }
     int batch=mesh_batch_on();

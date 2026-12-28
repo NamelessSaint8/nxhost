@@ -242,7 +242,7 @@ _Static_assert(sizeof(dmsv_bind) == 20, "dmsv_bind");
 // The native trailer follows bindings + c1 when bit0 is set.
 typedef struct { uint32_t version, threads, payload_bytes, shared_bytes, vertices, primitives, primitive_mask, vertex_mask, task_input; } dmsv_mesh;
 _Static_assert(sizeof(dmsv_mesh) == 36, "dmsv_mesh");
-typedef struct { uint64_t um, im; uint32_t xo; int fd; VkShaderModule mod; uint32_t pm, ou, oi, mi; } vkshader_variant;
+typedef struct { uint64_t um, im; uint32_t xo; int fd; VkShaderModule mod; uint32_t pm, ou, oi, mi, at; } vkshader_variant;
 typedef struct vkshader {
     uint64_t key; int stage,nvn2; uint32_t workgroup_spill; // bytes per group; zero for native shared memory
     VkShaderModule mod;
@@ -266,6 +266,7 @@ typedef struct vkshader {
     vkshader_variant *var; int nvar, capvar;   // variants whose sampled bindings (bit = index in b) of an integer view read uint (um) / int (im) texels,
                                                                                     // that declare the vec4 outputs xo (bit = location) the next stage reads, and (fd) that write gl_FragDepth = gl_FragCoord.z
     int depth_repl;                     // a fragment shader that writes gl_FragDepth (DepthReplacing / DepthGreater / DepthLess)
+    int alpha_out;                     // a fragment shader that can take the alpha test: it writes a float vec4 to colour 0
     uint32_t in_locs, out_locs;         // the vec4 (or per-vertex vec4) inputs and outputs it declares, by location
     int setmemo;                        // gfx_vk_exec.c stage_set: 1 its set may be memoized per stage, 3 too and also keyed on vk_atlas_version (it has atlas bindings), 2 not (it reads handles or addresses from uniform buffer memory), 0 not known yet
     int setmemo_tracks_slots;           // reflection describes all of this memo's texture and sampler slot reads
@@ -276,11 +277,12 @@ typedef struct vkshader {
 } vkshader_t;
 vkshader_t *vk_shader(uint64_t key, int stage);   // NULL when the bundle has no such shader
 void vk_shader_lead_trace(const char *event, uint64_t vertex, uint64_t fragment, uint64_t third);
-VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint32_t pm, uint32_t ou, uint32_t oi, int mi);   // mi: indirect mesh/task push block carries a device address
+VkShaderModule vk_shader_module(vkshader_t *s, uint64_t um, uint64_t im, uint32_t xo, int fd, uint32_t pm, uint32_t ou, uint32_t oi, int mi, uint32_t at);   // mi: indirect mesh/task push block carries a device address; at: the alpha test function (gfx_vk_spv_alpha.inc)
 VkShaderModule vk_shader_compute_module(vkshader_t *s,uint64_t um,uint64_t im,int coherent);
 void vk_shader_atlas_info(const vkshader_t *s,uint64_t active,VkSpecializationInfo *info,VkSpecializationMapEntry entries[64],uint32_t values[64]);
 void vk_prewarm_stats(uint64_t *processed,uint64_t *total);
-VkPipelineLayout vk_pipeline_layout(VkDescriptorSetLayout sets[5], int nsets, int mesh);
+VkPipelineLayout vk_pipeline_layout(VkDescriptorSetLayout sets[5], int nsets, int mesh, int atest);   // atest: with the alpha test's reference as a push constant of the fragment stage
+enum { VK_ALPHA_PUSH_OFFSET = 8 };
 void vk_shaders_open(const char *path);
 VkBuffer vk_support_buffer(void);
 VkBuffer vk_zero_buffer(void);
