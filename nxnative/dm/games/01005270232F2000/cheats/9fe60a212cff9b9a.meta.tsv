@@ -1,0 +1,8 @@
+# OCTOPATH TRAVELER 0 1.0.5, main 9fe60a212cff9b9a3656ab63d4f882e5.
+name	kind	pair	note
+Refill SP in battle	patch-on	Restore normal SP	Sets SP to 999 when battle code updates it.
+Restore normal SP	patch-off	Refill SP in battle
+Refill BP in battle	patch-on	Restore normal BP	Sets BP to five when battle code updates it.
+Restore normal BP	patch-off	Refill BP in battle
+Double battle rewards	patch-on	Restore normal battle rewards	Doubles EXP, JP and leaves earned in battle.
+Restore normal battle rewards	patch-off	Double battle rewards
