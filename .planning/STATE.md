@@ -5,10 +5,10 @@ current_phase: 12
 current_phase_name: One command that verifies a change
 status: planning
 stopped_at: Completed 11-03-PLAN.md
-last_updated: "2026-12-25T04:19:08.920Z"
+last_updated: "2026-12-28T22:27:01.559Z"
 last_activity: 2026-11-23
 last_activity_desc: Phase 13 closed in the roadmap; Phases 1, 2, 11 and 13 complete of 14
-state_head: fd75215992f932c79d8193436998f6eb5eeb3cac
+state_head: a83693edea0c4ad2c476b9600c84848bd85ee41c
 progress:
   total_phases: 14
   completed_phases: 4
@@ -285,6 +285,7 @@ None yet.
 | 261227-vc4 | Valkyria Chronicles 4 plays its first battle on the Y700 at a steady 60 fps in Balance, with its 12 DLC packs and 16 cheats, installed on the microSD card; NVN alpha test on Android; a rare start hang fixed | 2026-12-27 | 38a446fa | [261227-vc4-valkyria-chronicles-4-bring-up](./quick/261227-vc4-valkyria-chronicles-4-bring-up/) |
 | 261227-bbh | Big Buck Hunter: Ultimate Trophy 0.1.2 plays on the Y700 at a steady 60 fps in Balance (48 hunts in 64 minutes, no late frame) with 11 cheats, installed on the microSD card from its recipe; barriers that only drop shader caches keep the render pass, the keep-awake read reaches the card; one graphics hang, cause not known | 2026-12-28 | 925274ea | [261227-bbh-big-buck-hunter-bring-up](./quick/261227-bbh-big-buck-hunter-bring-up/) |
 | 261228-koa | Kingdoms of Amalur: Re-Reckoning 1.0.7 with Fatesworn plays from the first cave to Gorhart on the Y700 at 60 fps in Balance, a few single late frames, 14 cheats (13 proven), installed on the microSD card from its recipe; aPLib shader paks read, window pictures keep their own format, the coloured ground patches of Reckoning mode fixed | 2026-12-28 | 407b10ca | [261228-koa-kingdoms-of-amalur-bring-up](./quick/261228-koa-kingdoms-of-amalur-bring-up/) |
+| 47 | A one-shot whose owner goes before its started signal: no RuntimeError on quit, no process left running (gui/runner.py, test_owner_gone_before_started) | 2026-12-28 | d2c1b0d8 | — |
 
 ## Deferred Items
 
