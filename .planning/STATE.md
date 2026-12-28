@@ -220,6 +220,7 @@ Recent decisions affecting current work:
 
 - Phases 7–14 added (2026-11-04): the tooling and code quality workstream, plan of record `docs/TOOLING_PLAN.md` whose T0–T7 are these phases in order — measure what a port costs, make the cold shader stage predictable, one entry point for Android and Mac, saves between devices, the C host in CI, one command that verifies a change, guards from past incidents, upstream cadence. Requirements QUAL-01…QUAL-12; coverage 60 → 72. One edge into the GUI milestone: Phase 9 must land before Phase 4 is planned.
 - Phase 11 re-scoped (2026-11-04, discuss-phase): the user asked for one-or-both targets chosen in the UI with the work following that choice, so Phase 11 now also delivers `--platform both`, the Port view's two checkboxes and per-target results. It absorbed Phase 9's GUI half (QUAL-07) and gained QUAL-13; Phase 9 keeps QUAL-06, whose CLI half already landed. Coverage 72 → 73.
+- Phase 15 added (2026-12-28): One project layout. The user chose to own the engine copy rather than keep the `nxnative/` subtree mergeable, and to take only games and significant tooling from seedds/nxnative; it replaces Phase 14's criteria 1 and 2
 
 ### Pending Todos
 
