@@ -427,6 +427,22 @@ class Timeout(Fake):   # a one-shot that never answers is killed at its own limi
         self.assertEqual(got, [])
         self.assertTrue(gone(pids['child']))
 
+    def test_owner_gone_before_started(self):   # the app quits before Qt has told the one-shot that its process started: the same promises hold
+        import shiboken6
+        from PySide6.QtWidgets import QWidget
+        owner = QWidget(); got = []; pf = Path(tempfile.mkdtemp()) / 'pids.json'
+        runner.PORTER = [FAKE, '--hang', '--pid-file', str(pf), '--']
+        runner.call_json(owner, ['doctor', '--json'], lambda *a: got.append(a), timeout=30)
+        end = time.time() + 10
+        while not (pf.is_file() and pf.read_text()) and time.time() < end: time.sleep(0.02)   # no event loop: the started signal stays undelivered
+        pids = json.loads(pf.read_text())
+        self.addCleanup(reap, pids['detached']); self.addCleanup(reap, pids['child'])
+        with mock.patch.object(sys, 'excepthook') as hook:
+            shiboken6.delete(owner); QTest.qWait(300)
+        hook.assert_not_called()
+        self.assertEqual(got, [])
+        self.assertTrue(gone(pids['child']))
+
     def test_fatal_shows_start_failure(self):   # WR-03: the bundle's launcher shows a failed engine copy in a window
         import gui
         with mock.patch.object(QMessageBox, 'critical') as box: gui.fatal('[RED] could not copy the engine')
