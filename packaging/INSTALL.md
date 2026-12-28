@@ -57,6 +57,8 @@ The last page lists the games you can port. On Linux it also offers **Add to app
 
 ## 3. Port tab
 
+To build a tested Android recipe, select the title on **Games**, click **Use build recipe…**, and choose the folder with your matching dump and updates. Click **Build** to use the recipe's version and options. [Android recipe guide](../docs/ANDROID_PORT_RECIPE.md#build-a-recipe-from-your-own-dump)
+
 1. Choose the game's folder. The card under it says which game it found and whether it can be ported: the **Games** tab lists the supported ones.
 2. Under **Play on**, choose **Android APK**, **Mac app** if offered, or both. The selection is remembered. Use **Game version** to choose a specific update.
 3. Click **Port**. The first build takes several minutes or longer, depending on the game and computer. Later builds reuse earlier work. On an Android result, **Reveal** shows the APK and data pack. On a Mac result, **Open game** starts the game.

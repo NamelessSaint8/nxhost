@@ -2,6 +2,34 @@
 
 Find your game's tested update, device, and scene in [Android game status](PORT_STATUS.md). Use the Tomb Raider example below to verify a build and measure displayed frame pacing on your device. The [desktop GUI](../README.md#for-players-port-a-game-without-programming) can build a selected update and record a profiled scene with **Run benchmark**. The commands below reproduce the pinned build, install layout, and capture files used for the reference.
 
+## Build a recipe from your own dump
+
+On the **Games** tab, select a title and click **Use build recipe…**. Choose the folder with the base NSP or XCI, the update in the recipe, and any required DLC. Then click **Build**. The usual keys and toolchain setup applies. The recipe selects the game program within a collection, the update, and game-specific build options. The Port tab also supports manual version selection after you clear the recipe. For the command line, use the title ID shown on the Games tab.
+
+```sh
+python -m porter port "$game_dir" --recipe 0100A4301AA0C001 -o "$output"
+```
+
+The [recipe catalog](../nxnative/dm/games/android_recipes.tsv) records the selected update, build options and required DLC. The matching profile holds the executable build IDs, shader metadata and runtime defaults. `porter profiles --json` includes the recipe details. The build checks executable IDs, including when it deliberately regenerates shader tables for a different version than the shared profile uses. Some shader builds require Apple silicon and Xcode. When a recipe uses external FPSLocker data, it requires the repository's pinned configuration.
+
+Recipe builds use their own Android work directory and ignore supplemental shaders and cheat files from earlier development builds. For clean verification, start with a folder containing only the packages. Record the source revision, APK and data-pack result, and the furthest verified checkpoint on the reference device. For a benchmark also record the save or route, settings, and cache state. A successful build establishes that the artifacts can be regenerated. Verify boot, rendering and gameplay separately on the device.
+
+The catalog has 50 recipes for Switch 1 games. The Games tab offers a recipe only when the checkout also has the profile of its game. The [Metal Gear Solid 4 recipe](../nxnative/dm/games/0100D0B01C4F4002/README.md#build-on-android) uses the current reader to recover the startup shader from the registered executable. The Xenoblade Chronicles 3 recipe uses the newer 2.2.1 first-field result in its [Android profile](../nxnative/dm/games/010074F013262000/android.tsv). The 2.2.0 results included a separate shader-capture session.
+
+### Clean recipe checks
+
+| Game | Input | Clean build | On-device check |
+| --- | --- | --- | --- |
+| Phoenix Wright: Ace Attorney Trilogy 1.1.0 | Base and update NSP | APK and data pack, including 21,768 translated shaders | Pending for this rebuild |
+| Nintendo World Championships: NES Edition 1.1.0 | XCI with embedded update | APK and data pack, including 2,608 translated shaders | Cold launch, local profile creation and Mushzoom with movement on the Legion Y700 TB323FU. 60.00 displayed FPS over 30 seconds, 16.67 ms p99. |
+| Metal Gear Solid 2: Sons of Liberty 2.1.0 | Master Collection XCI and update NSP | Program 1 selected automatically. APK and data pack, including 644 translated shaders. | Pending for this rebuild |
+| Tomb Raider: Definitive Edition 1.0.3 | Base and update NSP | APK and data pack. The shader bundle, 256-state pipeline seed and cheat definitions matched the reference hashes. | Pending for this rebuild |
+| Metal Gear Solid 4: Guns of the Patriots 1.4.1 | Base, update and multilingual add-on NSP | Program 2 selected automatically. APK and data pack with 998 shaders, including all 986 reference shader keys. The recipe reused the extraction made from these dumps during verification. | Pending for this rebuild |
+
+These checks ran on 2026-12-22 from the `38567a79` development checkout with local changes and NDK r27c. For Nintendo World Championships, the RomFS and both cheat files matched the earlier [reference hashes](../nxnative/dm/games/0100AD10185F8000/README.md#build-on-android). The shader bundle had the same translated count and a different fingerprint. The installed test package used adopted microSD for the APK and saves and portable microSD for the game data, logs and screenshots.
+
+## Game-specific recipes
+
 Phoenix Wright: Ace Attorney Trilogy 1.1.0 has its own recipe for the opening defendant lobby, including the dual-volume microSD install, controller layout and cheats. [Phoenix Wright Android recipe](../nxnative/dm/games/0100CB000A142000/README.md#build-and-install-on-android)
 
 Resident Evil 6 1.0.2 has a recipe for its 60 FPS Prelude profile, dual-volume microSD installation and controller and cheat controls. [Resident Evil 6 Android recipe](../nxnative/dm/games/01002A000CD48000/README.md#build-for-android)

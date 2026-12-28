@@ -28,6 +28,8 @@ To run the source version, follow [repository setup](#setup-from-the-repository)
 
 The step-by-step guide is [packaging/INSTALL.md](packaging/INSTALL.md). You need your own game files and `prod.keys`, dumped from your own Switch; the tool never ships or downloads either. NSZ files must be decompressed to NSP first.
 
+For a tested build, select the title on **Games** and click **Use build recipe…**. The recipe selects the update and build options after you choose your dump folder. [Android recipe catalog and verification](docs/ANDROID_PORT_RECIPE.md#build-a-recipe-from-your-own-dump)
+
 For games with a benchmark profile, choose **Run benchmark** on the Port tab to see the scene and capture a report. The [Android reproduction recipe](docs/ANDROID_PORT_RECIPE.md) documents the Tomb Raider reference build and settings.
 
 ## Setup from the repository

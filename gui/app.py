@@ -125,6 +125,7 @@ class PortTab(QWidget):
         self.win, self.info, self.result, self.items, self.rows, self.t0 = win, None, None, {}, [], 0
         self.inspection = 0
         self.report = None
+        self.recipe = None
         self.red, self.cancelled = '', False   # run() resets them; on_finished reads them, so they exist before a run too
         self.porter = Porter(self); self.porter.event.connect(self.on_event); self.porter.finished.connect(self.on_finished)
         v = QVBoxLayout(self)
@@ -134,7 +135,7 @@ class PortTab(QWidget):
         g = QGroupBox('Game'); gl = QVBoxLayout(g)
         gl.addWidget(path_row(self.folder, self.pick_folder))
         self.card = QLabel('Choose a game folder.'); self.card.setWordWrap(True); self.card.setTextFormat(Qt.RichText); self.card.setMinimumHeight(60)
-        self.card.linkActivated.connect(lambda _link: self.inspect())   # Retry: inspect() replaces the card first, so one click is one call
+        self.card.linkActivated.connect(self.card_link)
         gl.addWidget(self.card)
         v.addWidget(g)
 
@@ -197,6 +198,20 @@ class PortTab(QWidget):
         d = QFileDialog.getExistingDirectory(self, 'Output folder', self.out.text() or self.folder.text() or str(Path.home()))
         if d: self.out.setText(d)
 
+    def use_recipe(self, row):
+        if self.porter.running(): return
+        folder = QFileDialog.getExistingDirectory(self, 'Game folder', self.folder.text() or str(Path.home()))
+        if not folder: return
+        self.recipe = row
+        self.android_box.setChecked(True); self.mac_box.setChecked(False)
+        self.folder.setText(folder)
+        self.inspect()
+
+    def card_link(self, link):
+        if link == 'clear-recipe':
+            self.recipe = None
+        self.inspect()
+
     def inspect(self):
         d = self.folder.text().strip()
         self.inspection += 1
@@ -204,6 +219,12 @@ class PortTab(QWidget):
         self.info = None
         self.version.clear(); self.version.addItem('Newest in the folder', '')
         self.update_port_button()
+        if self.recipe:
+            name, version = (html.escape(value) for value in (self.recipe['name'], self.recipe['recipe']['version']))
+            self.version.clear(); self.version.addItem(f'{version} (build recipe)', '')
+            self.card.setText(f'<b>{name}</b> &nbsp; {version} &nbsp; <a href="clear-recipe">Clear recipe</a>')
+            self.update_port_button()
+            return
         if not d: self.card.setText('Choose a game folder.'); return
         if not Path(d).is_dir(): self.card.setText(f'<span style="color:#c62828">Not a folder: {html.escape(d, quote=True)}</span>'); return
         self.card.setText('Reading the game folder…')
@@ -239,10 +260,16 @@ class PortTab(QWidget):
     def update_port_button(self):   # a supported game, or any game with Experimental ticked
         i = self.info or {}
         idle = not self.porter.running()
-        self.port_btn.setText('Build and install' if self.android_box.isChecked() and self.install.isChecked() else 'Port')
-        self.port_btn.setEnabled(bool(i.get('supported') or (i.get('experimental') and self.experimental.isChecked())) and idle)
+        install = self.android_box.isChecked() and self.install.isChecked()
+        self.port_btn.setText('Build and install' if install else 'Build' if self.recipe else 'Port')
+        folder = self.folder.text().strip()
+        ready = bool(folder) and Path(folder).is_dir() if self.recipe else (
+            i.get('supported') or (i.get('experimental') and self.experimental.isChecked()))
+        self.port_btn.setEnabled(bool(ready) and idle)
         self.version.setEnabled(self.version.count() > 1 and idle)
         self.benchmark_btn.setEnabled(bool(i.get('benchmarks')) and idle)
+        self.debug.setEnabled(not self.recipe and idle); self.experimental.setEnabled(not self.recipe and idle)
+        self.targets.boxes_enabled(not self.recipe and idle)
 
     def on_targets_changed(self):   # rule 10: the Install row belongs to the Android APK, and only while nothing runs
         self.install_row.setEnabled(self.android_box.isChecked() and not self.porter.running())
@@ -277,6 +304,7 @@ class PortTab(QWidget):
             try: config.save(cfg)
             except OSError as error: self.append(f'Could not save where you play ({error}).')
         args = ['port', self.folder.text().strip(), '--progress', 'json', '--platform', platform]
+        if self.recipe: args += ['--recipe', self.recipe['id']]
         if self.version.currentData(): args += ['--version', self.version.currentData()]
         if self.app_name.text().strip(): args += ['--app-name', self.app_name.text().strip()]
         if self.language.currentData(): args += ['--language', self.language.currentData()]
@@ -284,8 +312,9 @@ class PortTab(QWidget):
         if self.android_box.isChecked() and self.install.isChecked():   # rule 9: a Mac-only run installs nothing
             args.append('--install')
             if self.device.currentData(): args += ['--device', self.device.currentData()]
-        if self.debug.isChecked(): args.append('--debug')
-        if self.experimental.isChecked() and not self.info.get('supported'): args.append('--experimental')
+        if not self.recipe:
+            if self.debug.isChecked(): args.append('--debug')
+            if self.experimental.isChecked() and not self.info.get('supported'): args.append('--experimental')
         self.run(args)
 
     def install_now(self):
@@ -572,8 +601,9 @@ class SetupTab(QWidget):
 
 # ---------------- Games ----------------
 class GamesTab(QWidget):
-    def __init__(self):
+    def __init__(self, use_recipe):
         super().__init__()
+        self.use_recipe = use_recipe
         v = QVBoxLayout(self)
         self.table = QTableWidget(0, 4); self.table.setHorizontalHeaderLabels(['Status', 'Game', 'Title ID', 'Tested on'])
         self.table.verticalHeader().setVisible(False); self.table.setEditTriggers(QTableWidget.NoEditTriggers); self.table.setSortingEnabled(True)
@@ -581,8 +611,24 @@ class GamesTab(QWidget):
         lab = QLabel('Games ported to Android. <b>playable</b>, <b>wip</b> (plays, with parts missing) and <b>boots</b> ones can be ported; any other game can still be tried with Experimental on the Port tab.')
         lab.setWordWrap(True); lab.setTextFormat(Qt.RichText); self.note, self.about = lab, lab.text()
         lab.linkActivated.connect(lambda _link: self.load())   # Retry
-        v.addWidget(lab); v.addWidget(self.table)
+        self.recipe_btn = QPushButton('Use build recipe…'); self.recipe_btn.setEnabled(False)
+        self.table.currentCellChanged.connect(self.changed)
+        self.table.cellDoubleClicked.connect(lambda *_: self.choose_recipe())
+        self.recipe_btn.clicked.connect(self.choose_recipe)
+        v.addWidget(lab); v.addWidget(self.table); v.addWidget(self.recipe_btn)
         self.load()
+
+    def selected(self):
+        item = self.table.item(self.table.currentRow(), 1)
+        return item.data(Qt.UserRole) if item else None
+
+    def changed(self, *_):
+        row = self.selected() or {}
+        recipe = row.get('recipe') or {}
+        self.recipe_btn.setEnabled(bool(recipe))
+
+    def choose_recipe(self):
+        if self.recipe_btn.isEnabled(): self.use_recipe(self.selected())
 
     def load(self):
         self.note.setText(self.about); call_json(self, ['profiles', '--json'], self.got)
@@ -593,8 +639,10 @@ class GamesTab(QWidget):
         self.table.setSortingEnabled(False); self.table.setRowCount(len(rows))
         for i, r in enumerate(rows):
             st = QTableWidgetItem(r['status']); st.setForeground(QColor(STATUS_COLOUR.get(r['status'], '#000')))
-            for j, it in enumerate((st, QTableWidgetItem(r['name']), QTableWidgetItem(r['id']), QTableWidgetItem(r['tested']))): self.table.setItem(i, j, it)
+            name = QTableWidgetItem(r['name']); name.setData(Qt.UserRole, r)
+            for j, it in enumerate((st, name, QTableWidgetItem(r['id']), QTableWidgetItem(r['tested']))): self.table.setItem(i, j, it)
         self.table.setSortingEnabled(True)
+        self.changed()
 
 
 class Window(QMainWindow):
@@ -602,7 +650,7 @@ class Window(QMainWindow):
         super().__init__()
         self.setWindowTitle('nx2android'); self.resize(980, 820)
         self.tabs = QTabWidget()
-        self.port = PortTab(self); self.setup = SetupTab(self); self.games = GamesTab()
+        self.port = PortTab(self); self.setup = SetupTab(self); self.games = GamesTab(self.use_recipe)
         self.tabs.addTab(self.port, 'Port'); self.tabs.addTab(self.setup, 'Setup'); self.tabs.addTab(self.games, 'Games')
         self.setCentralWidget(self.tabs)
         self.first = True; self.quitting = False
@@ -635,6 +683,9 @@ class Window(QMainWindow):
     def recheck(self): self.setup.load()   # the Setup tab's untouched fields from config.json (the wizard saves through porter config), then setup --json; its answer reaches firstrun.on_ready through set_ready
 
     def port_a_game(self): self.tabs.setCurrentWidget(self.port); self.port.pick_folder()
+
+    def use_recipe(self, row):
+        self.tabs.setCurrentWidget(self.port); self.port.use_recipe(row)
 
     def set_ready(self, ok, doc=None):   # a failed first check opens the Setup tab (its Retry in view); porter's answer goes to the banner and the wizard
         if self.first and not ok and doc is None: self.tabs.setCurrentWidget(self.setup)

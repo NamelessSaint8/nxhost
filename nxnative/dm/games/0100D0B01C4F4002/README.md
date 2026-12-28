@@ -4,27 +4,20 @@
 
 The Japanese Master Collection update `v262144` has a work-in-progress Android profile. The collection application is `0100D0B01C4F4000`. The port runs gameplay program 2 (`0100D0B01C4F4002`) and opens the local user that the collection launcher would pass to it. The package is `org.nx2a.t0100d0b01c4f4002`.
 
-The profile starts in Resolution mode at 30 FPS. Graphics replay runs on a separate thread on the prime CPU cores. The [frame-rate table](android-fpslock/3f3713a6149c24fa0d3c6ef3d9fc1f0b.tsv) preserves the FPSLocker settings used for RC3 and applies only to the registered main build. The pause menu selects 30 or 60 FPS. The four cheat toggles use the local `cheats/` inputs for the same build and start off on a fresh install.
+The profile starts in Resolution mode at 30 FPS. Graphics replay runs on a separate thread on the prime CPU cores. The [frame-rate table](android-fpslock/3f3713a6149c24fa0d3c6ef3d9fc1f0b.tsv) preserves the FPSLocker settings used for RC3 and applies only to the registered main build. The pause menu selects 30 or 60 FPS. The four bundled cheat toggles apply to the same build and start off on a fresh install.
 
 ## Build on Android
 
-Keep the base NSP, v1.4.1 update and multilingual add-on NSP in the game folder. The tested local folder also has the four cheat definitions under `cheats/` and shader capture `b7e16b30e311770a.bin` under `Android/Rebuild inputs/captured_shaders/`. The capture supplies the one shader absent from the static split. It stays beside the game files.
+Keep the base NSP, v1.4.1 update and multilingual add-on NSP in the game folder. The current shader reader finds `b7e16b30e311770a` in the registered main executable, where the older reader missed it. The recipe builds the Vulkan bundle directly from the dump and includes this startup shader.
 
 From the nxhost checkout, run the following with the local build environment and keys.
 
 ```sh
-game='/Volumes/Data/Switch/Metal Gear Solid 4'
-captures="$game/0100D0B01C4F4002_build/android/captured_shaders"
-mkdir -p "$captures"
-cp "$game/Android/Rebuild inputs/captured_shaders/b7e16b30e311770a.bin" "$captures/"
-.venv/bin/python -m porter port "$game" \
-  --keys /Volumes/Data/Switch/prod.keys --out "$game/Android/Rebuilt" \
-  --title-id 0100D0B01C4F4000 --program-index 2 \
-  --app-name 'Metal Gear Solid 4' --benchmark red-zone-nw-sector \
-  --progress lines
+python -m porter port "$game" --recipe 0100D0B01C4F4002 \
+  --out "$game/Android/Rebuilt" --app-name 'Metal Gear Solid 4' --progress lines
 ```
 
-The recipe writes `MetalGearSolid4-p2.apk` and `MetalGearSolid4-p2-data` under `Android/Rebuilt`. It selects `v262144` through the benchmark profile and uses the bundled frame-rate table. A clean rebuild reproduced RC3's APK and all 986 shaders byte for byte. `Android/Release Candidate 3` holds the build used for the measurements below.
+The recipe writes `MetalGearSolid4-p2.apk` and `MetalGearSolid4-p2-data` under `Android/Rebuilt`. It selects program 2 and `v262144` and uses the bundled frame-rate table. `Android/Release Candidate 3` holds the build used for the measurements below.
 
 ## Tablet installation
 

@@ -532,6 +532,23 @@ class Targets(unittest.TestCase):   # D-02 / UI-SPEC rules 1-11: two target boxe
         self.assertEqual(p.port_btn.text(), 'Build and install')
         self.assertEqual(run.call_args.args[0][-3:], ['--version', 'v196608', '--install'])
 
+    def test_catalog_build_uses_the_recipe_without_manual_update_or_debug_flags(self):
+        p = self.port(True)
+        p.debug.setChecked(True)
+        row = {'id': '0100A4301AA0C001', 'name': 'Metal Gear Solid 2',
+               'recipe': {'version': 'v720896', 'dlc': []}}
+        with tempfile.TemporaryDirectory() as folder, \
+                mock.patch.object(app.QFileDialog, 'getExistingDirectory', return_value=folder), \
+                mock.patch.object(app.config, 'load', return_value={'keys': 'prod.keys', 'gui_target': 'android'}), \
+                mock.patch.object(p, 'run') as run:
+            p.use_recipe(row)
+            self.assertTrue(p.port_btn.isEnabled())
+            self.assertEqual(p.port_btn.text(), 'Build')
+            self.assertFalse(p.version.isEnabled())
+            p.start()
+        self.assertEqual(run.call_args.args[0], ['port', folder, '--progress', 'json', '--platform', 'android',
+                                                '--recipe', row['id']])
+
     def test_benchmark_result_can_be_saved(self):
         p = self.port(False)
         p.args = ['benchmark']; p.t0 = time.time()

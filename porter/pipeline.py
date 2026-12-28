@@ -9,7 +9,7 @@ import os, re, shutil, sys
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from porter import childenv, config, datapack, fpslocker, install, nuget, paths, pins, profiles, toolchain
+from porter import childenv, config, datapack, fpslocker, install, nuget, paths, pins, profiles, recipes, toolchain
 from porter.adb import Adb, AdbError
 from porter.paths import DM, NXNATIVE
 from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say
@@ -47,6 +47,7 @@ class Options:
     program_romfs: tuple = ()          # repeatable INDEX=IMAGE entries for sibling program data on Android
     guest_vulkan_shaders: Path = None  # original-module SHA-256 names for replacements in direct Vulkan debug builds
     benchmark: str = ''                # a named Android benchmark selects the version from the registered profile
+    recipe: str = ''                   # Android recipe title ID, including a collection's program index
 
 
 def app_stem(g, name):   # the file name of the APK and the data pack: the profile's iOS IPA name without .ipa (NeoTheWorldEndsWithYou)
@@ -126,10 +127,21 @@ class Port:
         self.ue_shader_archives = False
         self.multi_target = False     # a both run's target: a profile with no android.tsv is a skip for it, not a failure (D-07)
         self.versioned_profile = False
+        self.recipe = None
         self.input_profile_dir = None
 
     def _preflight(self):   # the folder, the prod.keys and the output folder, resolved and checked before any tool is probed (a both run's children inherit them)
         o = self.o
+        if o.recipe:
+            if o.platform != 'android' or any((o.version, o.title_id, o.program_index, o.benchmark, o.debug,
+                                               o.experimental, o.fps60, o.tool_device, o.program_romfs, o.guest_vulkan_shaders)):
+                raise BuildError('--recipe selects the Android title, version and build options. Use it with the dump folder and optional output or install options.')
+            self.recipe = recipes.load().get(o.recipe.upper())
+            if self.recipe is None:
+                raise BuildError(f'no Android build recipe for {o.recipe} (see porter profiles --json)')
+            o.title_id, o.program_index, o.version = self.recipe.application, self.recipe.program, self.recipe.version
+            o.debug = 'debug' in self.recipe.flags
+            o.fps60 = 'fps60' in self.recipe.flags
         if o.benchmark and o.platform != 'android':
             raise BuildError('--benchmark requires --platform android')
         if o.program_romfs:
@@ -224,7 +236,7 @@ class Port:
             PROG.stage('Vulkan shaders')
             PROG.end('supplied by the game at runtime')
         else:
-            if o.install: self.pull_captures()
+            if o.install and self.recipe is None: self.pull_captures()
             self.shaders()
         self.host()
         self.apk()
@@ -233,8 +245,9 @@ class Port:
         nsp.rmtree(self.work / 'tmp')
         self.result.update(title_id=self.g.id, name=self.app_name, package=self.package, version=self.pkg_ver, display=self.display, language=self.lang,
                            status=self.ap.status, derived=bool(self.derived), installed=bool(o.install))
+        if self.recipe: self.result['recipe'] = self.recipe.title
         say(f'done: {self.result["apk"]} and {self.result["data"]}')
-        if self.derived: say(f'[RED] {self.derived}: the port is built from a derived profile and may not run as the profile\'s tested version does')
+        if self.derived and not self.recipe: say(f'[RED] {self.derived}: the port is built from a derived profile and may not run as the profile\'s tested version does')
         return self.result
 
     # ---- inputs: the folder's games and versions, the profile, the version to pack ----
@@ -277,7 +290,8 @@ class Port:
             say(f'Android benchmark {o.benchmark}: building {o.version}')
         available = None
         if g:
-            available = nsp.nsp_versions(self.fam, g.builds())
+            # The recipe selects the known build even when a lone update has no version tag.
+            available = nsp.nsp_versions(self.fam, {o.version: None} if self.recipe else g.builds())
             version = o.version or max(available, key=nsp.vnum)
             if version not in available:
                 raise BuildError(f'the version to pack ({version}) is not in the folder, which holds {", ".join(sorted(available, key=nsp.vnum))}')
@@ -313,7 +327,20 @@ class Port:
         builds, need = g.builds(), g.words('shader_versions')
         have = available if available is not None and not self.provisional else nsp.nsp_versions(self.fam, builds)
         self.derived = ''
-        if self.provisional:   # the version the survey saw
+        if self.recipe:
+            self.pkg_ver = self.recipe.version
+            if self.pkg_ver not in builds:
+                raise BuildError(f'{tid}: recipe update {self.pkg_ver} is missing from the game profile')
+            missing_dlc = set(self.recipe.dlc) - {f'{i:016X}' for i, _, _ in self.fam['dlc']}
+            if missing_dlc:
+                raise BuildError(f'{tid}: add the DLC required for this recipe: {", ".join(sorted(missing_dlc))}')
+            if 'resplit' in self.recipe.flags:
+                self.derived = f'the recipe regenerates shader tables from {self.pkg_ver}'
+            else:
+                missing = [v for v in need if v not in have]
+                if missing:
+                    raise BuildError(f'{tid}: add the shader source updates required for this recipe: {", ".join(missing)}')
+        elif self.provisional:   # the version the survey saw
             self.pkg_ver = o.version or g.get('package')
             if self.pkg_ver not in builds: raise BuildError(f'the version to pack must be one the provisional profile registers: {", ".join(builds)}')
         else:
@@ -325,7 +352,7 @@ class Port:
         self.versions = [self.pkg_ver] if self.derived else need + ([self.pkg_ver] if self.pkg_ver not in need else [])
         self.have = have
         self.check_space()
-        self.aw = self.work / ('mac' if self.mac else 'android'); self.logs = self.work / 'logs'
+        self.aw = self.work / ('android-recipe' if self.recipe else 'mac' if self.mac else 'android'); self.logs = self.work / 'logs'
         for d in (self.aw, self.logs, self.work / 'tmp'): d.mkdir(parents=True, exist_ok=True)
         from porter import runlog; runlog.build_folder(self.work, self.logs)   # D-08: the cut-off marker, and the run log names the per-tool logs
         # DM_GAME picks the profile for every tool; WORK keeps their temporary folders inside the build folder (the shader translator writes thousands of files)
@@ -397,8 +424,8 @@ class Port:
             nx = nsp.build_nx_extract(NXNATIVE, self.work, self.logs, self.env)
         PROG.end()
         self.dirs = {ver: nsp.extract(nx, o.keys, ex, ver, *picks[ver], None, self.logs, g, self.app, env=self.env, parent_app=self.parent_app) for ver in self.versions}
-        bad = [] if self.derived else [f'{v}: {x}' for v in self.versions for x in nsp.build_mismatch(self.dirs[v], v, g)]
-        if bad and (self.provisional or self.versioned_profile):
+        bad = [] if self.derived and not self.recipe else [f'{v}: {x}' for v in self.versions for x in nsp.build_mismatch(self.dirs[v], v, g)]
+        if bad and (self.recipe or self.provisional or self.versioned_profile):
             raise BuildError(f'not the builds this profile registers: {"; ".join(bad)}')
         if bad:
             self.derived = f'not the builds game profile {g.id} registers: {"; ".join(bad)}'
@@ -478,17 +505,25 @@ class Port:
         PROG.set(step='fetching the FPSLocker-Warehouse config')
         try: got = fpslocker.fetch(self.g.id, bid)
         except OSError as e:
+            if self.recipe and not cache.is_file():
+                raise BuildError(f'the recipe requires the pinned 60 FPS config: {e}') from e
             if not cache.is_file(): say(f'[RED] 60 fps: {src} could not be fetched ({e}): the game keeps its own frame rate'); PROG.end('not fetched: the game keeps its own frame rate'); return
             raw = cache.read_text(encoding='utf-8'); m = re.match(r'# FPSLocker-Warehouse commit (\S+)\n', raw)   # a cache from before the pin has no commit line
             got = (raw[m.end():], m[1]) if m else (raw, 'unknown'); say(f'[RED] 60 fps: {src} could not be fetched ({e}): using the copy fetched before')
         if got is None:
+            if self.recipe: raise BuildError(f'no 60 FPS config for the recipe build {bid[:16].upper()}')
             nsp.rmtree(cache); say(f'60 fps: FPSLocker-Warehouse has no config for main build {bid[:16].upper()}: the game keeps its own frame rate'); PROG.end('no config for this build'); return
         import hashlib
-        text, commit = got; nsp.write_whole(cache, f'# FPSLocker-Warehouse commit {commit}\n{text}')   # whole: an offline port never converts half a config
+        text, commit = got
+        if self.recipe and commit != pins.FPSLOCKER:
+            raise BuildError(f'the recipe needs the 60 FPS config from pinned commit {pins.FPSLOCKER}')
+        nsp.write_whole(cache, f'# FPSLocker-Warehouse commit {commit}\n{text}')   # whole: an offline port never converts half a config
         u = fpslocker.url(self.g.id, bid, commit if commit != 'unknown' else 'v4'); src = f'{u} (commit {commit[:12]}, sha256 {hashlib.sha256(text.encode()).hexdigest()})'
         if commit != pins.FPSLOCKER: say(f'[RED] 60 fps: {u} is not the pinned commit\'s config (a newer build than porter/pins.py\'s FPSLocker-Warehouse commit): untested')
         try: tsv, cuts = fpslocker.convert(text, img, bid, src)
-        except fpslocker.Refused as e: say(f'[RED] 60 fps: {src} cannot be applied ({e}): the game keeps its own frame rate'); PROG.end('config not applicable: the game keeps its own frame rate'); return
+        except fpslocker.Refused as e:
+            if self.recipe: raise BuildError(f'the recipe cannot apply its 60 FPS config: {e}') from e
+            say(f'[RED] 60 fps: {src} cannot be applied ({e}): the game keeps its own frame rate'); PROG.end('config not applicable: the game keeps its own frame rate'); return
         (d / 'fpslock.tsv').write_text(tsv, encoding='utf-8', newline='\n')
         if cuts:   # code bytes: the rewriter's cuts, applied before it rewrites main (patch_nso.py DM_PATCHES_EXTRA; part of the rewrite's reuse key)
             (d / 'patches.py').write_text(fpslocker.patches_py(bid, cuts, src), encoding='utf-8', newline='\n'); self.env['DM_PATCHES_EXTRA'] = str(d / 'patches.py')
@@ -561,19 +596,22 @@ class Port:
             env = {key: value for key, value in self.env.items() if key != 'DM_TOOL_DEVICE'}
             nsp.capture_glslc(NXNATIVE, self.dirs, self.pkg_ver, self.mac_shader_modules(), self.work, env, self.logs, self.g)
         self.split()
-        self.dmsv = self.aw / 'shaders.dmsv'; kf = self.aw / 'shaders.dmsv.key'; cap = self.aw / 'captured_shaders'
+        self.dmsv = self.aw / 'shaders.dmsv'; kf = self.aw / 'shaders.dmsv.key'
+        cap = self.aw / 'captured_shaders' if not self.recipe else None
         PROG.stage('Vulkan shaders', step='building the translator')
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
         shader_tools = [DM / 'android/tools' / name for name in ('shader_vk.py', 'layer_index_spv.py', 'nvn2_ubo_handles.py', 'dmsv_pad.py', 'not_compare_spv.py', 'lane_reduce_spv.py')]
+        captures = sorted(cap.glob('*.bin')) if cap is not None else []
         key = nsp.fingerprint(nsp.package_key(pkg), ('files', shader_tools + nsp.tool_files(NXNATIVE)), ('files', nsp.profile_files(self.g)), xkey,
-                              ('files', sorted(cap.glob('*.bin'))))
+                              ('files', captures))
         if self.dmsv.is_file() and (note := nsp.reused(kf, key)) is not None:
             PROG.end(f'{note}, reused (inputs unchanged)'); return
         tmp = self.dmsv.with_name('shaders.dmsv.partial'); nsp.rmtree(tmp); nsp.rmtree(kf)
         def line(s):
             if m := re.match(r'translating (\d+) shaders', s): PROG.set(step=f'translating {int(m.group(1)):,} shaders')
-        nsp.run([PY, DM / 'android/tools/shader_vk.py', pkg, tmp, '--jobs', str(self.o.jobs), '--dotnet', self.tools['dotnet'], '--xlate', xlate, '--capture', cap],
+        capture_args = ['--capture', cap] if cap is not None else []
+        nsp.run([PY, DM / 'android/tools/shader_vk.py', pkg, tmp, '--jobs', str(self.o.jobs), '--dotnet', self.tools['dotnet'], '--xlate', xlate, *capture_args],
                 self.logs / 'android_shaders.log', env=self.env, on_line=line)
         m = re.search(r'^(\d+) of (\d+) shaders', (self.logs / 'android_shaders.log').read_text(errors='replace'), re.M)
         if not m or m.group(1) == '0': raise BuildError(f'no shader translated (see {self.logs / "android_shaders.log"})')
@@ -665,7 +703,7 @@ class Port:
             # A derived profile rebuilds the shader tables. The original recipes
             # still apply when the executable and rebuilt bundle both match.
             seed = datapack.matching_pipeline_seed(self.input_profile_dir, main, self.dmsv)
-        cheats = datapack.matching_cheat_files(self.o.folder, main, self.g.dir, self.input_profile_dir)
+        cheats = datapack.matching_cheat_files(None if self.recipe else self.o.folder, main, self.g.dir, self.input_profile_dir)
         if cheats:
             say(f'preloaded cheats: {next(name for name in cheats if name.endswith(".txt"))}')
         fps_files, fps_env = dict(self.fps_files), list(self.fps_env)
