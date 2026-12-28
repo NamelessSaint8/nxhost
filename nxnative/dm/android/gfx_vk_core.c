@@ -1278,11 +1278,14 @@ void vk_defer_free_view(VkImageView v) { df_add(2, (void *)v, NULL); }
 void vk_defer_free_buffer_view(VkBufferView v) { df_add(3, (void *)v, NULL); }
 // Descriptor pools: the allocator counts what each set takes and moves to a new pool before any count runs out. Adreno's driver does not refuse an
 // allocation past a pool's sizes: it succeeds and the submission then fails as a whole at vkEndCommandBuffer (VK_ERROR_OUT_OF_HOST_MEMORY; NEO's
-// handheld frames with 32-slot texture arrays crossed the old 8192 combined-sampler limit at about the 712th draw)
+// handheld frames with 32-slot texture arrays crossed the old 8192 combined-sampler limit at about the 712th draw).
+// Sampled images and samplers: a shadow texture-pool draw's set takes 256 of each (gfx_vk_shadow_pool.inc), so at 1024 a pool held 4 of them and slots
+// keep their pools: Ocarina of Time's walk with 158 more shaders (64 of them shadow-pool) grew descriptor pools 66 MB -> 3,004 MB, 64 MB a pool on Adreno 840
+// (DM_VK_MEMREPORT, tn34a); at 16384 a pool holds 64
 enum { DP_SETS = 4096 };
 static uint64_t g_descriptor_pools;
 uint64_t vk_descriptor_pool_count(void){return __atomic_load_n(&g_descriptor_pools,__ATOMIC_RELAXED);}
-static const uint32_t DP_CAP[9] = {[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC] = 16384, [VK_DESCRIPTOR_TYPE_SAMPLER] = 1024, [VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER] = 65536, [VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE] = 1024,
+static const uint32_t DP_CAP[9] = {[VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC] = 16384, [VK_DESCRIPTOR_TYPE_SAMPLER] = 16384, [VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER] = 65536, [VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE] = 16384,
     [VK_DESCRIPTOR_TYPE_STORAGE_IMAGE] = 2048, [VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER] = 4096, [VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER] = 2048,
     [VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER] = 32768, [VK_DESCRIPTOR_TYPE_STORAGE_BUFFER] = 4096};
 static nvn_hmap g_dsl_need = {.klen = sizeof(VkDescriptorSetLayout)}; static pthread_mutex_t g_dsl_mu = PTHREAD_MUTEX_INITIALIZER;
