@@ -4,7 +4,7 @@ from pathlib import Path
 import sys
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'fuzz'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'devtools/fuzz'))
 import fuzz_shader_split as fixture
 
 

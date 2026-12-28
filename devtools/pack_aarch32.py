@@ -10,9 +10,11 @@ import os
 from pathlib import Path
 import stat
 import struct
+import sys
 import tempfile
 from typing import NamedTuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'porttools'))
 import nso
 
 

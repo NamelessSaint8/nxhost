@@ -13,7 +13,7 @@ Brought up on the Mac: the Spike Chunsoft logo movie, the title (its background 
 | `sys_resource 0x0` | `game.tsv` | the NPDM declares no system resource, so the game has no virtual address memory |
 | 4 GB layout: `mem_reserve 0x100000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | 256 MB in front + 256 MB alias region + 256 MB stack region + 3.25 GB heap region; see [Memory](#memory) |
 
-No `patches.py`, and `engine/tools/sdk_patches.py` has no cut for its `sdk` build (`184751379007f9c50fc96ba4d26a5dca`).
+No `patches.py`, and `porttools/sdk_patches.py` has no cut for its `sdk` build (`184751379007f9c50fc96ba4d26a5dca`).
 
 ## Memory
 
@@ -38,7 +38,7 @@ No `patches.py`, and `engine/tools/sdk_patches.py` has no cut for its `sdk` buil
 
 ### Geometry shaders
 
-The three geometry shaders were the test case of the general geometry-shader compute path ([geometry support and limits](../../../docs/engine/geometry-metal-research.md#ai-the-somnium-files-evidence)):
+The three geometry shaders were the test case of the general geometry-shader compute path ([geometry support and limits](../../docs/engine/geometry-metal-research.md#ai-the-somnium-files-evidence)):
 
 | GS key | Effect | Candidate VS |
 |---|---|---|
@@ -63,10 +63,10 @@ The three geometry shaders were the test case of the general geometry-shader com
 
 General host changes first needed here; each applies to every game:
 
-- **H.264 drain on a released output slot** (`ReleaseOutputBufferIndex` goes on with the drain; the end-of-stream output takes the first queued picture, `jflush`, `hle_movie.c`): [H.264 drain at the end of a stream goes on with released slots](../../../docs/engine/reference/movies.md#h264-drain-at-the-end-of-a-stream-goes-on-with-released-slots).
-- **Per-stage composite taken again after a replay state restore** (`prog_resolve` in `nvn_mtl.m`, after `pso_predict_rest`, the fusion probe and the deferred-draw replay): [Composite program taken again after a replay state restore](../../../docs/engine/reference/rendering.md#composite-program-taken-again-after-a-replay-state-restore).
-- **Geometry shaders as compute** (native VS capture, GS dispatch, output-reader vertex function; `t_geometry`): [geometry support and limits](../../../docs/engine/geometry-metal-research.md).
-- The spin-wait search's store rule takes one wider loop in its `main`: [development.md, Power](../../../docs/engine/development.md#power).
+- **H.264 drain on a released output slot** (`ReleaseOutputBufferIndex` goes on with the drain; the end-of-stream output takes the first queued picture, `jflush`, `hle_movie.c`): [H.264 drain at the end of a stream goes on with released slots](../../docs/engine/reference/movies.md#h264-drain-at-the-end-of-a-stream-goes-on-with-released-slots).
+- **Per-stage composite taken again after a replay state restore** (`prog_resolve` in `nvn_mtl.m`, after `pso_predict_rest`, the fusion probe and the deferred-draw replay): [Composite program taken again after a replay state restore](../../docs/engine/reference/rendering.md#composite-program-taken-again-after-a-replay-state-restore).
+- **Geometry shaders as compute** (native VS capture, GS dispatch, output-reader vertex function; `t_geometry`): [geometry support and limits](../../docs/engine/geometry-metal-research.md).
+- The spin-wait search's store rule takes one wider loop in its `main`: [development.md, Power](../../docs/engine/development.md#power).
 
 ## Open
 

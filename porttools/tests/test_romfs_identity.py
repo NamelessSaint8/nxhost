@@ -1,4 +1,4 @@
-"""Identity of a RomFS image (engine/tools/romfs_image.py identity, engine/host/romfs_identity.h): the line's format, Python and C agreeing on it, and the check main.m makes at start
+"""Identity of a RomFS image (porttools/romfs_image.py identity, engine/host/romfs_identity.h): the line's format, Python and C agreeing on it, and the check main.m makes at start
 (match, another version, missing, cut off, unreadable identity, no identity). Synthetic images only."""
 import importlib.util
 from pathlib import Path
@@ -6,8 +6,8 @@ import subprocess
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'engine/tools/romfs_image.py')
+REPO = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'porttools/romfs_image.py')
 assert spec is not None and spec.loader is not None
 image = importlib.util.module_from_spec(spec); spec.loader.exec_module(image)
 
@@ -61,11 +61,11 @@ class Identity(unittest.TestCase):
     def test_identity_file_is_written_and_read_back(self):
         with tempfile.TemporaryDirectory() as t:
             f = Path(t) / 'romfs.id'
-            r = subprocess.run(['python3', '-I', str(REPO / 'engine/tools/romfs_image.py'), '--identity', str(self.wanted), 'T', '1.0', 'v0'], capture_output=True, text=True)
+            r = subprocess.run(['python3', '-I', str(REPO / 'porttools/romfs_image.py'), '--identity', str(self.wanted), 'T', '1.0', 'v0'], capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stderr); f.write_text(r.stdout)
             self.assertEqual(r.stdout.count('\n'), 1)
             self.assertEqual(subprocess.run([str(self.check), 'check', str(f), str(self.wanted)]).returncode, 0)   # ROMFS_ID_OK
-            bad = subprocess.run(['python3', '-I', str(REPO / 'engine/tools/romfs_image.py'), '--identity', str(Path(t) / 'missing.img')], capture_output=True, text=True)
+            bad = subprocess.run(['python3', '-I', str(REPO / 'porttools/romfs_image.py'), '--identity', str(Path(t) / 'missing.img')], capture_output=True, text=True)
             self.assertNotEqual(bad.returncode, 0); self.assertIn('[RED]', bad.stderr)
 
     def test_verdicts(self):

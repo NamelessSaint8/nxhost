@@ -1,4 +1,4 @@
-// Unreal console variables named in main's fixups (dm_ue_cvar: the rewriter's ue_cvar.py finds them; engine/tools/tests/test_ue_cvar.py tests the search) and the texture pool raise
+// Unreal console variables named in main's fixups (dm_ue_cvar: the rewriter's ue_cvar.py finds them; porttools/tests/test_ue_cvar.py tests the search) and the texture pool raise
 // (dm_ue_cvar_tick): the values the host raises, keeps and leaves, and a main without the variable
 #include "../hle_uecvar.c"
 #include <assert.h>

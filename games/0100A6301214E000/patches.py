@@ -1,5 +1,5 @@
-# Fire Emblem Engage (0100A6301214E000): the rewriter's patches of this game's own builds. engine/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
-# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in engine/tools/sdk_patches.py
+# Fire Emblem Engage (0100A6301214E000): the rewriter's patches of this game's own builds. porttools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
+# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in porttools/sdk_patches.py
 CUTS = {
   # Fire Emblem Engage 2.0.0 (v327680) main: run the game's own 60 fps path (vertical sync count always 1).
   # The game's time class App.GameTime picks a vertical sync count per scene (Slow = 2, i.e. 30 fps: system, movies, demos, combat cutscenes, the hub; Normal is 1 only when GameConfig.IsPerformance)
@@ -13,7 +13,7 @@ CUTS = {
   ],
 }
 
-# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (devtools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'Unity QualitySettings.vSyncCount held at 1', 'now': 'build', 'goal': 'engine', 'purpose': 'frame rate',

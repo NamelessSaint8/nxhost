@@ -1,5 +1,5 @@
 # Subnautica: Below Zero's own code, keyed by the NSO build ID. SDK cuts live in
-# engine/tools/sdk_patches.py; see README.md, Memory, for the measurements.
+# porttools/sdk_patches.py; see README.md, Memory, for the measurements.
 CUTS = {
     # 1.23.55063: Unity's memory manager setup (main+0x651558) constructs the
     # ALLOC_BUCKET BucketAllocator (constructor main+0x64dcd8: granularity 16,
@@ -16,7 +16,7 @@ CUTS = {
     ],
 }
 
-# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (devtools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'Unity BucketAllocator ALLOC_BUCKET: 255 blocks of 4 MB → 63', 'now': 'build', 'goal': 'game', 'purpose': 'address space',

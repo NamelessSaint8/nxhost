@@ -19,40 +19,40 @@ LIT_RUN = {q: re.compile(f'{q}[^{q}\\n]*{q}(?:\\s*\\+?\\s*{q}[^{q}\\n]*{q})*') f
 def join_literals(code):
     for q, rx in LIT_RUN.items(): code = rx.sub(lambda m: q + ''.join(re.findall(f'{q}([^{q}\\n]*){q}', m.group(0))) + q, code)
     return code
-profiles = sorted(p.name for p in (R / 'engine/games').iterdir() if p.is_dir() and re.fullmatch(r'0100[0-9A-F]{12}', p.name))
+profiles = sorted(p.name for p in (R / 'games').iterdir() if p.is_dir() and re.fullmatch(r'0100[0-9A-F]{12}', p.name))
 names = set()
 for pid in profiles:
-    g = R / 'engine/games' / pid / 'game.tsv'
+    g = R / 'games' / pid / 'game.tsv'
     for line in g.read_text(encoding='utf-8', errors='replace').splitlines():
         k, _, v = line.partition('\t')
         if k == 'name' and len(v) > 3: names.add(v.strip())
 pkgs = set()
 for pid in profiles:
-    a = R / 'engine/games' / pid / 'android.tsv'
+    a = R / 'games' / pid / 'android.tsv'
     if a.exists(): pkgs |= {l.split('\t')[1].strip() for l in a.read_text(encoding='utf-8').splitlines() if l.startswith('package\t')}
 GAME_RX = re.compile(r'0100[0-9A-Fa-f]{12}|\bNEO\b|Viractal|' + '|'.join(re.escape(k) + r'\b' for k in pkgs))   # profiles' own packages, not generic defaults
 
 # 1. Core, Android runtime: no title IDs, game names or per-game branches in code
 hits = []
 for f in files:
-    if not f.startswith('engine/android/') or not f.endswith(('.c', '.h', '.py', '.m')): continue
+    if not f.startswith(('engine/android/', 'porttools/android/')) or not f.endswith(('.c', '.h', '.py', '.m')): continue
     s = (R / f).read_text(encoding='utf-8', errors='replace')
     code = join_literals(strip_c(s) if f.endswith(('.c', '.h', '.m')) else strip_py(s))
     code = re.sub(r'"[^"\n]*"', lambda m: m.group(0) if GAME_RX.search(m.group(0)) or any(n in m.group(0) for n in names) else '""', code)
     for m in GAME_RX.finditer(code): hits.append(f'{f}: {m.group(0)}')
     for n in names:
         if n in code: hits.append(f'{f}: {n}')
-check('engine/android has no game-specific code', not hits, '; '.join(hits[:5]))
+check('engine/android and porttools/android have no game-specific code', not hits, '; '.join(hits[:5]))
 check('arch_rules joins split string literals', all(GAME_RX.search(join_literals(s)) for s in ('x = "0100" "000000AAA000";', "x = ('0100' +\n     '000000AAA000')")))
 
 # 2. Core, shared: no title IDs in code outside the profiles (upstream's own per-game rules live in patches.py / sdk_patches.py)
 hits = []
 for f in files:
-    if not re.match(r'engine/(host|gfx|tools)/', f) or not f.endswith(('.c', '.h', '.m')): continue
+    if not re.match(r'engine/(host|gfx)/', f) or not f.endswith(('.c', '.h', '.m')): continue
     code = strip_c((R / f).read_text(encoding='utf-8', errors='replace'))
     if re.search(r'DM_ANDROID|__ANDROID__', code) and re.search(r'0100[0-9A-Fa-f]{12}', code): hits.append(f)
 check('shared core: no title-ID branch in Android-guarded code', not hits, ', '.join(hits))
-diff = subprocess.run(['git', '-C', str(R), 'log', '--format=%h', '--', 'engine/host', 'engine/gfx', 'engine/tools', 'engine/third_party'], capture_output=True, text=True).stdout.split()
+diff = subprocess.run(['git', '-C', str(R), 'log', '--format=%h', '--', 'engine/host', 'engine/gfx', 'porttools', 'engine/third_party'], capture_output=True, text=True).stdout.split()
 notes.append(f'{len(diff)} commits touch the shared core since the subtree')
 
 # 3. Game profiles: data only, android.tsv keys from the documented set
@@ -60,11 +60,11 @@ KEYS = {'status', 'tested', 'package', 'orientation', 'runtime', 'requires', 'se
 STATUS = {'playable', 'wip', 'boots', 'experimental'}
 bad = []
 for f in files:
-    m = re.match(r'engine/games/(0100[0-9A-F]{12})/(.+)', f)
+    m = re.match(r'games/(0100[0-9A-F]{12})/(.+)', f)
     if not m: continue
     if f.endswith(('.c', '.h', '.m', '.cs', '.sh')) or (f.endswith('.py') and m.group(2) != 'patches.py'): bad.append(f)
 check('profiles hold data only (code only as patches.py)', not bad, ', '.join(bad))
-atsv = [f for f in files if f.endswith('/android.tsv') and f.startswith('engine/games/')]
+atsv = [f for f in files if f.endswith('/android.tsv') and f.startswith('games/')]
 bad = []
 for f in atsv:
     rows = [l.split('\t', 1) for l in (R / f).read_text(encoding='utf-8').splitlines() if l and not l.startswith('#')]
@@ -74,7 +74,7 @@ for f in atsv:
     if len(st) != 1 or st[0] not in STATUS: bad.append(f'{f}: status {st}')
     if st in (['playable'], ['wip']) and not any(r[0] == 'tested' for r in rows): bad.append(f'{f}: {st[0]} without tested')
 check(f'android.tsv keys and status valid ({len(atsv)} profiles)', not bad, '; '.join(bad))
-ap = (R / 'engine/android/tools/android_profile.py').read_text(encoding='utf-8')
+ap = (R / 'porttools/android/android_profile.py').read_text(encoding='utf-8')
 missing = [k for k in KEYS if f"'{k}'" not in ap]
 check('android_profile.py reads every documented key', not missing, ', '.join(missing))
 
@@ -153,19 +153,29 @@ gen = [f for f in files if Path(f).name in ('game_profile.h', 'android_profile.h
 check('generated profile headers not committed', not gen, ', '.join(gen))
 
 # 10. Repository layout
-for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nx2android.spec', 'packaging/nx2android.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'engine', 'porttools', 'RESEARCH.md'):
+for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nx2android.spec', 'packaging/nx2android.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'engine', 'games', 'porttools', 'RESEARCH.md'):
     if not (R / d).exists(): check(f'layout: {d}', False)
-check('repository layout as documented', all((R / d).exists() for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nx2android.spec', 'packaging/nx2android.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'engine', 'porttools', 'RESEARCH.md')))
+check('repository layout as documented', all((R / d).exists() for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nx2android.spec', 'packaging/nx2android.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'engine', 'games', 'porttools', 'RESEARCH.md')))
 check('no scripts/ or nxnative/ folder left at the root', not any(f.startswith(('scripts/', 'nxnative/')) for f in files))
-gone = [d for d in ('engine/android/', 'engine/host/', 'engine/gfx/', 'engine/tools/', 'engine/games/') if not any(f.startswith(d) for f in files)]
+gone = [d for d in ('engine/android/', 'engine/host/', 'engine/gfx/', 'porttools/', 'porttools/android/', 'devtools/', 'games/') if not any(f.startswith(d) for f in files)]
 check('the folders these rules select files by exist (a rule over no files would pass)', not gone, ', '.join(gone))
 req = (R / 'requirements.txt').read_text(encoding='utf-8').lower()
 check('requirements.txt has lz4, capstone, pillow, PySide6', all(m in req for m in ('lz4', 'capstone', 'pillow', 'pyside6')))
 
+# 10a. porttools/ holds only what a port or its build runs; a tool run by hand belongs in devtools/. Followed by name from porter/, packaging/, the game profiles' readers and the engine's build files
+# shortcut: a tool counts as used when its name is anywhere in the code, docstrings included; follow real imports if a dead tool ever hides behind that
+tools = {Path(f).stem: f for f in files if f.startswith('porttools/') and f.endswith('.py') and '/tests/' not in f}
+todo = [f for f in files if re.match(r'(porter|packaging)/\w+\.py$|games/\w+\.py$|engine/(host/Makefile|(android|mac)/(\w+/)?\w+\.py|ios/tools/\w+\.(py|sh))$', f)]
+unused = dict(tools)
+while todo:
+    words = set(re.findall(r'\w+', strip_py((R / todo.pop()).read_text(encoding='utf-8', errors='replace'))))
+    todo += [unused.pop(n) for n in words & unused.keys()]
+check('every tool in porttools/ is used by a port or its build', tools and not unused, ', '.join(sorted(unused.values())))
+
 # 10b. Distribution: the launcher only dispatches (to the GUI, `-m porter`, or a tool's script), and the bundle takes only committed files
 launcher = (R / 'packaging/nx2android.py').read_text(encoding='utf-8')
 check('packaging/nx2android.py only dispatches', not ({i.split('.')[0] for i in imports('packaging/nx2android.py')} - {'multiprocessing', 'os', 'runpy', 'sys', 'ctypes', 'gui'}))
-check('the bundle copies only committed files', "tracked('engine', 'porttools')" in (R / 'packaging/build_bundle.py').read_text(encoding='utf-8'))
+check('the bundle copies only committed files', "tracked('engine', 'games', 'porttools')" in (R / 'packaging/build_bundle.py').read_text(encoding='utf-8'))
 check('frozen porter finds its sources beside the executable', "frozen" in (R / 'porter/paths.py').read_text(encoding='utf-8'))
 
 # 11. devtools: the device from device.json / NX2A_DEVICE, device.json not committed

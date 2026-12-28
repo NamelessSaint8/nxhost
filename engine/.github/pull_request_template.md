@@ -7,7 +7,7 @@
 ## Checked
 
 <!-- Delete what does not apply. Say what was not checked too. -->
-- Tests: <!-- e.g. make -C engine/host/tests GAME=<id> run; make -C engine/gfx/tests GAME=<id> run (Apple silicon, Metal); the engine/tools/tests that apply -->
+- Tests: <!-- e.g. make -C engine/host/tests GAME=<id> run; make -C engine/gfx/tests GAME=<id> run (Apple silicon, Metal); the porttools/tests that apply -->
 - Games run, with title ID and version: <!-- what was played, for how long, and what was compared (log lines, frame times, screenshots) -->
 - Devices and OS: <!-- e.g. M2 Max, macOS 26.1; iPhone 17 Pro Max, iOS 26.1 -->
 - For a change to the shader chain, the host or a tool that every game uses: the `devtools/regress.py check --games` report on the games it most likely reaches (`regress.py impact` helps), or why none ([06-dev-loop.md](https://github.com/seedds/nxnative/blob/main/docs/agents/06-dev-loop.md))
@@ -15,6 +15,6 @@
 
 ## Docs
 
-- [ ] The finding is in its game note or its `docs/engine/reference/<subsystem>.md` entry, and `python3 engine/tools/docs_symptoms.py` was run (the symptom index)
+- [ ] The finding is in its game note or its `docs/engine/reference/<subsystem>.md` entry, and `python3 devtools/docs_symptoms.py` was run (the symptom index)
 - [ ] A chain tool changed: `dmsh_chain.py --header` was run and `engine/gfx/nvn/dmsh_chain.h` is part of the change
 - [ ] No game files, keys or data extracted from a game in the change or the attachments

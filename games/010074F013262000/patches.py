@@ -1,5 +1,5 @@
 # Xenoblade Chronicles 3: changes to its own modules, checked by NSO build ID.
-# Nintendo SDK module changes belong to engine/tools/sdk_patches.py.
+# Nintendo SDK module changes belong to porttools/sdk_patches.py.
 CUTS = {
     # 2.2.0 / 2.2.1 share this main build ID (issue #847; see README.md).
     # nninitStartup reserves 60 GB for Monolith's allocator. Its first
@@ -23,7 +23,7 @@ CUTS = {
     ],
 }
 
-# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (devtools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'malloc region 60 GB → 4 GB and its first arena', 'now': 'build', 'goal': 'game', 'purpose': 'address space',

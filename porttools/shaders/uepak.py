@@ -39,7 +39,7 @@
 #                                                                       decoded at once); IoStore shader libraries (UE 5.6) decoded at once through the game's Oodle in the host (OodleHost)
 #        uepak.py finish <work dir> <out dir>                           after the host has run the job: the archives with every shader decoded
 import ctypes, json, os, re, struct, sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from romfs import os, open
 
 PAK_MAGIC, ARCHIVE_VERSION = 0x5A6F12E1, 2
@@ -109,7 +109,7 @@ def city64(s):
     return _h16((_h16(v[0], w[0]) + (y ^ (y >> 47)) * _K1 + z) & _M, (_h16(v[1], w[1]) + x) & _M)
 
 def nso_image(path):
-    """A decompressed NSO image (engine/tools/nso.py) and its (read-only start, data end); nso.Error (a ValueError) on a damaged file"""
+    """A decompressed NSO image (porttools/nso.py) and its (read-only start, data end); nso.Error (a ValueError) on a damaged file"""
     import nso
     with open(path, 'rb') as f: m = nso.load(f.read(), path)
     return bytes(m.image), m.segments[1][0], len(m.image)

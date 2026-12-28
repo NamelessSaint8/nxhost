@@ -10,8 +10,8 @@ import tempfile
 import time
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
-SOURCE = REPO / 'engine/tools/patch_nso.py'
+REPO = Path(__file__).resolve().parents[2]
+SOURCE = REPO / 'porttools/patch_nso.py'
 
 
 def alive(pid):

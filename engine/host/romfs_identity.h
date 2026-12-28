@@ -1,6 +1,6 @@
 // Identity of a RomFS image (DMROMFS1, romfs_image.h), compared at iOS startup: a build made with DM_COPY_ROMFS=NO carries <App>/romfs.id, and only a Documents/romfs.img with the same identity is used.
 // The identity is cheap to recompute (the image's size and a hash of its 32-byte header and index, never of the file data), so it can be checked at every start even for a 14 GB image.
-// File format (engine/tools/romfs_image.py --identity writes it): one ASCII line ending in a newline,
+// File format (porttools/romfs_image.py --identity writes it): one ASCII line ending in a newline,
 //   DMROMFSID1 title=<16 hex digits> version=<text> build=<text> size=<decimal bytes> index=<16 lower-case hex digits>
 // size and index decide the match; title, version and build (the packed game's title ID, display version and package version) only name the image in messages.
 // index = FNV-1a 64 (offset 0xcbf29ce484222325, prime 0x100000001b3) over the little-endian 64-bit words of header (32 bytes) followed by the index (zero-padded to a multiple of 8 bytes).

@@ -10,8 +10,8 @@ from unittest import mock
 from typing import Any
 
 DM = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(DM / 'gfx/tools'))
-sys.path.insert(0, str(DM / 'android/tools'))
+sys.path.insert(0, str(DM.parent / 'porttools/shaders'))
+sys.path.insert(0, str(DM.parent / 'porttools/android'))
 import dmsh_ampere  # noqa: E402
 import shader_vk  # noqa: E402
 
@@ -48,7 +48,7 @@ class ComputeState(unittest.TestCase):
 
     def test_metal_job_also_keeps_compute_state_without_facts(self):
         # dmsh_build is a CLI at import time; load its actual job function alone.
-        source = DM / 'gfx/tools/dmsh_build.py'
+        source = DM.parent / 'porttools/shaders/dmsh_build.py'
         function = next(n for n in ast.parse(source.read_text()).body if isinstance(n, ast.FunctionDef) and n.name == 'job_for')
         env: dict[str, Any] = {'os': os, 'struct': struct, 'FACTS': {}, 'dmsh_ampere': dmsh_ampere, 'dmsh_nvn2_mesh': shader_vk.dmsh_nvn2_mesh}
         exec(compile(ast.Module(body=[function], type_ignores=[]), str(source), 'exec'), env)

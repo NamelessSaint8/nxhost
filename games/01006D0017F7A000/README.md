@@ -4,7 +4,7 @@ This profile targets the base release, 1.0.0 (`v0`), title ID `01006D0017F7A000`
 
 ## Build for Android
 
-Use an Apple-silicon Mac with Xcode, the Android NDK and .NET SDK from the repository setup. The shader split calls the Oodle decoder in your copy of the game to read the inline shaders in the IoStore export bundles. Run the porter from the repository root with your own base NSP and keys. [Repository setup](../../../README.md#setup-from-the-repository) · [Original nxnative bring-up](https://github.com/seedds/nxnative/commit/18b435ac38add005e8a468e060e115a7174f4a86)
+Use an Apple-silicon Mac with Xcode, the Android NDK and .NET SDK from the repository setup. The shader split calls the Oodle decoder in your copy of the game to read the inline shaders in the IoStore export bundles. Run the porter from the repository root with your own base NSP and keys. [Repository setup](../../README.md#setup-from-the-repository) · [Original nxnative bring-up](https://github.com/seedds/nxnative/commit/18b435ac38add005e8a468e060e115a7174f4a86)
 
 ```sh
 game_dir="/path/to/Mario & Luigi Brothership"
@@ -12,7 +12,7 @@ python -m porter port "$game_dir" -k "/path/to/prod.keys" \
   --benchmark conductor-beach -o "$game_dir/Android/Release"
 ```
 
-The output is `MarioLuigiBrothership.apk` and `MarioLuigiBrothership-data/`. The default package is `org.nx2a.marioluigibrothership`. Updates to the APK use the same package and signing key. [Installation guide](../../../packaging/INSTALL.md#4-put-it-on-the-device)
+The output is `MarioLuigiBrothership.apk` and `MarioLuigiBrothership-data/`. The default package is `org.nx2a.marioluigibrothership`. Updates to the APK use the same package and signing key. [Installation guide](../../packaging/INSTALL.md#4-put-it-on-the-device)
 
 ## Use adopted and portable microSD on the same device
 
@@ -96,7 +96,7 @@ The profile defaults to dynamic rendering with unrestricted image formats. For e
 
 ## Found on this game
 
-- The global shader cache lives in `Vermillion-Switch.pak`. The material shaders live in 52,123 cooked package export bundles indexed by `Vermillion-Switch.utoc`. [Inline IoStore shaders](../../../docs/engine/reference/shaders.md#unreal-engine-427-shaders-inline-in-iostore-export-bundles)
-- The beach uses a 32-plane colour-grading lookup table. The Android cooker adjusts three exact shader stages from the base build, and the Vulkan renderer opens the pass with all 32 layers. [Layered Vulkan colour grading](../../../docs/engine/reference/rendering.md#vulkan-colour-grading-luts-need-every-depth-plane)
-- Android's allocator tags the pointers Unreal passes as thread stacks and Vulkan pool addresses. The host uses their canonical addresses for range checks and fixed mappings while preserving the original pointers for memory access. [Thread stacks](../../../docs/engine/reference/memory.md#thread-stacks-from-the-hosts-unreal-heap) · [Vulkan pools](../../../docs/engine/reference/rendering.md#tagged-android-pool-addresses-need-canonical-mappings)
-- The opening uses a 48 kHz Bink audio renderer. Unreal opens a second renderer at 32 kHz, and Wwise opens a stereo AudioOut. The tablet started both host audio outputs and the renderer reported non-silent movie frames. [Concurrent audio renderers](../../../docs/engine/reference/audio.md#every-audren-renderer-is-mixed-into-the-output)
+- The global shader cache lives in `Vermillion-Switch.pak`. The material shaders live in 52,123 cooked package export bundles indexed by `Vermillion-Switch.utoc`. [Inline IoStore shaders](../../docs/engine/reference/shaders.md#unreal-engine-427-shaders-inline-in-iostore-export-bundles)
+- The beach uses a 32-plane colour-grading lookup table. The Android cooker adjusts three exact shader stages from the base build, and the Vulkan renderer opens the pass with all 32 layers. [Layered Vulkan colour grading](../../docs/engine/reference/rendering.md#vulkan-colour-grading-luts-need-every-depth-plane)
+- Android's allocator tags the pointers Unreal passes as thread stacks and Vulkan pool addresses. The host uses their canonical addresses for range checks and fixed mappings while preserving the original pointers for memory access. [Thread stacks](../../docs/engine/reference/memory.md#thread-stacks-from-the-hosts-unreal-heap) · [Vulkan pools](../../docs/engine/reference/rendering.md#tagged-android-pool-addresses-need-canonical-mappings)
+- The opening uses a 48 kHz Bink audio renderer. Unreal opens a second renderer at 32 kHz, and Wwise opens a stereo AudioOut. The tablet started both host audio outputs and the renderer reported non-silent movie frames. [Concurrent audio renderers](../../docs/engine/reference/audio.md#every-audren-renderer-is-mixed-into-the-output)

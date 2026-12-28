@@ -1,4 +1,4 @@
-"""The pure-Python parts of engine/tools/lint_c.py: the baseline and its ratchet (a new finding fails, a fixed one still listed fails until --update shrinks it, and the
+"""The pure-Python parts of devtools/lint_c.py: the baseline and its ratchet (a new finding fails, a fixed one still listed fails until --update shrinks it, and the
 baseline may not grow over the base's), the compile database's rule for a source several Makefiles compile, and clang-tidy's output. No LLVM, Xcode or game files needed."""
 import contextlib
 import io
@@ -10,12 +10,12 @@ import tempfile
 import unittest
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / d) for d in ('devtools', 'porttools')]
 import lint_c as lint
 
 REPO = lint.REPO
 BASELINE = '''# clang-tidy findings of engine/host and engine/gfx per file and check
-# python3 engine/tools/lint_c.py tidy --update. Made with LLVM 23.1.4.
+# python3 devtools/lint_c.py tidy --update. Made with LLVM 23.1.4.
 # file\tcheck\tfindings
 engine/gfx/vk/hle_vk.m\tclang-analyzer-unix.Malloc\t1
 engine/host/hle_hid.c\tclang-analyzer-core.BitwiseShift\t2
@@ -180,7 +180,7 @@ class Toolchain(unittest.TestCase):
         if m is None: self.fail('lint-c.yml: no LLVM_VERSION')
         self.assertRegex(wf, r'(?m)^\s+LLVM_SHA256: [0-9a-f]{64}$')
         self.assertEqual(lint.baseline_llvm(lint.BASELINE.read_text()), m.group(1),
-                         'engine/tools/lint_c_baseline.tsv was made with another LLVM than lint-c.yml downloads: run lint_c.py tidy --update with that release')
+                         'devtools/lint_c_baseline.tsv was made with another LLVM than lint-c.yml downloads: run lint_c.py tidy --update with that release')
 
 
 if __name__ == '__main__':

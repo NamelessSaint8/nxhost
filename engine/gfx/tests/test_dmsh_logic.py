@@ -2,7 +2,7 @@
 each return, the output stays a library that compiles for the Mac and the iPhone, and shaders without integer colour outputs get none. With --fixture <dir>, writes the replay
 test's shaders (t_logic.m): the base source and its logic operation library, compiled"""
 import pathlib, shutil, subprocess, sys, tempfile, unittest
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / 'porttools/shaders'))
 import dmsh_abi, dmsh_logic
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))   # its sibling test module, also when the file runs alone (python -m unittest <file>, as CI does)
 from test_dmsh_alpha import compile_lib   # noqa: E402

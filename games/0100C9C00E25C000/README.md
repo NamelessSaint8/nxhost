@@ -15,7 +15,7 @@ The original profile reached Standard Golf on the Mac. [Upstream profile](https:
 
 After setting up nxhost, put your base game and the 4.0.0 update dumps in
 the same folder. Select that folder in the GUI and click **Port**, or run
-this command from the repository root. [nxhost setup](../../../README.md#setup-from-the-repository)
+this command from the repository root. [nxhost setup](../../README.md#setup-from-the-repository)
 
 ```sh
 python -m porter port "/path/to/Mario Golf Super Rush" --benchmark rookie-tee -k "/path/to/prod.keys"
@@ -57,13 +57,13 @@ and the tablet displayed at 120 Hz.
 The opening movie initially crashed in `h_movie_Configure` because the NRO
 imports the base-object decoder constructor (`C2`). The host now handles
 that constructor along with the complete-object form. See the
-[movie decoder notes](../../../docs/engine/reference/movies.md#sdk-4s-moviedecoder-constructor-without-a-priority).
+[movie decoder notes](../../docs/engine/reference/movies.md#sdk-4s-moviedecoder-constructor-without-a-priority).
 
 The Android profile enables `DM_VK_ATLAS=1` so Vulkan uses the game's sparse
 pool page table. The first run reported 1,186 remap failures. With the page
 table enabled and the linear texture transfer fixed, the same route reached
 the tee with zero remap failures. See the
-[Vulkan pool notes](../../../docs/engine/reference/rendering.md#full-linear-virtual-pools-grant-access-to-their-physical-backing).
+[Vulkan pool notes](../../docs/engine/reference/rendering.md#full-linear-virtual-pools-grant-access-to-their-physical-backing).
 
 The Android profile puts replay on the fastest CPU cores and enables Vulkan
 color format lists for Adreno framebuffer compression. The host also caches
@@ -86,7 +86,7 @@ Rookie Course requested a 7168×7168 to 3584×3584 D32 depth copy when loading.
 The Adreno driver skipped the blit before the fallback supported depth-only
 images. With the copy restored, the fairway had lit areas between the trees and
 distinct tree shadows. The teeing area remained visibly short-cut in both
-captures. [Depth copy details](../../../docs/engine/reference/rendering.md#vulkan-scales-depth-and-stencil-when-a-blit-is-unavailable)
+captures. [Depth copy details](../../docs/engine/reference/rendering.md#vulkan-scales-depth-and-stencil-when-a-blit-is-unavailable)
 
 The movie log still contained intermittent VP9 packet errors. Other courses,
 Golf Adventure and a full round still need testing.

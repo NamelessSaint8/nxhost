@@ -604,7 +604,7 @@ static void changed_load(void) {
     g_changed_state = -1;
     char p[1100]; snprintf(p, sizeof p, "%s/main.changed.tsv", dm_module_dir());
     FILE *f = fopen(p, "r");
-    if (!f) { LOG("[RED] cheats: no %s (the modules come from an older rewriter): code writes are refused; rewrite them with engine/tools/patch_nso.py", p); return; }
+    if (!f) { LOG("[RED] cheats: no %s (the modules come from an older rewriter): code writes are refused; rewrite them with porttools/patch_nso.py", p); return; }
     char line[256], bid[40] = ""; int cap = 0; unsigned long off, len;
     while (fgets(line, sizeof line, f)) {   // NOLINT(clang-analyzer-unix.BlockInCriticalSection): a file load under the cheats lock; the per-frame pass only trylocks it, so a load never stalls a frame
         if (sscanf(line, "# BUILD_ID %39s", bid) == 1) continue;

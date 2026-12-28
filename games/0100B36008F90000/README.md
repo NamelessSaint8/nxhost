@@ -25,9 +25,9 @@ The pack selects the cheat file by the 5.0.0 main build ID, `06da764115889906`. 
 ## Startup and shader findings
 
 - The game asks `StandardAllocator` for 32 GiB of virtual address space and later reserves another 768 MiB. Capping the first reservation at 3 GiB fits both inside the host's 4.375 GiB alias region.
-- The CRI archives carry 2,042 Switch 1 shader wrappers and 2,041 Switch 2 companions. The full split produced 1,490 unique shaders including startup shaders, and the Vulkan translator compiled all of them. [Level-5 shader wrappers](../../../docs/engine/reference/shaders.md#level-5-shader-wrappers-in-cri-cpk-archives)
-- The SDK queries the retail server environment while initializing offline. [Retail server environment](../../../docs/engine/reference/services.md#the-retail-server-environment-is-available-offline)
-- The startup loader uses the exact `ReadFile` overload with `ReadOption` after saving the language preferences. [Exact ReadFile with read options](../../../docs/engine/reference/services.md#exact-readfile-with-read-options)
+- The CRI archives carry 2,042 Switch 1 shader wrappers and 2,041 Switch 2 companions. The full split produced 1,490 unique shaders including startup shaders, and the Vulkan translator compiled all of them. [Level-5 shader wrappers](../../docs/engine/reference/shaders.md#level-5-shader-wrappers-in-cri-cpk-archives)
+- The SDK queries the retail server environment while initializing offline. [Retail server environment](../../docs/engine/reference/services.md#the-retail-server-environment-is-available-offline)
+- The startup loader uses the exact `ReadFile` overload with `ReadOption` after saving the language preferences. [Exact ReadFile with read options](../../docs/engine/reference/services.md#exact-readfile-with-read-options)
 
 ## Tablet verification
 

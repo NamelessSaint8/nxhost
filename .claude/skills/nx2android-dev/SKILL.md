@@ -1,6 +1,6 @@
 ---
 name: nx2android-dev
-description: How to add a new game profile to nx2android (port another Switch game to Android) or improve the shared core (the Android runtime, the Vulkan backend, the Horizon host, the rewriter, the shader tools, the porter or the GUI). Use whenever the task is to port or bring up a game on Android, add or edit a profile under engine/games/ or an android.tsv, decide whether a fix belongs in a profile or the core, make a core change (missing SDK/NVN functions, shader readers or the translator, input, the overlay, the pause menu), install a build on the device, or change porter/, gui/, packaging/ or engine/android/ — even if the user only says "make <game> work" or "port <game>". Chasing a symptom on the device (flicker, crashes in the app, refused submissions, stutter) or measuring speed and stability is the switch-android-port skill's; it sends the fix back here.
+description: How to add a new game profile to nx2android (port another Switch game to Android) or improve the shared core (the Android runtime, the Vulkan backend, the Horizon host, the rewriter, the shader tools, the porter or the GUI). Use whenever the task is to port or bring up a game on Android, add or edit a profile under games/ or an android.tsv, decide whether a fix belongs in a profile or the core, make a core change (missing SDK/NVN functions, shader readers or the translator, input, the overlay, the pause menu), install a build on the device, or change porter/, gui/, packaging/ or engine/android/ — even if the user only says "make <game> work" or "port <game>". Chasing a symptom on the device (flicker, crashes in the app, refused submissions, stutter) or measuring speed and stability is the switch-android-port skill's; it sends the fix back here.
 ---
 
 # nx2android: game profiles and the core
@@ -11,7 +11,7 @@ nx2android turns a player's own Switch game files into an Android app: `porter` 
 
 | The problem | Where the change goes |
 |---|---|
-| A game-specific constant, setting default, package name, device need, gamepad position, env switch | The profile: `engine/games/<title ID>/android.tsv` (or upstream's `game.tsv`) |
+| A game-specific constant, setting default, package name, device need, gamepad position, env switch | The profile: `games/<title ID>/android.tsv` (or upstream's `game.tsv`) |
 | A fix in the game's own binary for one build (a cut, a gate) | The profile's `patches.py`, keyed by build ID (upstream's mechanism) |
 | Anything that is true of Horizon, NVN, Vulkan, an engine version or the device | The core, as a **general rule** that holds for every game |
 

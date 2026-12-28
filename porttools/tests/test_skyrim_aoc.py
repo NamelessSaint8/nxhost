@@ -7,8 +7,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'porttools'))
 import romfs
 import romfs_image
 import skyrim_aoc

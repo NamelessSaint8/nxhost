@@ -62,7 +62,7 @@
 #   Unity type trees need Unity's common string table, which is taken from the first main
 # Pair table: (vertex key, pixel key) of every BNSH variation (every Unity program); dmsh_build uses it to give vertex shaders the outputs their pixel shaders read but they do not write (see dmsh_build.py vs_pad)
 import base64, collections, concurrent.futures as cf, hashlib, json, os, re, struct, subprocess, sys, time, zlib
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from pathlib import Path
 from romfs import os, open, is_image
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../games')); import game as _game
@@ -72,7 +72,7 @@ from vfs3 import HEADER as VFS3, shader_members as vfs3_shader_members
 from tiger import shader_sections as tiger_sections
 GAME = _game.load()   # the current game profile (DM_GAME, required): source group rules and the table header note
 GROUPS, NOTE = GAME.pairs('shader_groups'), GAME.get('shader_note')
-KEY_SKIP = tuple(int(x, 0) for x in GAME.get('shader_key_skip', '0+0').split('+'))   # control bytes the keys hash as zeros (key_ctl); engine/games/game.py checks the form
+KEY_SKIP = tuple(int(x, 0) for x in GAME.get('shader_key_skip', '0+0').split('+'))   # control bytes the keys hash as zeros (key_ctl); games/game.py checks the form
 # The sources are what the game files hold, with no profile switch: GLSLC outputs in main (glslc_shaders), the outputs the game compiles at run time when a capture is there (DM_GLSLC_CAPTURE,
 # hle_glslc.c), the shader code archives of Unreal paks once decoded on the Mac (uepak.py, DM_OODLE_JOB, hle_oodle.c); the NSP script decides from the files which of the last two to make
 
@@ -3416,11 +3416,11 @@ def ba2_shaders(f, label):
 UE_TAG ={'SV': 'vs', 'SH': 'hs', 'SD': 'ds', 'SG': 'gs', 'SP': 'ps', 'SC': 'cs'}
 UE_RAY_TAG = {b'S3': 6, b'S2': 7, b'S1': 8}
 def main_imports(img, *, arm32=False):   # the names main imports (its dynamic symbols)
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../tools')); import nso_syms
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); import nso_syms
     return {s for s, defined, _ in nso_syms.dynsyms(img, arm32=arm32) if not defined}
 
 def glslc_module(exefs, *, arm32=False):   # a module of the profile's that defines glslcCompile, beside main in its ExeFS (profile_guess.py build_sources); None: main's import is never bound
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../tools')); import nso_syms
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..')); import nso_syms
     for m in GAME.words('modules', 'main'):
         p = os.path.join(exefs, m)
         if m != 'main' and os.path.exists(p) and any(s == 'glslcCompile' and defined for s, defined, _ in nso_syms.dynsyms(nso_image(p), arm32=arm32)): return m
@@ -3746,7 +3746,7 @@ def uniq_keys(found):
         uniq.setdefault(key, (where, st, ctl, code))
     return uniq
 
-def nso_image(path):   # an NSO's image (engine/tools/nso.py); nso.Error (a ValueError) on a damaged file
+def nso_image(path):   # an NSO's image (porttools/nso.py); nso.Error (a ValueError) on a damaged file
     import nso
     with open(path, 'rb') as f: return bytes(nso.load(f.read(), path).image)
 

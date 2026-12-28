@@ -4,7 +4,7 @@
 #           every graphics test (engine/gfx/tests), the host tests (engine/host/tests) and the Metal sample (engine/gfx/metal), all for one profile (--game, default GAME or Super Mario Bros. Wonder).
 #           A source compiled by several of them keeps the first command (the host's). Third-party sources (engine/third_party) are left out.
 #   tidy    runs clang-tidy (the checks in .clang-tidy) on every source of the database and counts its findings per file and check, without line numbers, so that moving code does not
-#           change them. The counts are a ratchet, as engine/tools/lint_python.py's: more findings than engine/tools/lint_c_baseline.tsv lists for a file and check fail (a new one), and so
+#           change them. The counts are a ratchet, as devtools/lint_python.py's: more findings than devtools/lint_c_baseline.tsv lists for a file and check fail (a new one), and so
 #           do fewer (a fixed finding still listed: run --update). So the baseline only shrinks:
 #             --update      lowers counts to what the code has now and drops fixed entries; it never adds one (a new finding is fixed, or, when it is a false positive, silenced
 #                           on its line with `// NOLINT(<check>)` and a reason)
@@ -19,9 +19,9 @@
 # Usage: lint_c.py compdb [--game ID] | tidy [--update | --rebaseline] [--against REV] [--report FILE] [-j N] [FILE...]
 import argparse, collections, concurrent.futures, json, os, pathlib, re, shlex, shutil, subprocess, sys
 
-REPO = pathlib.Path(__file__).resolve().parents[2]
+REPO = pathlib.Path(__file__).resolve().parents[1]
 DB_DIR = REPO / 'engine' / 'host' / 'gen'
-BASELINE = REPO / 'engine' / 'tools' / 'lint_c_baseline.tsv'
+BASELINE = REPO / 'devtools' / 'lint_c_baseline.tsv'
 WORKFLOW = '.github/workflows/lint-c.yml'
 LINT_DIRS = ('engine/host', 'engine/gfx')
 SKIP = ('engine/third_party/', 'engine/host/gen/', 'engine/gfx/nvn/include/')   # third-party code, generated headers, the NVN API header
@@ -158,8 +158,8 @@ def summary(text):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f: f.write(text + '\n')
 
 def write_baseline(counts, version):
-    lines = ['# clang-tidy findings of engine/host and engine/gfx per file and check (engine/tools/lint_c.py tidy; checks in .clang-tidy), the ratchet CI holds pull requests to. It only',
-             '# shrinks: after fixing findings, python3 engine/tools/lint_c.py compdb && python3 engine/tools/lint_c.py tidy --update; a new finding is fixed, or silenced on its line with',
+    lines = ['# clang-tidy findings of engine/host and engine/gfx per file and check (devtools/lint_c.py tidy; checks in .clang-tidy), the ratchet CI holds pull requests to. It only',
+             '# shrinks: after fixing findings, python3 devtools/lint_c.py compdb && python3 devtools/lint_c.py tidy --update; a new finding is fixed, or silenced on its line with',
              f'# // NOLINT(<check>) and a reason. Never edit by hand to add. Made with {version}.',
              '# file\tcheck\tfindings']
     lines += [f'{f}\t{c}\t{n}' for (f, c), n in sorted(counts.items()) if n > 0]
@@ -222,12 +222,12 @@ def tidy(args):
         for ff, l, col, cc, msg in found:   # each finding of the pair, annotated on its line: which of them is new, counts cannot tell
             if ff == f and cc == c: print(f'::error file={f},line={l},col={col}::{msg} [{c}] ({n} in this file, the baseline has {b})'); md.append(f'  - line {l}: {msg}')
     for (f, c), n, b in better:
-        print(f'::error file={f}::{c}: {n} findings, the baseline still has {b}: shrink it (python3 engine/tools/lint_c.py tidy --update)')
+        print(f'::error file={f}::{c}: {n} findings, the baseline still has {b}: shrink it (python3 devtools/lint_c.py tidy --update)')
     line = f'baseline {sum(base.values())} findings; {len(worse)} file/check pairs above it, {len(better)} below it'
     print(line)
     summary(f'### clang-tidy ({version})\n\n{len(found)} findings, {line}.'
             + ('\n\nNew findings (fix them, or silence a false positive on its line with `// NOLINT(<check>)` and a reason):\n\n' + '\n'.join(md) if worse else '')
-            + (f'\n\n{len(better)} file/check pairs are below the baseline: `python3 engine/tools/lint_c.py tidy --update` shrinks it.' if better else ''))
+            + (f'\n\n{len(better)} file/check pairs are below the baseline: `python3 devtools/lint_c.py tidy --update` shrinks it.' if better else ''))
     rc = 1 if worse or better else 0
     if args.against: rc |= against(args.against, base)
     return rc

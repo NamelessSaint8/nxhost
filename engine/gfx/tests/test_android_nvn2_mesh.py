@@ -15,7 +15,7 @@ import hashlib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / 'engine/android/tools'))
+sys.path.insert(0, str(ROOT / 'porttools/android'))
 import nvn2_mesh
 import shader_vk
 
@@ -114,7 +114,7 @@ class StageBufferCompilation(unittest.TestCase):
             self.assertEqual(next(e['reg'] for e in classified if e['kind']=='sbuf'), 0)
             info = Path(directory)/'task-info.json'
             info.write_text(json.dumps(metadata))
-            cli = subprocess.run([sys.executable, str(ROOT/'engine/android/tools/nvn2_mesh.py'),
+            cli = subprocess.run([sys.executable, str(ROOT/'porttools/android/nvn2_mesh.py'),
                                   str(Path(directory)/'task.spv'),str(info),str(Path(directory)/'task-cli.spv')],
                                  capture_output=True,text=True)
             self.assertEqual(cli.returncode, 0, cli.stdout+cli.stderr)

@@ -10,7 +10,7 @@
 #include <sys/auxv.h>
 #include <asm/hwcap.h>
 #endif
-#include "game_profile.h"   // constants of the current game profile (generated from engine/games/<id>/game.tsv, chosen by the Makefile's GAME)
+#include "game_profile.h"   // constants of the current game profile (generated from games/<id>/game.tsv, chosen by the Makefile's GAME)
 
 // Explicit host work does not occupy a guest core (Metal submission, or a blocked native codec lock). A contended host mutex must count as blocked: a signal's same-core handoff
 // can otherwise wait forever for a peer that needs the signaller's native lock. Uncontended locks retain guest ordering; the counter nests inside existing host work.
@@ -160,7 +160,7 @@ enum { OBS_ARGS = 19,                                            // a register d
        OBS_UE_MALLOC = 21,                                       // Unreal's FMallocBinned3 constructor call, cut: the object in the register its upper bits name (patch_nso.py, hle_uemalloc.c)
        OBS_REGION_ASK = 22, OBS_REGION_GOT = 23, OBS_REGION_FREE = 24,   // the SDK's address regions, gates the rewriter places by symbol in every sdk (patch_nso.py "Address regions", hle_svc.c)
        OBS_STDALLOC_INIT = 25,                                         // StandardAllocator::Initialize's entry, the same way: its callback writes the size (hle_svc.c)
-       OBS_UE_REGION = 26,                                             // the store of Unreal's engine region size before nninitStartup reserves it: the register its upper bits name (engine/tools/ue_region.py, hle_svc.c)
+       OBS_UE_REGION = 26,                                             // the store of Unreal's engine region size before nninitStartup reserves it: the register its upper bits name (porttools/ue_region.py, hle_svc.c)
        OBS_OOM = 27,                                                   // __cxa_throw: x1 is the type_info, so the callback can name the exception (hle_svc.c)
        OBS_ABORT_CALL = 28,                                            // the sdk's abort() entry the loader binds, which reaches the host's bionic abort through a GOT slot (hle_svc.c)
        OBS_NEW_FAIL = 29,                                              // main's operator new failure path, where x19 still holds the requested size (hle_svc.c)

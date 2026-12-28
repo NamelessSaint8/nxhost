@@ -6,10 +6,10 @@ A Switch 2 game: update v65536 over the base game, SDK 21.4.4 built for the Swit
 
 | Setting | Where | Why |
 |---|---|---|
-| `mem_alias 0x400000000`, `mem_reserve 0x550000000` | [`game.tsv`](game.tsv) | with the 4.5 GB of an earlier profile the region ran out at the first level: [An SDK 21 Switch 2 game with a 4.5 GB alias region](../../../docs/engine/reference/memory.md#an-sdk-21-switch-2-game-with-a-45-gb-alias-region) |
+| `mem_alias 0x400000000`, `mem_reserve 0x550000000` | [`game.tsv`](game.tsv) | with the 4.5 GB of an earlier profile the region ran out at the first level: [An SDK 21 Switch 2 game with a 4.5 GB alias region](../../docs/engine/reference/memory.md#an-sdk-21-switch-2-game-with-a-45-gb-alias-region) |
 | `mem_stack 0x10000000`, `app_pool 0x240000000` | `game.tsv` | as Donkey Kong Bananza, the Switch 2's 9 GB |
 | `sys_resource 0x2000000` | `game.tsv` | the NPDM declares 32 MB, so virtual address memory is on |
-| `render_cond on` | `game.tsv` | agl wraps its clears in render conditions; when those clears ran, the lit scene was wiped: the black dialogue scene ([Report tables that dropped entries](../../../docs/engine/reference/rendering.md#report-tables-that-dropped-entries)) |
+| `render_cond on` | `game.tsv` | agl wraps its clears in render conditions; when those clears ran, the lit scene was wiped: the black dialogue scene ([Report tables that dropped entries](../../docs/engine/reference/rendering.md#report-tables-that-dropped-entries)) |
 | `pad_layout full` | `game.tsv` | the game asks for most of the controller at once |
 
 ## Files
@@ -26,7 +26,7 @@ A Switch 2 game: update v65536 over the base game, SDK 21.4.4 built for the Swit
 
 - The first level renders at 1707x960 (R11G11B10F), with what the pass inputs suggest is a spatial anti-aliasing step, and one compute program of agl's upscaler (`c1b8edc09e3313b1`, one texture in, no earlier frame) takes it to 2560x1440; that is copied to the 3840x2160 window. The dialogue scene renders at 2560x1440.
 - Ink is a 6400x6400 RG8 map with a Depth32F-S8 (880x880 in the dialogue scene). A stamp writes depth and stencil in its rectangle, then paints with a barrier before each draw, sampling the map; then about 150-285 occlusion queries a frame measure the map, each its own `SetRenderTargets`, uniform updates and report. These drew the costs on this page.
-- Frame and GPU time, M4 Pro, windows of 300 frames: the still beach about 15 ms of GPU at 60 fps (150-190 ms, about 6 fps, before the fixes below). The last play session: a median frame of 16.6-16.9 ms; the slowest 5 % at 17.1-17.5 ms in its last stretch and up to 22 ms in the heavier moments; GPU median 10-16 ms, slowest 5 % 13-22 ms. So 60 fps is not held everywhere (current), and that session shared the Mac with a regression run. The ink map's passes are a large part in inked scenes: 0.32 ms each, and each stamp's whole-map snapshot, 0.76 ms ([A render area for passes on very large targets](../../../docs/engine/reference/rendering.md#a-render-area-for-passes-on-very-large-targets)). A few single frames take 130-535 ms; the worst show little submit time and no new pipelines, and one of 373 ms is nearly all submit time; not traced (open).
+- Frame and GPU time, M4 Pro, windows of 300 frames: the still beach about 15 ms of GPU at 60 fps (150-190 ms, about 6 fps, before the fixes below). The last play session: a median frame of 16.6-16.9 ms; the slowest 5 % at 17.1-17.5 ms in its last stretch and up to 22 ms in the heavier moments; GPU median 10-16 ms, slowest 5 % 13-22 ms. So 60 fps is not held everywhere (current), and that session shared the Mac with a regression run. The ink map's passes are a large part in inked scenes: 0.32 ms each, and each stamp's whole-map snapshot, 0.76 ms ([A render area for passes on very large targets](../../docs/engine/reference/rendering.md#a-render-area-for-passes-on-very-large-targets)). A few single frames take 130-535 ms; the worst show little submit time and no new pipelines, and one of 373 ms is nearly all submit time; not traced (open).
 - Focus: the game stops drawing its 3D scene when the window loses focus (10 passes, GPU 2 ms), so a frame rate read then says nothing.
 
 ## Driving it on the Mac
@@ -39,17 +39,17 @@ The work folder's `run/drive.sh <name> <secs> "<sec> <control line>"…` boots i
 - `texture type mismatch: shader d0ce73e71074df85_b (stage 1) declares slot 0 as Metal type 6, texture ID 428 is type 5`, once.
 - An IPA: the 16 GB alias region is over iOS's limit until the SDK 21 cuts are ported.
 - A crash dump once hung in `flockfile` under `shader_load`, with the log contended.
-- `engine/games/profile_guess.py` does not recognise `Generic_21_4_4`. `pl::IsRunningOnOunce` answers false.
+- `games/profile_guess.py` does not recognise `Generic_21_4_4`. `pl::IsRunningOnOunce` answers false.
 
 ## Found on this game
 
-- [Goto elimination forcing loops around a whole program](../../../docs/engine/reference/shaders.md#goto-elimination-forcing-loops-around-a-whole-program): the first shader build stalled for 5 h 40.
-- [Ampere jump tables read past their end](../../../docs/engine/reference/shaders.md#ampere-jump-tables-read-past-their-end).
-- [MUFU.F16](../../../docs/engine/reference/shaders.md#mufuf16) and [The NDSR pack's record start](../../../docs/engine/reference/shaders.md#the-ndsr-packs-record-start): the black 3D scene in the opening.
-- [The Switch 2's device values](../../../docs/engine/reference/nvn-objects.md#the-switch-2s-device-values): the NVN versions read from the game's `sdk`.
-- [Built-in fonts and the audio device notification of SDK 21](../../../docs/engine/reference/services.md#built-in-fonts-and-the-audio-device-notification-of-sdk-21).
-- [An SDK 21 Switch 2 game with a 4.5 GB alias region](../../../docs/engine/reference/memory.md#an-sdk-21-switch-2-game-with-a-45-gb-alias-region).
-- [Report tables that dropped entries](../../../docs/engine/reference/rendering.md#report-tables-that-dropped-entries): the black dialogue scene.
-- [Query slots running out inside a pass](../../../docs/engine/reference/rendering.md#query-slots-running-out-inside-a-pass).
-- [Setting the same targets again continues the pass](../../../docs/engine/reference/rendering.md#setting-the-same-targets-again-continues-the-pass), [Inline updates of a running submission refused uniform shadows](../../../docs/engine/reference/rendering.md#inline-updates-of-a-running-submission-refused-uniform-shadows) and [A render area for passes on very large targets](../../../docs/engine/reference/rendering.md#a-render-area-for-passes-on-very-large-targets): about 6 fps in the first level, and the water's grey blocks on the way.
-- [A store only a dispatch's first invocation makes](../../../docs/engine/reference/shaders.md#a-store-only-a-dispatchs-first-invocation-makes): the flickering plants.
+- [Goto elimination forcing loops around a whole program](../../docs/engine/reference/shaders.md#goto-elimination-forcing-loops-around-a-whole-program): the first shader build stalled for 5 h 40.
+- [Ampere jump tables read past their end](../../docs/engine/reference/shaders.md#ampere-jump-tables-read-past-their-end).
+- [MUFU.F16](../../docs/engine/reference/shaders.md#mufuf16) and [The NDSR pack's record start](../../docs/engine/reference/shaders.md#the-ndsr-packs-record-start): the black 3D scene in the opening.
+- [The Switch 2's device values](../../docs/engine/reference/nvn-objects.md#the-switch-2s-device-values): the NVN versions read from the game's `sdk`.
+- [Built-in fonts and the audio device notification of SDK 21](../../docs/engine/reference/services.md#built-in-fonts-and-the-audio-device-notification-of-sdk-21).
+- [An SDK 21 Switch 2 game with a 4.5 GB alias region](../../docs/engine/reference/memory.md#an-sdk-21-switch-2-game-with-a-45-gb-alias-region).
+- [Report tables that dropped entries](../../docs/engine/reference/rendering.md#report-tables-that-dropped-entries): the black dialogue scene.
+- [Query slots running out inside a pass](../../docs/engine/reference/rendering.md#query-slots-running-out-inside-a-pass).
+- [Setting the same targets again continues the pass](../../docs/engine/reference/rendering.md#setting-the-same-targets-again-continues-the-pass), [Inline updates of a running submission refused uniform shadows](../../docs/engine/reference/rendering.md#inline-updates-of-a-running-submission-refused-uniform-shadows) and [A render area for passes on very large targets](../../docs/engine/reference/rendering.md#a-render-area-for-passes-on-very-large-targets): about 6 fps in the first level, and the water's grey blocks on the way.
+- [A store only a dispatch's first invocation makes](../../docs/engine/reference/shaders.md#a-store-only-a-dispatchs-first-invocation-makes): the flickering plants.

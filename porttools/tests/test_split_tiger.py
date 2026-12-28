@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import zlib
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'fuzz'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'devtools/fuzz'))
 import fuzz_shader_split as fixture
 from tiger import TigerError, cdrm, library_sections
 

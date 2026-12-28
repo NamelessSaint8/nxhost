@@ -8,8 +8,8 @@ import zlib
 from pathlib import Path
 from unittest.mock import patch
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path[:0] = [str(REPO / 'engine/gfx/tools'), str(REPO / 'engine/tools')]
+REPO = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(REPO / 'porttools/shaders'), str(REPO / 'porttools')]
 with patch.dict(os.environ, DM_GAME='010012101468C000'):
     import shader_split as ss
 import romfs

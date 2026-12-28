@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import unittest
 
-builder = Path(__file__).resolve().parents[1] / 'tools/dmsh_build.py'
+builder = Path(__file__).resolve().parents[3] / 'porttools/shaders/dmsh_build.py'
 tree = ast.parse(builder.read_text())
 function = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'fs_uint')
 namespace = {'re': re}

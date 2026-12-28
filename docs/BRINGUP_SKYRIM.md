@@ -99,7 +99,7 @@ Useful switches used this session (all in the device's `files/env.txt` unless no
 
 ## Where Skyrim stands
 
-- **No profile anywhere**: not in `engine/games/` (neither iOS nor Android), not in the user games dir. It has never been ported on any platform of this repo.
+- **No profile anywhere**: not in `games/` (neither iOS nor Android), not in the user games dir. It has never been ported on any platform of this repo.
 - **A survey exists** (the expensive part is done): `/Volumes/Data/Switch/Skyrim/01000A10041EA000_survey/survey.md` — read it first. Key facts: NVN + Havok, SDK 14.3.0, main build `771bdfb65f8d0af7203ad4dfeeb548fa`, system resource a mere 8 MB (no virtual-address heap drama expected), update v262144 surveyed.
 - **A build folder exists** from a past experiment (`/Volumes/Data/Switch/Skyrim/01000A10041EA000_build/` — extraction and logs only; nothing reusable).
 - **Game folder**: `/Volumes/Data/Switch/Skyrim/` holds base `[v0][US].nsp` (14.3 GB) + update `[v262144][US].nsp` (7.6 GB, note the stray `)` in its name — tags still parse) + a licence-only Anniversary DLC NSP (`…EB009`, no content, 121 KB).
@@ -108,7 +108,7 @@ Useful switches used this session (all in the device's `files/env.txt` unless no
 
 The port refuses at the shader split: **"no BNSH / BAHS at the top level: the shaders are inside compressed or other containers or in main, and must be located first."** Skyrim's RomFS is 89 `.bsa` archives (12.35 GB of 12.36) — Creation Engine's shaders are almost certainly BNSH/BAHT records inside the BSAs.
 
-**First task: a BSA reader in `engine/gfx/tools/shader_split.py`.** Follow the existing reader patterns in that file (the docstring at the top lists them; e.g. the Monolith arh, Gust chunked-zlib, and Heaps readers are recent examples of the shape: open the container in python, walk its records, yield `(shader-key, source-label, stage, data)` the same way the other readers do, and add the dispatch entry so the split finds shaders under `Data/*.bsa`). BSA/BA2 are publicly documented formats (`0x00415342` "BSA" magic for classic, "BTDX" for BA2 with GENERIC/Texture variants); verify which one the Switch port ships by reading a header before writing the walker. If the records are compressed (LZ4/zlib), the file already has decompress helpers used by other readers.
+**First task: a BSA reader in `porttools/shaders/shader_split.py`.** Follow the existing reader patterns in that file (the docstring at the top lists them; e.g. the Monolith arh, Gust chunked-zlib, and Heaps readers are recent examples of the shape: open the container in python, walk its records, yield `(shader-key, source-label, stage, data)` the same way the other readers do, and add the dispatch entry so the split finds shaders under `Data/*.bsa`). BSA/BA2 are publicly documented formats (`0x00415342` "BSA" magic for classic, "BTDX" for BA2 with GENERIC/Texture variants); verify which one the Switch port ships by reading a header before writing the walker. If the records are compressed (LZ4/zlib), the file already has decompress helpers used by other readers.
 
 **Do not** copy code from GPL emulators for the format — write the reader from the format spec/headers you inspect (behavior reference only; this repo is MIT).
 
@@ -116,7 +116,7 @@ The port refuses at the shader split: **"no BNSH / BAHS at the top level: the sh
 
 1. `porter port "/Volumes/Data/Switch/Skyrim/" --experimental --progress json` — the unattended path: survey → provisional profile → rewrite → split (this is where the BSA refusal fires until the reader exists) → Vulkan translate → APK + data pack. Links Awakening (also never ported) went through in under 5 minutes once its reader path existed.
 2. Device boots without a human: `--tool-device HA2M2W71` (the Legion Y700; also plain `--tool-device any`). The tool mode pushes dmhost + rewritten modules + RomFS image + shader bundle to `/data/local/tmp/nx2a-tool/<title ID>/` itself and boots headless with `DM_TOOL_BOOT`. `boot_android()` in `porttools/build_ipa_from_nsp.py` is the implementation; the heap/region/GLSLC checks call it through `DM_TOOL_DEVICE` in the env.
-3. Read a crash: the headless log goes to `<build>/logs/*.log` on the Mac. `[dm] CRASH sig=… pc=main+0x…` lines give the offset; disassemble the rewritten module (`.venv/bin/python`, `sys.path` `engine/tools`, `import nso, capstone`, `nso.read(<patched>/main).image`). The rewritten modules live in `<build>/android/patched_<ver>/` (the module *files*, beside the `*.tsv` records — note `nso.read` takes the module file path).
+3. Read a crash: the headless log goes to `<build>/logs/*.log` on the Mac. `[dm] CRASH sig=… pc=main+0x…` lines give the offset; disassemble the rewritten module (`.venv/bin/python`, `sys.path` `porttools`, `import nso, capstone`, `nso.read(<patched>/main).image`). The rewritten modules live in `<build>/android/patched_<ver>/` (the module *files*, beside the `*.tsv` records — note `nso.read` takes the module file path).
 4. Abort messages are spelled in the crash registers — decode x4–x7/x12–x15 as ASCII (two examples in `docs` history: "missing RomFS", "not a common ticket").
 
 ## What "done" means, and the rules
@@ -177,7 +177,7 @@ The player asked for VRR or 60 fps once combat and magic worked. Two different a
 - **The speed check came first.** `present_interval display` is only safe for a game that does not count frames; a frame-counted one runs at double speed. The player played at 60 and reported walk pace, NPC animation, combat and magic timing, and the in-game clock all at normal speed — Skyrim's logic is time-based.
 - **The budget is now full, which is the new constraint.** Frame work p50 **16.54 of the 16.67 ms**, GPU busy 12.30 ms, replay 4.46 ms over 2,050 draws (descriptor sets 1.26), queue submit 0.85 ms. Steady country holds 60; cities and combat will drop frames before they stutter, and the headroom to buy is in the replay.
 
-Reference entries: `docs/engine/reference/frame-rate.md` "A 30 fps cap that is only a present interval" (the pattern and the proof required), and the `present_interval` row in `engine/games/README.md` (the switch's contract).
+Reference entries: `docs/engine/reference/frame-rate.md` "A 30 fps cap that is only a present interval" (the pattern and the proof required), and the `present_interval` row in `games/README.md` (the switch's contract).
 
 ## Session update: the tavern crash, classified (2026-11-03)
 

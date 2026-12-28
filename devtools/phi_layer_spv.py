@@ -16,10 +16,12 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from collections import defaultdict
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'porttools/android'))
 from hmma_spv import (
     Module, OP_BITCAST, OP_COMPOSITE_CONSTRUCT,
     OP_ENTRY_POINT, OP_LABEL, OP_LOAD, OP_TYPE_BOOL, OP_TYPE_FLOAT,

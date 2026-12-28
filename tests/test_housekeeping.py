@@ -49,7 +49,7 @@ class Records(unittest.TestCase):
 class UpstreamOutput(unittest.TestCase):
     # porter/pipeline.py reads these lines of upstream tools: a wording change upstream must fail here, not in a player's port
     def test_shader_summary(self):
-        sv, pl = text('engine/android/tools/shader_vk.py'), text('porter/pipeline.py')
+        sv, pl = text('porttools/android/shader_vk.py'), text('porter/pipeline.py')
         self.assertRegex(sv, r"print\(f'\{[^}]+\} of \{[^}]+\} shaders ")
         self.assertRegex(sv, r"print\(f'translating \{[^}]+\} shaders ")
         for rx in (r'^(\d+) of (\d+) shaders', r'translating (\d+) shaders'): self.assertIn(f"r'{rx}'", pl)
@@ -57,7 +57,7 @@ class UpstreamOutput(unittest.TestCase):
         self.assertTrue(re.match(r'translating (\d+) shaders', 'translating 7 shaders in 2 batches ...'))
 
     def test_build_sources_keys(self):
-        t = ast.parse(text('engine/games/profile_guess.py')); fn = {n.name: n for n in t.body if isinstance(n, ast.FunctionDef)}
+        t = ast.parse(text('games/profile_guess.py')); fn = {n.name: n for n in t.body if isinstance(n, ast.FunctionDef)}
         ret = [n.value for n in ast.walk(fn['build_sources']) if isinstance(n, ast.Return)]
         self.assertTrue(any(isinstance(v, ast.Call) and getattr(v.func, 'id', '') == 'shader_sources' for v in ret))
         keys = {k.value for n in ast.walk(fn['shader_sources']) if isinstance(n, ast.Return) and isinstance(n.value, ast.Dict) for k in n.value.keys if isinstance(k, ast.Constant)}

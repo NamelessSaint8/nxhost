@@ -10,7 +10,7 @@
 # (NO_BASE). What was measured: the update RomFS of both NUPs at hand holds every path of its base (Hyrule Warriors: Age of Imprisonment, Yoshi and the Mysterious Book).
 # Writes, under the build folder (<folder of the .nup>/<title ID>_build unless --work-dir names another):
 #   extract/v<version>/ExeFS/   the version's code modules
-#   extract/v<version>/RomFS.img   its RomFS as one image (engine/tools/romfs_image.py), written straight from the container: the RomFS is never unpacked into loose files
+#   extract/v<version>/RomFS.img   its RomFS as one image (porttools/romfs_image.py), written straight from the container: the RomFS is never unpacked into loose files
 #   extract/v<version>/control.nacp, icon.jpg   the package's NACP and its icon, when it carries them (sips reads a PNG icon by its content)
 #   aoc/<index>.img   each DLC's RomFS (index = DLC title ID − base title ID − 0x1000), the host's DM_AOC_DIR
 # An update's RomFS is packed on its own, never laid over the base: the dumps NUPs are packed from hold the patched RomFS of an update (pack_dump.py); an update with no romfs/ uses the base's.
@@ -20,7 +20,7 @@
 # Usage: pack_nup.py <game.nup> [--version N] [--work-dir DIR]   (exit 1 on error)
 import argparse, hashlib, mmap, os, shutil, struct, sys
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'engine/tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'porttools'))
 import romfs_image
 try: from compression import zstd
 except ImportError:

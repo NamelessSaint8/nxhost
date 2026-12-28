@@ -399,8 +399,8 @@ class Experimental(unittest.TestCase):
             g, ap = port.experimental_profile(game.load(odyssey), odyssey)
             self.assertEqual(g.dir, (t / f'{odyssey}_build/profile/{odyssey}').resolve())
             self.assertEqual((ap.status, ap.package), ('experimental', f'org.nx2a.t{odyssey}'))
-            self.assertFalse((REPO / f'engine/games/{odyssey}/android.tsv').exists())
-            self.assertFalse((g.dir / 'patches.py').exists())   # patch_nso.py finds the per-build cuts in engine/games
+            self.assertFalse((REPO / f'games/{odyssey}/android.tsv').exists())
+            self.assertFalse((g.dir / 'patches.py').exists())   # patch_nso.py finds the per-build cuts in games
             self.assertEqual(port.env.get('DM_GAMES_FIRST'), '1')
             self.assertEqual(dict(os.environ), environ)   # HARD-06: the profile reaches the tools through port.env only
         finally:

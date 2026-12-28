@@ -103,7 +103,7 @@ class Ci(unittest.TestCase):   # every workflow file, so the release workflow is
         self.assertEqual(w['jobs']['host-apple']['runs-on'], 'macos-26')
         self.assertEqual(w['jobs']['host-android']['runs-on'], 'ubuntu-22.04')   # x64: build.py would keep linux-x86_64 on an arm64 runner
         for ev in ('push', 'pull_request'):
-            self.assertEqual(sorted(on[ev]['paths']), ['.github/**', 'engine/**', 'packaging/**', 'porttools/**'], ev)
+            self.assertEqual(sorted(on[ev]['paths']), ['.github/**', 'engine/**', 'games/**', 'packaging/**', 'porttools/**'], ev)
         self.assertIn('workflow_dispatch', on)
         runs = {n: '\n'.join(s['run'] for s in j['steps'] if 'run' in s) for n, j in w['jobs'].items()}
         self.assertIn('make -C engine/host GAME=01000A10041EA000', runs['host-apple'])   # the repo's own entry point, never a bespoke clang line
@@ -172,7 +172,7 @@ class Release(unittest.TestCase):   # fork-release.yml: who can start it, where 
         for n in ('build', 'macos', 'upstream-diff'):
             co = [s for s in self.job(n)['steps'] if s.get('uses', '').startswith('actions/checkout@')][0]
             self.assertEqual(co['with'].get('fetch-depth'), 0, n)   # git describe and the merge base need the history
-        self.assertTrue(self.ran('upstream-diff', 'shirai91/nx2android') and self.ran('upstream-diff', 'git diff --stat -M FETCH_HEAD...HEAD -- nxnative engine porttools docs/engine'))
+        self.assertTrue(self.ran('upstream-diff', 'shirai91/nx2android') and self.ran('upstream-diff', 'git diff --stat -M FETCH_HEAD...HEAD -- nxnative engine games porttools devtools docs/engine'))
 
     def test_community_ndk_step(self):   # TOOL-01: the community NDK downloads through the frozen bundle and passes its probe on a real arm64 runner
         b = self.job('build')

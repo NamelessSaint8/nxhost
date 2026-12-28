@@ -1,7 +1,7 @@
 """The repository's own Markdown stays navigable: every relative link and #anchor resolves (GitHub's heading anchors), every game profile has its note
-(engine/games/<id>/README.md) and a row in the games table of engine/games/README.md, the symptom index (docs/engine/agents/symptoms.md) is the one engine/tools/docs_symptoms.py writes from
-docs/engine/reference, the patch index (docs/engine/agents/game-patches.md) is the one engine/tools/docs_patches.py writes from the patch files, host tables and profiles, and the entry points stay short: AGENTS.md at most 1,500 words, each numbered guide in docs/engine/agents at most 6,000 (a new finding goes into a game note or a
-reference, not into these), and README's games gallery is the one engine/tools/docs_gallery.py writes from docs/engine/images/gallery.tsv. Third-party trees are left out. No game files needed."""
+(games/<id>/README.md) and a row in the games table of games/README.md, the symptom index (docs/engine/agents/symptoms.md) is the one devtools/docs_symptoms.py writes from
+docs/engine/reference, the patch index (docs/engine/agents/game-patches.md) is the one devtools/docs_patches.py writes from the patch files, host tables and profiles, and the entry points stay short: AGENTS.md at most 1,500 words, each numbered guide in docs/engine/agents at most 6,000 (a new finding goes into a game note or a
+reference, not into these), and README's games gallery is the one devtools/docs_gallery.py writes from docs/engine/images/gallery.tsv. Third-party trees are left out. No game files needed."""
 from pathlib import Path
 import re
 import subprocess
@@ -11,8 +11,8 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import unquote
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'porttools')); sys.path.insert(0, str(REPO / 'devtools'))
 import docs_symptoms   # noqa: E402
 import docs_gallery   # noqa: E402
 import docs_patches   # noqa: E402
@@ -72,30 +72,30 @@ class Links(unittest.TestCase):
 
 class GameNotes(unittest.TestCase):
     def test_every_profile_has_a_note_and_a_row(self):
-        games = REPO / 'engine/games'
+        games = REPO / 'games'
         profiles = sorted(d.name for d in games.iterdir() if (d / 'game.tsv').is_file())
         rows = set(re.findall(r'^\| \[[^\]]+\]\(([0-9A-F]{16})/README\.md\) \| `([0-9A-F]{16})`', (games / 'README.md').read_text(), re.M))
         self.assertTrue(profiles)
         for g in profiles:
-            self.assertTrue((games / g / 'README.md').is_file(), f'engine/games/{g} has no README.md (its game note)')
-            self.assertIn((g, g), rows, f'engine/games/{g} has no row in the games table of engine/games/README.md')
+            self.assertTrue((games / g / 'README.md').is_file(), f'games/{g} has no README.md (its game note)')
+            self.assertIn((g, g), rows, f'games/{g} has no row in the games table of games/README.md')
         for g, _ in rows:
             self.assertIn(g, profiles, f'the games table lists {g}, which has no profile')
 
 
 class SymptomIndex(unittest.TestCase):
     def test_index_is_current(self):
-        self.assertEqual(docs_symptoms.OUT.read_text(), docs_symptoms.index(), 'docs/engine/agents/symptoms.md is out of date: run engine/tools/docs_symptoms.py')
+        self.assertEqual(docs_symptoms.OUT.read_text(), docs_symptoms.index(), 'docs/engine/agents/symptoms.md is out of date: run devtools/docs_symptoms.py')
 
 
 class PatchIndex(unittest.TestCase):
     def test_index_is_current(self):
-        self.assertEqual(docs_patches.OUT.read_text(), docs_patches.page(), 'docs/engine/agents/game-patches.md is out of date: run engine/tools/docs_patches.py')
+        self.assertEqual(docs_patches.OUT.read_text(), docs_patches.page(), 'docs/engine/agents/game-patches.md is out of date: run devtools/docs_patches.py')
 
 
 class Gallery(unittest.TestCase):
     def test_gallery_is_current(self):
-        self.assertEqual(docs_gallery.OUT.read_text(encoding='utf-8'), docs_gallery.readme(), 'README.md: the gallery is out of date: run engine/tools/docs_gallery.py')
+        self.assertEqual(docs_gallery.OUT.read_text(encoding='utf-8'), docs_gallery.readme(), 'README.md: the gallery is out of date: run devtools/docs_gallery.py')
 
     def test_plain_text_captions_and_no_remark(self):
         image, tid = docs_gallery.rows()[0][::3]
@@ -105,7 +105,7 @@ class Gallery(unittest.TestCase):
             with patch.object(docs_gallery, 'TABLE', table):
                 text = docs_gallery.gallery()
                 self.assertIn('alt="A &amp; B: &quot;Adventure&quot; &lt;2&gt;"', text)
-                self.assertIn(f'<br><small><b><a href="../../engine/games/{tid}/README.md">A &amp; B: &quot;Adventure&quot; &lt;2&gt;</a></b></small></td>', text)
+                self.assertIn(f'<br><small><b><a href="../../games/{tid}/README.md">A &amp; B: &quot;Adventure&quot; &lt;2&gt;</a></b></small></td>', text)
             self.assertIn('Game</a></b><br>60 fps &amp; more</small></td>', docs_gallery.cell(image, 'Game', '60 fps & more', tid))
 
     def test_reversed_markers_fail_before_writing(self):

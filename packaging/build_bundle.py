@@ -1,5 +1,5 @@
 # Build the player's bundle on the host it runs on: the app (one executable that is the GUI and the Python the pipeline runs the engine's tools with),
-# the committed engine/ and porttools/ in its resource root's src/ (what the port builds from), and the install guide, archived as
+# the committed engine/, games/ and porttools/ in its resource root's src/ (what the port builds from), and the install guide, archived as
 #   dist/nx2android-<version>-windows-x64.zip       Windows: dist/nx2android/ with nx2android.exe, unsigned
 #   dist/nx2android-<version>-macos-arm64.dmg       macOS: nx2android.app (resources in Contents/Resources), signed with MACOS_SIGN_IDENTITY or ad hoc
 #   dist/nx2android-<version>-linux-x64.tar.gz      Linux: dist/nx2android/ with nx2android
@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DIST, WORK = ROOT / 'dist', ROOT / 'build/pyinstaller'
-SKIP = 'engine/gfx/tools/dmsh_xlate_bin/'   # a Mach-O shader translator the Android port never runs; unsigned code in Contents/Resources fails codesign
+SKIP = 'porttools/shaders/dmsh_xlate_bin/'   # a Mach-O shader translator the Android port never runs; unsigned code in Contents/Resources fails codesign
 
 
 def tracked(*prefixes):
@@ -61,7 +61,7 @@ def main():
                    check=True, env=env)
     app = DIST / ('nx2android.app' if os_ == 'macos' else 'nx2android')
     res = app / 'Contents/Resources' if os_ == 'macos' else app   # porter/paths.py REPO
-    files = bundled(tracked('engine', 'porttools'))   # the committed engine and profiles only: no local builds, keys or game files
+    files = bundled(tracked('engine', 'games', 'porttools'))   # the committed engine and profiles only: no local builds, keys or game files
     for f in files:
         d = res / 'src' / f; d.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(ROOT / f, d)
     guides = ('README.md', 'packaging/INSTALL.md', 'docs/ARCHITECTURE.md', 'docs/PORT_STATUS.md',
@@ -72,7 +72,7 @@ def main():
     if os_ == 'macos':
         signing = (sign, '--options', 'runtime', '--timestamp') if sign else ('-',)
         # SPIRV-Cross is copied into Resources after PyInstaller signs its own binaries.
-        spirv_cross = res / 'src/engine/gfx/tools/spirv_cross_bin/spirv-cross'
+        spirv_cross = res / 'src/porttools/shaders/spirv_cross_bin/spirv-cross'
         run('codesign', '--force', '--sign', *signing, spirv_cross)
         run('codesign', '--verify', '--strict', '--all-architectures', spirv_cross)
     (res / 'VERSION').write_text(ver + '\n', encoding='utf-8')   # the release check (devtools/port_check.py) records it

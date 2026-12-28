@@ -8,7 +8,7 @@ import types
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
 
@@ -19,7 +19,7 @@ class NroPack(unittest.TestCase):
         self.repo = self.tmp / 'repo'; self.exe = self.tmp / 'game/ExeFS'; self.rom = self.exe.parent / 'RomFS'
         self.exe.mkdir(parents=True); self.rom.mkdir(); (self.exe / 'main').write_bytes(b'NSO0' + bytes(0x50))
         (self.rom / 'game.nrr').write_bytes(b'registered')
-        for f in ('engine/tools/nro_collect.py', 'engine/tools/nso_syms.py', 'engine/tools/patch_nso.py', 'engine/tools/nso_code.py', 'engine/tools/nso_asm.py', 'engine/tools/nso_match.py', 'engine/tools/sdk_patches.py', 'engine/gfx/tools/smash_arc.py'):
+        for f in ('porttools/nro_collect.py', 'porttools/nso_syms.py', 'porttools/patch_nso.py', 'porttools/nso_code.py', 'porttools/nso_asm.py', 'porttools/nso_match.py', 'porttools/sdk_patches.py', 'porttools/shaders/smash_arc.py'):
             p = self.repo / f; p.parent.mkdir(parents=True, exist_ok=True); p.write_text('v1')
         self.out = self.tmp / 'patched_test'; self.logs = self.tmp / 'logs'; self.logs.mkdir()
         self.g = types.SimpleNamespace(words=lambda k: ['main'])
@@ -51,7 +51,7 @@ class NroPack(unittest.TestCase):
 
     def test_parser_changes_recollect(self):
         self.build()
-        for i, f in enumerate(('engine/gfx/tools/smash_arc.py', 'engine/tools/nso_syms.py'), 2):
+        for i, f in enumerate(('porttools/shaders/smash_arc.py', 'porttools/nso_syms.py'), 2):
             (self.repo / f).write_text('v2'); self.build()
             self.assertEqual(self.collections, i)
         self.assertEqual(self.rewrites, 1)   # identical collected bytes do not need another rewrite
@@ -63,8 +63,8 @@ class NroPack(unittest.TestCase):
         self.assertEqual(self.rewrites, 2)
 
     def test_unknown_build_reuse_counts_selected_rules_and_matcher(self):
-        selected = self.repo / 'engine/games/0100000000000001/patches.py'
-        foreign = self.repo / 'engine/games/0100000000000002/patches.py'
+        selected = self.repo / 'games/0100000000000001/patches.py'
+        foreign = self.repo / 'games/0100000000000002/patches.py'
         for p in (selected, foreign): p.parent.mkdir(parents=True); p.write_text('MATCH_CUTS = {}')
         env = {'DM_GAME': selected.parent.name, 'DM_GAMES_DIR': '/derived/profile', 'DM_GAMES_FIRST': '1'}
         def build(): nsp.rewrite(sys.executable, self.repo, self.exe, self.out, env, self.logs, self.g)
@@ -73,7 +73,7 @@ class NroPack(unittest.TestCase):
         build(); self.assertEqual(self.rewrites, 1)
         selected.write_text('MATCH_CUTS = {} # selected change')
         build(); self.assertEqual(self.rewrites, 2)
-        (self.repo / 'engine/tools/nso_match.py').write_text('matcher changed')
+        (self.repo / 'porttools/nso_match.py').write_text('matcher changed')
         build(); self.assertEqual(self.rewrites, 3)
         env['DM_GAME'] = foreign.parent.name
         build(); self.assertEqual(self.rewrites, 4)

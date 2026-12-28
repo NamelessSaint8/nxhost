@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / 'games'))
+sys.path.insert(0, str(HERE.parents[2] / 'games'))
 from profile_guess import heap_signals
 
 

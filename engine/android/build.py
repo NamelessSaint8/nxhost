@@ -41,9 +41,9 @@ DBG = [] if a.release else ['-g']
 obj = out / 'obj'; gen = out / 'gen'; obj.mkdir(parents=True, exist_ok=True); (gen / a.game).mkdir(parents=True, exist_ok=True)
 
 # the game profile header, as the Makefile makes it
-subprocess.run([sys.executable, str(DM / 'games/game.py'), 'header', a.game, str(gen / a.game / 'game_profile.h')], check=True)
+subprocess.run([sys.executable, str(DM.parent / 'games/game.py'), 'header', a.game, str(gen / a.game / 'game_profile.h')], check=True)
 # and its Android keys (android.tsv): the on-screen gamepad's layout
-subprocess.run([sys.executable, str(DM / 'android/tools/android_profile.py'), 'header', a.game, str(gen / a.game / 'android_profile.h')], check=True)
+subprocess.run([sys.executable, str(DM.parent / 'porttools/android/android_profile.py'), 'header', a.game, str(gen / a.game / 'android_profile.h')], check=True)
 
 # the backend's own small shaders (engine/android/shaders): compiled with the NDK's glslc, embedded as gen/<name>_<stage>.spv.h
 GLSLC = Path(a.ndk) / 'shader-tools' / host / ('glslc.exe' if os.name == 'nt' else 'glslc')
@@ -114,7 +114,7 @@ def compile_one(s):
     rels = str(rel).replace(os.sep, '/')
     if s.suffix == '.S' and 'third_party/dav1d/' not in rels:   # Mach-O assembly → ELF (dav1d's arm64 assembly is already ELF)
         src = gen / (s.stem + '.elf.S')
-        conv = DM / 'android/tools/darwin2elf.py'
+        conv = DM.parent / 'porttools/android/darwin2elf.py'
         if not src.exists() or max(s.stat().st_mtime, conv.stat().st_mtime) > src.stat().st_mtime:
             subprocess.run([sys.executable, str(conv), str(s), str(src)], check=True)
     if not dep_stale(o, d, src): return s, o, 0, ''

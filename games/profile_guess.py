@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Provisional game profiles: the profile keys a game's own files decide, for a game without a hand-made profile in engine/games (porttools/build_ipa_from_nsp.py writes them).
+# Provisional game profiles: the profile keys a game's own files decide, for a game without a hand-made profile in games (porttools/build_ipa_from_nsp.py writes them).
 # facts_of(ExeFS, RomFS) reads the code modules (dynamic symbols, sizes, SDK strings) and the RomFS file headers (a romfs_manifest.tsv from nx_extract --manifest, or a RomFS folder);
 # guess(facts) turns the facts into profile keys, each with the reason written above it in game.tsv. Every rule was checked against the hand-made profiles; --check runs that comparison again.
 # mem_used needs the rewritten modules (mem_used below, after the rewrite). The alias / heap split of a game with virtual address memory that sets a heap needs its heap request:
@@ -7,12 +7,12 @@
 # tex_dirty_upload, core_preempt, gpu_timestamps, vconv_range, present_interval) keep their defaults for a developer: a minute's boot without input
 # cannot tell the games that need them (Tears of the Kingdom) from those that only use what they answer (Wonder's conditional clears, Breath of the Wild's flushed textures).
 # Usage: profile_guess.py <ExeFS dir> <romfs_manifest.tsv | RomFS dir>   the facts and the guessed keys
-#        profile_guess.py --check [<NSP root>]                        every profile in engine/games against its extraction under <NSP root> (default /Volumes/T7/nsp): where the guess differs
+#        profile_guess.py --check [<NSP root>]                        every profile in games against its extraction under <NSP root> (default /Volumes/T7/nsp): where the guess differs
 import collections, re, struct, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / 'tools')); import nso_syms   # dynamic symbols, the host's hooks
+sys.path.insert(0, str(HERE.parent / 'porttools')); import nso_syms   # dynamic symbols, the host's hooks
 from romfs import Path, os, open, is_image, source
 
 MAGICS = [(b'UnityFS\0', 'UnityFS'), (b'UnityWeb', 'UnityWeb'), (b'UnityRaw', 'UnityRaw'), (b'BNSH', 'BNSH'), (b'BAHS', 'BAHS'), (b'SARC', 'SARC'), (b'Yaz0', 'Yaz0'),
@@ -25,7 +25,7 @@ MARKERS = [(b'nvnBootstrapLoader', 'NVN'), (b'vkCreateInstance', 'Vulkan'), (b'e
            (b'sead::', 'Nintendo sead'), (b'agl::', 'Nintendo agl'), (b'gsys::', 'Nintendo gsys'), (b'Unreal', 'Unreal'), (b'UE4', 'Unreal 4'), (b'Havok', 'Havok'), (b'CRIWARE', 'CRIWARE'), (b'Wwise', 'Wwise'),
            (b'MonoGame.Framework', 'MonoGame'), (b'FMOD mixer', 'FMOD')]
 GLSLC_MAGIC = b'\x91\x68\x86\x19'   # GLSLC compiler outputs (shader_split.py glslc_shaders)
-GL_SRC = rb'\0#version [0-9]'      # a GLSL source string as engine/gfx/tools/gl_shaders.py takes it from main (Balatro's main has none, only glslang's messages that start with '#version:')
+GL_SRC = rb'\0#version [0-9]'      # a GLSL source string as porttools/shaders/gl_shaders.py takes it from main (Balatro's main has none, only glslang's messages that start with '#version:')
 GL_FILES = ('.mvgl', '.vert', '.frag')   # the RomFS files gl_shaders.py reads GLSL from
 APP_POOL = 0xCD500000               # the application memory pool of a 4 GB Switch (3285 MiB), what every profile but Engage's reports
 MiB = 1 << 20
@@ -38,7 +38,7 @@ def glsl_sources(img):
 
 
 def nso(path):
-    """An NSO module: its three segments decompressed (the image without bss, engine/tools/nso.py), build ID, segment sizes and bss size; nso.Error (a ValueError) on a damaged file"""
+    """An NSO module: its three segments decompressed (the image without bss, porttools/nso.py), build ID, segment sizes and bss size; nso.Error (a ValueError) on a damaged file"""
     import nso
     m = nso.load(Path(path).read_bytes(), str(path))
     return bytes(m.image), m.build_id[:0x10].hex(), [sz for _, sz in m.segments], m.bss
@@ -125,7 +125,7 @@ def facts_of(exefs, romfs):
 
 # ---- Rules ----
 def host_hooks():   # the host's own functions for imports, leaving out the HLE_FORCE wrappers that still call the module's function
-    return nso_syms.host_hooks(str(HERE.parent / 'host'), forced=False)
+    return nso_syms.host_hooks(str(HERE.parent / 'engine/host'), forced=False)
 
 
 def guess(F, hooks=None):
@@ -169,7 +169,7 @@ def guess(F, hooks=None):
     # which the heap-region layout above holds
     if F.get('main_markers', set()) & {'Unreal', 'Unreal 4'} and R['exts'].get('.pak') and 'nvnBootstrapLoader' in imp and F['sysres']:
         G['mem_reserve'] =('0x1028000000', 'Unreal: nninitStartup reserves a 62 GB address region and its FMallocBinned3 takes 37 GB of it, so a 64 GB alias region for the bring-up on the Mac. '
-                            'The rewriter cuts the allocator in any Unreal 4 / 5 main (engine/tools/ue_malloc.py) and gives the region what the alias region has room for (engine/tools/ue_region.py), so an iPhone '
+                            'The rewriter cuts the allocator in any Unreal 4 / 5 main (porttools/ue_malloc.py) and gives the region what the alias region has room for (porttools/ue_region.py), so an iPhone '
                             'takes a smaller guest block, as Octopath Traveler 0\'s profile (docs/engine/reference/memory.md)')
         # Leave 128 MB for the initial heap after the 256 MB module and stack regions.
         # The old 64.125 GB alias consumed the entire block (SMT V: Vengeance's 6 MB heap failed).
@@ -275,7 +275,7 @@ def build_sources(exefs, romfs, modules):
     spirv = 0
     if any(re.match(r'vk[A-Z]', s) for s in imports):   # only a Vulkan game's RomFS is read
         spirv = sum(1 for _, _, head in romfs_files(romfs) if head.startswith(bytes.fromhex('03022307')))
-    sys.path.insert(0, str(HERE.parent / 'gfx/tools')); import uepak
+    sys.path.insert(0, str(HERE.parent / 'porttools/shaders')); import uepak
     trinity = 0
     for d, _, names in os.walk(romfs):
         for n in names:
@@ -521,7 +521,7 @@ if __name__ == '__main__':
     if a[:1] == ['--check']:
         sys.exit(1 if check(a[1] if len(a) > 1 else '/Volumes/T7/nsp') else 0)
     if len(a) != 2: sys.exit(__doc__ or 'usage: profile_guess.py <ExeFS dir> <romfs_manifest.tsv | RomFS dir> | profile_guess.py --check [<NSP root>]')
-    import nso as loader   # engine/tools/nso.py (nso here is this file's own reader)
+    import nso as loader   # porttools/nso.py (nso here is this file's own reader)
     try: F = facts_of(*a)
     except loader.Error as e: sys.exit(f'[RED] {e}')
     for n, m in F['mods'].items():

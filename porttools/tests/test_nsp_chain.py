@@ -15,7 +15,7 @@ import types
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / 'porttools/build_ipa_from_nsp.py'
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', SCRIPT)
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
@@ -34,7 +34,7 @@ class Header(Base):
         super().setUp()
         self.repo = self.tmp / 'repo'
         (self.repo / 'engine/gfx/nvn').mkdir(parents=True)
-        (self.repo / 'engine/gfx/tools').symlink_to(REPO / 'engine/gfx/tools'); (self.repo / 'engine/ios').symlink_to(REPO / 'engine/ios')
+        (self.repo / 'porttools/shaders').symlink_to(REPO / 'porttools/shaders'); (self.repo / 'engine/ios').symlink_to(REPO / 'engine/ios')
         (self.repo / 'engine/third_party').symlink_to(REPO / 'engine/third_party')
         (self.repo / 'engine/android').symlink_to(REPO / 'engine/android')
         (self.repo / 'engine/gfx/nvn/dmsh_abi.h').symlink_to(REPO / 'engine/gfx/nvn/dmsh_abi.h')   # the shader library ABI, a chain input beside the header
@@ -46,8 +46,8 @@ class Header(Base):
         nsp.chain_header(sys.executable, self.repo, self.env, self.tmp / 'logs')
 
     def test_committed_current(self):   # a chain change committed without dmsh_chain.py --header
-        r = subprocess.run([sys.executable, str(REPO / 'engine/gfx/tools/dmsh_chain.py')], env=self.env, capture_output=True, text=True, check=True)
-        self.assertEqual(nsp.chain_of(REPO), r.stdout.split()[-1], 'engine/gfx/nvn/dmsh_chain.h is stale: run engine/gfx/tools/dmsh_chain.py --header and commit it')
+        r = subprocess.run([sys.executable, str(REPO / 'porttools/shaders/dmsh_chain.py')], env=self.env, capture_output=True, text=True, check=True)
+        self.assertEqual(nsp.chain_of(REPO), r.stdout.split()[-1], 'engine/gfx/nvn/dmsh_chain.h is stale: run porttools/shaders/dmsh_chain.py --header and commit it')
 
     def test_stale_rewritten(self):
         want = nsp.chain_of(REPO)
@@ -131,7 +131,7 @@ class TableTools(unittest.TestCase):
         for n in (f'{key}_b.metal', f'{key}_b.json', 'inputs.tsv'): (lib / ('._' + n)).write_bytes(b'\0\x05\x16\x07\0\x02\0\0' + b'\xa0' * 4088)   # not UTF-8, not JSON
         for tool, table in (('c1_guard.py', 'c1_full.tsv'), ('cb_extent.py', 'cb_extent.tsv')):
             with self.subTest(tool=tool):
-                r = subprocess.run([sys.executable, REPO / 'engine/gfx/tools' / tool, lib, lib.parent / table], capture_output=True, text=True)
+                r = subprocess.run([sys.executable, REPO / 'porttools/shaders' / tool, lib, lib.parent / table], capture_output=True, text=True)
                 self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((lib.parent / 'c1_full.tsv').read_text().splitlines()[1:], [key])   # the shader itself is still checked
 

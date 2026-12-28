@@ -5,7 +5,7 @@ import struct
 import sys
 import unittest
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]/'android/tools'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[3] / 'porttools/android'))
 import shader_vk
 
 

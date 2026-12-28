@@ -8,7 +8,7 @@ import re
 import struct
 import subprocess
 
-TOOLS = Path(__file__).resolve().parents[1] / "engine/gfx/tools"
+TOOLS = Path(__file__).resolve().parents[1] / "porttools/shaders"
 
 
 def inst(hi, lo):

@@ -1,4 +1,4 @@
-# AArch64 instruction encoders of the NSO rewriter (engine/tools/patch_nso.py) and of the per-build patch files (engine/tools/sdk_patches.py, engine/games/<id>/patches.py),
+# AArch64 instruction encoders of the NSO rewriter (porttools/patch_nso.py) and of the per-build patch files (porttools/sdk_patches.py, games/<id>/patches.py),
 # which assemble their stubs with them. Each returns the instruction word; a branch asserts its reach
 def B(frm, to):
     off = to - frm; assert -(1 << 27) <= off < (1 << 27) and off % 4 == 0

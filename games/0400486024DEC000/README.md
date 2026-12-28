@@ -112,7 +112,7 @@ make -C engine/host GAME=0400486024DEC000 -j8 dmhost
 DM_MSL_DIR=$W/shader/metal_cache DM_MEM_CAP_GB=48 DM_ROMFS="…/dump/romfs" DM_SAVE=$W/save DM_TEMP=$W/tmp ./dmhost $W/patched
 ```
 
-with `$W` this title's work tree (`.gamedump/OcarinaOfTime/` here) and `patched/` written by `engine/tools/patch_nso.py` for all four modules. The dump's
+with `$W` this title's work tree (`.gamedump/OcarinaOfTime/` here) and `patched/` written by `porttools/patch_nso.py` for all four modules. The dump's
 `main` is ZBIC-compressed (NSO flag bit 7), so the tooling needs the optional `zbic` package.
 
 The shader build needs `TMPDIR` set to the work tree: `dmsh_build.py` puts its intermediate MSL under the system temp, and at this title's 56,339
@@ -141,56 +141,56 @@ split and built in the background rather than inline in a probe.
 
 ## Found on this game
 
-- [Queue file-backed image restores independently](../../../docs/engine/reference/rendering.md#queue-file-backed-image-restores-independently) — avoid CPU fence waits in eligible color/depth restores while retaining independent GPU-copy lifetime.
-- [Elide file-backed restore before a proved whole depth clear](../../../docs/engine/reference/rendering.md#elide-file-backed-restore-before-a-proved-whole-depth-clear) — verified full-clear eligibility avoids restoring overwritten shadow-map pixels.
-- [Capture full 3D compute image inputs and outputs](../../../docs/engine/reference/rendering.md#capture-full-3d-compute-image-inputs-and-outputs) — captured atmosphere volumes permit CPU verification of the actual integration and mask filter.
-- [Qualify scene-authored foliage quality overlays](../../../docs/engine/reference/rendering.md#qualify-scene-authored-foliage-quality-overlays) — resource overlays give explicit grass and ground-cover quality choices, with an original-quality control and guest-read verification.
-- [Initialize FastRPC before guest file descriptors accumulate](../../../docs/engine/reference/rendering.md#initialize-fastrpc-before-guest-file-descriptors-accumulate) — early NPU graph preparation avoids the observed vendor listener abort.
-- [Share NPU tensors through padded DMA-BUF allocations](../../../docs/engine/reference/rendering.md#share-npu-tensors-through-padded-dma-buf-allocations) — validated direct sharing between Adreno and Hexagon with explicit ownership transfers.
-- [Order NPU output packing with guest GPU work](../../../docs/engine/reference/rendering.md#order-npu-output-packing-with-guest-gpu-work) — asynchronous packing reduces an extra wait; live frame timing determines the benefit.
-- [Select validated reconstruction backends with a shared fallback](../../../docs/engine/reference/rendering.md#select-validated-reconstruction-backends-with-a-shared-fallback) — either optional processor can fail while the other produces the scene.
-- [Attribute GPU image restore stalls](../../../docs/engine/reference/rendering.md#attribute-gpu-image-restore-stalls) — timing split isolates adopted-storage reads, transfer waits and allocation; advisory kernel-cache retention remains experimental.
-- [Rebase direct indexed draws within shared Vulkan buffers](../../../docs/engine/reference/rendering.md#rebase-direct-indexed-draws-within-shared-vulkan-buffers) — reduce index binding changes without modifying the index stream or merging draws.
-- [Scope vertex and fragment shader experiments to selected pipelines](../../../docs/engine/reference/rendering.md#scope-vertex-and-fragment-shader-experiments-to-selected-pipelines) — live stage-specific alternate modules and numbered fragment output probes, with independent depth and color verification.
-- [Recover integer array-layer indices transported through float Phi](../../../docs/engine/reference/rendering.md#recover-integer-array-layer-indices-transported-through-float-phi) — proof-checked texture array coordinate repair for subnormal integer register transport on Adreno.
-- [Scope compute shader performance experiments](../../../docs/engine/reference/rendering.md#scope-compute-shader-performance-experiments) — live shader-key selection for unchanged-interface compute candidates, independent of reconstruction and graphics pipelines.
-- [Preserve raw HDR values and source identities in pass captures](../../../docs/engine/reference/rendering.md#preserve-raw-hdr-values-and-source-identities-in-pass-captures) — inspect the actual HDR inputs to the bright exterior tone-mapping pass.
-- [Batch native indirect mesh argument preparation](../../../docs/engine/reference/rendering.md#batch-native-indirect-mesh-argument-preparation): validated nested-stream batching removes 18 preparation runs per frame; mixed FPS results keep it experimental and off by default.
-- [Inventory Vulkan counter use](../../../docs/engine/reference/rendering.md#inventory-vulkan-counter-use-before-adding-queries): real occlusion work and conservative unknown conditions are measured before implementing query results.
-- [Completed Vulkan occlusion results](../../../docs/engine/reference/rendering.md#completed-vulkan-occlusion-results-retain-queue-and-report-lifetimes): cumulative query prefixes, submission storage and report-address lifetimes are checked before enabling culling.
-- [Audit guest memory-budget queries](../../../docs/engine/reference/memory.md#audit-guest-memory-budget-queries): repeated queries omit 3.34 GiB of mapped alias pages in this route; reporting and enforcement need a coordinated change.
-- [Ampere unsigned-byte F2IP conversion](../../../docs/engine/reference/shaders.md#ampere-unsigned-byte-f2ip-conversion-is-missing) — verified byte conversion restores missing foliage color shaders; packing and geometry agreement remain separate checks.
-- [Compressed block views as Vulkan attachments](../../../docs/engine/reference/rendering.md#compressed-block-views-as-vulkan-attachments) — retain the integer block view and its attachment usage.
-- [Array varyings need matching SPIR-V interface types](../../../docs/engine/reference/shaders.md#array-varyings-need-matching-spir-v-interface-types) — location padding alone can pass validation while returning wrong alpha.
-- [Uniform texture-pool handles exceed the descriptor ABI](../../../docs/engine/reference/shaders.md#uniform-texture-pool-handles-exceed-the-descriptor-abi): prove read-only material expressions and resolve selected descriptors.
-- [Per-fragment shadow handles](../../../docs/engine/reference/shaders.md#per-fragment-shadow-handles-cannot-be-evaluated-as-draw-constants): preserve pixel-dependent selection with a complete compact descriptor map; experimental and off by default.
-- [Capture unavailable material draws](../../../docs/engine/reference/rendering.md#capture-unavailable-material-draws-before-pipeline-compilation): bound material captures and export prospective states.
-- [Rasterizer discard ignores dynamic stencil declarations](../../../docs/engine/reference/rendering.md#rasterizer-discard-ignores-dynamic-stencil-declarations): preserve API validity around graphics storage producers.
-- [Subgroup expressions move into divergent consumers](../../../docs/engine/reference/shaders.md#subgroup-expressions-move-into-divergent-consumers): preserve participating lanes in optimized mesh output and reductions.
-- [Native compiler exhausts the host takeover stack](../../../docs/engine/reference/shaders.md#native-compiler-exhausts-the-host-takeover-stack): Android reserves adequate guarded compiler stack.
-- [Vulkan mesh output accounting excludes primitive indices](../../../docs/engine/reference/rendering.md#vulkan-mesh-output-accounting-excludes-primitive-indices): admit interfaces that fit the actual output budget.
-- [Native one-dimensional indirect mesh records](../../../docs/engine/reference/rendering.md#native-one-dimensional-indirect-mesh-records): replay the GPU-written count and first group.
-- [Indirect waits and shader-identity timing](../../../docs/engine/reference/rendering.md#attribute-indirect-waits-and-gpu-passes-by-shader-identity): separate argument synchronization from expensive model passes.
-- [Missing fragment shaders are not intentional depth-only programs](../../../docs/engine/reference/rendering.md#missing-fragment-shaders-are-not-intentional-depth-only-programs): unavailable fragments no longer create invisible depth writers.
-- [Logical NVIDIA warps on wider Vulkan subgroups](../../../docs/engine/reference/shaders.md#logical-nvidia-warps-on-wider-vulkan-subgroups): corrected Android job configuration and Ampere lane exchanges.
-- [Native compiler exceeds the allocator mapping budget](../../../docs/engine/reference/shaders.md#native-compiler-exceeds-the-allocator-mapping-budget): isolated cache preparation avoids the Scudo failure; cold compilation still needs substantial memory.
-- [Dead matrix results detach live inputs or erase output calls](../../../docs/engine/reference/shaders.md#dead-matrix-results-detach-live-inputs-or-erase-output-calls): two shared optimizer liveness fixes, with separate-result and call-order GPU regressions.
-- [Storage views require image creation usage](../../../docs/engine/reference/rendering.md#storage-views-require-image-creation-usage): ordinary conversion and reconstruction outputs lacked Vulkan storage permission.
-- [Transposed LDSM scales byte addresses as a memory stride](../../../docs/engine/reference/shaders.md#transposed-ldsm-scales-byte-addresses-as-a-memory-stride): fixed the nondeterministic movie-reconstruction bands; the captured movie input remains nearly black.
+- [Queue file-backed image restores independently](../../docs/engine/reference/rendering.md#queue-file-backed-image-restores-independently) — avoid CPU fence waits in eligible color/depth restores while retaining independent GPU-copy lifetime.
+- [Elide file-backed restore before a proved whole depth clear](../../docs/engine/reference/rendering.md#elide-file-backed-restore-before-a-proved-whole-depth-clear) — verified full-clear eligibility avoids restoring overwritten shadow-map pixels.
+- [Capture full 3D compute image inputs and outputs](../../docs/engine/reference/rendering.md#capture-full-3d-compute-image-inputs-and-outputs) — captured atmosphere volumes permit CPU verification of the actual integration and mask filter.
+- [Qualify scene-authored foliage quality overlays](../../docs/engine/reference/rendering.md#qualify-scene-authored-foliage-quality-overlays) — resource overlays give explicit grass and ground-cover quality choices, with an original-quality control and guest-read verification.
+- [Initialize FastRPC before guest file descriptors accumulate](../../docs/engine/reference/rendering.md#initialize-fastrpc-before-guest-file-descriptors-accumulate) — early NPU graph preparation avoids the observed vendor listener abort.
+- [Share NPU tensors through padded DMA-BUF allocations](../../docs/engine/reference/rendering.md#share-npu-tensors-through-padded-dma-buf-allocations) — validated direct sharing between Adreno and Hexagon with explicit ownership transfers.
+- [Order NPU output packing with guest GPU work](../../docs/engine/reference/rendering.md#order-npu-output-packing-with-guest-gpu-work) — asynchronous packing reduces an extra wait; live frame timing determines the benefit.
+- [Select validated reconstruction backends with a shared fallback](../../docs/engine/reference/rendering.md#select-validated-reconstruction-backends-with-a-shared-fallback) — either optional processor can fail while the other produces the scene.
+- [Attribute GPU image restore stalls](../../docs/engine/reference/rendering.md#attribute-gpu-image-restore-stalls) — timing split isolates adopted-storage reads, transfer waits and allocation; advisory kernel-cache retention remains experimental.
+- [Rebase direct indexed draws within shared Vulkan buffers](../../docs/engine/reference/rendering.md#rebase-direct-indexed-draws-within-shared-vulkan-buffers) — reduce index binding changes without modifying the index stream or merging draws.
+- [Scope vertex and fragment shader experiments to selected pipelines](../../docs/engine/reference/rendering.md#scope-vertex-and-fragment-shader-experiments-to-selected-pipelines) — live stage-specific alternate modules and numbered fragment output probes, with independent depth and color verification.
+- [Recover integer array-layer indices transported through float Phi](../../docs/engine/reference/rendering.md#recover-integer-array-layer-indices-transported-through-float-phi) — proof-checked texture array coordinate repair for subnormal integer register transport on Adreno.
+- [Scope compute shader performance experiments](../../docs/engine/reference/rendering.md#scope-compute-shader-performance-experiments) — live shader-key selection for unchanged-interface compute candidates, independent of reconstruction and graphics pipelines.
+- [Preserve raw HDR values and source identities in pass captures](../../docs/engine/reference/rendering.md#preserve-raw-hdr-values-and-source-identities-in-pass-captures) — inspect the actual HDR inputs to the bright exterior tone-mapping pass.
+- [Batch native indirect mesh argument preparation](../../docs/engine/reference/rendering.md#batch-native-indirect-mesh-argument-preparation): validated nested-stream batching removes 18 preparation runs per frame; mixed FPS results keep it experimental and off by default.
+- [Inventory Vulkan counter use](../../docs/engine/reference/rendering.md#inventory-vulkan-counter-use-before-adding-queries): real occlusion work and conservative unknown conditions are measured before implementing query results.
+- [Completed Vulkan occlusion results](../../docs/engine/reference/rendering.md#completed-vulkan-occlusion-results-retain-queue-and-report-lifetimes): cumulative query prefixes, submission storage and report-address lifetimes are checked before enabling culling.
+- [Audit guest memory-budget queries](../../docs/engine/reference/memory.md#audit-guest-memory-budget-queries): repeated queries omit 3.34 GiB of mapped alias pages in this route; reporting and enforcement need a coordinated change.
+- [Ampere unsigned-byte F2IP conversion](../../docs/engine/reference/shaders.md#ampere-unsigned-byte-f2ip-conversion-is-missing) — verified byte conversion restores missing foliage color shaders; packing and geometry agreement remain separate checks.
+- [Compressed block views as Vulkan attachments](../../docs/engine/reference/rendering.md#compressed-block-views-as-vulkan-attachments) — retain the integer block view and its attachment usage.
+- [Array varyings need matching SPIR-V interface types](../../docs/engine/reference/shaders.md#array-varyings-need-matching-spir-v-interface-types) — location padding alone can pass validation while returning wrong alpha.
+- [Uniform texture-pool handles exceed the descriptor ABI](../../docs/engine/reference/shaders.md#uniform-texture-pool-handles-exceed-the-descriptor-abi): prove read-only material expressions and resolve selected descriptors.
+- [Per-fragment shadow handles](../../docs/engine/reference/shaders.md#per-fragment-shadow-handles-cannot-be-evaluated-as-draw-constants): preserve pixel-dependent selection with a complete compact descriptor map; experimental and off by default.
+- [Capture unavailable material draws](../../docs/engine/reference/rendering.md#capture-unavailable-material-draws-before-pipeline-compilation): bound material captures and export prospective states.
+- [Rasterizer discard ignores dynamic stencil declarations](../../docs/engine/reference/rendering.md#rasterizer-discard-ignores-dynamic-stencil-declarations): preserve API validity around graphics storage producers.
+- [Subgroup expressions move into divergent consumers](../../docs/engine/reference/shaders.md#subgroup-expressions-move-into-divergent-consumers): preserve participating lanes in optimized mesh output and reductions.
+- [Native compiler exhausts the host takeover stack](../../docs/engine/reference/shaders.md#native-compiler-exhausts-the-host-takeover-stack): Android reserves adequate guarded compiler stack.
+- [Vulkan mesh output accounting excludes primitive indices](../../docs/engine/reference/rendering.md#vulkan-mesh-output-accounting-excludes-primitive-indices): admit interfaces that fit the actual output budget.
+- [Native one-dimensional indirect mesh records](../../docs/engine/reference/rendering.md#native-one-dimensional-indirect-mesh-records): replay the GPU-written count and first group.
+- [Indirect waits and shader-identity timing](../../docs/engine/reference/rendering.md#attribute-indirect-waits-and-gpu-passes-by-shader-identity): separate argument synchronization from expensive model passes.
+- [Missing fragment shaders are not intentional depth-only programs](../../docs/engine/reference/rendering.md#missing-fragment-shaders-are-not-intentional-depth-only-programs): unavailable fragments no longer create invisible depth writers.
+- [Logical NVIDIA warps on wider Vulkan subgroups](../../docs/engine/reference/shaders.md#logical-nvidia-warps-on-wider-vulkan-subgroups): corrected Android job configuration and Ampere lane exchanges.
+- [Native compiler exceeds the allocator mapping budget](../../docs/engine/reference/shaders.md#native-compiler-exceeds-the-allocator-mapping-budget): isolated cache preparation avoids the Scudo failure; cold compilation still needs substantial memory.
+- [Dead matrix results detach live inputs or erase output calls](../../docs/engine/reference/shaders.md#dead-matrix-results-detach-live-inputs-or-erase-output-calls): two shared optimizer liveness fixes, with separate-result and call-order GPU regressions.
+- [Storage views require image creation usage](../../docs/engine/reference/rendering.md#storage-views-require-image-creation-usage): ordinary conversion and reconstruction outputs lacked Vulkan storage permission.
+- [Transposed LDSM scales byte addresses as a memory stride](../../docs/engine/reference/shaders.md#transposed-ldsm-scales-byte-addresses-as-a-memory-stride): fixed the nondeterministic movie-reconstruction bands; the captured movie input remains nearly black.
 - [Decoder-to-GPU provenance](#follow-up-2026-11-15-decoder-to-gpu-provenance): the early black input is the source movie's fade; later pictures render, with decoded/readback bytes and GPU planes independently verified.
-- [Vector HMMA gathers with bounded tile reuse](../../../docs/engine/reference/shaders.md#vector-hmma-gathers-with-bounded-tile-reuse): integrated compute acceleration, preserving the scalar helper's results and reducing measured frame work by about 45%.
-- [Guarded deferred writes overwrite newer register values](../../../docs/engine/reference/shaders.md#guarded-deferred-writes-overwrite-newer-register-values): corrected collapsed glyph geometry and restored menu text.
-- [Android reserved global-memory descriptors bind zero buffers](../../../docs/engine/reference/shaders.md#android-reserved-global-memory-descriptors-bind-zero-buffers): binding and visibility corrected; the active neural path exposes another rendering defect.
-- [Android raw global memory exceeds 4,095 pool ranges](../../../docs/engine/reference/shaders.md#android-raw-global-memory-exceeds-4095-pool-ranges): first-scene streaming exceeded the table and shader search capacity.
-- [Expression propagation delays mutable reads past overwrites](../../../docs/engine/reference/shaders.md#expression-propagation-delays-mutable-reads-past-overwrites): the first incorrect nonzero weight fragment is traced to a shared-memory read moved past an overwrite; corrected full-network movie frames render cleanly on Adreno.
-- [Raw write logs track pages the zero-copy backend does not consume](../../../docs/engine/reference/shaders.md#raw-write-logs-track-pages-the-zero-copy-backend-does-not-consume): controlled tensor replays isolate logging and lookup costs; coherent zero-copy outputs now omit redundant page tracking.
-- [Repeated raw pointer accesses search every pool again](../../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again): a validated invocation-private cache recovers the upsampling regression and improves the other mixed-memory pass; guarded timing can predict the wrong performance direction.
-- [Native F16 cooperative matrices round products and additions separately](../../../docs/engine/reference/shaders.md#native-f16-cooperative-matrices-round-products-and-additions-separately): an independent model explains the native convolution's fractional differences.
-- [Inactive multi-probe atomic logging slows a cooperative kernel](../../../docs/engine/reference/shaders.md#inactive-multi-probe-atomic-logging-slows-a-cooperative-kernel): controlled replays reproduce the gap and a coherent-only diagnostic recovers the full-game dispatch cost.
-- [Offline play report sends need a completed async context](../../../docs/engine/reference/services.md#offline-play-report-sends-need-a-completed-async-context): the first post-intro abort comes from a user-scoped telemetry report.
-- [Full linear virtual pools grant access to their physical backing](../../../docs/engine/reference/rendering.md#full-linear-virtual-pools-grant-access-to-their-physical-backing): a storage buffer binding in the first 3D scene exposes the lost access.
-- [Trace GPU-written mesh and compute arguments](../../../docs/engine/reference/rendering.md#trace-gpu-written-mesh-and-compute-arguments).
-- [The renderer's update lock](../../../docs/engine/reference/audio.md#the-renderers-update-lock-update_lock): this SDK moves the mutex used to protect voice updates.
+- [Vector HMMA gathers with bounded tile reuse](../../docs/engine/reference/shaders.md#vector-hmma-gathers-with-bounded-tile-reuse): integrated compute acceleration, preserving the scalar helper's results and reducing measured frame work by about 45%.
+- [Guarded deferred writes overwrite newer register values](../../docs/engine/reference/shaders.md#guarded-deferred-writes-overwrite-newer-register-values): corrected collapsed glyph geometry and restored menu text.
+- [Android reserved global-memory descriptors bind zero buffers](../../docs/engine/reference/shaders.md#android-reserved-global-memory-descriptors-bind-zero-buffers): binding and visibility corrected; the active neural path exposes another rendering defect.
+- [Android raw global memory exceeds 4,095 pool ranges](../../docs/engine/reference/shaders.md#android-raw-global-memory-exceeds-4095-pool-ranges): first-scene streaming exceeded the table and shader search capacity.
+- [Expression propagation delays mutable reads past overwrites](../../docs/engine/reference/shaders.md#expression-propagation-delays-mutable-reads-past-overwrites): the first incorrect nonzero weight fragment is traced to a shared-memory read moved past an overwrite; corrected full-network movie frames render cleanly on Adreno.
+- [Raw write logs track pages the zero-copy backend does not consume](../../docs/engine/reference/shaders.md#raw-write-logs-track-pages-the-zero-copy-backend-does-not-consume): controlled tensor replays isolate logging and lookup costs; coherent zero-copy outputs now omit redundant page tracking.
+- [Repeated raw pointer accesses search every pool again](../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again): a validated invocation-private cache recovers the upsampling regression and improves the other mixed-memory pass; guarded timing can predict the wrong performance direction.
+- [Native F16 cooperative matrices round products and additions separately](../../docs/engine/reference/shaders.md#native-f16-cooperative-matrices-round-products-and-additions-separately): an independent model explains the native convolution's fractional differences.
+- [Inactive multi-probe atomic logging slows a cooperative kernel](../../docs/engine/reference/shaders.md#inactive-multi-probe-atomic-logging-slows-a-cooperative-kernel): controlled replays reproduce the gap and a coherent-only diagnostic recovers the full-game dispatch cost.
+- [Offline play report sends need a completed async context](../../docs/engine/reference/services.md#offline-play-report-sends-need-a-completed-async-context): the first post-intro abort comes from a user-scoped telemetry report.
+- [Full linear virtual pools grant access to their physical backing](../../docs/engine/reference/rendering.md#full-linear-virtual-pools-grant-access-to-their-physical-backing): a storage buffer binding in the first 3D scene exposes the lost access.
+- [Trace GPU-written mesh and compute arguments](../../docs/engine/reference/rendering.md#trace-gpu-written-mesh-and-compute-arguments).
+- [The renderer's update lock](../../docs/engine/reference/audio.md#the-renderers-update-lock-update_lock): this SDK moves the mutex used to protect voice updates.
 - Every RomFS `.zs` is a **dictionary** frame: the census's first run reported no BNSH under the whole dump because the reader had no
   `Pack/ZsDic.pack.zs` table. `shader_split` already supported such frames (Tears of the Kingdom); the census did not load the table.
 - `shader_map.tsv` names one shader source this dump has and Mario Kart World's does not: `Shader/ApplicationPackage.Nin_Ounce_NVN2.release.sarc.zs`
@@ -298,7 +298,7 @@ Run recipe:
 
 ```
 DM_GAME=0400486024DEC000 python engine/android/build.py --game 0400486024DEC000 --ndk <NDK 28.2> --out <W>/host --exe --lib
-DM_GAME=0400486024DEC000 python engine/android/tools/shader_vk.py <W>/shader/pkg <W>/android/shaders_world.dmsv \
+DM_GAME=0400486024DEC000 python porttools/android/shader_vk.py <W>/shader/pkg <W>/android/shaders_world.dmsv \
     --keys "$(cat <W>/android/keys_world.txt)" --capture <W>/android/captured_shaders
 adb push <W>/host/dmhost <W>/android/shaders_world.dmsv /data/local/tmp/oot/
 adb shell 'cd /data/local/tmp/oot && DM_ROOT=$PWD DM_ROMFS=$PWD/RomFS DM_SAVE=$PWD/save DM_TEMP=$PWD/temp DM_VK_SHADERS=$PWD/shaders.dmsv \
@@ -407,7 +407,7 @@ Read `pass_00..02.ppm` luma and the `replay` line. Two branches:
   reached by any host-visible gate.
 - `crash_gate`'s `none == me` bug is still there; `DM_ABORT_CONT` is a deliberate park, not a substitute.
 - The three expensive pipelines are not cached between runs (174 KB cache, no effect).
-- `engine/games/0400C3F00006E000/README.md` has local edits that are not part of this work.
+- `games/0400C3F00006E000/README.md` has local edits that are not part of this work.
 
 ## Follow-up (2026-11-15): startup fixes and the native compiler
 
@@ -421,13 +421,13 @@ This section supersedes the earlier handoff's proposed causes and next probes.
   The guest matching branch is correct. Its poll factory (`main+0x21f1280`) reads availability through `main+0x21f3a10`.
   The probe at `main+0x21f3bd0` calls `nn::socket::EventFd(0, 0)` and closes the descriptor. ENETDOWN from the host disabled the engine.
   Local counters, read/write, poll/select and close now work; network sockets remain offline. See
-  [the service mechanism](../../../docs/engine/reference/services.md#local-eventfd-wakeup-descriptors-work-offline).
+  [the service mechanism](../../docs/engine/reference/services.md#local-eventfd-wakeup-descriptors-work-offline).
 - Passing that probe exposed `AUTIASP` failing at `sdk+0x16d40c` on a newly started fiber. Gates proved that signing and restore stack modifiers
   match. An independent tablet probe showed different APIA signatures on two pthreads, with identical APIB signatures.
   [Bionic resets APIAKey at pthread startup](https://android.googlesource.com/platform/bionic/+/master/libc/bionic/pthread_create.cpp).
   Android-only SDK cuts pair both initial `PACIA` instructions with `PACIB` and `AUTIASP` with `AUTIBSP`. Subsequent SDK fiber switches already
   use the shared B-key; PACGA integrity and expected-continuation checks remain intact. See
-  [the thread mechanism](../../../docs/engine/reference/threads.md#initial-fiber-frames-on-android-pthreads).
+  [the thread mechanism](../../docs/engine/reference/threads.md#initial-fiber-frames-on-android-pthreads).
 - With both fixes, the run creates the gRPC dispatcher, timer and executor threads and reaches AV1 decoding without parking them.
 
 ### Corrected: captured compute execution geometry
@@ -525,7 +525,7 @@ The source is [Microsoft's tagged v3.6.1 archive](https://github.com/microsoft/m
 Build `src/static.c` with NDK arm64 clang, `-shared -fPIC -O2 -DNDEBUG -DMI_DEBUG=0 -DMI_SHARED_LIB -DMI_SHARED_LIB_EXPORT
 -DMI_MALLOC_OVERRIDE -ftls-model=initial-exec`, the source's `include` directory, `-pthread -ldl`.
 Only the cold standalone probe uses `LD_PRELOAD=/data/local/tmp/oot/diag-20261115/libmimalloc.so`.
-See [the general mechanism](../../../docs/engine/reference/shaders.md#native-compiler-exceeds-the-allocator-mapping-budget).
+See [the general mechanism](../../docs/engine/reference/shaders.md#native-compiler-exceeds-the-allocator-mapping-budget).
 
 ### Fixed: physical wave64 was being treated as a 32-lane warp
 
@@ -540,7 +540,7 @@ path. The rebuilt translator and chain stamp are `05ce0731d5b8`; the host logs p
 `probes/make_warp32_proof.py` plus `probes/vk_warp32.c` pass **eleven GPU checks**, tested with both `64x1x1` and the game's `32x2x1`
 workgroups. Lane IDs, LDSM, MOVM, MATCH, REDUX and all 128 HMMA result words match CPU references. Five safe legacy controls reproduce
 upper-warp errors. Legacy HMMA is never dispatched because its scratch accesses can exceed their array. All six default-wave32 fixtures
-remain byte-identical between the old and rebuilt translators. See [the general mechanism](../../../docs/engine/reference/shaders.md#logical-nvidia-warps-on-wider-vulkan-subgroups).
+remain byte-identical between the old and rebuilt translators. See [the general mechanism](../../docs/engine/reference/shaders.md#logical-nvidia-warps-on-wider-vulkan-subgroups).
 
 The complete bundle rebuild produces **2,398 shaders / 170.2 MB**. Exactly 195 modules change; reflection, keys, stages and flags are
 identical for every entry. Runtime-captured modules independently pass SPIR-V validation. The same eight opcode-243 and three reflection
@@ -615,7 +615,7 @@ destination and side effects. This restores all 46 matrix operations and their l
 An additional GPU regression using only HMMA's second result then failed all 64 outputs: AST cleanup had removed the call assignment
 because its returned value was unused. Moving a call into a later expression could also read an out parameter before the call wrote it.
 AST optimization now retains call assignments in order, preserving out-parameter and memory effects. This fixes the relevant passes;
-it does not disable optimization or force debug-mode shaders. See [the general mechanism](../../../docs/engine/reference/shaders.md#dead-matrix-results-detach-live-inputs-or-erase-output-calls).
+it does not disable optimization or force debug-mode shaders. See [the general mechanism](../../docs/engine/reference/shaders.md#dead-matrix-results-detach-live-inputs-or-erase-output-calls).
 
 The synthetic GPU proof now passes **15 cases**, including either matrix result alone, out-parameter-first reads, and varied lane
 fragments/accumulators against an independent exact CPU matrix product. The unsafe pre-fix undefined-scratch cases were checked by
@@ -636,7 +636,7 @@ Creation now includes storage permission for supported uncompressed single-sampl
 images. Restricted format lists retain extended usage when storage is available only through the twin. A storage view without the
 required parent usage is rejected. Three GPU cases using the renderer's actual policy verify all 192 pixels after UNORM and sRGB
 storage writes, including the restricted-list case. The real game now uses `0x1f`; corruption remains, so this is a validity fix rather
-than a claimed complete explanation. See [the general mechanism](../../../docs/engine/reference/rendering.md#storage-views-require-image-creation-usage).
+than a claimed complete explanation. See [the general mechanism](../../docs/engine/reference/rendering.md#storage-views-require-image-creation-usage).
 
 ### Current result and next investigation
 
@@ -728,7 +728,7 @@ Host elapsed time is not movie time: the roughly 400 ms GPU frames make this sho
 
 `DM_CV_PIXELS=1` now traces decoder delivery and client NV12 readback. `DM_CV_DUMP=1` optionally saves sampled
 pictures and each decoder's first packet under `DM_ROOT`. Both are opt-in diagnostics, with no change to normal
-decode behavior. See [the general tracing procedure](../../../docs/engine/reference/movies.md#av1-movies-through-sdk-22s-decoder).
+decode behavior. See [the general tracing procedure](../../docs/engine/reference/movies.md#av1-movies-through-sdk-22s-decoder).
 
 Independent checks on the longer run:
 
@@ -768,7 +768,7 @@ there is no observed decoder or NV12 upload bug to patch in these samples.
 ### Implemented and checked
 
 The Android build now applies bounded vector HMMA gathers to the recognized translator helper. This is the narrow
-BananaNative-derived lowering described in [the general mechanism](../../../docs/engine/reference/shaders.md#vector-hmma-gathers-with-bounded-tile-reuse),
+BananaNative-derived lowering described in [the general mechanism](../../docs/engine/reference/shaders.md#vector-hmma-gathers-with-bounded-tile-reuse),
 with its MIT notice retained. Other upstream global-memory/SSA transformations are not imported. The pass preserves the original
 FMA sequence and half rounding, tracks fragment changes and retains at most two converted tiles between calls.
 
@@ -841,7 +841,7 @@ The sampled view correctly maps `(ONE, ONE, ONE, R)`. The following blur masks w
 
 Capturing the actual glyph SSBO and uniform inputs, then replaying the real vertex arithmetic as compute, shows that all
 twelve vertices of each of the seven visible glyph instances have identical Y before the fix. Their X coordinates vary.
-After the shared [guarded scoreboard correction](../../../docs/engine/reference/shaders.md#guarded-deferred-writes-overwrite-newer-register-values),
+After the shared [guarded scoreboard correction](../../docs/engine/reference/shaders.md#guarded-deferred-writes-overwrite-newer-register-values),
 the same captured inputs produce positive glyph height and varying UV Y. Both glyph shaders retain identical reflection records.
 A focused renderer run with only these two shader overrides restores readable **New Game** and **Options / ZELDA NOTES Setting**.
 That focused run skips the eleven movie-network dispatches to reach the UI quickly; it establishes the glyph fix, not normal movie performance.
@@ -969,7 +969,7 @@ scalar/default/midpoint matrix traces are identical but entirely zero; the compl
 entirely zero. Scalar and midpoint `e6be` trace pipeline creation fails with native `std::bad_alloc`; no numerical
 comparison is claimed for those variants. All-zero traces are inconclusive even where both versions execute.
 
-The [reserved global-memory descriptor defect](../../../docs/engine/reference/shaders.md#android-reserved-global-memory-descriptors-bind-zero-buffers)
+The [reserved global-memory descriptor defect](../../docs/engine/reference/shaders.md#android-reserved-global-memory-descriptors-bind-zero-buffers)
 explains the missing raw stores. This qualifies earlier movie and timing results: source decoding, GPU movie
 planes, readable menu pixels and navigation were verified, but faithful neural feature propagation was not.
 
@@ -998,7 +998,7 @@ Artifacts remain under external `bringup-20261115/hmma-shuffle/`: `report.json` 
 
 ### Reserved bindings and device addresses corrected
 
-The shared [Android global-memory correction](../../../docs/engine/reference/shaders.md#android-reserved-global-memory-descriptors-bind-zero-buffers)
+The shared [Android global-memory correction](../../docs/engine/reference/shaders.md#android-reserved-global-memory-descriptors-bind-zero-buffers)
 implements the translator's reserved pool map and write log, Vulkan device addresses and visibility of indirect writes.
 There is no game-specific exception or compute skip. The first implementation conservatively waits after each operation
 with indirect stores, before later replay operations can read guest data. It does not predict future write pools.
@@ -1107,7 +1107,7 @@ Independent sampled convolution checks stay close through the downsampling stage
 the 64-channel 3x3 convolution `0a56002cdc7e1fce` (sequence 6). The original scalar helper's first-warp operand trace identifies
 calls **68/69**: their B tiles contain kernel tap 8, input channels **48–63**, where **32–47** are required. The next two calls
 consume 48–63 again. A operands, the other B tiles and accumulator chaining agree with the expected tensor layout.
-The [general finding](../../../docs/engine/reference/shaders.md#expression-propagation-delays-mutable-reads-past-overwrites)
+The [general finding](../../docs/engine/reference/shaders.md#expression-propagation-delays-mutable-reads-past-overwrites)
 describes the delayed shared load and the AST correction. No Triforce implementation was copied.
 
 On identical captured inputs, maximum sampled error against CPU float32 FMA/K16-half convolution falls from **1.20325** to
@@ -1140,7 +1140,7 @@ Full Mac/iOS game validation remains open. No changes in this follow-up are comm
 Artifacts remain in the external `bringup-20261115/neural-replay/` work folder: `capture/`, `replays/`, `proof/`, matrix traces,
 `conv-cpu-reference.json`, `yuv-cpu-reference.json`, `snapshot-fixed/` (CPU/device regressions), `shaders-fixed/`, `runtime/`,
 `prewarm-fixed/`, `fixed-game/`, `fixed-frame350.png`, `timing-report/`, and exact command/exit records. The capture/replay and CPU-reference
-instructions are in [probes/README.md](../../../probes/README.md#bounded-android-vulkan-proofs).
+instructions are in [probes/README.md](../../probes/README.md#bounded-android-vulkan-proofs).
 
 ## Follow-up (2026-11-16): Adreno isolation and zero-copy write logs
 
@@ -1169,7 +1169,7 @@ also mean the two savings are not strictly additive. The captured-entry speciali
 
 ### Selected production optimization
 
-The [general mechanism](../../../docs/engine/reference/shaders.md#raw-write-logs-track-pages-the-zero-copy-backend-does-not-consume)
+The [general mechanism](../../docs/engine/reference/shaders.md#raw-write-logs-track-pages-the-zero-copy-backend-does-not-consume)
 now suppresses logging only for actual coherent zero-copy destinations. Copied pools retain page publication and the
 same conservative overflow behavior; the host still waits after raw writers. No matrix rounding, tensor layout,
 dispatch or game-code behavior is changed.
@@ -1249,7 +1249,7 @@ captured inputs as the explanation. The remaining instrumentation/compiler-conte
 
 ### A generic lookup cache improves the ordinary game
 
-The [general mechanism](../../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again)
+The [general mechanism](../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again)
 uses an invocation-private last index and checks both pool bounds before reusing it. Misses retain the full search;
 the final range check, relocation, page-log policy and neural arithmetic remain. Production eligibility follows
 recognized mixed raw-read/write structure, with no game or shader-key branch.
@@ -1382,7 +1382,7 @@ Documentation checks retain the same three existing failures: a missing game not
 and unrelated broken links. None names a new link from this experiment.
 No Mac/iOS or broader gameplay validation is claimed.
 
-Reproduction tools and numerical checks are in [probes/README.md](../../../probes/README.md#native-cooperative-convolution-experiment).
+Reproduction tools and numerical checks are in [probes/README.md](../../probes/README.md#native-cooperative-convolution-experiment).
 Artifacts are external under `bringup-20261116/cooperative-matrix/`: `report.json`, `commands.json`, `grid-commands.json`,
 the original and native diagnostic bundle hashes, source snapshots, exact captured tensors, synthetic proofs, replay outputs,
 full-game/baseline logs, `frame350.png`, the isolated host and exact run commands. Chain `cf82d6110b10` is unchanged.
@@ -1392,7 +1392,7 @@ Changes remain uncommitted.
 
 ### Both numerical effects are measured; the native kernel remains diagnostic
 
-The [native arithmetic finding](../../../docs/engine/reference/shaders.md#native-f16-cooperative-matrices-round-products-and-additions-separately)
+The [native arithmetic finding](../../docs/engine/reference/shaders.md#native-f16-cooperative-matrices-round-products-and-additions-separately)
 now explains this experiment's fractional behavior. Separate scalar, native and half-packing GPU probes identify
 per-product/per-add half rounding and toward-zero final packing. The resulting CPU model matches all sampled native
 values exactly in both original `e6be` captures, the fractional fixture and a fresh game capture.
@@ -1404,7 +1404,7 @@ The production translator therefore keeps its existing lowering.
 All comparisons use the same first real capture, `120x1x1` workgroups, sixteen warmups and twenty-four GPU samples.
 Owned-buffer fixtures assign only the replay's own allocation addresses and preserve whole-tensor bounds checks.
 Every variant produces identical output; every byte outside the output tensor stays unchanged, and the log stays empty.
-The [general finding](../../../docs/engine/reference/shaders.md#inactive-multi-probe-atomic-logging-slows-a-cooperative-kernel)
+The [general finding](../../docs/engine/reference/shaders.md#inactive-multi-probe-atomic-logging-slows-a-cooperative-kernel)
 records the compiler-context limitation and why copied-pool logging must remain intact.
 
 | Controlled variant | Median GPU time |
@@ -1455,14 +1455,14 @@ Mac builds for OOT, Mario Kart World, Bananza, Raiders or Fortune's Weave. Exist
 
 Artifacts are external under `bringup-20261116/cooperative-followup/`: `report.json`, `commands.json`, arithmetic
 models, owned-buffer comparisons, exact source and runner snapshots, the diagnostic bundle, `game-fast/` capture/logs,
-and `frame350.png`. [Probe instructions](../../../probes/README.md#native-cooperative-convolution-experiment)
+and `frame350.png`. [Probe instructions](../../probes/README.md#native-cooperative-convolution-experiment)
 cover the new arithmetic and owned-allocation modes. Chain `cf82d6110b10` is unchanged. Changes remain uncommitted.
 
 ## Follow-up (2026-11-17): cooperative-only log specialization
 
 ### Runtime selection now preserves copied-pool tracking
 
-The runtime implementation of the [inactive logging finding](../../../docs/engine/reference/shaders.md#inactive-multi-probe-atomic-logging-slows-a-cooperative-kernel)
+The runtime implementation of the [inactive logging finding](../../docs/engine/reference/shaders.md#inactive-multi-probe-atomic-logging-slows-a-cooperative-kernel)
 keeps a separate log-free module and pipeline for cooperative compute programs. It selects that module only when the
 complete current map contains coherent allocations. Copied pools retain the original module, including overflow handling;
 the completion wait remains in both paths. Pool generation changes invalidate the decision. The transform refuses
@@ -2668,7 +2668,7 @@ After end-of-stream the SDK requests `prepo:u` and aborts with result
 `0xe15` at `sdk+0x5ab400`. The stack reaches
 `PlayReportImpl::Send(Uid const&)` through the game call at
 `main+0x379164c`. The caller waits on the returned context before
-continuing. See [offline play report sends](../../../docs/engine/reference/services.md#offline-play-report-sends-need-a-completed-async-context)
+continuing. See [offline play report sends](../../docs/engine/reference/services.md#offline-play-report-sends-need-a-completed-async-context)
 for the host fix.
 
 The logs, frame captures, mode comparison, bundles and replay commands are
@@ -2685,7 +2685,7 @@ binding. A second replay in `gameplay-buffer-trace-fast/` identifies
 compute shader `f8965bffbdf51d78`, descriptor binding 5, storage slot 8
 and a 583,200-byte range inside the 305 MiB physical pool (flags `0x18c`).
 The game maps that whole range through a GPU-accessible virtual pool.
-See [full linear virtual pools](../../../docs/engine/reference/rendering.md#full-linear-virtual-pools-grant-access-to-their-physical-backing)
+See [full linear virtual pools](../../docs/engine/reference/rendering.md#full-linear-virtual-pools-grant-access-to-their-physical-backing)
 for the host fix.
 
 The first replay logs 256 missing programs, the capture logger's limit,
@@ -2745,7 +2745,7 @@ The host announced a lock at `AudioRenderSystem+0x2d0`. Both
 `UpdateImpl` at `sdk+0x238530` and `SendCommandToDsp` at
 `sdk+0x238e70` pass `this+0x2d8` to the same PLT entry, which resolves
 to `SdkMutexType::Lock`. Mario Kart World's local SDK uses `+0x2d0`
-at the same calls. See [the renderer's update lock](../../../docs/engine/reference/audio.md#the-renderers-update-lock-update_lock)
+at the same calls. See [the renderer's update lock](../../docs/engine/reference/audio.md#the-renderers-update-lock-update_lock)
 for the SDK-derived selection.
 
 The startup smoke test and the combined replay both report
@@ -2772,7 +2772,7 @@ post-intro scene. Player movement and the first gameplay save remain
 unverified. The save directory still contains only `account.sav`.
 
 The replay then stops at `raw global-memory pool table capacity
-exceeded`. Vulkan now supports [a wider pool table and shader lookup](../../../docs/engine/reference/shaders.md#android-raw-global-memory-exceeds-4095-pool-ranges).
+exceeded`. Vulkan now supports [a wider pool table and shader lookup](../../docs/engine/reference/shaders.md#android-raw-global-memory-exceeds-4095-pool-ranges).
 
 The later replay captured 148 shader records and exposed 112 keys beyond
 the earlier missing-key lists. The translator produced 97 modules from
@@ -3240,7 +3240,7 @@ original failing mesh completed standalone but changed no depth pixels;
 the control changed 93,609. Both used real captured resources with zero
 Vulkan validation errors.
 
-The cause was [subgroup expression propagation](../../../docs/engine/reference/shaders.md#subgroup-expressions-move-into-divergent-consumers).
+The cause was [subgroup expression propagation](../../docs/engine/reference/shaders.md#subgroup-expressions-move-into-divergent-consumers).
 A bounded replay of the original body produces 108 incorrect primitive-index
 words out of 120, all out of range. Retaining subgroup operations at their
 original execution points gives all 120 independently calculated indices,
@@ -3257,7 +3257,7 @@ foliage pair. A full production Metal shader rebuild is still blocked by
 the pre-existing installed-versus-pinned Metal compiler version mismatch
 (32023.922 versus 32023.921); the compiler pins were retained.
 
-[Correct output-budget accounting](../../../docs/engine/reference/rendering.md#vulkan-mesh-output-accounting-excludes-primitive-indices)
+[Correct output-budget accounting](../../docs/engine/reference/rendering.md#vulkan-mesh-output-accounting-excludes-primitive-indices)
 admits four previously rejected mesh interfaces. Four other isolated foliage
 pairs have diagnostic packed interfaces retaining smooth, flat and
 no-perspective interpolation: `eed1add7c89f5d34/bc214ce5c4f88db8`,
@@ -3267,14 +3267,14 @@ no-perspective interpolation: `eed1add7c89f5d34/bc214ce5c4f88db8`,
 Two additional model interfaces still exceed the output limit.
 
 Android now records the ordinary
-[indirect mesh command](../../../docs/engine/reference/rendering.md#native-one-dimensional-indirect-mesh-records)
+[indirect mesh command](../../docs/engine/reference/rendering.md#native-one-dimensional-indirect-mesh-records)
 with its eight-byte `{count,first}` ABI. Four GPU checks pass under validation,
 including nonzero first and a record at the pool boundary. That initial
 correctness path waited for the GPU once per draw. The performance follow-up
 below replaces those argument readbacks while retaining count and first.
 
 Compiling the first packed foliage pipeline exposed a separate
-[512 KiB takeover-stack overflow](../../../docs/engine/reference/shaders.md#native-compiler-exhausts-the-host-takeover-stack).
+[512 KiB takeover-stack overflow](../../docs/engine/reference/shaders.md#native-compiler-exhausts-the-host-takeover-stack).
 The Android reserve is now 8 MiB with its guard retained. The larger stack
 then exposes the known native compiler allocator mapping limit. With a
 process-local pooling allocator, all four packed foliage pipelines compile
@@ -3292,7 +3292,7 @@ have no recovered source. These remaining 103 keys are explicitly open.
 The expanded picture shows pots, baskets and hanging objects previously
 absent from the room, but large surfaces and Link remain missing or dark.
 
-A separate [missing-fragment fix](../../../docs/engine/reference/rendering.md#missing-fragment-shaders-are-not-intentional-depth-only-programs)
+A separate [missing-fragment fix](../../docs/engine/reference/rendering.md#missing-fragment-shaders-are-not-intentional-depth-only-programs)
 prevents an absent translated fragment from becoming a depth-only draw. Its
 sensitive negative writes depth zero where the corrected replay retains the
 clear value one. Genuine depth-only draws and masked fragment rebinding still
@@ -3368,7 +3368,7 @@ The first CPU profile completes through 4800 with the same 2,852-entry
 zero in that interval. These are elapsed waits, including real GPU work,
 not a prediction of the time removable from the frame.
 
-The [GPU conversion and snapshot](../../../docs/engine/reference/rendering.md#native-one-dimensional-indirect-mesh-records)
+The [GPU conversion and snapshot](../../docs/engine/reference/rendering.md#native-one-dimensional-indirect-mesh-records)
 keep count and first on the GPU without changing the bundle or direct modules.
 All 59 native task/mesh modules independently pass SPIR-V validation after
 the runtime transformation. Five portable parser/ABI controls pass.
@@ -3393,7 +3393,7 @@ synchronization. In the revised profile's 600 presents ending at 4800, the
 five reported sequence groups total 9.71 ms/frame of queried GPU time. These
 are whole-pass timings, not isolated costs of the first shader. The
 ordered-transition identity and query budget limits are
-documented in [the profiling mechanism](../../../docs/engine/reference/rendering.md#attribute-indirect-waits-and-gpu-passes-by-shader-identity).
+documented in [the profiling mechanism](../../docs/engine/reference/rendering.md#attribute-indirect-waits-and-gpu-passes-by-shader-identity).
 
 GPU zero-count states require native pipelines that CPU replay previously
 skipped. A first partial prewarm missed one and reproduced the known Scudo
@@ -3469,7 +3469,7 @@ The initial missing-shader batch contains 94 texture-pool reflection failures.
 These declare up to 1,048,576 textures and 4,096 samplers. A registry snapshot
 contains 18,123 distinct texture serials with about 9.62 GiB of declared storage;
 eagerly creating the entire pool would exceed available memory. The general
-[uniform-handle extraction](../../../docs/engine/reference/shaders.md#uniform-texture-pool-handles-exceed-the-descriptor-abi)
+[uniform-handle extraction](../../docs/engine/reference/shaders.md#uniform-texture-pool-handles-exceed-the-descriptor-abi)
 instead proves the selected descriptor expressions. Sixty-five of these 94
 modules qualify and independently validate. Twenty-eight require guarded
 storage-load recipes, and one uses an unsupported conversion. Rejection is
@@ -3610,8 +3610,8 @@ It reports no completed dedicated-free backlog. Memory remains tight.
 
 Two shared renderer defects are now attributed and corrected:
 
-- [Compressed block attachment views](../../../docs/engine/reference/rendering.md#compressed-block-views-as-vulkan-attachments): retain the game's integer view and the corresponding image usage and block-sized render area. Eight BC4/BC5 GPU checks verify exact blocks and decoded colors across odd extents, mips and an array layer. Disabling only reinterpretation fails all eight. The real-game validation count falls from ten to three errors.
-- [Array varying types](../../../docs/engine/reference/shaders.md#array-varyings-need-matching-spir-v-interface-types): a fragment array and separate vertex vectors need the same interface representation. Merely padding missing locations removes validation errors but fails an alpha comparison. The accepted conversion preserves indexing in a private array and exposes individual varyings. Seven GPU checks pass exact color/alpha with zero API errors.
+- [Compressed block attachment views](../../docs/engine/reference/rendering.md#compressed-block-views-as-vulkan-attachments): retain the game's integer view and the corresponding image usage and block-sized render area. Eight BC4/BC5 GPU checks verify exact blocks and decoded colors across odd extents, mips and an array layer. Disabling only reinterpretation fails all eight. The real-game validation count falls from ten to three errors.
+- [Array varying types](../../docs/engine/reference/shaders.md#array-varyings-need-matching-spir-v-interface-types): a fragment array and separate vertex vectors need the same interface representation. Merely padding missing locations removes validation errors but fails an alpha comparison. The accepted conversion preserves indexing in a private array and exposes individual varyings. Seven GPU checks pass exact color/alpha with zero API errors.
 
 With both corrections, `interface-validation` reports zero API errors up to
 its memory guard during scene loading, then exits cleanly. It does not reach
@@ -3673,7 +3673,7 @@ The two depth owners have missing color mesh partners:
 `d98076e4148db34f` pairs with `fed302d791a4ba43` / `0fb4823639295a2d`, and
 `eebdb9347d09b344` with `604134a5262ff670` / `bff828d56948fe9c`.
 Both mesh translations failed on opcode `0x243`. The shared
-[F2IP correction](../../../docs/engine/reference/shaders.md#ampere-unsigned-byte-f2ip-conversion-is-missing)
+[F2IP correction](../../docs/engine/reference/shaders.md#ampere-unsigned-byte-f2ip-conversion-is-missing)
 accepts only independently established unsigned-byte conversion forms.
 Both meshes now translate and independently validate.
 
@@ -3804,7 +3804,7 @@ depth-test workaround was added. Exact results are in external
 ## Follow-up 2026-11-21: indirect preparation batching
 
 **Current: experimental, off by default.** The Triforce v0.6.0 review led to
-the general [bounded argument-preparation candidate](../../../docs/engine/reference/rendering.md#batch-native-indirect-mesh-argument-preparation).
+the general [bounded argument-preparation candidate](../../docs/engine/reference/rendering.md#batch-native-indirect-mesh-argument-preparation).
 No Triforce code was copied. The existing material bundle, shader chain and
 shadow quality are unchanged. Enable the candidate with
 `DM_VK_MESH_INDIRECT_BATCH=1`; zero retains one preparation run per draw.
@@ -3895,7 +3895,7 @@ unavailable. No commit or cross-game gameplay pass is claimed.
 
 **Current: experimental occlusion, off by default; memory policy remains in a
 private derived profile.** The general
-[completed-query implementation](../../../docs/engine/reference/rendering.md#completed-vulkan-occlusion-results-retain-queue-and-report-lifetimes)
+[completed-query implementation](../../docs/engine/reference/rendering.md#completed-vulkan-occlusion-results-retain-queue-and-report-lifetimes)
 uses precise samples-passed results while preserving cumulative reset/report
 prefixes and conservative unknown results for unsupported work. No game shader,
 shadow-quality setting or additional skip was changed. Native indirect scratch
@@ -4155,7 +4155,7 @@ The source/output hashes and exact calculation are in external
 ## Follow-up 2026-11-21: native foliage exports
 
 **Current: native geometry and UV/layer exports match; foliage streaks remain
-open.** The [output-store observer](../../../docs/engine/reference/shaders.md#observing-native-mesh-exports-without-reading-output-variables)
+open.** The [output-store observer](../../docs/engine/reference/shaders.md#observing-native-mesh-exports-without-reading-output-variables)
 checks the exact accepted depth mesh `d98076e4148db34f` and packed color mesh
 `fed302d791a4ba43` from the private 2,888-entry `face-details-materials.dmsv`.
 No production renderer or game bundle changes are introduced by this check.
@@ -4200,7 +4200,7 @@ and the frozen standalone replay are external in `foliage-native-20261121/`.
 The accepted private bundle, normal package and experimental feature settings
 remain unchanged. These diagnostics provide no new FPS measurement.
 
-Found on this game: [native mesh output observation](../../../docs/engine/reference/shaders.md#observing-native-mesh-exports-without-reading-output-variables).
+Found on this game: [native mesh output observation](../../docs/engine/reference/shaders.md#observing-native-mesh-exports-without-reading-output-variables).
 
 ## Follow-up 2026-11-21: leaf cutout and streak depth
 
@@ -6250,7 +6250,7 @@ per-group evidence in `nxhost-oot-foliage-frustum.json`.
 
 ## Hexagon NPU reconstruction experiment (2026-12-18)
 
-The [cross-game upscaling pipeline](../../../docs/UPSCALING_PIPELINE.md) uses this experiment as its reference for Switch and Switch 2 discovery, compatibility, backend selection and validation.
+The [cross-game upscaling pipeline](../../docs/UPSCALING_PIPELINE.md) uses this experiment as its reference for Switch and Switch 2 discovery, compatibility, backend selection and validation.
 
 The Legion Y700 TB323FU (SM8850P, Adreno 840, Hexagon V81, Android 16)
 ran a standalone Vulkan and QNN/HTP reconstruction probe using the
@@ -6675,7 +6675,7 @@ Of these, 184 adjacent calls reuse the same base with offsets within
 24 bytes. A previous range often covers those addresses, although the
 runtime must always check both bounds.
 
-The existing [raw pool lookup cache](../../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again)
+The existing [raw pool lookup cache](../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again)
 can recognize this exact read-only wide helper. The cache-only
 variants are built from the loader-prepared original modules with
 `cache_lookup(map_binding=3, require_mixed=False, map_log2=13)`.
@@ -7588,7 +7588,7 @@ The typed overlay generator can reproduce the artifact from the extracted
 scene directory. From `nxnative` run:
 
 ```sh
-python3 engine/android/tools/foliage_quality.py \
+python3 devtools/foliage_quality.py \
   --source-root "$ROMFS/Foliage/ResFoliageScene" \
   --output-root "$WORK/foliage-reduced" \
   --scene KokiriForest_Child --quality reduced > "$WORK/foliage-reduced.json"
@@ -8005,7 +8005,7 @@ table, but glslang compiled each 64-bit compare with short-circuit
 branches, and the recognizer accepted a straight-line search only. It
 now accepts a closed branching search, and the bundle build applies it
 to native mesh programs. See
-[the general finding](../../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again).
+[the general finding](../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again).
 
 | Same night, same clone of the seed save, same settings | Original bundle | Cached mesh modules |
 | --- | ---: | ---: |
@@ -8029,7 +8029,7 @@ The first run with only the bundle swapped aborted at the outdoor load:
 variant line of `73dc0b90c4082e43`, Vulkan allocation peak 5760 MiB.
 A changed mesh module misses the pipeline cache and compiles cold in
 the game, which is the
-[allocator mapping limit](../../../docs/engine/reference/shaders.md#native-compiler-exceeds-the-allocator-mapping-budget)
+[allocator mapping limit](../../docs/engine/reference/shaders.md#native-compiler-exceeds-the-allocator-mapping-budget)
 already recorded above. The eight pipelines the checkpoint records were
 compiled outside the game (`vknvn2_replay --prewarm-recorded` linked
 against the installed app's host objects, mimalloc v3.6.1 preloaded,
@@ -8056,7 +8056,7 @@ block, through 69 different base pointers. The bundle has 20 pixel and
 16 vertex shaders with a pool map, all with the translator's
 straight-line read-only helper. The bundle build now caches them with
 the same rule as the mesh programs. See
-[the general finding](../../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again).
+[the general finding](../../docs/engine/reference/shaders.md#repeated-raw-pointer-accesses-search-every-pool-again).
 
 | Same night, clones of the seed save, pass timing on | Mesh modules cached | Vertex and pixel modules cached too |
 | --- | ---: | ---: |

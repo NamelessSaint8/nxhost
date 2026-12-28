@@ -3,7 +3,7 @@
 #   RomFS/         the game's files (the packed version's merged RomFS)
 #   aoc/           the player's DLC, as <index>.img files or <index>/ folders
 #   program-romfs/ sibling programs' RomFS images, named <program index>.img
-#   shaders.dmsv   the Vulkan shaders (engine/android/tools/shader_vk.py)
+#   shaders.dmsv   the Vulkan shaders (porttools/android/shader_vk.py)
 #   guest-vulkan-shaders/ optional replacement modules for the direct Vulkan debug host
 #   vk_pipeline_seed.ppe   optional first-use pipeline states for this main build and shader bundle
 #   env.txt        host switches: the game language, the DLC folder, the profile's env rows

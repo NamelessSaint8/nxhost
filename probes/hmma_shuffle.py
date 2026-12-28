@@ -14,10 +14,10 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / 'engine/android/tools'))
+sys.path.insert(0, str(ROOT / 'porttools/android'))
 import hmma_spv
 
-CROSS = ROOT / 'engine/gfx/tools/spirv_cross_bin/spirv-cross'
+CROSS = ROOT / 'porttools/shaders/spirv_cross_bin/spirv-cross'
 
 ROUND_HALF = '''
 float dm_round_half(float value) {

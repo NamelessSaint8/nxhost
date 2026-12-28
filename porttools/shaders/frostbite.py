@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Frostbite's game data on the Switch (EA SPORTS FC 27, Frostbite 2025.1.2): the superbundle tables (.toc), the bundle manifests and the compressed data in the cas files, and the
-NVN shaders of its CompiledBytecode resources. Used by shader_split.py (frostbite_jobs, frostbite_shaders) and engine/games/profile_guess.py (is_frostbite).
+NVN shaders of its CompiledBytecode resources. Used by shader_split.py (frostbite_jobs, frostbite_shaders) and games/profile_guess.py (is_frostbite).
 
 The RomFS holds Data/ (the base data) and Patch/ (the update's), each with NX/<superbundle>.toc files and NX/superbundlelayout/<install chunk>/cas_NN.cas files, and Data/layout.toc,
 whose installManifest names the install chunks. Every .toc starts with the magic 00 D1 CE 01, a signature and padding; its body is at +0x22c. Data/initfs_NX is encrypted (the game decrypts
@@ -22,7 +22,7 @@ it); nothing here needs it.
   each}, one list {u16 count, 8 bytes each}, then {u32 code offset, u32 code length, u32 control offset, u32 control length, u64 GPU code bits}, offsets from the record. The code area and
   control section are NVN's own (compiled offline); 10,401 of them in FC 27 1.8d.310c, 7,084 graphics and 3,317 compute."""
 import os, struct, sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from romfs import os, open, mmap
 
 TOC_MAGIC, TOC_BODY = bytes.fromhex('00d1ce01'), 0x22c

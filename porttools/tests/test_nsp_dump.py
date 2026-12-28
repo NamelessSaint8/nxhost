@@ -8,15 +8,15 @@ import tempfile
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'porttools'))
 import romfs_image
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
 if spec is None or spec.loader is None: raise ImportError('porttools/build_ipa_from_nsp.py')
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
 pack_dump = nsp.pack_dump
 
-TID = 0x040074A01BF12000   # a game with a profile in engine/games, whose registered version is an update
+TID = 0x040074A01BF12000   # a game with a profile in games, whose registered version is an update
 VER = 458752
 
 

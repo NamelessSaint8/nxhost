@@ -6,7 +6,7 @@ its pixel stage at slot 4 would come out as a hull stage. Needs no game files an
 import os, struct, sys, unittest
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[1] / 'tools'
+TOOLS = Path(__file__).resolve().parents[3] / 'porttools/shaders'
 os.environ.setdefault('DM_GAME', '0100152000022000')   # shader_split reads a profile at import; the BNSH reader uses none of its rules
 sys.path.insert(0, str(TOOLS))
 import shader_split as S  # noqa: E402

@@ -5,21 +5,21 @@ Update 1.9.589692 (v589824) over the supplied base game, SDK 4.4.0, Ubisoft's Sn
 ## Memory
 
 - `nninitStartup` sets a 100 MB heap. The NPDM declares 16 MB of system resource, and Snowdrop commits its pages through virtual address memory. The profile keeps the 5 GB guest block, with a 4.375 GB alias region and 256 MB stack region.
-- **Resolved: startup null write at `main+0xea25b8`.** [Separate virtual ranges in Snowdrop's page allocator](../../../docs/engine/reference/memory.md#separate-virtual-ranges-in-snowdrops-page-allocator). The allocator constructor (`+0xea217c`) reserves three adjacent 4 GB ranges and does not check reservation failure. The profile's build-gated platform cuts reduce the combined reservation to 3 GB: 2 GB for large allocations, 512 MB for 512 KB pages and 512 MB for 64 KB pages. The constructor's size fields, both combined-size uses and the large allocator's independent maximum page count (`+0xea21f4`, 32768 pages) change together. Its fixed 1 MB large-allocation metadata reserve remains sufficient. The reserve wrapper (`+0xf59fc8`) discards incoming x1/x2, allowing the large-size field override before the call.
-- **Resolved: SDK virtual-range overhead.** [The SDK's address-region node area](../../../docs/engine/reference/memory.md#the-sdks-address-region-node-area) and [large-region alignment](../../../docs/engine/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more). SDK build `9de92bad67c4150268943ab4843ace65` has the older VammManager constructor (`sdk+0x93dd8`): a full 1 GB node area, with its limit at `+0x93dfc` and occupied length at `+0x93e8c`. Both become 64 MB; the large-region alignment at `+0x93fe0` becomes 32 MB. These are platform-limit cuts in `sdk_patches.py`.
+- **Resolved: startup null write at `main+0xea25b8`.** [Separate virtual ranges in Snowdrop's page allocator](../../docs/engine/reference/memory.md#separate-virtual-ranges-in-snowdrops-page-allocator). The allocator constructor (`+0xea217c`) reserves three adjacent 4 GB ranges and does not check reservation failure. The profile's build-gated platform cuts reduce the combined reservation to 3 GB: 2 GB for large allocations, 512 MB for 512 KB pages and 512 MB for 64 KB pages. The constructor's size fields, both combined-size uses and the large allocator's independent maximum page count (`+0xea21f4`, 32768 pages) change together. Its fixed 1 MB large-allocation metadata reserve remains sufficient. The reserve wrapper (`+0xf59fc8`) discards incoming x1/x2, allowing the large-size field override before the call.
+- **Resolved: SDK virtual-range overhead.** [The SDK's address-region node area](../../docs/engine/reference/memory.md#the-sdks-address-region-node-area) and [large-region alignment](../../docs/engine/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more). SDK build `9de92bad67c4150268943ab4843ace65` has the older VammManager constructor (`sdk+0x93dd8`): a full 1 GB node area, with its limit at `+0x93dfc` and occupied length at `+0x93e8c`. Both become 64 MB; the large-region alignment at `+0x93fe0` becomes 32 MB. These are platform-limit cuts in `sdk_patches.py`.
 - **Open:** later pool capacity and the original slab-growth fallbacks need sustained gameplay validation.
 
 ## Files and shaders
 
 - The merged RomFS contains 4,004 files, about 2.82 GB, under `moria/sdf` and `moria/sdfconfig`. Shader objects are in Snowdrop's BERG data slices.
-- **Resolved: no shaders found.** [Shader records in Snowdrop SDF data slices](../../../docs/engine/reference/shaders.md#shader-records-in-snowdrop-sdf-data-slices). This game uses the zlib record codec; 151 cache records are themselves wrapped in SDF zstd chunks. The section layout matches Sparks of Hope's zstd records. The nested records add 151 stages, including the two fragment programs first missed at the language screen. The controls are 0x838 bytes, and compute code has no code-area header.
+- **Resolved: no shaders found.** [Shader records in Snowdrop SDF data slices](../../docs/engine/reference/shaders.md#shader-records-in-snowdrop-sdf-data-slices). This game uses the zlib record codec; 151 cache records are themselves wrapped in SDF zstd chunks. The section layout matches Sparks of Hope's zstd records. The nested records add 151 stages, including the two fragment programs first missed at the language screen. The controls are 0x838 bytes, and compute code has no code-area header.
 - The supplied update and DLC union has 11,625 stages: 10,637 vertex, 734 fragment and 254 compute. Vertex programs use the single-stage cover pairing.
-- **Resolved: empty runtime capture stopped packing.** [A GLSL language preamble is not a complete shader](../../../docs/engine/reference/shaders.md#a-glsl-language-preamble-is-not-a-complete-shader). The only `#version` string is a 646-byte header with type macros and no entry point. The initial 30-second run reached its frame loop without calling GLSLC.
-- **Resolved: GLSLC rewrite assertion at `subsdk0+0x7340b8`.** [Index copied before the bounds check](../../../docs/engine/reference/rewriter.md#index-copied-before-the-bounds-check). The copy is 71 instructions before the dispatch, across two switches preserving the index and checked register.
+- **Resolved: empty runtime capture stopped packing.** [A GLSL language preamble is not a complete shader](../../docs/engine/reference/shaders.md#a-glsl-language-preamble-is-not-a-complete-shader). The only `#version` string is a 646-byte header with type macros and no entry point. The initial 30-second run reached its frame loop without calling GLSLC.
+- **Resolved: GLSLC rewrite assertion at `subsdk0+0x7340b8`.** [Index copied before the bounds check](../../docs/engine/reference/rewriter.md#index-copied-before-the-bounds-check). The copy is 71 instructions before the dispatch, across two switches preserving the index and checked register.
 
 ## Mac testing
 
-- **Resolved: first-level pipeline compiler abort.** [An unwritten secondary blend source](../../../docs/engine/reference/rendering.md#an-unwritten-secondary-blend-source). Fragment `fd260ce50f4a5625` writes only colour 0, while the draw uses SRC_ALPHA / SRC1_ALPHA for RGB and ZERO / SRC1_ALPHA for alpha. Metal 4's blend specialization crashed in the compiler service; the MTLDevice path reported the missing secondary output. The host folds factors for an absent secondary source to its zero choice. Matching the original GPU's missing-output value remains open in the reference entry.
+- **Resolved: first-level pipeline compiler abort.** [An unwritten secondary blend source](../../docs/engine/reference/rendering.md#an-unwritten-secondary-blend-source). Fragment `fd260ce50f4a5625` writes only colour 0, while the draw uses SRC_ALPHA / SRC1_ALPHA for RGB and ZERO / SRC1_ALPHA for alpha. Metal 4's blend specialization crashed in the compiler service; the MTLDevice path reported the missing secondary output. The host folds factors for an absent secondary source to its zero choice. Matching the original GPU's missing-output value remains open in the reference entry.
 
 Game files, logs, saves and binary analysis stay beside the NSPs in `010067300059A000_build` and `010067300059A000-work`. The build script's Mac command supplies the merged RomFS image, all four DLC roots and the shader cache. Use a fresh `DM_CTL` file for each run.
 
@@ -33,7 +33,7 @@ The NSP script produces the unsigned `MarioRabbidsKingdomBattle.ipa` (about 5 GB
 
 ## Build for Android
 
-Put the base XCI and update NSP `v589824` (1.9.589692) in one folder. The Android build uses the main executable with build ID `3b39e0c06b8841f1baf0ea4d54286bfe`. The reference toolchain was macOS arm64, Android NDK r27c (`27.2.12479018`), and .NET SDK 10. [Repository setup](../../../README.md#setup-from-the-repository)
+Put the base XCI and update NSP `v589824` (1.9.589692) in one folder. The Android build uses the main executable with build ID `3b39e0c06b8841f1baf0ea4d54286bfe`. The reference toolchain was macOS arm64, Android NDK r27c (`27.2.12479018`), and .NET SDK 10. [Repository setup](../../README.md#setup-from-the-repository)
 
 ```sh
 game_dir="/absolute/path/to/Mario Rabbids Kingdom Battle"
@@ -53,7 +53,7 @@ The build produces `MarioRabbidsKingdomBattle.apk` and `MarioRabbidsKingdomBattl
 
 ### Install on microSD
 
-Run `adb shell sm list-volumes all` and confirm that both `private:<id>` and `public:<id>` for the card are mounted. Substitute their UUIDs below. If several devices are connected, add `-s <serial>` to each ADB command. Back up customized `settings.txt` before refreshing a previous install. [Shared Android storage procedure](../../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile)
+Run `adb shell sm list-volumes all` and confirm that both `private:<id>` and `public:<id>` for the card are mounted. Substitute their UUIDs below. If several devices are connected, add `-s <serial>` to each ADB command. Back up customized `settings.txt` before refreshing a previous install. [Shared Android storage procedure](../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile)
 
 ```sh
 adopted="<adopted UUID>"
@@ -114,19 +114,19 @@ The Lenovo Legion Y700 TB323FU ran Android 16 with an Adreno 840, Vulkan 1.4 dri
 
 Use `--seconds 45` to repeat the updated measurement. The dedicated 64 KiB texel scratch blocks reduced live Vulkan allocations in the warm scene from about 875 MiB in the first corrected build to 827 MiB in the updated release. The warm sample had no gaps above 50 ms. One fresh launch still had a 102 ms frame before the walk. Longer startup and load-time pacing remain open.
 
-The guest presents at 1920×1080, with the tested world rendered at 1600×900 before composition. The warning screens, language selector, opening cinematic, and dialogue render. The title screen and World 1-1 show surface detail, terrain colours, and shadows after the compute storage texel fix. The original albedo pass already showed the terrain textures. Lighting went wrong when the compute shaders wrote to dummy buffers. Shader `38c757aa0b2d5dea` writes 52 R32 float texels, and `6df283f716e87420` writes two RGBA32 float texels. Both storage views can start 32 bytes past a 64-byte Vulkan alignment boundary. [Compute storage texels with a smaller NVN alignment](../../../docs/engine/reference/rendering.md#compute-storage-texels-with-a-smaller-nvn-alignment)
+The guest presents at 1920×1080, with the tested world rendered at 1600×900 before composition. The warning screens, language selector, opening cinematic, and dialogue render. The title screen and World 1-1 show surface detail, terrain colours, and shadows after the compute storage texel fix. The original albedo pass already showed the terrain textures. Lighting went wrong when the compute shaders wrote to dummy buffers. Shader `38c757aa0b2d5dea` writes 52 R32 float texels, and `6df283f716e87420` writes two RGBA32 float texels. Both storage views can start 32 bytes past a 64-byte Vulkan alignment boundary. [Compute storage texels with a smaller NVN alignment](../../docs/engine/reference/rendering.md#compute-storage-texels-with-a-smaller-nvn-alignment)
 
 ## Found on this game
 
-- [Texture buffers accessed through wrapped 1D fetches on Vulkan](../../../docs/engine/reference/rendering.md#texture-buffers-accessed-through-wrapped-1d-fetches-on-vulkan).
-- [Compute storage texels with a smaller NVN alignment](../../../docs/engine/reference/rendering.md#compute-storage-texels-with-a-smaller-nvn-alignment).
-- [An unwritten secondary blend source](../../../docs/engine/reference/rendering.md#an-unwritten-secondary-blend-source).
-- [Index copied before the bounds check](../../../docs/engine/reference/rewriter.md#index-copied-before-the-bounds-check).
-- [Separate virtual ranges in Snowdrop's page allocator](../../../docs/engine/reference/memory.md#separate-virtual-ranges-in-snowdrops-page-allocator).
-- [The SDK's address-region node area](../../../docs/engine/reference/memory.md#the-sdks-address-region-node-area).
-- [1 GB alignment of regions of 1 GB and more](../../../docs/engine/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).
-- [Shader records in Snowdrop SDF data slices](../../../docs/engine/reference/shaders.md#shader-records-in-snowdrop-sdf-data-slices).
-- [A GLSL language preamble is not a complete shader](../../../docs/engine/reference/shaders.md#a-glsl-language-preamble-is-not-a-complete-shader).
+- [Texture buffers accessed through wrapped 1D fetches on Vulkan](../../docs/engine/reference/rendering.md#texture-buffers-accessed-through-wrapped-1d-fetches-on-vulkan).
+- [Compute storage texels with a smaller NVN alignment](../../docs/engine/reference/rendering.md#compute-storage-texels-with-a-smaller-nvn-alignment).
+- [An unwritten secondary blend source](../../docs/engine/reference/rendering.md#an-unwritten-secondary-blend-source).
+- [Index copied before the bounds check](../../docs/engine/reference/rewriter.md#index-copied-before-the-bounds-check).
+- [Separate virtual ranges in Snowdrop's page allocator](../../docs/engine/reference/memory.md#separate-virtual-ranges-in-snowdrops-page-allocator).
+- [The SDK's address-region node area](../../docs/engine/reference/memory.md#the-sdks-address-region-node-area).
+- [1 GB alignment of regions of 1 GB and more](../../docs/engine/reference/memory.md#1-gb-alignment-of-regions-of-1-gb-and-more).
+- [Shader records in Snowdrop SDF data slices](../../docs/engine/reference/shaders.md#shader-records-in-snowdrop-sdf-data-slices).
+- [A GLSL language preamble is not a complete shader](../../docs/engine/reference/shaders.md#a-glsl-language-preamble-is-not-a-complete-shader).
 
 ## Open
 

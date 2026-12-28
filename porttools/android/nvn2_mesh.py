@@ -122,7 +122,7 @@ def main():
     parser.add_argument('out', type=Path)
     parser.add_argument('--set', type=int, default=0, dest='descriptor_set')
     parser.add_argument('--payload-words', type=int, default=PAYLOAD_WORDS)
-    parser.add_argument('--cross', default=str(Path(__file__).resolve().parents[2] / 'gfx/tools/spirv_cross_bin/spirv-cross'))
+    parser.add_argument('--cross', default=str(Path(__file__).resolve().parents[1] / 'shaders/spirv_cross_bin/spirv-cross'))
     parser.add_argument('--glslang', default='glslangValidator')
     args = parser.parse_args()
     info = json.loads(args.metadata.read_text())

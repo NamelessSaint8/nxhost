@@ -13,7 +13,7 @@ On the Mac: the intro, the title, a new run by touch and the tutorial's first st
 | [`gl_capture.tsv`](gl_capture.tsv) | profile | the 35 shaders LÖVE puts together at run time, which no game file holds; the NSP script captures them on the Mac; see [Shaders](#shaders) |
 | `modules main sdk` | `game.tsv` | `subsdk0` / `subsdk1` are NVIDIA's OpenGL and Vulkan drivers, which program the GPU through NvRm: never loaded, the GL layer answers `main`'s EGL imports |
 | `sys_resource 0x0`; `mem_reserve 0xf0000000`, `mem_alias 0x10000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | no system resource, so no virtual address memory: `nninitStartup` gives its malloc a heap of the pool − used memory, which it maps only as it touches it; `main`'s 264 MB bss counts as used memory |
-| Node area cut and 4 MB / 32 MB / 1 GB → 2 MB region alignment (SDK 20's) | `engine/tools/sdk_patches.py` SDK-wide rules, `sdk` build `f118ae1c…` | Absolum's `sdk` build; the SDK-wide rules give its cuts |
+| Node area cut and 4 MB / 32 MB / 1 GB → 2 MB region alignment (SDK 20's) | `porttools/sdk_patches.py` SDK-wide rules, `sdk` build `f118ae1c…` | Absolum's `sdk` build; the SDK-wide rules give its cuts |
 | No NVN shader tables | `game.tsv` `shader_note` | no NVN shaders: `gl_shaders.py` writes the GL library and its table, not the profile |
 
 ## Rendering (OpenGL)
@@ -46,7 +46,7 @@ LÖVE's graphics module is its own OpenGL backend, so its choices follow what th
 
 ## Rewriter
 
-- The spin-wait search through stores found 12 loops in `main` instead of 9; one is a parser state that leaves on the next pass (`main+0x1f4600`) ([development.md, Power](../../../docs/engine/development.md#power)).
+- The spin-wait search through stores found 12 loops in `main` instead of 9; one is a parser state that leaves on the next pass (`main+0x1f4600`) ([development.md, Power](../../docs/engine/development.md#power)).
 
 ## Mac routes
 
@@ -56,13 +56,13 @@ LÖVE's graphics module is its own OpenGL backend, so its choices follow what th
 
 General host changes first needed here; each applies to every game:
 
-- **Resolved: Homebrew .NET runtime discovery** for the first extraction and shader tools: [Homebrew .NET is on PATH but apphosts cannot find the runtime](../../../docs/engine/reference/packing.md#homebrew-net-is-on-path-but-apphosts-cannot-find-the-runtime).
-- **The GL layer's core-profile paths** (`GL_CONTEXT_PROFILE_MASK`, persistently mapped buffers and fences, attribute bindings and current values, uniform queries, texture storage, 3D and array textures, swizzles, mipmaps, base-vertex and instanced draws, blits) in `hle_gl.m`, and **`DM_GL_STUBS=1`**: [The GL core profile and persistently mapped buffers](../../../docs/engine/reference/rendering.md#the-gl-core-profile-and-persistently-mapped-buffers), [GL uniforms, pipelines and attributes](../../../docs/engine/reference/rendering.md#gl-uniforms-pipelines-and-attributes), [GL textures, swizzles and uploads](../../../docs/engine/reference/rendering.md#gl-textures-swizzles-and-uploads), [GL draws and framebuffers](../../../docs/engine/reference/rendering.md#gl-draws-and-framebuffers), [Which GL functions a game calls](../../../docs/engine/reference/rendering.md#which-gl-functions-a-game-calls).
+- **Resolved: Homebrew .NET runtime discovery** for the first extraction and shader tools: [Homebrew .NET is on PATH but apphosts cannot find the runtime](../../docs/engine/reference/packing.md#homebrew-net-is-on-path-but-apphosts-cannot-find-the-runtime).
+- **The GL layer's core-profile paths** (`GL_CONTEXT_PROFILE_MASK`, persistently mapped buffers and fences, attribute bindings and current values, uniform queries, texture storage, 3D and array textures, swizzles, mipmaps, base-vertex and instanced draws, blits) in `hle_gl.m`, and **`DM_GL_STUBS=1`**: [The GL core profile and persistently mapped buffers](../../docs/engine/reference/rendering.md#the-gl-core-profile-and-persistently-mapped-buffers), [GL uniforms, pipelines and attributes](../../docs/engine/reference/rendering.md#gl-uniforms-pipelines-and-attributes), [GL textures, swizzles and uploads](../../docs/engine/reference/rendering.md#gl-textures-swizzles-and-uploads), [GL draws and framebuffers](../../docs/engine/reference/rendering.md#gl-draws-and-framebuffers), [Which GL functions a game calls](../../docs/engine/reference/rendering.md#which-gl-functions-a-game-calls).
 - **`loader_census.py` following registers** (LÖVE's glad), and `vkGetInstanceProcAddr` left out of `profile_guess.py`'s Vulkan count: same section.
-- **GL shaders captured at run time** (`DM_GL_CAPTURE`, `gl_capture.tsv`, the NSP script's `capture_shaders`): [development.md, The packing script in detail](../../../docs/engine/development.md#the-packing-script-in-detail).
-- **A renderer opened without an event** starts the render thread (`ar_open`): [A renderer opened without an event](../../../docs/engine/reference/audio.md#a-renderer-opened-without-an-event).
-- **The Tap pad layout** (`pad_layout touch`, `DmGamepad.m`): [engine/games/README.md](../README.md).
+- **GL shaders captured at run time** (`DM_GL_CAPTURE`, `gl_capture.tsv`, the NSP script's `capture_shaders`): [development.md, The packing script in detail](../../docs/engine/development.md#the-packing-script-in-detail).
+- **A renderer opened without an event** starts the render thread (`ar_open`): [A renderer opened without an event](../../docs/engine/reference/audio.md#a-renderer-opened-without-an-event).
+- **The Tap pad layout** (`pad_layout touch`, `DmGamepad.m`): [games/README.md](../README.md).
 
 ## Open
 
-- The player-facing [README](../../../docs/engine/README.md) says the games outside its 2D list start in the 3D layout; Balatro starts in Tap (its gallery entry says "played by touch").
+- The player-facing [README](../../docs/engine/README.md) says the games outside its 2D list start in the 3D layout; Balatro starts in Tap (its gallery entry says "played by touch").

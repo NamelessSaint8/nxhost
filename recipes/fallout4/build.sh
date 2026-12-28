@@ -21,7 +21,7 @@ work=$(cd "$2" && pwd)
 output=$(cd "$3" && pwd)
 [[ $work != "$output" ]] || usage
 python="${NX2A_PYTHON:-$checkout/.venv/bin/python}"
-export DM_GAME=0400B7A02454A000 DM_TARGET=android DM_GAMES_DIR="$checkout/engine/games" DM_GAMES_FIRST=1
+export DM_GAME=0400B7A02454A000 DM_TARGET=android DM_GAMES_DIR="$checkout/games" DM_GAMES_FIRST=1
 cd "$checkout"
 
 build_apk() {
@@ -74,7 +74,7 @@ fi
 mkdir -p "$work/logs" "$work/shader" "$output"
 "$python" "$recipe/snapshot/read_snapshot.py" "$archive" "$work"
 "$python" "$recipe/snapshot/read_snapshot.py" "$archive" "$work" --pack-image
-"$python" engine/gfx/tools/shader_split.py "$work/shader-inputs" "$work/extract/v0/ExeFS/main" \
+"$python" porttools/shaders/shader_split.py "$work/shader-inputs" "$work/extract/v0/ExeFS/main" \
     "$work/shader/pkg" "$work/shader/shader_map.tsv" "$work/shader/shader_facts.tsv" "$work/shader/shader_pairs.tsv"
 
 translator="${NX2A_TRANSLATOR_DLL:-}"
@@ -99,7 +99,7 @@ print(translator)
 PY
 )
 fi
-"$python" engine/android/tools/shader_vk.py "$work/shader/pkg" "$work/shaders.dmsv" --xlate "$translator"
+"$python" porttools/android/shader_vk.py "$work/shader/pkg" "$work/shaders.dmsv" --xlate "$translator"
 build_apk "$output/Fallout4AnniversaryEdition.apk"
 
 "$python" - "$work" "$output" <<'PY'

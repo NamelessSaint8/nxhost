@@ -3,8 +3,8 @@ from pathlib import Path
 import sys
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/games'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'games'))
 import profile_guess as pg
 
 

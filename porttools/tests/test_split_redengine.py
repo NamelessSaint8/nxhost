@@ -11,8 +11,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/tools/fuzz'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'devtools/fuzz'))
 import fuzz_shader_split as fz
 
 ss = fz.ss
@@ -113,7 +113,7 @@ class RedengineCaches(unittest.TestCase):
             main.write_bytes(b'NSO0' + bytes(0xfc))
             pkg, shader_map, facts, pairs = (root / name for name in ('pkg', 'map.tsv', 'facts.tsv', 'pairs.tsv'))
             result = subprocess.run(
-                [sys.executable, REPO / 'engine/gfx/tools/shader_split.py', rom, main, pkg, shader_map, facts, pairs],
+                [sys.executable, REPO / 'porttools/shaders/shader_split.py', rom, main, pkg, shader_map, facts, pairs],
                 capture_output=True, text=True, env=dict(os.environ, DM_GAME=ss.GAME.id, J='2'),
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

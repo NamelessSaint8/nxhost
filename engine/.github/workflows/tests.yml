@@ -17,9 +17,9 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # The toolchain the project supports (README: Xcode 27.2; engine/gfx/tools/dmsh_chain.lock: its Metal compiler), on GitHub's xcode-27 image (macOS 27, a preview image),
+  # The toolchain the project supports (README: Xcode 27.2; porttools/shaders/dmsh_chain.lock: its Metal compiler), on GitHub's xcode-27 image (macOS 27, a preview image),
   # named by path so the image's default moving to another Xcode does not move CI. The build check checks the Metal compiler against the lock first.
-  # engine/tools/tests/test_ci_toolchain.py keeps this version, the image and README's in step
+  # porttools/tests/test_ci_toolchain.py keeps this version, the image and README's in step
   DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
   GAME: 010015100B514000   # Super Mario Bros. Wonder: the profile the host and gfx tests are built for (any profile does; the tests are about code, not the game)
 
@@ -133,13 +133,13 @@ jobs:
           mkdir -p coverage
           make -C engine/gfx/tex/tests coverage 2>&1 | tee coverage/textures.log
           cp engine/gfx/tex/tests/cov/coverage.lcov coverage/textures.lcov
-      - name: Tool tests (engine/tools/tests), coverage.py
+      - name: Tool tests (porttools/tests), coverage.py
         continue-on-error: true
         env:
           DM_GAME: ${{ env.GAME }}
         run: |
           mkdir -p coverage
-          for f in engine/tools/tests/test_*.py; do
+          for f in porttools/tests/test_*.py; do
             echo "::group::$f"
             python -m coverage run -m unittest "$f" 2>&1 | tee -a coverage/python.log || echo "::warning::$f failed (the tool-test job reports it)"
             echo "::endgroup::"
@@ -153,7 +153,7 @@ jobs:
           args=()
           for f in coverage/host.lcov coverage/textures.lcov coverage/python.json; do [ -f "$f" ] && a=${f#coverage/} && args+=("--${a%.*}" "$f"); done
           if [ "$EVENT" = pull_request ]; then args+=(--base HEAD^1); fi
-          python engine/tools/coverage_report.py "${args[@]}" | tee coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
+          python devtools/coverage_report.py "${args[@]}" | tee coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
@@ -183,19 +183,19 @@ jobs:
       # Metal (DMSH_TEST_METAL=1) and running it on the GPU (DMSH_TEST_GPU=1) stay local.
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
-          dotnet-version: '10.0.x'   # engine/gfx/tools/dmsh_xlate_bin targets net10.0
-      - name: Install spirv-val   # spirv-cross is the in-repo build (engine/gfx/tools/spirv_cross_bin)
+          dotnet-version: '10.0.x'   # porttools/shaders/dmsh_xlate_bin targets net10.0
+      - name: Install spirv-val   # spirv-cross is the in-repo build (porttools/shaders/spirv_cross_bin)
         env:
           HOMEBREW_NO_AUTO_UPDATE: 1
         run: brew install spirv-tools
       - name: Run the test files
         env:
           DM_GAME: ${{ env.GAME }}   # test_tbdr_budget runs a tool that needs a profile
-          DMSH_TEST_XLATE: ${{ github.workspace }}/engine/gfx/tools/dmsh_xlate_bin/dmsh_xlate
+          DMSH_TEST_XLATE: ${{ github.workspace }}/porttools/shaders/dmsh_xlate_bin/dmsh_xlate
         run: |
           mkdir -p logs
           failed=0
-          for f in engine/tools/tests/test_*.py engine/ios/tests/test_*.py engine/gfx/tests/test_*.py; do
+          for f in porttools/tests/test_*.py engine/ios/tests/test_*.py engine/gfx/tests/test_*.py; do
             echo "::group::$f"
             python -m unittest -v "$f" 2>&1 | tee "logs/$(basename "$f").log" || { echo "::error::$f failed"; failed=1; }
             echo "::endgroup::"
@@ -222,7 +222,7 @@ jobs:
         run: |
           xcodebuild -version
           xcrun metal --version
-          python3 engine/gfx/tools/own_compilers.py --check-metal
+          python3 porttools/shaders/own_compilers.py --check-metal
       - name: Mac host for three profiles (Vulkan, NVN, OpenGL)
         run: |
           mkdir -p logs

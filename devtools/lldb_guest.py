@@ -6,7 +6,7 @@
 # Usage:
 #   lldb -b ./dmhost \
 #     -o "settings set target.run-args <patched dir>" \
-#     -o "command script import engine/tools/lldb_guest.py" \
+#     -o "command script import devtools/lldb_guest.py" \
 #     -o "br s -n guest_main" -o run \
 #     -o guest-bases \
 #     -o "guest-bp main=0x8497c sdk=0x16ba50" \

@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 repo = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(repo/'engine/android/tools'))
+sys.path.insert(0, str(repo/'porttools/android'))
 import nvn2_mesh  # noqa: E402
 import shader_vk  # noqa: E402
 import dmsv_workgroup  # noqa: E402

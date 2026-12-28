@@ -10,7 +10,7 @@
 # refilled when only its sentinel bit is left; a match is 1 to 4 bytes by its low 3 bits (offset and length - 3, see MATCH). The last 8 bytes are always literals.
 # Usage: mvgl.py list <archive> [ext]   |   mvgl.py get <archive> <name>.<ext> <out file>
 import os, struct, sys
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from romfs import os, open
 
 MATCH = [(0xff, 2, 0, 0, 1), (0xffff, 2, 0, 0, 2), (0xffff, 6, 15, 2, 2), (0xffffff, 8, 31, 3, 3),

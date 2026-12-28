@@ -4,7 +4,7 @@ from pathlib import Path
 import re
 import unittest
 
-TOOLS = Path(__file__).resolve().parents[1] / 'tools'
+TOOLS = Path(__file__).resolve().parents[3] / 'porttools/shaders'
 tree = ast.parse((TOOLS / 'dmsh_build.py').read_text())
 selected = [n for n in tree.body if (isinstance(n, ast.FunctionDef) and n.name == 'first_store')
             or (isinstance(n, ast.Assign) and any(getattr(t, 'id', None) == 'FIRST_STORE' for t in n.targets))]

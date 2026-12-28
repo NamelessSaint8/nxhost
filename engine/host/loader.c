@@ -299,7 +299,7 @@ static void read_layout(module_t *m, const char *dir) {
     char line[256], key[48], target[16] = "apple"; unsigned long v; unsigned seen = 0;   // an output without TARGET predates the Android port: Apple
     while (fgets(line, sizeof line, f)) {
         if (!strncmp(line, "# TARGET", 8)) { sscanf(line + 8, "%15s", target); continue; }
-        if (sscanf(line, "# %31s %lx", key, &v) != 2) die("%s: the output comes from an old rewriter; rewrite the modules again with engine/tools/patch_nso.py", path);
+        if (sscanf(line, "# %31s %lx", key, &v) != 2) die("%s: the output comes from an old rewriter; rewrite the modules again with porttools/patch_nso.py", path);
         if (!strcmp(key, "PATCH_OFF")) m->patch_off = strtoll(line + 2 + strlen(key), NULL, 16);   // may be negative (patch area before the base)
         else if (!strcmp(key, "IMAGE_SIZE")) m->image_size = v;
         else if (!strcmp(key, "FILE_IMAGE_LEN")) m->file_image_len = v;
@@ -332,9 +332,9 @@ static void read_layout(module_t *m, const char *dir) {
 #else
     static const char *const want = "android";
 #endif
-    if (strcmp(target, want)) die("%s: the module was rewritten for %s, this host runs on %s: rewrite it with DM_TARGET=%s engine/tools/patch_nso.py", path, target, want, want);
+    if (strcmp(target, want)) die("%s: the module was rewritten for %s, this host runs on %s: rewrite it with DM_TARGET=%s porttools/patch_nso.py", path, target, want, want);
     if (!m->patch_off || m->key_page_off % 0x4000 || m->key_page_size != 0x4000 || seen != (1u << KEY_N) - 1)
-        die("%s: the output comes from an old rewriter; rewrite the modules again with engine/tools/patch_nso.py", path);
+        die("%s: the output comes from an old rewriter; rewrite the modules again with porttools/patch_nso.py", path);
     if (m->patch_off < 0 && (!m->image_size || !m->file_image_len || m->file_image_len % 0x4000 || m->patch_off % 0x4000 || m->key_page_off + m->key_page_size > m->image_size))
         die("%s: patch area before the base, but IMAGE_SIZE / FILE_IMAGE_LEN missing or wrong", path);
     if ((m->back_off || m->back_len) && (m->patch_off >= 0 || !m->back_len || m->back_off % 0x4000 || m->back_len % 0x4000 || m->back_off < m->key_page_off + m->key_page_size
@@ -492,7 +492,7 @@ static void relocate(module_t *m) {
 
 // ---- NRO modules (nn::ro, hle_ro.c) ----
 // A game may load modules at run time: nn::ro::LoadModule hands over an NRO image it read from its files (Super Smash Bros. Ultimate: the fighters' code, 98 NROs in data.arc, whose
-// exports main imports: 1,045 lua2cpp::create_agent_* functions). iOS runs no code loaded at run time, so the NROs are rewritten offline like the other modules (engine/tools/nro_collect.py,
+// exports main imports: 1,045 lua2cpp::create_agent_* functions). iOS runs no code loaded at run time, so the NROs are rewritten offline like the other modules (porttools/nro_collect.py,
 // patch_nso.py) and listed in <patched dir>/nro.tsv with their SHA-256. All are mapped at start (code read-only + execute from then on); none takes part in symbol lookups until the game
 // loads it. A load restores the NRO's data and bss as rewritten (after the first), relocates it against the modules loaded then, in load order (Horizon's rtld does the same), and binds the
 // symbol relocations of the modules loaded before it that it defines and nothing loaded defined (Horizon: BindVariables, and functions bound lazily at their first call): main's lua2cpp
@@ -534,7 +534,7 @@ static void preload_nros(const char *dir, FILE *f) {
         if (line[0] == '#' || line[0] == '\n') continue;
         char name[16], hex[65]; unsigned size;
         if (sscanf(line, "%15s %64s %u", name, hex, &size) != 3 || strlen(hex) != 64) die("%s: bad row %s", path, line);
-        if (!strcmp(name, "refused")) {   // an online SDK the pack left out (engine/tools/nro_collect.py ONLINE_SDKS): LoadModule refuses its hash
+        if (!strcmp(name, "refused")) {   // an online SDK the pack left out (porttools/nro_collect.py ONLINE_SDKS): LoadModule refuses its hash
             if (g_nrefused < (int)(sizeof g_refused / sizeof *g_refused)) for (int k = 0; k < 32; k++) sscanf(hex + 2 * k, "%2hhx", &g_refused[g_nrefused][k]);
             g_nrefused++; continue;
         }

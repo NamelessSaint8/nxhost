@@ -1,4 +1,4 @@
-# engine/games/game.py's profile-key validation, on a synthetic profile: pso_gpu (the GPU architectures the app's offline pipeline archive is made for, beside pso_mtl4) takes, none and no others,
+# games/game.py's profile-key validation, on a synthetic profile: pso_gpu (the GPU architectures the app's offline pipeline archive is made for, beside pso_mtl4) takes, none and no others,
 # and a profile without the key generates its header unchanged
 from pathlib import Path
 import os
@@ -7,8 +7,8 @@ import sys
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
-GAME = REPO / 'engine/games/game.py'
+REPO = Path(__file__).resolve().parents[2]
+GAME = REPO / 'games/game.py'
 ID = '0100000000F0F000'
 TSV = ('title_id\t' + ID + '\nname\tTest\nprogram_id\t' + ID + '\nmodules\tmain\nromfs_marker\tromfs.img\n'   # what a header needs beside the keys under test
        'mem_reserve\t0x100000\nmem_alias\t0x100000\nmem_stack\t0x100000\napp_pool\t0x100000\n')

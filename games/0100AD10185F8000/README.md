@@ -6,7 +6,7 @@ The Android profile uses update 1.1.0 (`v65536`) for title `0100AD10185F8000`, w
 
 Use an XCI with the embedded 1.1.0 patch, or put a base dump and a separate 1.1.0 update dump in the same folder. The build finds the base and patch in the cartridge's content metadata. Nintendo lists 1.1.1 as the latest release. Tablet testing and the coin cheat use 1.1.0. [Nintendo update history](https://en-americas-support.nintendo.com/app/answers/detail/a_id/65604/~/how-to-update-nintendo-world-championships%3A-nes-edition)
 
-On macOS arm64, the reference build used Android NDK 27.2.12479018 and .NET SDK 10. [Repository setup](../../../README.md#setup-from-the-repository)
+On macOS arm64, the reference build used Android NDK 27.2.12479018 and .NET SDK 10. [Repository setup](../../README.md#setup-from-the-repository)
 
 ```sh
 game_dir="/path/to/Nintendo World Championships NES Edition"
@@ -76,6 +76,6 @@ adb push "$records/mushzoom-presents.tsv" "$records/mushzoom.json" "$files/captu
 
 The Lenovo Legion Y700 TB323FU ran Android 16 with an Adreno 840, Vulkan 1.4, driver `0x8034a01f`, and a 120 Hz display. The packaged release held **60.00 displayed FPS** throughout the 30-second warm Mushzoom run with D-pad movement and the cheat off. The p99 interval and the longest gap were both **16.67 ms**. The tablet reopened the player profile saved on adopted microSD.
 
-The game uses present interval 1. The profile targets 60 FPS at the game's cadence, pins the Vulkan replay thread to the tablet's prime CPU cores, and uses 24 Vulkan submission slots. The six-slot handheld probe averaged 39.05 FPS during active Mushzoom gameplay. [Vulkan submission slots](../../../docs/engine/reference/rendering.md#vulkan-submission-slots-fill-during-short-nvn-submissions)
+The game uses present interval 1. The profile targets 60 FPS at the game's cadence, pins the Vulkan replay thread to the tablet's prime CPU cores, and uses 24 Vulkan submission slots. The six-slot handheld probe averaged 39.05 FPS during active Mushzoom gameplay. [Vulkan submission slots](../../docs/engine/reference/rendering.md#vulkan-submission-slots-fill-during-short-nvn-submissions)
 
 The verified route covers offline Speedrun Mode. Party Mode, online features, and later challenges remain untested.

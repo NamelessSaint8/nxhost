@@ -26,7 +26,7 @@ done
 touch "$work/.mouse-pi"
 mkdir -p "$work/logs"
 game="$work/extract/$version"
-profile="engine/games/$DM_GAME"
+profile="games/$DM_GAME"
 
 step() { printf '%s  %s\n' "$(date +%T)" "$*"; }
 
@@ -43,7 +43,7 @@ PY
 
 step '2/6 split the shaders'
 rm -rf "$work/shader"; mkdir "$work/shader"
-"$python" engine/gfx/tools/shader_split.py "$game/RomFS.img" "$game/ExeFS/main" "$work/shader/pkg" \
+"$python" porttools/shaders/shader_split.py "$game/RomFS.img" "$game/ExeFS/main" "$work/shader/pkg" \
     "$work/shader/shader_map.tsv" "$work/shader/shader_facts.tsv" "$work/shader/shader_pairs.tsv" > "$work/logs/split.log" 2>&1 ||
     { tail -5 "$work/logs/split.log" >&2; exit 1; }
 for table in shader_map shader_facts shader_pairs; do
@@ -86,7 +86,7 @@ print(dotnet, translator, sep='\n')
 PY
 )
     rm -rf "$work/tmp"; mkdir "$work/tmp"
-    WORK="$work/tmp" "$python" engine/android/tools/shader_vk.py "$work/shader/pkg" "$work/shaders.partial.dmsv" \
+    WORK="$work/tmp" "$python" porttools/android/shader_vk.py "$work/shader/pkg" "$work/shaders.partial.dmsv" \
         --dotnet "$dotnet" --xlate "$translator" --nvn2-ubo-handles 2>&1 | tee "$work/logs/shaders.log"
     # shader_vk.py ends without an error when a batch of shaders dies; its last line has the count.
     grep -q '^51421 of 51421 shaders ' "$work/logs/shaders.log" || { printf 'not every shader was translated: see %s\n' "$work/logs/shaders.log" >&2; exit 1; }
@@ -111,7 +111,7 @@ step '6/6 the data pack'
 import os, sys
 from pathlib import Path
 from porter import datapack
-from porter.paths import ENGINE
+from porter.paths import ENGINE, SRC
 from porter.upstream import android_profile
 
 work, output, version = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
@@ -119,6 +119,6 @@ game = work / 'extract' / version
 datapack.build(output / 'MousePIForHire-data', profile=android_profile.load(os.environ['DM_GAME']), version=version, display='1.2.2.8822',
                patched=work / f'patched_{version}', romfs=game / 'RomFS.img', shaders=work / 'shaders.dmsv',
                fonts=(ENGINE / 'font/standard.ttf', ENGINE / 'font/nintendo_ext.ttf'),
-               files=datapack.matching_cheat_files(None, game / 'ExeFS/main', ENGINE / 'games' / os.environ['DM_GAME']))
+               files=datapack.matching_cheat_files(None, game / 'ExeFS/main', SRC / 'games' / os.environ['DM_GAME']))
 PY
 step "done: $output"

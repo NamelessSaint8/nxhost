@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[3]
-sys.path.insert(0,str(ROOT/'engine/android/tools'))
+sys.path[:0]=[str(ROOT/'porttools/android'),str(ROOT/'devtools')]
 import dmsv_workgroup
 import workgroup_glsl
 

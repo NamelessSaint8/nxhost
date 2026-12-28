@@ -12,7 +12,7 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path[:0] = [str(Path(__file__).resolve().parents[1]), str(Path(__file__).resolve().parent)]
 from porter import datapack, lock  # noqa: E402
 from porter.paths import ENGINE, signing_key  # noqa: E402
 from porter.upstream import BuildError, android_profile, game, nacp, nsp, profile_guess  # noqa: E402
@@ -57,7 +57,7 @@ def build(args, staging):
     print(f'Packed {count} original AArch32 segments', flush=True)
     hooks = mods / 'aarch32-hooks.tsv'
     if android or args.sdk_init_hooks:
-        subprocess.run([sys.executable, ENGINE / 'tools/aarch32_sdk_hooks.py', exefs, hooks], check=True)
+        subprocess.run([sys.executable, Path(__file__).with_name('aarch32_sdk_hooks.py'), exefs, hooks], check=True)
     settings = list(android.env) if android else []
     if args.trace_svc:
         settings.append('DM_A32_TRACE_SVC=1')

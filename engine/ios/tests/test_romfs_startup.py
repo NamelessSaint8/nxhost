@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'engine/tools/romfs_image.py')
+spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'porttools/romfs_image.py')
 assert spec is not None and spec.loader is not None
 image = importlib.util.module_from_spec(spec); spec.loader.exec_module(image)
 import shutil

@@ -8,7 +8,7 @@ import sys
 import types
 import unittest
 
-TOOLS = Path(__file__).resolve().parents[2] / 'gfx/tools'
+TOOLS = Path(__file__).resolve().parents[1] / 'shaders'
 sys.path.insert(0, str(TOOLS))
 import dmsh_abi as abi   # noqa: E402
 

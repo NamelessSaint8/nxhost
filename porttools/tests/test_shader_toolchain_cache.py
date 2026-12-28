@@ -20,8 +20,8 @@ from typing import Any
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
-TOOLS = REPO / 'engine/gfx/tools'
+REPO = Path(__file__).resolve().parents[2]
+TOOLS = REPO / 'porttools/shaders'
 sys.path.insert(0, str(TOOLS))
 import dmsh_chain  # noqa: E402
 import dmsh_mtlcache  # noqa: E402

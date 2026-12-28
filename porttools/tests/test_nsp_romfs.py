@@ -5,11 +5,11 @@ import tempfile
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
 assert spec is not None and spec.loader is not None
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
-spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'engine/tools/romfs_image.py')
+spec = importlib.util.spec_from_file_location('romfs_image', REPO / 'porttools/romfs_image.py')
 assert spec is not None and spec.loader is not None
 romfs_image = importlib.util.module_from_spec(spec); spec.loader.exec_module(romfs_image)
 

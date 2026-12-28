@@ -177,7 +177,7 @@ def lower(binary, resources, work, writable=False):
     work = Path(work)
     original = Path(str(work) + '.source.spv')
     original.write_bytes(binary)
-    cross = Path(__file__).resolve().parents[2] / 'gfx/tools/spirv_cross_bin/spirv-cross'
+    cross = Path(__file__).resolve().parents[1] / 'shaders/spirv_cross_bin/spirv-cross'
     source = subprocess.run([str(cross), str(original), '--vulkan-semantics', '--version', '460'],
                             capture_output=True, text=True, check=True).stdout
     binding = 1 + max(remap[d[33][0]] for v, d in m.decos.items() if 33 in d and v not in pools)

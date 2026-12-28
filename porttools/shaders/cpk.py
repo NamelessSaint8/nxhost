@@ -5,7 +5,7 @@
 # CRILAYLA-compressed (crilayla). The @UTF tables may be stored masked (Unicorn Overlord; unmask). shader_split.py reads every CPK through it (cpk_jobs).
 # Usage: cpk.py <file.cpk> [--extract <dir> [<name regex>]] lists (or extracts) the files.
 import re, struct, sys, os
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), '../../tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..'))
 from romfs import open
 from pathlib import Path
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fuzz engine/tools/romfs.py's Image, the reader of a DMROMFS1 RomFS image (romfs_image.py packs it; the tools read an extraction's RomFS.img through it).
+"""Fuzz porttools/romfs.py's Image, the reader of a DMROMFS1 RomFS image (romfs_image.py packs it; the tools read an extraction's RomFS.img through it).
 Seeds: small trees packed by romfs_image.pack from a scratch folder (nested folders, empty files and folders, names that sort byte-wise).
 Clean rejection: Image() raises ValueError (its header, entry, name, tree and sort checks). An image it accepts must hold to what those checks promise, which the harness asserts:
 every entry is reachable once from the root, find() returns each entry by its path (the binary search needs sorted names) and every file range lies inside the image.

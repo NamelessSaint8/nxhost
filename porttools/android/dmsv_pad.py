@@ -2,7 +2,7 @@
 # dmsv_pad: give a vertex shader the outputs its paired pixel shaders read but it does not write.
 # On the hardware an attribute the vertex stage never wrote reads as (0,0,0,1), and NVN's pixel stage simply reads it; Vulkan refuses to link such a pair
 # ("Fragment input ... not written by vertex shader"). dmsh_build.py's vs_pad patches the Mac chain's MSL text for the same reason (331 of 9,043 pairs
-# failed to link before it); this is the SPIR-V side, for engine/android/tools/shader_vk.py.
+# failed to link before it); this is the SPIR-V side, for porttools/android/shader_vk.py.
 #   from dmsv_pad import pad             # pad(vs_spv, [ps_spv, ...]) -> (new vs_spv, [locations added], [locations skipped])
 # Only scalar and vector 32-bit float/int inputs are padded (what an NVN2 attribute is); a pixel-stage input of any other type (a matrix, an array, a
 # struct member) is reported and left alone, so that pair fails to link exactly as before rather than being padded wrongly.

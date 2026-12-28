@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 
-TOOLS = Path(__file__).resolve().parents[1] / 'engine/android/tools'
+TOOLS = Path(__file__).resolve().parents[1] / 'porttools/android'
 sys.path.insert(0, str(TOOLS))
 import not_compare_spv
 

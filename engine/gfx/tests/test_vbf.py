@@ -7,7 +7,7 @@ import tempfile
 import unittest
 import zlib
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'porttools/shaders'))
 os.environ.setdefault('DM_GAME', '010015100B514000')
 import shader_split as split
 import vbf

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-# engine/tools/usage.py and engine/tools/impact_map.tsv (devtools/regress.py usage / impact): the map's globs name files of the repository, its patterns name usage kinds, the
+# devtools/usage.py and devtools/impact_map.tsv (devtools/regress.py usage / impact): the map's globs name files of the repository, its patterns name usage kinds, the
 # function scanner, the rule precedence and the manifests' format
 import fnmatch, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'porttools')); sys.path.insert(0, str(REPO / 'devtools'))
 import usage
 
 KINDS = {'api', 'key', 'present', 'shader', 'nvn', 'hle', 'svc', '*'}
@@ -45,11 +45,11 @@ class Usage(unittest.TestCase):
 
     def test_rule_precedence(self):
         rules = usage.load_map()
-        rs, mapped = usage.rules_for('engine/gfx/tools/dmsh_build.py', {'fs_uint'}, rules)
+        rs, mapped = usage.rules_for('porttools/shaders/dmsh_build.py', {'fs_uint'}, rules)
         self.assertTrue(mapped); self.assertEqual({r[2] for r in rs}, {'shader:integer_outputs'})   # the function's rule, not the file's catch-all
-        rs, _ = usage.rules_for('engine/gfx/tools/dmsh_build.py', {'some_new_function'}, rules)
+        rs, _ = usage.rules_for('porttools/shaders/dmsh_build.py', {'some_new_function'}, rules)
         self.assertEqual({r[2] for r in rs}, {'shader:stage:*'})
-        rs, mapped = usage.rules_for('engine/games/01007EF00011E000/README.md', {''}, rules)
+        rs, mapped = usage.rules_for('games/01007EF00011E000/README.md', {''}, rules)
         self.assertTrue(mapped); self.assertEqual(rs, [])   # documentation reaches no game
 
     def test_manifest_roundtrip(self):
@@ -59,7 +59,7 @@ class Usage(unittest.TestCase):
             self.assertEqual(usage.read_manifest(p), {('nvn', 'nvnQueueFinish'): 12, ('api', 'nvn'): 1, ('shader', 'image_atomic'): 3})
 
     def test_committed_manifests(self):   # names and counts only
-        for p in (REPO / 'engine/games').glob('*/usage.tsv'):
+        for p in (REPO / 'games').glob('*/usage.tsv'):
             for k, n in usage.read_manifest(p):
                 self.assertIn(k, KINDS - {'*'}, p); self.assertNotIn('/', n if k != 'shader' else n.replace('/', ''), p)
 

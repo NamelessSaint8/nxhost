@@ -175,7 +175,7 @@ jobs:
         run: |
           git fetch --no-tags https://github.com/shirai91/nx2android.git main
           { echo '## The engine against shirai91/nx2android main (since the merge base)'; echo '```'
-            git diff --stat -M FETCH_HEAD...HEAD -- nxnative engine porttools docs/engine; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            git diff --stat -M FETCH_HEAD...HEAD -- nxnative engine games porttools devtools docs/engine; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   release:
     needs: [build, macos, upstream-diff]

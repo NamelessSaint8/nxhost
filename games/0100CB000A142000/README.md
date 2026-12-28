@@ -46,7 +46,7 @@ adb shell am start -W -n "$package/android.app.NativeActivity"
 adb shell "grep -m 1 'NX2A host on Android:' '$files/log.txt'"
 ```
 
-The install should report version code `196609`. The APK, private directory and save path should start with `/mnt/expand/<adopted UUID>/`. The startup log should report the portable volume for `files`. Back up an existing install's settings before replacing its data pack. [Android storage and gameplay benchmark recipe](../../../docs/ANDROID_PORT_RECIPE.md)
+The install should report version code `196609`. The APK, private directory and save path should start with `/mnt/expand/<adopted UUID>/`. The startup log should report the portable volume for `files`. Back up an existing install's settings before replacing its data pack. [Android storage and gameplay benchmark recipe](../../docs/ANDROID_PORT_RECIPE.md)
 
 ### Reproduce the defendant lobby benchmark
 

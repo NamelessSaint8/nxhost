@@ -4,7 +4,7 @@ Update 1.0.2 (v131072), Nintendo SDK 5.4.0. Capcom's engine uses NVN and CRIWARE
 
 ## Build on Android
 
-After [setting up nxhost](../../../README.md#setup-from-the-repository), put your base game and 1.0.2 update dumps in the same folder. Run the following from the repository root.
+After [setting up nxhost](../../README.md#setup-from-the-repository), put your base game and 1.0.2 update dumps in the same folder. Run the following from the repository root.
 
 ```sh
 python -m porter port "/path/to/Resident Evil 4" --benchmark village -k "/path/to/prod.keys"

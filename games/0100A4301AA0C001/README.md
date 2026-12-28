@@ -8,6 +8,6 @@ The profile launches gameplay program `0100A4301AA0C001` directly. The host supp
 
 On the Lenovo Legion Y700 TB323FU, the Tanker Aft Deck save reloaded into controllable gameplay after a full restart and averaged 59.98 displayed FPS. The initial 25-second gameplay sample had a 16.67 ms 99th-percentile interval and zero gaps over 50 ms. Game speed and audio timing still need comparison with stock.
 
-The 141.12 Codec call shows both portraits after rebuilding the Android shader bundle. The portrait vertex shader writes RGB, and the pixel shader multiplies texture alpha by the fourth varying component. Vulkan now supplies the NVN default of 1 for that component. [Shared shader fix](../../../docs/engine/reference/shaders.md#unwritten-components-of-a-written-output-start-as-0-0-0-1)
+The 141.12 Codec call shows both portraits after rebuilding the Android shader bundle. The portrait vertex shader writes RGB, and the pixel shader multiplies texture alpha by the fourth varying component. Vulkan now supplies the NVN default of 1 for that component. [Shared shader fix](../../docs/engine/reference/shaders.md#unwritten-components-of-a-written-output-start-as-0-0-0-1)
 
 The built-in Missions code unlocked Snake (MGS1) on the Y700 and retained the unlock after restarting. The current pack contains no external gameplay cheat file.

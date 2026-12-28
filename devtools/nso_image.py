@@ -1,5 +1,5 @@
 # nso_image.py <NSO> <out.orig.bin>: the module's image as it is laid out in memory (text, ro, data at their offsets; lz4 segments decompressed),
-# the "original image" engine/tools/sdis.py disassembles.
+# the "original image" devtools/sdis.py disassembles.
 import struct, sys
 import lz4.block
 d = open(sys.argv[1], 'rb').read()

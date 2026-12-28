@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 REPO = Path(__file__).resolve().parents[3]
-for folder in ('porttools', 'engine/games', 'engine/tools', 'engine/ios/tools'):
+for folder in ('porttools', 'games', 'porttools', 'engine/ios/tools'):
     sys.path.insert(0, str(REPO / folder))
 import build_ipa_from_nsp as build
 import game

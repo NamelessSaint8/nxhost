@@ -11,7 +11,7 @@ import struct
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'engine/gfx/tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'porttools/shaders'))
 import uepak
 
 CONFIG = 'SB/Config/Sage/'

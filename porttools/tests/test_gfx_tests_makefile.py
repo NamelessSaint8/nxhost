@@ -6,7 +6,7 @@ import re
 import subprocess
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 TESTS = REPO / 'engine/gfx/tests'
 
 

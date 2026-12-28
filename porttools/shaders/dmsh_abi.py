@@ -5,7 +5,7 @@
 import os, re
 from typing import Any
 
-HEADER = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'nvn', 'dmsh_abi.h')
+HEADER = os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../engine/gfx/nvn/dmsh_abi.h')
 _DEFINE = re.compile(r'#define DMSH_([A-Z][A-Z0-9_]*)[ \t]+(0x[0-9A-Fa-f]+|[1-9][0-9]*|0|"[^"\\]*")(?:[ \t]+//.*)?')
 
 

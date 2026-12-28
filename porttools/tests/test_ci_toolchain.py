@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 
 
 class Toolchain(unittest.TestCase):
@@ -28,8 +28,8 @@ class Toolchain(unittest.TestCase):
         self.assertEqual(set(re.findall(r'Xcode[ -](\d+\.\d+)', readme)), {self.xcode}, f'README.md: an Xcode it names (the side-by-side one too) is not CI\'s {self.xcode}')
 
     def test_metal_stop_names_the_same_xcode(self):   # own_compilers.py's stop message: the Xcode to install and select (GitHub issue #717)
-        named = re.findall(r"XCODE_VERSION = '(\d+\.\d+)'", (REPO / 'engine/gfx/tools/own_compilers.py').read_text())
-        self.assertEqual(named, [self.xcode], f'engine/gfx/tools/own_compilers.py: XCODE_VERSION is not CI\'s {self.xcode}')
+        named = re.findall(r"XCODE_VERSION = '(\d+\.\d+)'", (REPO / 'porttools/shaders/own_compilers.py').read_text())
+        self.assertEqual(named, [self.xcode], f'porttools/shaders/own_compilers.py: XCODE_VERSION is not CI\'s {self.xcode}')
 
     def test_nsp_script_names_the_same_xcode(self):
         named = re.findall(r'Xcode (\d+\.\d+)', (REPO / 'porttools/build_ipa_from_nsp.py').read_text())

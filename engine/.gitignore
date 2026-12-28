@@ -1,14 +1,8 @@
 host/dmhost
 host/dmhost_*
 host/*.dSYM/
-*.bin
-*.pkl
 __pycache__/
-# Intermediate build outputs of the shader translation tool (dotnet writes them next to the sources)
-gfx/tools/dmsh_xlate/obj/
-gfx/tools/dmsh_xlate/bin/
-tools/nx_extract/obj/
-tools/nx_extract/bin/
+# Intermediate build outputs of the shader translator (dotnet writes them next to the sources)
 third_party/ryujinx/**/obj/
 third_party/ryujinx/**/bin/
 # Xcode derived data, from the scripts under ios/
@@ -16,6 +10,3 @@ third_party/ryujinx/**/bin/
 .iosdd_mac/
 .iosdd_*/
 .DS_Store
-# Made from each shader build's Mac outputs (c1_guard.py, cb_extent.py; the NSP script makes them), not committed
-games/**/c1_full.tsv
-games/**/cb_extent.tsv

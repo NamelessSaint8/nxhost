@@ -6,8 +6,8 @@ import sys
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'porttools/shaders'))
 import uepak
 
 

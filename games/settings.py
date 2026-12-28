@@ -7,7 +7,7 @@ import json, os, re, sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE)); sys.path.insert(0, str(HERE.parent / 'tools'))
+sys.path.insert(0, str(HERE)); sys.path.insert(0, str(HERE.parent / 'porttools'))
 import game, nacp
 
 SECTIONS = ('Game', 'Controls', 'Performance')   # headings on the single settings screen

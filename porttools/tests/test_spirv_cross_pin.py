@@ -1,4 +1,4 @@
-"""The in-repo spirv-cross (engine/gfx/tools/spirv_cross_bin, GitHub issue #242): the shader tools run it rather than the one on PATH, the lock records its fingerprint, it is the
+"""The in-repo spirv-cross (porttools/shaders/spirv_cross_bin, GitHub issue #242): the shader tools run it rather than the one on PATH, the lock records its fingerprint, it is the
 release build.sh pins, it runs on both Mac architectures, and SPIRV-Cross's licences are beside it. No Xcode or game files needed."""
 import os
 from pathlib import Path
@@ -7,9 +7,9 @@ import subprocess
 import sys
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
-BIN = REPO / 'engine/gfx/tools/spirv_cross_bin'
-sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
+REPO = Path(__file__).resolve().parents[2]
+BIN = REPO / 'porttools/shaders/spirv_cross_bin'
+sys.path.insert(0, str(REPO / 'porttools/shaders'))
 import dmsh_chain  # noqa: E402
 import tool_lock  # noqa: E402
 
@@ -17,8 +17,8 @@ import tool_lock  # noqa: E402
 class Pin(unittest.TestCase):
     def test_tools_run_the_in_repo_build(self):
         self.assertEqual(Path(dmsh_chain.SPIRV_CROSS), BIN / 'spirv-cross')
-        for tool in ('dmsh_build.py', 'dmsh_dryrun.py', 'vk_shaders.py', 'gl_shaders.py'):
-            self.assertNotRegex((REPO / 'engine/gfx/tools' / tool).read_text(), r"\[\s*'spirv-cross'", tool)
+        for tool in ('porttools/shaders/dmsh_build.py', 'devtools/dmsh_dryrun.py', 'porttools/shaders/vk_shaders.py', 'porttools/shaders/gl_shaders.py'):
+            self.assertNotRegex((REPO / tool).read_text(), r"\[\s*'spirv-cross'", tool)
 
     def test_lock_records_it(self):
         with open(dmsh_chain.LOCK) as f: lock = dict(l.rstrip('\n').split('\t', 1) for l in f if '\t' in l and not l.startswith('#'))

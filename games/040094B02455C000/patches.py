@@ -20,7 +20,7 @@ OBS = {
     ],
 }
 
-# How general the patch is and could be (engine/tools/docs_patches.py "Binding")
+# How general the patch is and could be (devtools/docs_patches.py "Binding")
 BINDING = [
     {'what': 'Unity NVN2 device: a lock around the four functions that change its two resource ID sets', 'now': 'build', 'goal': 'engine', 'purpose': 'race',
      'why': "the sets and the functions are Unity's (6000.3.13f1), so a function-matched rule could carry the lock to other Switch 2 games on that engine and to this game's updates",

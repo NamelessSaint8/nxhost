@@ -10,7 +10,7 @@ import sys
 import tempfile
 import unittest
 
-TOOLS = Path(__file__).resolve().parents[1] / 'tools'
+TOOLS = Path(__file__).resolve().parents[3] / 'porttools/shaders'
 sys.path.insert(0, str(TOOLS))
 import dmsh_abi as abi   # noqa: E402
 import dmsh_fetch   # noqa: E402

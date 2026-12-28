@@ -11,7 +11,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'porttools/shaders'))
 import dmsh_geometry, dmsh_mesh
 
 RASTER_CHECK = r'''#import <Foundation/Foundation.h>
@@ -210,7 +210,7 @@ class PassthroughCompiler(unittest.TestCase):
             for t, job in enumerate(jobs):
                 with self.subTest(topology=t):
                     spv = work / f'pass{t}.spv'; dmsh_geometry.flatten_sets(spv)
-                    r = subprocess.run([str(Path(__file__).resolve().parents[1] / 'tools/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300', '--msl-argument-buffers',
+                    r = subprocess.run([str(Path(__file__).resolve().parents[3] / 'porttools/shaders/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300', '--msl-argument-buffers',
                                         '--msl-texture-buffer-native', str(spv)], capture_output=True, text=True)
                     self.assertEqual(r.returncode, 0, r.stderr)
                     src = dmsh_geometry.capture_input(dmsh_geometry.topology_pointer(r.stdout))
@@ -437,7 +437,7 @@ class MeshPassthrough(unittest.TestCase):
             (work / 'jobs.json').write_text(json.dumps([job]))
             subprocess.run([os.environ['DMSH_TEST_XLATE'], str(work / 'jobs.json'), directory], check=True, capture_output=True)
             spv = work / 'pid.spv'; dmsh_geometry.flatten_sets(spv)
-            r = subprocess.run([str(root / 'engine/gfx/tools/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300',
+            r = subprocess.run([str(root / 'porttools/shaders/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300',
                                 '--msl-argument-buffers', '--msl-texture-buffer-native', str(spv)], check=True, capture_output=True, text=True)
             full = dmsh_geometry.topology_pointer(r.stdout)
             metadata = json.loads((work / 'pid.res.json').read_text())
@@ -493,7 +493,7 @@ class ComputeSplitPrimitiveId(unittest.TestCase):
             sources = []
             for job in jobs:
                 key = job['key']; spv = work / (key + '.spv'); dmsh_geometry.flatten_sets(spv)
-                result = subprocess.run([str(root / 'engine/gfx/tools/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300', '--msl-argument-buffers', '--msl-texture-buffer-native', str(spv)], check=True, capture_output=True, text=True)
+                result = subprocess.run([str(root / 'porttools/shaders/spirv_cross_bin/spirv-cross'), '--msl', '--msl-version', '20300', '--msl-argument-buffers', '--msl-texture-buffer-native', str(spv)], check=True, capture_output=True, text=True)
                 source = dmsh_geometry.capture_input(dmsh_geometry.topology_pointer(result.stdout))
                 # ABI check also runs on CI hosts without a Metal device and
                 # catches a stale translator DLL that omits the primitive base.

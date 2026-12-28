@@ -6,7 +6,7 @@ import tempfile
 import unittest
 import zlib
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'porttools/shaders'))
 import shader_split as split
 
 

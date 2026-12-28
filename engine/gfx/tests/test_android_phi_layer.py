@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[2] / 'android/tools'
-sys.path.insert(0, str(TOOLS))
+TOOLS = Path(__file__).resolve().parents[3] / 'porttools/android'
+sys.path[:0] = [str(TOOLS), str(TOOLS.parents[1] / 'devtools')]
 from phi_layer_spv import lower, repair_bundle
 
 

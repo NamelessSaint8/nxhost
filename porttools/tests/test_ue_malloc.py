@@ -1,4 +1,4 @@
-"""Unreal's FMallocBinned3 found without a build ID (engine/tools/ue_malloc.py) on synthetic images, no game files: the name, its getter, the vtable (in place or through
+"""Unreal's FMallocBinned3 found without a build ID (porttools/ue_malloc.py) on synthetic images, no game files: the name, its getter, the vtable (in place or through
 relative relocations), the constructor and its one call; a broken link changes nothing, with a [RED] reason once the name is there."""
 import struct
 import sys

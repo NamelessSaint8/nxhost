@@ -10,8 +10,10 @@ import concurrent.futures
 import hashlib
 import json
 import struct
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'porttools/android'))
 import shader_vk
 
 STAGE = {value: key for key, value in shader_vk.STAGES.items()}

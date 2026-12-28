@@ -7,7 +7,7 @@ import unittest
 
 class PlayerEnvironment(unittest.TestCase):
     def test_overlays_and_player_options_survive(self):
-        header = pathlib.Path(__file__).resolve().parents[2] / 'ios/Sources/player_env.h'
+        header = pathlib.Path(__file__).resolve().parents[2] / 'engine/ios/Sources/player_env.h'
         source = r'''
 #include <assert.h>
 #include "player_env.h"

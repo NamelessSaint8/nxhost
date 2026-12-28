@@ -26,7 +26,7 @@ def workspace_settings(workspace, derived):
 
 def main():
     ios, romfs, marker, shaders, msldir, aoc, derived, chain_h, *rest = sys.argv[1:]
-    pso = rest[0] if rest else ''   # the pipeline archive made offline (build_ipa.sh, engine/gfx/tools/pso_offline.py), or none
+    pso = rest[0] if rest else ''   # the pipeline archive made offline (build_ipa.sh, porttools/shaders/pso_offline.py), or none
     ios = Path(ios)
     paths = {
         'DM_RESOURCE_ROMFS': str(Path(romfs).resolve()),

@@ -5,8 +5,10 @@ import json
 import mmap
 import struct
 import subprocess
+import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'porttools/android'))
 import shader_vk
 import workgroup_glsl
 

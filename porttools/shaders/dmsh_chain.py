@@ -13,13 +13,13 @@
 # Environment: XLATE_DEBUG / XLATE_REDUCED (same meaning as in dmsh_build.py, default 1 / 1; non-default options yield a different V, which the host will not load)
 import os, sys, ast, hashlib
 DM_ROOT = os.environ.get('DM_ROOT') or os.path.expanduser('~/dm-work')   # Workspace root (game files, build outputs and run artifacts are all under it)
-HERE = os.path.dirname(os.path.abspath(__file__)); GFX = os.path.dirname(HERE); HOME = os.path.expanduser('~')
-FILES = ['tools/dmsh_chain.py', 'tools/dmsh_build.py', 'tools/dmsh_subgroup.py', 'tools/dmsh_atomic.py', 'tools/dmsh_fetch.py', 'tools/dmsh_vin.py', 'tools/dmsh_pull.py', 'tools/dmsh_pull.metal', 'tools/dmsh_alpha.py', 'tools/dmsh_logic.py', 'tools/dmsh_geometry.py', 'tools/dmsh_mesh.py', 'tools/dmsh_nvn2_mesh.py', 'tools/dmsh_facts.py', 'tools/dmsh_ampere.py', 'nvn/dmsh_abi.h', 'tools/dmsh_abi.py', 'tools/dmsh_xlate/Program.cs', 'tools/dmsh_xlate/dmsh_xlate.csproj', '../ios/tools/ios_metal.py', 'tools/dmsh_chain.lock']
-FILES += ['../android/tools/shader_vk.py', '../android/tools/hmma_spv.py', '../android/tools/gmem_cache_spv.py', '../android/tools/texture_expr.py']
-FILES += ['../android/tools/ampere_attribute_bridge.py', '../android/tools/layer_index_spv.py', '../android/tools/nvn2_ubo_handles.py', '../android/tools/not_compare_spv.py', '../android/tools/lane_reduce_spv.py']
+HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.dirname(os.path.dirname(HERE)); HOME = os.path.expanduser('~')
+FILES = ['porttools/shaders/dmsh_chain.py', 'porttools/shaders/dmsh_build.py', 'porttools/shaders/dmsh_subgroup.py', 'porttools/shaders/dmsh_atomic.py', 'porttools/shaders/dmsh_fetch.py', 'porttools/shaders/dmsh_vin.py', 'porttools/shaders/dmsh_pull.py', 'porttools/shaders/dmsh_pull.metal', 'porttools/shaders/dmsh_alpha.py', 'porttools/shaders/dmsh_logic.py', 'porttools/shaders/dmsh_geometry.py', 'porttools/shaders/dmsh_mesh.py', 'porttools/shaders/dmsh_nvn2_mesh.py', 'porttools/shaders/dmsh_facts.py', 'porttools/shaders/dmsh_ampere.py', 'engine/gfx/nvn/dmsh_abi.h', 'porttools/shaders/dmsh_abi.py', 'porttools/shaders/dmsh_xlate/Program.cs', 'porttools/shaders/dmsh_xlate/dmsh_xlate.csproj', 'engine/ios/tools/ios_metal.py', 'porttools/shaders/dmsh_chain.lock']
+FILES += ['porttools/android/shader_vk.py', 'porttools/android/hmma_spv.py', 'porttools/android/gmem_cache_spv.py', 'porttools/android/texture_expr.py']
+FILES += ['porttools/android/ampere_attribute_bridge.py', 'porttools/android/layer_index_spv.py', 'porttools/android/nvn2_ubo_handles.py', 'porttools/android/not_compare_spv.py', 'porttools/android/lane_reduce_spv.py']
 # This target-specific lowering lives in the vendored translator. Include its
 # sources as well as the rebuilt DLL fingerprint; no old shader cache can bypass it.
-FILES += ['../third_party/ryujinx/src/Ryujinx.Graphics.Shader/' + f for f in (
+FILES += ['engine/third_party/ryujinx/src/Ryujinx.Graphics.Shader/' + f for f in (
     'Instructions/InstEmitAmpere.cs', 'Instructions/InstEmitAmpereAlu.cs', 'Instructions/InstEmitAttribute.cs',
     'Instructions/InstEmitSurface.cs', 'Instructions/InstEmitAmpereMem.cs', 'Instructions/InstEmitAmpereTensor.cs', 'IGpuAccessor.cs', 'Translation/ResourceManager.cs', 'CodeGen/Spirv/Declarations.cs', 'IntermediateRepresentation/TextureFlags.cs',
     'Translation/TranslationFlags.cs', 'Translation/HostCapabilities.cs', 'Translation/AttributeConsts.cs',
@@ -27,7 +27,7 @@ FILES += ['../third_party/ryujinx/src/Ryujinx.Graphics.Shader/' + f for f in (
     'StructuredIr/ShaderProperties.cs', 'StructuredIr/AstOptimizer.cs', 'Translation/Optimizations/BindlessElimination.cs', 'Translation/Optimizations/Optimizer.cs',
     'Translation/Optimizations/GlobalToStorage.cs', 'CodeGen/Spirv/SpirvGenerator.cs')]
 INPUT_TABLES = ['shader_facts.tsv', 'shader_map.tsv', 'shader_map.tsv.conflicts.tsv', 'shader_pairs.tsv', 'pso_pairs.tsv', 'bf_want.tsv', 'geo_mesh.tsv', 'dual_want.tsv']   # in the game profile folder
-LOCK = os.path.join(HERE, 'dmsh_chain.lock'); HEADER = os.path.join(GFX, 'nvn/dmsh_chain.h')
+LOCK = os.path.join(HERE, 'dmsh_chain.lock'); HEADER = os.path.join(REPO, 'engine/gfx/nvn/dmsh_chain.h')
 STAMP = 'inputs.tsv'   # in the library directory b-<V>/
 # the translator defaults to the in-repo build that matches the lock file (a rebuilt dll has different fingerprints)
 XLATE_DIR = os.path.dirname(os.environ.get('XLATE', os.path.join(HERE, 'dmsh_xlate_bin/dmsh_xlate')))
@@ -40,7 +40,7 @@ def options():
 def version():
     h = hashlib.sha256()
     for f in FILES:
-        h.update(f.encode() + b'\0' + open(os.path.join(GFX, f), 'rb').read() + b'\0')
+        h.update(f.encode() + b'\0' + open(os.path.join(REPO, f), 'rb').read() + b'\0')
     h.update(options().encode())
     return h.hexdigest()[:12]
 
@@ -57,7 +57,7 @@ def code_form(source, blank=()):
     return ('python %d.%d\0' % sys.version_info[:2]).encode() + ast.dump(tree).encode()
 
 def load_game():   # the current game profile (DM_GAME), only for what needs one: the version itself does not
-    sys.path.insert(0, os.path.join(GFX, '../games')); import game
+    sys.path.insert(0, os.path.join(REPO, 'games')); import game
     return game.load()
 
 def profile_rows(g):   # the profile keys that change how a shader is built (nvn_*, shader_*)
@@ -78,7 +78,7 @@ def read_stamp(lib):   # {'game': title ID, 'inputs': digest} of a library direc
 
 def write_stamp(lib, game_id, digest):
     tmp = os.path.join(lib, STAMP + '.tmp')
-    with open(tmp, 'w') as f: f.write(f'# the game and the profile inputs this library was built from (engine/gfx/tools/dmsh_chain.py inputs)\ngame\t{game_id}\ninputs\t{digest}\n')
+    with open(tmp, 'w') as f: f.write(f'# the game and the profile inputs this library was built from (porttools/shaders/dmsh_chain.py inputs)\ngame\t{game_id}\ninputs\t{digest}\n')
     os.replace(tmp, os.path.join(lib, STAMP))
 
 def table_head(lib):   # the header c1_full.tsv / cb_extent.tsv start with: the library's chain version and its inputs ("none" when it has no stamp, which nothing takes)
@@ -88,7 +88,7 @@ def xlate_source_sha():   # same convention as dmsh_xlate --source-sha: the embe
     return hashlib.sha256(b''.join(open(os.path.join(HERE, 'dmsh_xlate', f), 'rb').read() for f in ('Program.cs', 'dmsh_xlate.csproj'))).hexdigest()[:16]
 
 def header_text(v):
-    return (f'// Generated file (engine/gfx/tools/dmsh_chain.py --header): the B shader library translation chain version this source tree expects (default options), one for every game;\n'
+    return (f'// Generated file (porttools/shaders/dmsh_chain.py --header): the B shader library translation chain version this source tree expects (default options), one for every game;\n'
             f'// the host loads only <library dir>/b-<V>/. Run dmsh_chain.py --header after changing the chain\'s tools and commit this file with the change\n'
             f'#define DMSH_CHAIN "{v}"\n')
 

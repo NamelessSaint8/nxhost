@@ -13,7 +13,7 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - **Upstream compatibility**: keep syncing shirai91/nx2android, so diffs to shared files stay small and mergeable. The rework should live mostly in new or GUI-owned files.
 - **Engine subtree**: changes to `engine/{host,gfx,tools,third_party}` stay small and platform-guarded, because they merge with `git subtree pull`.
 - **Architecture**: the GUI holds no pipeline logic; every rule lives in `porter/` and reaches the GUI through the JSON protocol. A new CLI flag is added in `porter/cli.py` first. This is enforced by `docs/ARCHITECTURE.md` and `tests/arch_rules.py`.
-- **No game-specific code in the Android runtime**: per-title data goes in `engine/games/<title ID>/` (enforced by `tests/arch_rules.py`).
+- **No game-specific code in the Android runtime**: per-title data goes in `games/<title ID>/` (enforced by `tests/arch_rules.py`).
 - **Toolchains are not bundled**: NDK, .NET and adb are downloaded by Setup or supplied by the player. On Linux arm64 there are no official Google NDK or platform-tools builds, so the tool uses distro adb and a community arm64 NDK.
 - **macOS distribution**: Developer ID signing plus notarization, which means hardened runtime and entitlements for the frozen Python and the child processes it launches. The signing secrets live in GitHub Actions.
 - **Python**: 3.11+ for dev runs; bundles ship 3.14. Safe tar extraction needs `filter='data'` and the CVE-2025-4517 fix (3.11.13 / 3.12.11 / 3.13.4+).
@@ -28,11 +28,11 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 
 ## Languages
 
-- Python 3.11+ - the port pipeline and CLI (`porter/`), the desktop GUI (`gui/`), the packaging scripts (`packaging/`), the dev tools (`devtools/`), and the engine's build and shader tools under `engine/android/` and `engine/gfx/tools/`. The `porter/` code uses `importlib.util`, `dataclasses` and `tarfile` filters with fallbacks for 3.11.
+- Python 3.11+ - the port pipeline and CLI (`porter/`), the desktop GUI (`gui/`), the packaging scripts (`packaging/`), the dev tools (`devtools/`), and the engine's build and shader tools under `engine/android/` and `porttools/shaders/`. The `porter/` code uses `importlib.util`, `dataclasses` and `tarfile` filters with fallbacks for 3.11.
 - C (C11 for the host, the Android runtime, and probes) - the game host and Android runtime: `engine/host/*.c`, `engine/android/*.c`, `engine/gfx/**/*.c`, `engine/third_party/libvpx/`, `engine/third_party/stb_vorbis/stb_vorbis.c`, `probes/*.c`.
-- AArch64 assembly - the guest entry and thunks: `engine/host/entry.S`, `engine/gfx/nvn/nvn_entry.S`, and the generated `nvn_thunks.S`. Mach-O assembly is converted to ELF for Android by `engine/android/tools/darwin2elf.py`.
+- AArch64 assembly - the guest entry and thunks: `engine/host/entry.S`, `engine/gfx/nvn/nvn_entry.S`, and the generated `nvn_thunks.S`. Mach-O assembly is converted to ELF for Android by `porttools/android/darwin2elf.py`.
 - Objective-C (ARC) - the Apple host and Metal backend: `engine/host/front_mac.m`, `engine/host/haptics_apple.m`, `engine/gfx/vk/hle_vk.m` (Vulkan layer on Metal), `engine/gfx/metal/`, `engine/gfx/nvn/nvn_mtl.m`. Compiled only on macOS (`engine/host/Makefile` links `-framework Metal -framework Foundation`).
-- C# (.NET 10, `net10.0`) - the NSP/XCI extractor and the shader translator: `engine/tools/nx_extract/nx_extract.csproj` (LibHac 0.19.0), `engine/gfx/tools/dmsh_xlate/dmsh_xlate.csproj` (references Ryujinx projects under `engine/third_party/ryujinx/src/`).
+- C# (.NET 10, `net10.0`) - the NSP/XCI extractor and the shader translator: `porttools/nx_extract/nx_extract.csproj` (LibHac 0.19.0), `porttools/shaders/dmsh_xlate/dmsh_xlate.csproj` (references Ryujinx projects under `engine/third_party/ryujinx/src/`).
 - GLSL - the Android backend's own small shaders, compiled by the NDK's `glslc` with `--target-env=vulkan1.1` (`engine/android/shaders/`, invoked from `engine/android/build.py`).
 - Swift and YAML (XcodeGen) - the iOS app only: `engine/ios/Sources/Launcher.swift`, `engine/ios/project.yml`. No iOS build is part of the Android port.
 - Shell (POSIX `sh`) - `.githooks/commit-msg`, `devtools/soak.sh`, `devtools/trace_pass.sh`.
@@ -87,7 +87,7 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - `ryujinx/` - Ryujinx 1.3.2 shader translation projects `Ryujinx.Graphics.Shader`, `Ryujinx.Common`, `Spv.Generator` (MIT), compiled by `dmsh_xlate` in `porter/pipeline.py`.
 - `flip/` - NVIDIA FLIP image metric (BSD-3-Clause), for image-quality verification; `engine/third_party/README.md` names `dm/verify/gfxq/` as its consumer, but that folder is not present in this checkout. Build: `make -C engine/third_party/flip`.
 - `macnativegames` / deko3d / `nvn.h` - code ported or adapted, listed in `engine/third_party/README.md`.
-- `LibHac` 0.19.0 - Switch NCA/NSP/XCI reader for `nx_extract` (`engine/tools/nx_extract/nx_extract.csproj`).
+- `LibHac` 0.19.0 - Switch NCA/NSP/XCI reader for `nx_extract` (`porttools/nx_extract/nx_extract.csproj`).
 - Ryujinx projects (project references, not NuGet) for `dmsh_xlate`.
 - Ryujinx's package set in `Directory.Packages.props` (Avalonia, SkiaSharp, CommandLineParser, CommunityToolkit.Mvvm, etc.) is inherited but only the shader/common projects are compiled here.
 - Android NDK r27c - `porter/toolchain.py` `NDK_RELEASE = 'r27c'`; fetched from `dl.google.com` (see INTEGRATIONS.md) or supplied by the player.
@@ -110,8 +110,8 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - `LOCALAPPDATA`, `APPDATA`, `ProgramFiles`, `ProgramW6432` - Windows install locations.
 - `XDG_CONFIG_HOME` - Linux settings folder.
 - `DM_VK_VALIDATE`, `DM_CTL`, `DM_FPS_TARGET`, `DM_PRESENT_INTERVAL`, `DM_FPS_LOCKS`, `DM_PATCHES_EXTRA` - engine and runtime switches written to the data pack's `env.txt` or used by the build tools (`engine/android/`, `porter/pipeline.py`).
-- `XLATE`, `XLATE_DEBUG`, `XLATE_REDUCED`, `DM_ROOT`, `DM_GAME`, `DM_SPLIT_AOC` - engine shader-tool switches (`engine/gfx/tools/dmsh_chain.py`, `dmsh_build.py`, `shader_vk.py`).
-- `engine/games/<title ID>/game.tsv` (upstream keys), `android.tsv` (Android keys: `status`, `tested`, `package`, `orientation`, `requires`, `setting`, `env`, `overlay`), shader tables, `patches.py`. Documented in `docs/ARCHITECTURE.md`.
+- `XLATE`, `XLATE_DEBUG`, `XLATE_REDUCED`, `DM_ROOT`, `DM_GAME`, `DM_SPLIT_AOC` - engine shader-tool switches (`porttools/shaders/dmsh_chain.py`, `dmsh_build.py`, `shader_vk.py`).
+- `games/<title ID>/game.tsv` (upstream keys), `android.tsv` (Android keys: `status`, `tested`, `package`, `orientation`, `requires`, `setting`, `env`, `overlay`), shader tables, `patches.py`. Documented in `docs/ARCHITECTURE.md`.
 - `engine/android/overlay_default.tsv` - default on-screen gamepad layout compiled into `android_profile.h`.
 - `engine/host/Makefile` - `CFLAGS=-O1 -g -Wall -Wno-unused-function`; `GAME` required.
 - `engine/android/build.py` - `--api` (default 31), `--release`, `--debug`, `--ndk`, `--out`, `--jobs`. Links with `-fuse-ld=lld`, page size 16 KB (`-Wl,-z,max-page-size=16384`).
@@ -119,8 +119,8 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - `packaging/nx2android.spec` - PyInstaller spec, one-folder build, `upx=False`, `console=True`.
 - `.gitattributes`, `.gitignore` - LF line endings; keys, game dumps, `tools/`, `work/`, `build/`, `dist/`, `.venv/`, `devtools/device.json` are excluded.
 - `nx2android.code-workspace` - VS Code workspace (untracked, single folder).
-- `engine/gfx/tools/dmsh_chain.lock` - tool fingerprints (Ryujinx shader DLL, SPIRV-Cross, Metal compiler) for the Apple shader chain.
-- `engine/gfx/nvn/dmsh_chain.h` - chain version header generated by `engine/gfx/tools/dmsh_chain.py --header`.
+- `porttools/shaders/dmsh_chain.lock` - tool fingerprints (Ryujinx shader DLL, SPIRV-Cross, Metal compiler) for the Apple shader chain.
+- `engine/gfx/nvn/dmsh_chain.h` - chain version header generated by `porttools/shaders/dmsh_chain.py --header`.
 
 ## Platform Requirements
 
@@ -157,7 +157,7 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - C globals: a `g_` prefix, and file-scope state often gathered in one anonymous struct: `static struct { ... } V;`, `static const uint8_t *g_bundle; static uint32_t g_nent;` (`gfx_vk_shader.c`).
 - Environment switches are `DM_*` (`DM_VK_SHADERS`, `DM_ROOT`, `DM_FPS_PIN`, `DM_ADAPT_UP_PCT`); Vulkan-related log helper is `VKLOG`.
 - Python classes: `PascalCase`, dataclasses for records and options: `Options` (`porter/pipeline.py`), `Entry` (`porter/profiles.py`), `Item` (`porter/fetch.py`), `Adb` (`porter/adb.py`).
-- Exceptions: `<Thing>Error` deriving from `Exception`: `AdbError` (`porter/adb.py`), `ToolError` (`porter/toolchain.py`), `ProfileError` (`engine/android/tools/android_profile.py`), `BuildError` (upstream, used in `porter/pipeline.py`). A single-purpose refusal can be a bare subclass: `class Refused(Exception): pass` in `porter/fpslocker.py`.
+- Exceptions: `<Thing>Error` deriving from `Exception`: `AdbError` (`porter/adb.py`), `ToolError` (`porter/toolchain.py`), `ProfileError` (`porttools/android/android_profile.py`), `BuildError` (upstream, used in `porter/pipeline.py`). A single-purpose refusal can be a bare subclass: `class Refused(Exception): pass` in `porter/fpslocker.py`.
 - C types: `typedef struct __attribute__((packed)) { ... } bent;` (short lowercase typedef names for on-disk records). Opaque `VkXxx` Vulkan handles are used as declared.
 
 ## Code Style
@@ -169,7 +169,7 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - C: 4-space indent, braces on the same line, `if (...) { ...; }` one-liners common in hot-path code. Lines wrap at roughly 150 to 180 characters. Comments are `//` (both in the Android/Vulkan code and the upstream Ryujinx-derived tree); block comments `/* */` appear only in headers.
 - Line endings are LF everywhere (`.gitattributes`: `* text=auto eol=lf`). Shell scripts and assembly run on device and in the NDK build; do not introduce CRLF.
 - Not configured. No flake8, ruff, pylint, mypy, clang-tidy or clang-format configs are committed.
-- `tests/arch_rules.py` is the only enforced static check. It parses the committed tree and fails on: game IDs, game names or packages in core code (`engine/android/`); title-ID branches in Android-guarded shared code; non-data files inside `engine/games/<id>/` (only `patches.py` may hold code); `android.tsv` keys and status values outside the documented set; GUI imports (PySide6) inside `porter/`; toolchains committed to the repo.
+- `tests/arch_rules.py` is the only enforced static check. It parses the committed tree and fails on: game IDs, game names or packages in core code (`engine/android/`); title-ID branches in Android-guarded shared code; non-data files inside `games/<id>/` (only `patches.py` may hold code); `android.tsv` keys and status values outside the documented set; GUI imports (PySide6) inside `porter/`; toolchains committed to the repo.
 - Python compatibility: 3.11 or later per `requirements.txt`. `backports.zstd` is pinned only for Python below 3.14.
 - Shell: scripts should be safe under `set -e`-style use; existing scripts (`devtools/soak.sh`) are plain POSIX-ish bash.
 
@@ -181,7 +181,7 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - Wrap a lower-level error into the layer's own error with chaining: `except toolchain.ToolError as e: raise BuildError(str(e)) from e` (`porter/pipeline.py`).
 - Ignore a failure only where absence is expected, and say so with the narrowest exception: `except (OSError, ValueError): c = {}` (`porter/config.py`) and `except OSError: shutil.copy2(p, q)` (`porter/adb.py`).
 - Retries are explicit and logged, not silent: `Adb.run(..., retries=3)` logs `adb {cmd} failed (...), retry N` before retrying, and does not retry an `install` failure because it is an answer, not a dropped link (`porter/adb.py`).
-- Input validation at the boundary raises the module's error type with the offending line: `raise ProfileError(f'{self.path}:{n}: unknown key {k!r} (keys: ...)')` (`engine/android/tools/android_profile.py`).
+- Input validation at the boundary raises the module's error type with the offending line: `raise ProfileError(f'{self.path}:{n}: unknown key {k!r} (keys: ...)')` (`porttools/android/android_profile.py`).
 - Errors are logged and the code degrades; it does not abort the process: `VKLOG("[RED] no shader bundle at %s: nothing will be drawn", path); ... return;` (`engine/android/gfx_vk_shader.c`).
 - Vulkan calls are wrapped in a checking macro: `VKCHK(call)` (used in the layout-cache harness in `tests/test_vk_layout_cache.py` and the `gfx_vk` sources).
 - Resources are closed on every failure path before returning: `if (fd >= 0) close(fd);`.
@@ -257,8 +257,8 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 | FPS locker | Converts the build's FPSLocker config for `--fps60` | `porter/fpslocker.py` |
 | Engine host | Horizon OS service stand-ins, NVN graphics layer | `engine/host/`, `engine/gfx/` |
 | Android runtime | Vulkan backend, NativeActivity front end, NDK build, APK writer | `engine/android/` |
-| Rewriter and shader tools | Patch NSO code, split shaders, translate to SPIR-V | `engine/tools/patch_nso.py`, `engine/tools/shader_split.py`, `engine/android/tools/shader_vk.py` |
-| Game profiles | Data per title: `game.tsv`, shader tables, `patches.py`, `android.tsv` | `engine/games/<title ID>/` |
+| Rewriter and shader tools | Patch NSO code, split shaders, translate to SPIR-V | `porttools/patch_nso.py`, `porttools/shader_split.py`, `porttools/android/shader_vk.py` |
+| Game profiles | Data per title: `game.tsv`, shader tables, `patches.py`, `android.tsv` | `games/<title ID>/` |
 | Bundle | PyInstaller spec and builder for the Windows zip | `packaging/nx2android.spec`, `packaging/build_bundle.py` |
 | Bundle entry | Dispatches `-m module`, `script.py`, or the GUI | `packaging/nx2android.py` |
 | Dev tools | Device bring-up, pushing, screen recording, soak, traces | `devtools/*.py`, `devtools/*.sh` |
@@ -284,7 +284,7 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - Depends on: Standard library, `porter/paths.py`, `porter/config.py`; reuses steps of `porttools/build_ipa_from_nsp.py` by import.
 - Used by: `gui/runner.py`, and users at the command line (`python -m porter`).
 - Purpose: Run Switch code natively: a host that stands in for Horizon OS services, and a graphics layer that replays NVN calls.
-- Location: `engine/host/`, `engine/gfx/`, `engine/tools/`
+- Location: `engine/host/`, `engine/gfx/`, `porttools/`
 - Contains: `hle_*.c` service stand-ins (`hle_fs.c`, `hle_hid.c`, `hle_audren.c`, ...), NVN implementations for `gl`, `metal`, `vk`, and `nvn`, the rewriter and shader tools.
 - Depends on: `engine/third_party/` (for example `flip`, `libvpx`, `stb_vorbis`, `vulkan-headers`, and `ryujinx` for the shader translator).
 - Used by: Both platforms. Platform differences are guarded by `DM_ANDROID`, `__APPLE__`, or `DM_TARGET`.
@@ -294,9 +294,9 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - Depends on: NDK (player's own), shared core in `engine/host` and `engine/gfx`.
 - Used by: The port's `host` and `apk` stages.
 - Purpose: Everything specific to one title.
-- Location: `engine/games/<title ID>/`
+- Location: `games/<title ID>/`
 - Contains: `game.tsv`, shader tables, `patches.py` (the only code allowed here), `android.tsv`.
-- Depends on: Nothing; read by the pipeline and by `engine/android/tools/android_profile.py`.
+- Depends on: Nothing; read by the pipeline and by `porttools/android/android_profile.py`.
 - Used by: `porter/pipeline.py` (`inputs`, `use_profile_dir`, `experimental_profile`).
 - Purpose: Build the player's Windows zip.
 - Location: `packaging/`
@@ -328,10 +328,10 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 - Examples: `gui/runner.py` (`class Porter`)
 - Pattern: `QProcess` plus `Signal(dict)` per JSON event. The GUI never parses pipeline internals beyond the event fields.
 - Purpose: Per-title data (name, IDs, shader tables, Android status and settings).
-- Examples: `engine/games/010015100B514000/` (Super Mario Bros. Wonder), `porter/profiles.py`
+- Examples: `games/010015100B514000/` (Super Mario Bros. Wonder), `porter/profiles.py`
 - Pattern: Directory keyed by title ID, data files only, `patches.py` for per-build rewriter cuts.
 - Purpose: Run upstream Python tools unchanged.
-- Examples: `packaging/nx2android.py` (dispatch), `engine/tools/patch_nso.py`
+- Examples: `packaging/nx2android.py` (dispatch), `porttools/patch_nso.py`
 - Pattern: Subprocess `python <script>`; under the bundle the same executable is the interpreter.
 
 ## Entry Points
@@ -353,7 +353,7 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 
 ## Architectural Constraints
 
-- **Threading:** The GUI runs on the Qt event loop in one thread. Long work runs in child processes (`QProcess`). The shader splitter (`engine/tools/shader_split.py`) runs a multiprocessing pool; the bundle calls `multiprocessing.freeze_support()` in `packaging/nx2android.py`.
+- **Threading:** The GUI runs on the Qt event loop in one thread. Long work runs in child processes (`QProcess`). The shader splitter (`porttools/shader_split.py`) runs a multiprocessing pool; the bundle calls `multiprocessing.freeze_support()` in `packaging/nx2android.py`.
 - **Global state:** Module-level settings in `porter/paths.py` (`REPO`, `NXNATIVE`, `DM`) computed at import time. `REPO` changes meaning when frozen (`sys.executable`'s folder).
 - **Circular imports:** None observed in the sampled modules. `gui` imports `porter`; `porter` does not import `gui`.
 - **Shared core must stay upstream-compatible:** Changes to `engine/{host,gfx,tools,third_party}` are merged with `git subtree pull`. Keep diffs small and platform-guarded.
@@ -386,7 +386,7 @@ nxhost turns a player's own Nintendo Switch game dump into a native Android app.
 
 | Skill | Description | Path |
 |-------|-------------|------|
-| nx2android-dev | How to add a new game profile to nx2android (port another Switch game to Android) or improve the shared core (the Android runtime, the Vulkan backend, the Horizon host, the rewriter, the shader tools, the porter or the GUI). Use whenever the task is to port or bring up a game on Android, add or edit a profile under engine/games/ or an android.tsv, decide whether a fix belongs in a profile or the core, make a core change (missing SDK/NVN functions, shader readers or the translator, input, the overlay, the pause menu), install a build on the device, or change porter/, gui/, packaging/ or engine/android/ — even if the user only says "make <game> work" or "port <game>". Chasing a symptom on the device (flicker, crashes in the app, refused submissions, stutter) or measuring speed and stability is the switch-android-port skill's; it sends the fix back here. | `.claude/skills/nx2android-dev/SKILL.md` |
+| nx2android-dev | How to add a new game profile to nx2android (port another Switch game to Android) or improve the shared core (the Android runtime, the Vulkan backend, the Horizon host, the rewriter, the shader tools, the porter or the GUI). Use whenever the task is to port or bring up a game on Android, add or edit a profile under games/ or an android.tsv, decide whether a fix belongs in a profile or the core, make a core change (missing SDK/NVN functions, shader readers or the translator, input, the overlay, the pause menu), install a build on the device, or change porter/, gui/, packaging/ or engine/android/ — even if the user only says "make <game> work" or "port <game>". Chasing a symptom on the device (flicker, crashes in the app, refused submissions, stutter) or measuring speed and stability is the switch-android-port skill's; it sends the fix back here. | `.claude/skills/nx2android-dev/SKILL.md` |
 | switch-android-port | Track down and fix problems in a Switch game running on an Android device under nx2android - crashes in the app, rendering bugs (flicker, vanishing blocks, upside-down pictures, refused Vulkan submissions, wrong colours), stutter and frame rate, soak tests and play-session checks - with the methods that found NEO - The World Ends with You's bugs (screen recordings, frame shots, pass dumps, live A/B switches, the validation layer). Use when chasing a symptom on the tablet or measuring speed or stability there. For where a change belongs (profile or core), adding a game profile, the port pipeline and the repository's rules, use nx2android-dev; the two are meant to be used together. | `.claude/skills/switch-android-port/SKILL.md` |
 <!-- GSD:skills-end -->
 

@@ -12,7 +12,7 @@ from types import SimpleNamespace as NS
 import unittest
 from unittest.mock import patch
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 GAME = '010015100B514000'
 
 
@@ -29,7 +29,7 @@ class HostMSL(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
-        for name in ('engine/host/Makefile', 'engine/mac/min_os.mk', 'engine/gfx/tests/Makefile', 'engine/gfx/tools/host_msl.py', f'engine/games/{GAME}/game.tsv'):
+        for name in ('engine/host/Makefile', 'engine/mac/min_os.mk', 'engine/gfx/tests/Makefile', 'porttools/shaders/host_msl.py', f'games/{GAME}/game.tsv'):
             dst = self.root / name
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(REPO / name, dst)
@@ -71,7 +71,7 @@ class HostMSL(unittest.TestCase):
 
     def host_dirs(self, dirs):
         for d in dirs: (self.root / d).mkdir(parents=True, exist_ok=True)
-        (self.root / 'engine/games/game.py').touch()
+        (self.root / 'games/game.py').touch()
 
     def test_mac_and_ios_use_their_deployment_targets(self):
         self.make()
@@ -127,7 +127,7 @@ class HostMSL(unittest.TestCase):
         regress = script('regress')
         self.host_dirs(regress.HOST_DIRS)
         tree = NS(path=self.root, id='candidate')
-        game = NS(id=GAME, env=lambda tree: self.env, profile_dir=lambda tree: self.root / f'engine/games/{GAME}')
+        game = NS(id=GAME, env=lambda tree: self.env, profile_dir=lambda tree: self.root / f'games/{GAME}')
         real_run = subprocess.run
         builds = []
 
@@ -150,7 +150,7 @@ class HostMSL(unittest.TestCase):
             self.source.write_text('kernel void changed() {}\n')
             _, changed_key, _ = regress.host_for(tree, game, 1)
             self.assertNotEqual(changed_key, compiled_key)
-            tool = self.root / 'engine/gfx/tools/host_msl.py'
+            tool = self.root / 'porttools/shaders/host_msl.py'
             tool.write_text(tool.read_text() + '\n# changed generator\n')
             self.assertNotEqual(regress.host_for(tree, game, 1)[1], changed_key)
             self.assertEqual(len(builds), 4)

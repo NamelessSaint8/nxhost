@@ -10,9 +10,9 @@ Status: brought up on the Mac on 2026-11-02: the update notice, the title and it
 |---|---|---|
 | `depth_mode zero` | [`game.tsv`](game.tsv) | the game sets near = 0 at startup (log: `depth mode near=0`), so the pipeline bases made before it runs take the `main0_z` vertex entries |
 | `fps_target 60` | `game.tsv`, `hle_fpslock.c` | the host writes 1 into `rhi.SyncInterval`, which the game sets to 2; see [Frame rate](#frame-rate) |
-| FMallocBinned3 constructor call cut, with gate `OBS_UE_MALLOC` | the rewriter's engine-wide rule (`engine/tools/ue_malloc.py`), no build ID | the host's allocator runs Unreal's heap (`hle_uemalloc.c`); see [Memory](#memory) |
-| Engine region given what the alias region has room for, 2.81 GB: gate `OBS_UE_REGION` on the store of its size, `main+0xd18fd0`, and `main+0xd18fdc` made `mov x1, x8` | the rewriter's engine-wide rule (`engine/tools/ue_region.py`), no build ID; the host's room (`hle_svc.c`) | Unreal's `nninitStartup` reserves 62 GB by default; see [Memory](#memory) |
-| Node area cut 1 GB → 62 MB, regions aligned to 2 MB | `engine/tools/sdk_patches.py`, the SDK-wide rules on `sdk` build `5bcf525f…` | the same `sdk` as OCTOPATH TRAVELER II |
+| FMallocBinned3 constructor call cut, with gate `OBS_UE_MALLOC` | the rewriter's engine-wide rule (`porttools/ue_malloc.py`), no build ID | the host's allocator runs Unreal's heap (`hle_uemalloc.c`); see [Memory](#memory) |
+| Engine region given what the alias region has room for, 2.81 GB: gate `OBS_UE_REGION` on the store of its size, `main+0xd18fd0`, and `main+0xd18fdc` made `mov x1, x8` | the rewriter's engine-wide rule (`porttools/ue_region.py`), no build ID; the host's room (`hle_svc.c`) | Unreal's `nninitStartup` reserves 62 GB by default; see [Memory](#memory) |
+| Node area cut 1 GB → 62 MB, regions aligned to 2 MB | `porttools/sdk_patches.py`, the SDK-wide rules on `sdk` build `5bcf525f…` | the same `sdk` as OCTOPATH TRAVELER II |
 | 3.75 GB guest block: `mem_reserve 0xF0000000`, `mem_alias 0xC8000000`, `mem_stack 0x10000000`, `app_pool 0xCD500000` | `game.tsv` | the layout of the other Unreal 4.27 games: alias region = node area + the engine region + 256 MB for regions made later |
 | `sys_resource 0x5000000` | `game.tsv` | the NPDM declares 80 MB of system resource |
 | `pad_layout full` | `game.tsv` | the 3D layout: the right stick turns the battle camera. It plays with the controller, so it stays docked (1920x1080) |
@@ -27,7 +27,7 @@ Status: brought up on the Mac on 2026-11-02: the update notice, the title and it
 
 - **Current: a 2.81 GB engine region in a 3.75 GB block.** On the Mac, through the title, the prologue and the first battle: the alias region mapped up to +1.25 GB of 3.12 GB, the Unreal heap up to 1.00 GB, 3.75 GB resident with 1.86 GB of Metal allocations.
 - **Open: a step of about 730 MB of Metal allocations in the battle.** Around frame 67,000 of one run, per-frame arena blocks went from 40 to 169 in a stretch with many geometry draws, taking the run to 4.3–4.5 GB resident and 2.6 GB of Metal allocations. It then stayed flat for the 33,000 frames to the run's end, so it is no leak, but what asked for it is not known, and it may matter on the iPhone.
-- **Resolved: an abort at boot in the 3.75 GB block** (`nn::diag` abort from `main+0xd0f130`, just after the NVN device starts), while the provisional 64 GB alias region booted. The rewriter did not recognise this build's reservation, where x1 is set from the constant after the store of the size, so the engine asked for its whole 62 GB. The rewrite said so in a `[RED]` line: [Unreal's engine address region and its options](../../../docs/engine/reference/memory.md#unreals-engine-address-region-and-its-options).
+- **Resolved: an abort at boot in the 3.75 GB block** (`nn::diag` abort from `main+0xd0f130`, just after the NVN device starts), while the provisional 64 GB alias region booted. The rewriter did not recognise this build's reservation, where x1 is set from the constant after the store of the size, so the engine asked for its whole 62 GB. The rewrite said so in a `[RED]` line: [Unreal's engine address region and its options](../../docs/engine/reference/memory.md#unreals-engine-address-region-and-its-options).
 
 ## Files and shaders
 
@@ -48,5 +48,5 @@ The work folder's `run/` has `host.sh` (copies a host to `build/tshost`), `boot.
 
 General changes first needed here; each applies to every game:
 
-- **The engine region's size set again after its store** (`engine/tools/ue_region.py`, `patch_nso.py`): [Unreal's engine address region and its options](../../../docs/engine/reference/memory.md#unreals-engine-address-region-and-its-options).
-- **Movies into BGRA8 client textures** (`hle_movie.c`, `md_out_tex`): [A BGRA8 client texture gets its movie with red and blue swapped](../../../docs/engine/reference/movies.md#a-bgra8-client-texture-gets-its-movie-with-red-and-blue-swapped). The title's great hall had blue torches and a blue floor circle before it, warm ones after.
+- **The engine region's size set again after its store** (`porttools/ue_region.py`, `patch_nso.py`): [Unreal's engine address region and its options](../../docs/engine/reference/memory.md#unreals-engine-address-region-and-its-options).
+- **Movies into BGRA8 client textures** (`hle_movie.c`, `md_out_tex`): [A BGRA8 client texture gets its movie with red and blue swapped](../../docs/engine/reference/movies.md#a-bgra8-client-texture-gets-its-movie-with-red-and-blue-swapped). The title's great hall had blue torches and a blue floor circle before it, warm ones after.

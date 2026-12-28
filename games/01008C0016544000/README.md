@@ -6,7 +6,7 @@ Update 2.0.59001 (v786432) over the base game, SDK 16.2.0. Unity 2021.3.25f1 IL2
 
 | Setting | Where | Why |
 |---|---|---|
-| Node area 1 GB → 62 MB | `engine/tools/sdk_patches.py` SDK-wide rules, `sdk` build `3053b229…`, `sdk+0x134728` / `+0x1347bc` | `StandardAllocator::Initialize` aborted before `nnMain`; see [Memory](#memory) |
+| Node area 1 GB → 62 MB | `porttools/sdk_patches.py` SDK-wide rules, `sdk` build `3053b229…`, `sdk+0x134728` / `+0x1347bc` | `StandardAllocator::Initialize` aborted before `nnMain`; see [Memory](#memory) |
 | Region alignment 4 MB / 32 MB / 1 GB → 2 MB (SDK 20's) | `sdk_patches.py` SDK-wide rules (measured here; a row on this build until 2026-10-30), the same build, `sdk+0x134914` / `+0x13491c` / `+0x134920` | Unity's regions took twice their size in address space; see [Memory](#memory) |
 | `sys_resource 0x1000000` | [`game.tsv`](game.tsv) | the NPDM's 16 MB of system resource: virtual address memory |
 | 5 GB guest layout: `mem_reserve 0x140000000`, `mem_alias 0x118000000`, `mem_stack 0x10000000` | `game.tsv` | Ace Attorney Investigations Collection's layout ([010005501E68C000](../010005501E68C000/README.md)) |
@@ -17,9 +17,9 @@ No code of the game is cut. The game asks for present interval 1, so it needs no
 
 ## Memory
 
-- **Resolved: `nn::diag` abort before `nnMain`.** `nninitStartup` (`main+0x8b66a0`) gives application pool − used memory to `StandardAllocator::Initialize(nullptr, size)` (`sdk+0x126380`, abort at `+0x126440`), and its 1 GB-aligned region did not fit after the SDK's 1 GB node area. The `AddressRegionManager` constructor (`sdk+0x134718`) is Brain Memory Training Academy's; its two `mov w8/w9, #0x3fe00000` take the 62 MB cut ([The SDK's address-region node area](../../../docs/engine/reference/memory.md#the-sdks-address-region-node-area)). Mario Wonder 1.0.0 / 1.0.1 ship this `sdk` too, and Mario allocates address regions (361 in its first 100 s). With both cuts, Mario 1.0.0 boots to its title on the Mac and runs five minutes; its only red lines were graphics ones (four pipeline-prebuild link failures and `SetRenderEnableConditional`).
+- **Resolved: `nn::diag` abort before `nnMain`.** `nninitStartup` (`main+0x8b66a0`) gives application pool − used memory to `StandardAllocator::Initialize(nullptr, size)` (`sdk+0x126380`, abort at `+0x126440`), and its 1 GB-aligned region did not fit after the SDK's 1 GB node area. The `AddressRegionManager` constructor (`sdk+0x134718`) is Brain Memory Training Academy's; its two `mov w8/w9, #0x3fe00000` take the 62 MB cut ([The SDK's address-region node area](../../docs/engine/reference/memory.md#the-sdks-address-region-node-area)). Mario Wonder 1.0.0 / 1.0.1 ship this `sdk` too, and Mario allocates address regions (361 in its first 100 s). With both cuts, Mario 1.0.0 boots to its title on the Mac and runs five minutes; its only red lines were graphics ones (four pipeline-prebuild link failures and `SetRenderEnableConditional`).
 - **Resolved: a write at NULL + 0x3fffe0 about six minutes in, with the hardware pool** (`main+0x48b770`, Unity's `ALLOC_CACHEOBJECTS_THREAD` allocator in x19). Unity's virtual allocator got no address region: the alias region's high-water mark was +4.26 GB of 4.375 GB with 1.26 GB mapped. With a 64 GB alias region the same route reaches +6.0 GB with 1.77 GB mapped: StandardAllocator's 3.06 GB region from +1 GB commits about 0.7 GB, and Unity's own regions follow it.
-- A 1.5 GB pool (StandardAllocator reserves 1.44 GB, about twice what it commits) ran 25 minutes without a crash, but still reached +4.26 GB. Region probes found the cause in the SDK's size-class alignment: Unity's N MB + 252 KB requests each take the next size class's slot, 0.86 GB of gaps among 2.59 GB of live regions ([Size-class alignment doubles Unity's regions](../../../docs/engine/reference/memory.md#size-class-alignment-doubles-unitys-regions)). With SDK 20's 2 MB alignment cut into this build, the same live regions end at +3.24 GB, and a 20-minute session keeps the high-water mark at +3.0 GB.
+- A 1.5 GB pool (StandardAllocator reserves 1.44 GB, about twice what it commits) ran 25 minutes without a crash, but still reached +4.26 GB. Region probes found the cause in the SDK's size-class alignment: Unity's N MB + 252 KB requests each take the next size class's slot, 0.86 GB of gaps among 2.59 GB of live regions ([Size-class alignment doubles Unity's regions](../../docs/engine/reference/memory.md#size-class-alignment-doubles-unitys-regions)). With SDK 20's 2 MB alignment cut into this build, the same live regions end at +3.24 GB, and a 20-minute session keeps the high-water mark at +3.0 GB.
 - **Current:** about 2.5 GB resident and 1.13 GB of Metal allocations on the Mac in the Mooncradle prologue (2,449 → 2,466 MB resident from 3 to 13 minutes).
 
 ## Files and shaders
@@ -55,5 +55,5 @@ No code of the game is cut. The game asks for present interval 1, so it needs no
 
 ## Found on this game
 
-- The SDK 16.2.0 instance of [the SDK's address-region node area](../../../docs/engine/reference/memory.md#the-sdks-address-region-node-area).
-- [Size-class alignment doubles Unity's regions](../../../docs/engine/reference/memory.md#size-class-alignment-doubles-unitys-regions).
+- The SDK 16.2.0 instance of [the SDK's address-region node area](../../docs/engine/reference/memory.md#the-sdks-address-region-node-area).
+- [Size-class alignment doubles Unity's regions](../../docs/engine/reference/memory.md#size-class-alignment-doubles-unitys-regions).

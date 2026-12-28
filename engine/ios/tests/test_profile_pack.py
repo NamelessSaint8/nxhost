@@ -8,7 +8,7 @@ import unittest
 import zipfile
 
 REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/games'))
+sys.path.insert(0, str(REPO / 'games'))
 import game
 
 
@@ -24,7 +24,7 @@ class ProfilePackTests(unittest.TestCase):
                 dm = root / 'dm'
                 header = dm / 'host/gen' / gid / 'game_profile.h'
                 header.parent.mkdir(parents=True)
-                header.write_text(game.header(game.Game(REPO / 'engine/games' / gid)))
+                header.write_text(game.header(game.Game(REPO / 'games' / gid)))
                 app, shaders, romfs = [root / name for name in ('DmIOS.app', 'shaders', 'romfs')]
                 for folder in (app, shaders / 'b-fixture', romfs): folder.mkdir(parents=True)
                 for name in ('fixture_b.metallib', 'fixture_bp.metallib', 'fixture_bv.metallib', 'fixture_b.json'):
@@ -35,7 +35,7 @@ class ProfilePackTests(unittest.TestCase):
                 out = root / 'fixture.ipa'
                 env = {k: v for k, v in os.environ.items() if k not in ('IOS_PULL', 'DM_GAMES_DIR', 'DM_GAMES_FIRST')}
                 env.update(GAME=gid, DM=str(dm), APP=str(app), MSL_IOS=str(shaders), MSLDIR='b-fixture',
-                           AOC='', ROMFS=str(romfs), OUT_IPA=str(out), PROFILE_TOOL=str(REPO / 'engine/games/game.py'))
+                           AOC='', ROMFS=str(romfs), OUT_IPA=str(out), PROFILE_TOOL=str(REPO / 'games/game.py'))
                 if override is not None: env['IOS_PULL'] = override
                 if with_pso:
                     pso = root / 'pso'; pso.mkdir(); (pso / 'prebuilt.tsv').write_text('fixture')

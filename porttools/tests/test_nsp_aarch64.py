@@ -7,8 +7,8 @@ import sys
 import tempfile
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/games')); sys.path.insert(0, str(REPO / 'engine/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'games')); sys.path.insert(0, str(REPO / 'porttools'))
 import profile_guess
 sys.path.insert(0, str(REPO / 'porttools'))
 nsp = importlib.import_module('build_ipa_from_nsp')

@@ -7,7 +7,7 @@ import zlib
 
 import lz4.block
 
-from engine.tools.tests.test_split_gzip import ss
+from porttools.tests.test_split_gzip import ss
 
 
 class ViperSources(unittest.TestCase):

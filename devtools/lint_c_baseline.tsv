@@ -1,5 +1,5 @@
-# clang-tidy findings of engine/host and engine/gfx per file and check (engine/tools/lint_c.py tidy; checks in .clang-tidy), the ratchet CI holds pull requests to. It only
-# shrinks: after fixing findings, python3 engine/tools/lint_c.py compdb && python3 engine/tools/lint_c.py tidy --update; a new finding is fixed, or silenced on its line with
+# clang-tidy findings of engine/host and engine/gfx per file and check (devtools/lint_c.py tidy; checks in .clang-tidy), the ratchet CI holds pull requests to. It only
+# shrinks: after fixing findings, python3 devtools/lint_c.py compdb && python3 devtools/lint_c.py tidy --update; a new finding is fixed, or silenced on its line with
 # // NOLINT(<check>) and a reason. Never edit by hand to add. Made with LLVM 23.1.4.
 # file	check	findings
 engine/gfx/gl/hle_gl.m	bugprone-signed-char-misuse	2

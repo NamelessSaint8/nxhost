@@ -6,7 +6,7 @@ The profile reports 74 MiB of used application memory at startup to account for 
 
 ## Build for Android
 
-Put the base and 1.2.2 update NSPs in the same folder. The reference build used macOS arm64, Android NDK r27c (27.2.12479018), and .NET SDK 10. [Repository setup](../../../README.md#setup-from-the-repository)
+Put the base and 1.2.2 update NSPs in the same folder. The reference build used macOS arm64, Android NDK r27c (27.2.12479018), and .NET SDK 10. [Repository setup](../../README.md#setup-from-the-repository)
 
 ```sh
 game_dir="/absolute/path/to/Monster Hunter Stories"
@@ -41,7 +41,7 @@ adb shell pm path "$package"
 adb shell dumpsys package "$package" | grep -E 'versionCode=|dataDir='
 ```
 
-Check that the APK and `dataDir` are under `/mnt/expand/<adopted UUID>/` and that `versionCode=262145`. These copy commands assume a fresh data directory. When updating a previous portable install, back up your customized `settings.txt` and restore it before starting the game. If you already have a primary-storage install for the same package, see the shared recipe for building under a separate package name. [Shared Android recipe](../../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile)
+Check that the APK and `dataDir` are under `/mnt/expand/<adopted UUID>/` and that `versionCode=262145`. These copy commands assume a fresh data directory. When updating a previous portable install, back up your customized `settings.txt` and restore it before starting the game. If you already have a primary-storage install for the same package, see the shared recipe for building under a separate package name. [Shared Android recipe](../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile)
 
 ```sh
 adb shell am force-stop "$package"

@@ -1,5 +1,5 @@
 """The shader library ABI (engine/gfx/nvn/dmsh_abi.h): the one definition of the NVN driver segment layout and the binding kinds that the shader build (dmsh_build.py, through
-engine/gfx/tools/dmsh_abi.py) and the host (nvn_mtl.m, nvn_refl.m) share. The header parses, its tables fit together, the build takes its values from it, the host handles every kind
+porttools/shaders/dmsh_abi.py) and the host (nvn_mtl.m, nvn_refl.m) share. The header parses, its tables fit together, the build takes its values from it, the host handles every kind
 it names, the translator's own copy of the c2 layout (Program.cs) agrees, and a ratchet keeps the numbers and kind names from coming back as literals in the files that use them."""
 import ast
 import collections
@@ -11,8 +11,8 @@ import tokenize
 from typing import Any
 import unittest
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'porttools/shaders'))
 import dmsh_abi as abi   # noqa: E402
 
 # Literals of the ABI still written in each file (outside comments), counted as the ratchet below does: the value, or the kind string (repr). These stay for other reasons:
@@ -26,9 +26,9 @@ BASELINE = {
     'engine/gfx/nvn/nvn_refl.m': {"'c1'": 1},
     'engine/gfx/nvn/nvn_refl.h': {},
     'engine/gfx/nvn/nvn_obj.h': {'0x100': 1},
-    'engine/gfx/tools/dmsh_build.py': {"'c1'": 4, "'geometry'": 3, "'img'": 1, "'tex'": 1, '0x100': 2},
-    'engine/gfx/tools/dmsh_fetch.py': {},
-    'engine/gfx/tools/cb_extent.py': {},
+    'porttools/shaders/dmsh_build.py': {"'c1'": 4, "'geometry'": 3, "'img'": 1, "'tex'": 1, '0x100': 2},
+    'porttools/shaders/dmsh_fetch.py': {},
+    'porttools/shaders/cb_extent.py': {},
 }
 NUMBERS = {v for v in abi.VALUES.values() if isinstance(v, int) and v >= 0x100}   # the offsets and sizes distinctive enough to find as literals (not 8, 16, 0x20 or 128)
 C_TOKEN = re.compile(r'"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*.*?\*/|\b0[xX][0-9A-Fa-f]+\b', re.S)
@@ -88,7 +88,7 @@ class Header(unittest.TestCase):
 class Build(unittest.TestCase):
     def test_values_come_from_the_header(self):
         # dmsh_build.py is a command-line program whose top level loads a game profile: run only its layout assignments, with the reader
-        tree = ast.parse((REPO / 'engine/gfx/tools/dmsh_build.py').read_text())
+        tree = ast.parse((REPO / 'porttools/shaders/dmsh_build.py').read_text())
         names = {'TEX_BASE', 'SSBO', 'DRV_FILL'}
         body: list[ast.stmt] = [n for n in tree.body if isinstance(n, ast.Assign) and any(getattr(e, 'id', None) in names for t in n.targets for e in (t.elts if isinstance(t, ast.Tuple) else [t]))]
         ns: dict[str, Any] = {'abi': abi}
@@ -99,16 +99,16 @@ class Build(unittest.TestCase):
         self.assertEqual(ns['DRV_FILL'][2][-1], (abi.C2_SAMP, abi.C2_SAMP + abi.C2_ROW * abi.C2_SEP_SLOTS))
 
     def test_every_kind_is_written_by_the_build(self):
-        src = (REPO / 'engine/gfx/tools/dmsh_build.py').read_text()
+        src = (REPO / 'porttools/shaders/dmsh_build.py').read_text()
         self.assertRegex(src, r'(?m)^import .*\bdmsh_abi as abi\b')
         unused = [k for k in abi.VALUES if k.startswith('KIND_') and f'abi.{k}' not in src]
         self.assertEqual(unused, [], 'binding kinds in dmsh_abi.h that dmsh_build.py never writes')
 
     def test_chain_covers_the_abi(self):   # the header and its reader decide the build output: they are part of the chain version
-        sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
+        sys.path.insert(0, str(REPO / 'porttools/shaders'))
         import dmsh_chain
-        self.assertIn('nvn/dmsh_abi.h', dmsh_chain.FILES)
-        self.assertIn('tools/dmsh_abi.py', dmsh_chain.FILES)
+        self.assertIn('engine/gfx/nvn/dmsh_abi.h', dmsh_chain.FILES)
+        self.assertIn('porttools/shaders/dmsh_abi.py', dmsh_chain.FILES)
 
 
 class Host(unittest.TestCase):
@@ -124,10 +124,10 @@ class Host(unittest.TestCase):
 
     def test_translator_agrees(self):   # Program.cs keeps its own copy of the c2 layout (a C# file cannot include the header)
         m = re.search(r'const int TexBase = (\w+), ImgBase = (\w+), ImgSlots = (\w+), SepTexBase = (\w+), SepTexSlot0 = (\w+), SampBase = (\w+);',
-                      (REPO / 'engine/gfx/tools/dmsh_xlate/Program.cs').read_text())
+                      (REPO / 'porttools/shaders/dmsh_xlate/Program.cs').read_text())
         assert m, 'Program.cs c2 layout line not found'
         self.assertEqual([int(x, 0) for x in m.groups()], [abi.C2_TEX, abi.C2_IMG, abi.C2_IMG_SLOTS, abi.C2_SEPTEX, abi.SEPTEX_SLOT0, abi.C2_SAMP])
-        m = re.search(r'const int C2HandleWords = \(SampBase \+ 8 \* (\d+)\) / 8;', (REPO / 'engine/gfx/tools/dmsh_xlate/Program.cs').read_text())
+        m = re.search(r'const int C2HandleWords = \(SampBase \+ 8 \* (\d+)\) / 8;', (REPO / 'porttools/shaders/dmsh_xlate/Program.cs').read_text())
         assert m, 'Program.cs C2HandleWords line not found'
         self.assertEqual(int(m.group(1)), abi.C2_SEP_SLOTS)
         self.assertEqual(abi.C2_ROW, 8)

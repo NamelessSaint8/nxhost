@@ -107,7 +107,7 @@ Tasks:
 
 1. **Heap keys without a Mac**: `profile_guess.py heap_signals` fed by the M2 Android heap check; provisional profiles stop shipping guessed pools for virtual-address-memory games.
 2. **Device-loop triage**: `porter` gains a loop-friendly command that installs the experimental build, runs it headless or foreground for N seconds, pulls `log.txt`, and prints the first `[RED]`/crash classified against upstream's bring-up catalogue (`docs/engine/agents/03-bringup.md`) — the same loop `device-loop.md` describes, executable. Not a fixer; a lens. Fixes stay human-reviewed general rules.
-3. **Engine-family bring-up sprints**: per family (Unity IL2CPP/NVN across Unity 2017–6000, UE4, UE5, KTGL, first-party sead/agl), take the next unported title from `engine/games`' iOS-only set, port it with `--experimental`, and land whatever general rule it needed. `docs/PORT_STATUS.md` grows a per-family coverage table (ported / boots / refused-with-reason).
+3. **Engine-family bring-up sprints**: per family (Unity IL2CPP/NVN across Unity 2017–6000, UE4, UE5, KTGL, first-party sead/agl), take the next unported title from `games`' iOS-only set, port it with `--experimental`, and land whatever general rule it needed. `docs/PORT_STATUS.md` grows a per-family coverage table (ported / boots / refused-with-reason).
 4. **Survey quality**: keep `profile_guess.py`'s markers and `shader_split.py` readers in step with every new engine variant found; a new engine gets a reader before its games count as "supported family".
 
 - Minimum success: 3 consecutive unprofiled Unity IL2CPP/NVN titles reach `boots` untouched.
@@ -120,7 +120,7 @@ Goal: games whose `main` renders with Vulkan (Hades, Super Mario Galaxy 1/2 — 
 
 Tasks:
 
-1. **Census before code**: run `engine/tools/loader_census.py` against the Vulkan titles' mains to size the vk surface actually used (as `hle_gl.m`'s GL census did), so the milestone has a real denominator. In the same pass, evaluate Eden/yuzu-lineage sources for a guest-Vulkan layer (grep for a guest `vkCreateInstance` dispatch / ICD shim): if one exists, study its handle/object mapping as a second reference beside upstream's `hle_vk.m`; if not, `hle_vk.m` alone is sufficient — it is a complete, proven implementation. GPL: behavior reference only, no code.
+1. **Census before code**: run `porttools/loader_census.py` against the Vulkan titles' mains to size the vk surface actually used (as `hle_gl.m`'s GL census did), so the milestone has a real denominator. In the same pass, evaluate Eden/yuzu-lineage sources for a guest-Vulkan layer (grep for a guest `vkCreateInstance` dispatch / ICD shim): if one exists, study its handle/object mapping as a second reference beside upstream's `hle_vk.m`; if not, `hle_vk.m` alone is sufficient — it is a complete, proven implementation. GPL: behavior reference only, no code.
 2. **Core objects and dispatch**: instance/device bootstrap where the host answers `main`'s vk* calls (the same "host's Vulkan layer answers, a loaded driver would take them first" rule `profile_guess.py:130` applies on iOS), memory, queues, command buffers.
 3. **Shaders and pipelines**: SPIR-V pass-through where possible (the host already speaks Vulkan natively here — the replay layer maps guest handles, it does not re-translate), with the existing `gfx_vk_shader.c` doing the work.
 4. **Present and input**: swapchain through `gfx_vk_present.c`; the frame-step / fps-lock keys (`fps_target`, `present_interval`) behave as on iOS.
@@ -147,7 +147,7 @@ Goal: a new build of a shipped game ports correctly with no human, or refuses pr
 Tasks:
 
 1. **Reduce fixed-address behavior**: each `module_t.build_id`-keyed branch in the host and each `patches.py` cut is a candidate for replacement by import/symbol/SDK-shape detection (repo policy already demands general over per-build). Track the count; drive it down.
-2. **fnmap automation**: `engine/tools/nso_fnmap.py` carry-over wired into the derived-profile path so a new build gets candidate addresses flagged for disassembly check rather than silent absence.
+2. **fnmap automation**: `devtools/nso_fnmap.py` carry-over wired into the derived-profile path so a new build gets candidate addresses flagged for disassembly check rather than silent absence.
 3. **Derived-profile regression harness**: for three shipped games, a CI-able check that a derived port of their *registered* version behaves identically to the registered port (guards the derive path itself).
 
 - Minimum success: the harness runs for three games in `python -m unittest discover tests`.

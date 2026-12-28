@@ -4,7 +4,7 @@ The Android profile targets the first Switch release of Metroid Prime 4: Beyond 
 
 ## Build on Android
 
-Place your base game XCI and 1.1.0 update NSP in one folder. Set up the porter and your keys using the [installation guide](../../../packaging/INSTALL.md). Build from the nxhost repository root.
+Place your base game XCI and 1.1.0 update NSP in one folder. Set up the porter and your keys using the [installation guide](../../packaging/INSTALL.md). Build from the nxhost repository root.
 
 ```sh
 python -m porter port "/path/to/Metroid Prime 4 Beyond" --benchmark opening
@@ -37,6 +37,6 @@ An 881 ms first-use pipeline compile stalled the baseline. An intermediate prelo
 
 ## Host support
 
-- The shader extractor reads [Retro's SNVN records](../../../docs/engine/reference/shaders.md#snvn-program-records-in-retro-studios-rfrm-forms) from the SDK 19.3.15 archives.
-- The [Android Vulkan shader bundle](../../../docs/engine/reference/shaders.md#large-android-vulkan-shader-bundles) uses 64-bit offsets and bounded payload reads on portable storage.
-- SDK 19 queries the cache size for an [indexed RomFS mount](../../../docs/engine/reference/services.md#indexed-romfs-cache-size) and reads the [NVN texture builder's channel swizzle](../../../docs/engine/reference/rendering.md#reading-the-texture-builders-channel-swizzle).
+- The shader extractor reads [Retro's SNVN records](../../docs/engine/reference/shaders.md#snvn-program-records-in-retro-studios-rfrm-forms) from the SDK 19.3.15 archives.
+- The [Android Vulkan shader bundle](../../docs/engine/reference/shaders.md#large-android-vulkan-shader-bundles) uses 64-bit offsets and bounded payload reads on portable storage.
+- SDK 19 queries the cache size for an [indexed RomFS mount](../../docs/engine/reference/services.md#indexed-romfs-cache-size) and reads the [NVN texture builder's channel swizzle](../../docs/engine/reference/rendering.md#reading-the-texture-builders-channel-swizzle).

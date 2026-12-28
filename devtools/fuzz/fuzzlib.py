@@ -1,4 +1,4 @@
-"""The shared runner of the file-parser fuzz harnesses (engine/tools/fuzz/fuzz_*.py), and the replay of their regression corpus (engine/tools/tests/test_fuzz_corpus.py).
+"""The shared runner of the file-parser fuzz harnesses (devtools/fuzz/fuzz_*.py), and the replay of their regression corpus (porttools/tests/test_fuzz_corpus.py).
 
 The parsers read files a player supplies (an NSP's RomFS, ExeFS and control data), so a malformed file must end in the parser's own rejection, never in another exception,
 a hang or a huge allocation. Each harness builds its seeds in code (synthetic files, never anything from a game) and defines check(data): run the parser on the bytes, return
@@ -7,11 +7,11 @@ on a result or on its declared rejection, and let everything else out. run() her
   - Oversized: an allocation larger than allowed() for the input, caught before it is made (lz4.block.decompress's uncompressed_size, zlib.decompress's output and bytearray(n)
     in the modules guard() is given, inert outside run(); a MemoryError counts too, which the address-space limit set on Linux raises for the rest);
   - Timeout: one input running longer than TIMEOUT seconds (libFuzzer's -timeout under atheris; SIGALRM under the random engine and in the replay).
-A finding's signature is <exception>@<file>:<caller>><function> of the innermost parser frames. engine/tools/fuzz/known.tsv lists the findings already recorded, one row per cause
+A finding's signature is <exception>@<file>:<caller>><function> of the innermost parser frames. devtools/fuzz/known.tsv lists the findings already recorded, one row per cause
 (a signature pattern, its corpus inputs, its issue): fuzzing skips what the patterns match so it can find other causes, the replay runs their inputs and expects them to fail
 until the parser is fixed and the row removed.
 
-Usage: python3 engine/tools/fuzz/fuzz_<parser>.py [--time S] [--engine atheris|random] [--findings DIR] [libFuzzer options]
+Usage: python3 devtools/fuzz/fuzz_<parser>.py [--time S] [--engine atheris|random] [--findings DIR] [libFuzzer options]
   atheris (pip install -r .github/requirements/fuzz.txt; on macOS it builds from source with a Clang that ships libFuzzer) guides the mutations by coverage; without it the
   random engine mutates the seeds blindly (no dependency). A finding is written to <findings>/crash-<sha1> and the run exits 1.
 """
@@ -32,12 +32,12 @@ import time
 import traceback
 import zlib
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
 CORPUS = HERE / 'corpus'
 KNOWN = HERE / 'known.tsv'
 TIMEOUT = 10   # seconds for one input; the seeds take milliseconds
-sys.path[:0] = [str(REPO / 'engine/tools'), str(REPO / 'engine/gfx/tools')]
+sys.path[:0] = [str(REPO / 'porttools'), str(REPO / 'porttools/shaders')]
 
 
 class Oversized(BaseException):   # a BaseException, so a parser's own `except Exception` (lz4_shaders has one) cannot swallow it
@@ -218,7 +218,7 @@ def save(findings, data):
 
 def main(harness, check, seeds):
     """The command line of a harness: fuzz check from the seeds and the harness's corpus"""
-    ap = argparse.ArgumentParser(description=f'Fuzz the {harness} parser (engine/tools/fuzz/fuzzlib.py)')
+    ap = argparse.ArgumentParser(description=f'Fuzz the {harness} parser (devtools/fuzz/fuzzlib.py)')
     ap.add_argument('--time', type=int, default=60, help='seconds to fuzz (default 60)')
     ap.add_argument('--engine', choices=('auto', 'atheris', 'random'), default='auto', help='atheris when installed (auto), or the blind random engine')
     ap.add_argument('--findings', default=f'fuzz-findings/{harness}', help='folder for crashing inputs (default fuzz-findings/<parser>)')

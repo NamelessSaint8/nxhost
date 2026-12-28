@@ -6,8 +6,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/tools/fuzz'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'devtools/fuzz'))
 import fuzz_shader_split as fz   # its shader_split, imported with a profile
 ss = fz.ss
 

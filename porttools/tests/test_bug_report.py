@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('bug_report', REPO / 'devtools/bug_report.py')
 assert spec and spec.loader
 br = importlib.util.module_from_spec(spec); spec.loader.exec_module(br)

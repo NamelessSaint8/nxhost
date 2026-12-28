@@ -6,7 +6,7 @@ The November 29, 2026 runs cleared the opening fights in both games. The seeded 
 
 The reference device was a Lenovo Legion Y700 TB323FU with Android 16 and an Adreno 840. The game rendered at 1920×1080 and presented at 3040×1904 on a 120 Hz panel. The base and both add-on images lived on microSD. Keep the display mode, game settings, storage location and foreground state consistent. Record any changes and take memory samples at the same gameplay cue in each run.
 
-Use your own base dump, both add-ons and keys. The measured release is title `0100BC300CB48000` v0 with main build ID `1ce9f39ddb8a1a93d95309c346e66d9d` and 5,752 Vulkan shaders. The porter selects the packaged recipes by build ID and shader bundle hash. [Game profile](../../../engine/games/0100BC300CB48000/README.md)
+Use your own base dump, both add-ons and keys. The measured release is title `0100BC300CB48000` v0 with main build ID `1ce9f39ddb8a1a93d95309c346e66d9d` and 5,752 Vulkan shaders. The porter selects the packaged recipes by build ID and shader bundle hash. [Game profile](../../../games/0100BC300CB48000/README.md)
 
 Run these commands from the repository root. Set `GAME_DIR` to the input directory and `FFX_WORK` to a private directory outside the repository. Use the same APK signer for in-place installs to preserve private saves. Installation replaces the device environment. Copy out any customized `env.txt` before updating an existing installation. [Setup and CLI](../../../README.md#setup-from-the-repository)
 

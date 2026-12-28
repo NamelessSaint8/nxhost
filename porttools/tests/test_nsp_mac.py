@@ -11,7 +11,7 @@ import types
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 SCRIPT = REPO / 'porttools/build_ipa_from_nsp.py'
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', SCRIPT)
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
@@ -85,7 +85,7 @@ class Nvn(Base):
 
     def build(self, mac):
         self.ran.clear()
-        return nsp.build_shaders(sys.executable, REPO, self.sh, REPO / 'engine/gfx/tools/dmsh_xlate_bin/dmsh_xlate', {'WORK': str(self.tmp), 'IOSOUT': '/elsewhere'}, self.logs, self.g, pkg_key='P', mac=mac)
+        return nsp.build_shaders(sys.executable, REPO, self.sh, REPO / 'porttools/shaders/dmsh_xlate_bin/dmsh_xlate', {'WORK': str(self.tmp), 'IOSOUT': '/elsewhere'}, self.logs, self.g, pkg_key='P', mac=mac)
 
     def test_mac_only(self):   # no IOSOUT (not even the caller's), the Mac key beside the cache folder, not in it
         self.assertEqual(self.build(True), self.sh / 'cache')

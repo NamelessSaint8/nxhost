@@ -39,7 +39,7 @@ The 60 FPS profile keeps the replay thread on the prime CPU cores, uses dynamic 
 
 ## Found on this game
 
-- The global and material archives hold 56,874 LZ4 shader entries. The split yields 56,594 unique shaders, all translated for Vulkan. [Unreal shader code archives](../../../docs/engine/reference/shaders.md#android-prepares-unreal-shader-code-archives)
-- The startup allocator expects large backing blocks on 64 KiB boundaries. [Large Unreal backing blocks](../../../docs/engine/reference/memory.md#large-unreal-backing-blocks-need-span-alignment)
-- The depth query and sample of one 3D texture can select different samplers. [Texture query dimensions](../../../docs/engine/reference/shaders.md#texture-queries-inherit-the-shape-of-the-texture-they-read)
-- The Sparkle Theater uses a 32-plane LUT. The Android profile carries the layer index through the vertex, geometry, and both fragment variants. [Vulkan color-grading LUTs](../../../docs/engine/reference/rendering.md#vulkan-colour-grading-luts-need-every-depth-plane)
+- The global and material archives hold 56,874 LZ4 shader entries. The split yields 56,594 unique shaders, all translated for Vulkan. [Unreal shader code archives](../../docs/engine/reference/shaders.md#android-prepares-unreal-shader-code-archives)
+- The startup allocator expects large backing blocks on 64 KiB boundaries. [Large Unreal backing blocks](../../docs/engine/reference/memory.md#large-unreal-backing-blocks-need-span-alignment)
+- The depth query and sample of one 3D texture can select different samplers. [Texture query dimensions](../../docs/engine/reference/shaders.md#texture-queries-inherit-the-shape-of-the-texture-they-read)
+- The Sparkle Theater uses a 32-plane LUT. The Android profile carries the layer index through the vertex, geometry, and both fragment variants. [Vulkan color-grading LUTs](../../docs/engine/reference/rendering.md#vulkan-colour-grading-luts-need-every-depth-plane)

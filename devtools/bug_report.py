@@ -121,7 +121,7 @@ def tsv_rows(path):
 
 def profile_info(tid, build):
     """(name, [(version, display version)]) from the profile's game.tsv: the repository's, else the NSP script's provisional one"""
-    for g in (REPO / 'engine/games' / tid / 'game.tsv', *( [build / 'profile' / tid / 'game.tsv'] if build else [])):
+    for g in (REPO / 'games' / tid / 'game.tsv', *( [build / 'profile' / tid / 'game.tsv'] if build else [])):
         rows = tsv_rows(g)
         if rows:
             name = next((r[1] for r in rows if r[0] == 'name' and len(r) > 1), None)

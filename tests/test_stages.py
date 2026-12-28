@@ -44,7 +44,7 @@ class CutOff(unittest.TestCase):
         import shutil; shutil.rmtree(self.t, ignore_errors=True)
 
     def child(self, kill):
-        code = CHILD.format(repo=str(REPO), calls=str(self.calls), kill=kill, nxnative=str(REPO / 'nxnative'), work=str(self.work), dlc=str(self.dlc))
+        code = CHILD.format(repo=str(REPO), calls=str(self.calls), kill=kill, nxnative=str(REPO), work=str(self.work), dlc=str(self.dlc))
         return subprocess.run([sys.executable, '-c', code], cwd=REPO, env=dict(os.environ, NX2A_HOME=HOME), capture_output=True, text=True, timeout=120)
 
     def ran(self): return self.calls.read_text().count('run') if self.calls.exists() else 0

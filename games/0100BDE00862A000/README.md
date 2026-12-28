@@ -4,7 +4,7 @@ The Android profile targets update 3.1.1 (`v851968`). Mario Tennis Aces runs on 
 
 ## Build for Android
 
-Put the base XCI and 3.1.1 update NSP from your Switch in one folder. Set up Python and the porter tools, then run this command from the nxhost repository root with your own `prod.keys`. The `marina-singles` benchmark pins update `v851968`. [Repository setup](../../../README.md#setup-from-the-repository)
+Put the base XCI and 3.1.1 update NSP from your Switch in one folder. Set up Python and the porter tools, then run this command from the nxhost repository root with your own `prod.keys`. The `marina-singles` benchmark pins update `v851968`. [Repository setup](../../README.md#setup-from-the-repository)
 
 ```sh
 game_dir="/path/to/Mario Tennis Aces"
@@ -12,7 +12,7 @@ python -m porter port "$game_dir" -k "/path/to/prod.keys" \
   --benchmark marina-singles -o "$game_dir/Android/Release"
 ```
 
-The build produces `MarioTennisAces.apk` and `MarioTennisAces-data/` (about 2.7 GiB). It extracts and translates 21,703 Vulkan shaders. The default Android package is `org.nx2a.mariotennisaces`. Updates to an existing install use the same package name and signing key. [Installation guide](../../../packaging/INSTALL.md#4-put-it-on-the-device)
+The build produces `MarioTennisAces.apk` and `MarioTennisAces-data/` (about 2.7 GiB). It extracts and translates 21,703 Vulkan shaders. The default Android package is `org.nx2a.mariotennisaces`. Updates to an existing install use the same package name and signing key. [Installation guide](../../packaging/INSTALL.md#4-put-it-on-the-device)
 
 For a clean check, build from a folder containing only the two dumps. The porter selects the 197-state pipeline preload when the main build ID and shader bundle hash match. Check the SHA-256 hashes from `MarioTennisAces-data/` with `shasum -a 256 RomFS.img shaders.dmsv vk_pipeline_seed.ppe` or `sha256sum`.
 
@@ -32,9 +32,9 @@ The Android profile enables `DM_VK_ATLAS=1` to use the Vulkan sparse-pool page t
 
 After the opening movie, `nvnCommandBufferCopyCommands` exhausted a guest grant because the host's copied records needed more space. The game's callback wrapper tried to invoke an empty command-memory handler. The 3.1.1 rewrite returns from the wrapper when its selected handler is empty, allowing the host to lend a command segment. [Build-specific patch](patches.py)
 
-The Adventure map renders after the Vulkan backend shares the matching sRGB and UNORM descriptors over the same game memory. The tablet also reopened the save after a cold launch. [Texture storage details](../../../docs/engine/reference/rendering.md#linear-and-srgb-descriptors-share-texture-storage)
+The Adventure map renders after the Vulkan backend shares the matching sRGB and UNORM descriptors over the same game memory. The tablet also reopened the save after a cold launch. [Texture storage details](../../docs/engine/reference/rendering.md#linear-and-srgb-descriptors-share-texture-storage)
 
-The full split recovers the shaders in the compressed NARC banks, raising the count from 1,388 to 21,703. [Archive reader](../../../docs/engine/reference/shaders.md#compressed-shader-banks-in-loose-camelot-narc-archives) · [Upstream analysis](https://github.com/seedds/nxnative/issues/1131)
+The full split recovers the shaders in the compressed NARC banks, raising the count from 1,388 to 21,703. [Archive reader](../../docs/engine/reference/shaders.md#compressed-shader-banks-in-loose-camelot-narc-archives) · [Upstream analysis](https://github.com/seedds/nxnative/issues/1131)
 
 ## Marina Stadium benchmark
 

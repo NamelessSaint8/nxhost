@@ -1,4 +1,4 @@
-"""Shadow vertex inputs (engine/gfx/tools/dmsh_vin.py): small vertex shaders in the translator's MSL shape, no game needed. The variant must give each integer input a float4 shadow and
+"""Shadow vertex inputs (porttools/shaders/dmsh_vin.py): small vertex shaders in the translator's MSL shape, no game needed. The variant must give each integer input a float4 shadow and
 then other-sign shadows while attribute indices 16-30 last, OR them into the input in both entry points, leave the transform feedback entry out, and compile with the Metal compiler
 for macOS and iOS (temporary files only in a temporary folder)."""
 import os
@@ -9,7 +9,7 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / 'porttools/shaders'))
 import dmsh_vin
 
 def shader(types, tf=False):

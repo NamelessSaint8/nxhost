@@ -10,9 +10,9 @@
 # docs/engine/development.md (Continuous integration) has the commands.
 import argparse, json, os, re, subprocess, sys, pathlib
 
-REPO = pathlib.Path(__file__).resolve().parents[2]
+REPO = pathlib.Path(__file__).resolve().parents[1]
 SOURCE = ('.c', '.h', '.m', '.mm', '.py')
-AREAS = (('host', 'Host', 'engine/host/tests'), ('textures', 'CPU textures', 'engine/gfx/tex/tests (t_tex)'), ('python', 'Python tools', 'engine/tools/tests'))
+AREAS = (('host', 'Host', 'engine/host/tests'), ('textures', 'CPU textures', 'engine/gfx/tex/tests (t_tex)'), ('python', 'Python tools', 'porttools/tests'))
 
 def rel(path, root):
     p = os.path.normpath(path if os.path.isabs(path) else os.path.join(root, path))
@@ -76,7 +76,7 @@ def markdown(areas, top=15, base=None, diff=None, unmeasured=()):
     # areas: [(name, tests, {file: {line: covered}} or None when not measured)]; diff: diff_coverage's rows, or None without --base
     out = ['## Coverage', '',
            'Report only: this job never fails on coverage. Line coverage of what the unit tests run, without the tests themselves and third-party code. C: the files the '
-           'tests compile (others are not listed); Python: every file under `engine/tools`, `engine/gfx/tools`, `engine/games` and `scripts`, imported by a test or not.', '',
+           'tests compile (others are not listed); Python: every file under `porttools`, `porttools/shaders`, `games` and `scripts`, imported by a test or not.', '',
            '| Area | Tests | Files | Lines | Covered | % |', '|---|---|---:|---:|---:|---:|']
     allf = []
     for name, tests, files in areas:

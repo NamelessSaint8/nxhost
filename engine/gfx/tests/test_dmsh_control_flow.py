@@ -5,7 +5,7 @@ Needs DMSH_TEST_XLATE (the translator) like the other translator tests."""
 import json, os, re, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[1] / 'tools'
+TOOLS = Path(__file__).resolve().parents[3] / 'porttools/shaders'
 SIZE = 16   # an instruction's bytes
 PT = 7      # the predicate that is always true
 EXIT = (0x000fea0003800000, 0x000000000000794d)   # hi, lo

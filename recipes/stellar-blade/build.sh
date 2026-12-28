@@ -28,13 +28,13 @@ step '1/7 unpack the snapshot'
 game="$work/extract/v0"
 
 step '2/7 shader archives and tables'
-"$python" engine/gfx/tools/uepak.py job "$game/RomFS.img" "$game/ExeFS/main" "$work/ue"
+"$python" porttools/shaders/uepak.py job "$game/RomFS.img" "$game/ExeFS/main" "$work/ue"
 rm -rf "$DM_GAMES_DIR/$DM_GAME"
-cp -R "engine/games/$DM_GAME" "$DM_GAMES_DIR/"
+cp -R "games/$DM_GAME" "$DM_GAMES_DIR/"
 profile="$DM_GAMES_DIR/$DM_GAME"
 # The profile keeps its own shader_pairs.tsv, the table of the played set; the splitter's goes beside the packages and is not used.
 # The archives hold every shader, so the splitter gets an empty RomFS: it would otherwise search 24 GB for more.
-DM_UE_SHADERS="$work/ue/archives" "$python" engine/gfx/tools/shader_split.py "$work/no-romfs" "$game/ExeFS/main" \
+DM_UE_SHADERS="$work/ue/archives" "$python" porttools/shaders/shader_split.py "$work/no-romfs" "$game/ExeFS/main" \
     "$work/shader/pkg" "$profile/shader_map.tsv" "$profile/shader_facts.tsv" "$work/shader/split_pairs.tsv"
 
 step '3/7 rewrite the program'
@@ -75,7 +75,7 @@ print(dotnet, translator, sep='\n')
 PY
 )
     rm -rf "$work/tmp"; mkdir "$work/tmp"   # a stopped translation leaves up to 7 GB
-    WORK="$work/tmp" "$python" engine/android/tools/shader_vk.py "$work/shader/pkg" "$work/shaders.partial.dmsv" \
+    WORK="$work/tmp" "$python" porttools/android/shader_vk.py "$work/shader/pkg" "$work/shaders.partial.dmsv" \
         --dotnet "$dotnet" --xlate "$translator" --nvn2-ubo-handles 2>&1 | tee "$work/logs/shaders.log"
     # shader_vk.py ends without an error when a batch of shaders dies; its last line has the count.
     made=$(sed -n 's/^\([0-9]*\) of [0-9]* shaders .*/\1/p' "$work/logs/shaders.log")

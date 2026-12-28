@@ -29,10 +29,10 @@ your NSPs + prod.keys
   → slim IPA + RomFS archive        sideload; copy RomFS to Documents/
 ```
 
-- **Per-game profiles** (`engine/games/<titleID>/`) are mandatory. They hold build IDs, memory layout, shader tables and per-build code cuts. There are 48 profiles, and about 13–20 games are reported playable on iPhone. For a new game, the docs describe a survey → provisional profile → manual bring-up loop.
+- **Per-game profiles** (`games/<titleID>/`) are mandatory. They hold build IDs, memory layout, shader tables and per-build code cuts. There are 48 profiles, and about 13–20 games are reported playable on iPhone. For a new game, the docs describe a survey → provisional profile → manual bring-up loop.
 - Upstream requires an iPhone 15 Pro / M1 iPad or newer, because game textures are BC-compressed and older Apple GPUs can't sample BC. Big games need the increased-memory entitlement (~3.4 GB → ~6 GB).
 
-### What the rewriter changes (`engine/tools/patch_nso.py`)
+### What the rewriter changes (`porttools/patch_nso.py`)
 
 | Original instruction | Why it's rewritten | Needed on Android? |
 |---|---|---|
@@ -161,7 +161,7 @@ GPU addresses still differ from CPU addresses, so the replay layer needs its poo
 ## Sources
 
 - [LNPANDY/NX2Apple](https://github.com/LNPANDY/NX2Apple) · [seedds/nxnative README](https://github.com/seedds/nxnative/blob/main/README.md)
-- In-repo: `README.md`, `AGENTS.md`, `docs/development.md`, `docs/agents/03-bringup.md`, `engine/gfx/README.md`, `engine/tools/patch_nso.py`, `engine/host/*`, `engine/gfx/nvn/nvn_mtl.m`, `engine/gfx/vk/hle_vk.m`, `engine/gfx/tex/nvn_fmt_mtl.c`
+- In-repo: `README.md`, `AGENTS.md`, `docs/development.md`, `docs/agents/03-bringup.md`, `engine/gfx/README.md`, `porttools/patch_nso.py`, `engine/host/*`, `engine/gfx/nvn/nvn_mtl.m`, `engine/gfx/vk/hle_vk.m`, `engine/gfx/tex/nvn_fmt_mtl.c`
 - yuzu NCE on Android: [overclock3d](https://overclock3d.net/news/software/yuzu-switch-emulator-achieves-20-100-performance-boost-on-android/), [Emulation General Wiki – Switch emulators](https://emulation.gametechwiki.com/index.php/Nintendo_Switch_emulators)
 - Feb 2026 DMCA wave: [Nintendo Life](https://www.nintendolife.com/news/2026/02/13-switch-emulators-hit-by-latest-wave-of-nintendo-takedowns), [VGC](https://www.videogameschronicle.com/news/nintendo-issues-dmca-takedown-on-more-switch-emulators-but-at-least-one-is-fighting-back/), [Android Authority](https://www.androidauthority.com/nintendo-switch-emulator-github-dmca-3640722/)
 - Android developer verification: [Android Authority](https://www.androidauthority.com/android-developer-verification-rollout-sideloading-flow-3653395/), [9to5Google](https://9to5google.com/2026/08/18/google-gradually-rolling-out-androids-advanced-sideloading-ahead-of-developer-verification/), [Foresight Mobile](https://foresightmobile.com/blog/android-developer-verification-2026)

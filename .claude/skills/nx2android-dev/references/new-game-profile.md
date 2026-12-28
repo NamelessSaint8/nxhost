@@ -1,13 +1,13 @@
 # Adding a game profile
 
-A profile is data only: `engine/games/<base game's title ID>/` with upstream's `game.tsv` and shader tables (`shader_map.tsv` + `.conflicts.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, `pso_manifest.tsv`, `bf_want.tsv`), an optional `patches.py`, and nx2android's `android.tsv`. Upstream's key reference is `engine/games/README.md`; Android keys are in docs/ARCHITECTURE.md "Game profiles on Android". Viractal (`0100FD501F95A000`) was brought up this way and is the worked example.
+A profile is data only: `games/<base game's title ID>/` with upstream's `game.tsv` and shader tables (`shader_map.tsv` + `.conflicts.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, `pso_manifest.tsv`, `bf_want.tsv`), an optional `patches.py`, and nx2android's `android.tsv`. Upstream's key reference is `games/README.md`; Android keys are in docs/ARCHITECTURE.md "Game profiles on Android". Viractal (`0100FD501F95A000`) was brought up this way and is the worked example.
 
 ## 0. Can it be ported at all?
 
 Run `python -m porter inspect "<game folder>"`. The port refuses:
 - a game whose `main` renders with Vulkan or OpenGL (the Android host replays NVN only);
 - one whose shaders need a step upstream runs by booting the game on a Mac (GLSLC capture, Unreal / Oodle decoding).
-NSZ files must be decompressed to NSP first. The game folder for development work is `.gamedump/<App>/` in the repository (git-ignored; `<App>` is the APK's name, e.g. `HadesII`): decompress NSZ there (`nsz --keys <prod.keys> -D -o .gamedump/<App> <file>.nsz`), hard-link NSPs that came as NSP (`ln`, no copy), and never write into the downloaded game's folder. The port's `_build`/`_survey` folders, APK and data pack then land there too. If the game has an iOS profile in `engine/games/` (52 do), its constants are already proven: start from it.
+NSZ files must be decompressed to NSP first. The game folder for development work is `.gamedump/<App>/` in the repository (git-ignored; `<App>` is the APK's name, e.g. `HadesII`): decompress NSZ there (`nsz --keys <prod.keys> -D -o .gamedump/<App> <file>.nsz`), hard-link NSPs that came as NSP (`ln`, no copy), and never write into the downloaded game's folder. The port's `_build`/`_survey` folders, APK and data pack then land there too. If the game has an iOS profile in `games/` (52 do), its constants are already proven: start from it.
 
 ## 1. Experimental port
 
@@ -33,7 +33,7 @@ Iterate: read `log.txt`, find the first `[RED]` line or crash, fix, port again (
 | Symptom | Where |
 |---|---|
 | A stub named in a `[RED]` line (an SDK / NVN function the host lacks) | Implement it in the core by its semantics (`engine/host/hle_*.c`, `engine/gfx/nvn/hle_nvn.c`) — see [core-changes.md](core-changes.md) |
-| `program shader … is not in the bundle` / shaders failing to translate | The shader split's readers (`engine/gfx/tools/shader_split.py`, `unityfs.py` …) or the translator (`engine/gfx/tools/dmsh_xlate`, `engine/third_party/ryujinx`) |
+| `program shader … is not in the bundle` / shaders failing to translate | The shader split's readers (`porttools/shaders/shader_split.py`, `unityfs.py` …) or the translator (`porttools/shaders/dmsh_xlate`, `engine/third_party/ryujinx`) |
 | Wrong rendering | The Vulkan backend `engine/android/gfx_vk_*.c`; diagnostics in [device-loop.md](device-loop.md) |
 | Crash in the game's own code on one build | Upstream's bring-up catalogue `docs/engine/agents/03-bringup.md`; a per-build cut in the profile's `patches.py` only when no general rule fits |
 | Memory / address-space layout | `game.tsv` keys (upstream README), checked against the survey |
@@ -46,7 +46,7 @@ Play past the title into real gameplay before calling it more than `boots`: Vira
 
 When the game boots on the device:
 
-1. Copy the profile files (not the build folder's other contents) into `engine/games/<id>/`: `game.tsv`, `shader_map.tsv`, `shader_map.tsv.conflicts.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, `pso_manifest.tsv`, `bf_want.tsv` (and `patches.py` if one was written).
+1. Copy the profile files (not the build folder's other contents) into `games/<id>/`: `game.tsv`, `shader_map.tsv`, `shader_map.tsv.conflicts.tsv`, `shader_facts.tsv`, `shader_pairs.tsv`, `pso_manifest.tsv`, `bf_want.tsv` (and `patches.py` if one was written).
 2. Check `game.tsv` by hand against survey.md (the survey's values are guesses where the README says so); scrub any local path from its comments.
 3. Write `android.tsv`: a comment header (game, engine, SDK, what was tested on which device and date, known gaps), then rows. Only these keys exist:
    ```
@@ -62,7 +62,7 @@ When the game boots on the device:
    `android.tsv` is not part of the shader keys: editing it re-translates nothing.
 4. Port again without `--experimental`; it must reuse or rebuild cleanly from the repository profile.
 
-**Shader tables after a reader or translator fix.** For a profile in `engine/games`, the split refuses when the tables it makes differ from the profile's ("the split shader tables differ from game profile …"), so a change that finds more shaders stops the next port. The new tables are left in `<id>_build/shader/pkg.partial/tables/`: diff them against the profile's (more rows, none lost, the shaders that were missing now present), copy the three tables in, port again. Check the same for every other profile the change could touch (port NEO too).
+**Shader tables after a reader or translator fix.** For a profile in `games`, the split refuses when the tables it makes differ from the profile's ("the split shader tables differ from game profile …"), so a change that finds more shaders stops the next port. The new tables are left in `<id>_build/shader/pkg.partial/tables/`: diff them against the profile's (more rows, none lost, the shaders that were missing now present), copy the three tables in, port again. Check the same for every other profile the change could touch (port NEO too).
 
 ## 4. Playable
 

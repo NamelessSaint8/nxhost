@@ -1,6 +1,6 @@
 # Kingdoms of Amalur: Re-Reckoning on Android
 
-This recipe rebuilds the Android port of version 1.0.7 (title `0100EF50132BE000`, update v458752) with the Fatesworn DLC from your own Switch dump. The normal `porter port` command builds it, so there is no script. The game is also in the recipe list of nxhost's Games tab, which builds the same files. The [profile](../../engine/games/0100EF50132BE000/README.md) has the measured speed, the cheats and the known limits.
+This recipe rebuilds the Android port of version 1.0.7 (title `0100EF50132BE000`, update v458752) with the Fatesworn DLC from your own Switch dump. The normal `porter port` command builds it, so there is no script. The game is also in the recipe list of nxhost's Games tab, which builds the same files. The [profile](../../games/0100EF50132BE000/README.md) has the measured speed, the cheats and the known limits.
 
 ## What you need
 
@@ -92,7 +92,7 @@ Always install the app and its data from the same build. After an update of the 
 - The game runs at 60 FPS, twice the Switch's rate at the same game speed. The pause menu can hold it at 30.
 - The pause menu's **Resolution** mode draws at 1920x1080. **Performance** is the handheld picture.
 - Hold ZL and ZR together with a full Fate bar for Reckoning mode.
-- The pause menu's **Cheats** page has 14 cheats, all off at first. **Move at double speed** starts and stops the next time you swing your weapon. The [cheat list](../../engine/games/0100EF50132BE000/README.md#cheats) says what each one does.
+- The pause menu's **Cheats** page has 14 cheats, all off at first. **Move at double speed** starts and stops the next time you swing your weapon. The [cheat list](../../games/0100EF50132BE000/README.md#cheats) says what each one does.
 
 ## Tested so far
 
@@ -103,4 +103,4 @@ On 2026-12-28, on macOS with an Apple M4 Max, and on the Lenovo Legion Y700 (TB3
 - `porter install --microsd` put the app on the card's adopted part and the data on the shared part in 18 minutes.
 - That app started from the card, held 60.0 FPS on the title screen for 12 seconds, mounted the Fatesworn DLC and showed all cheats. Play was measured before that, with a test build of the same code and data.
 
-Nothing after the village of Gorhart has been played, Fatesworn itself has not been played, and nobody has listened to the sound yet. The [profile](../../engine/games/0100EF50132BE000/README.md) has the details.
+Nothing after the village of Gorhart has been played, Fatesworn itself has not been played, and nobody has listened to the sound yet. The [profile](../../games/0100EF50132BE000/README.md) has the details.

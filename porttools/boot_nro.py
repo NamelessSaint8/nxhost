@@ -11,7 +11,7 @@ The decoding of one part (main+0xde0 and its five siblings, 1.1.1):
     read before"; the four bytes before it unscramble to the part's decoded size (big-endian, then XOR a constant per part).
   - The last part also XORs every byte with the low byte of an MT19937 output (seed mt_seed; the first four outputs are unused, the next four unscramble the
     size, the stream takes the rest in order).
-  - The unscrambled bytes are Camelot's LZ, the same as the CRA archive's kinds 0x50 and 0x60 (engine/gfx/tools/cra.py lz_undo).
+  - The unscrambled bytes are Camelot's LZ, the same as the CRA archive's kinds 0x50 and 0x60 (porttools/shaders/cra.py lz_undo).
   - The parts follow each other in the output, in table order.
 Checked: the six parts of 1.1.1's main make the NRO that nxnative's Mac host captured (DM_NRO_CAPTURE), byte for byte: SHA-256 1ec347bc…ce975, the hash the NRR
 registers. nro_collect.py keeps a decoded NRO only when an NRR registers its SHA-256.
@@ -24,7 +24,7 @@ Checked: the three parts make an NRO of 11,202,560 bytes, SHA-256 d5dc317e…31c
 The constants and the table's address are per build (BUILDS, keyed by main's build ID): a build not listed is not decoded."""
 import os, struct, sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'gfx', 'tools'))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'shaders'))
 import cra
 
 # main's build ID (first 16 bytes, hex) → (where, the table of the parts' stream ends in the image, [(key0, step, size XOR, MT19937 seed or None)] per part)

@@ -8,7 +8,7 @@
 #            optionally through a relocated .data pointer slot ("deref");
 #   - code:  the instructions at an offset of an identified function, with their original words;
 #   - cave:  the zero padding between the end of the code and the read-only data, where ASM cheats put their own code.
-# A function is found first the way the rewriter carries cuts across builds (engine/tools/nso_match.py: a unique function of
+# A function is found first the way the rewriter carries cuts across builds (porttools/nso_match.py: a unique function of
 # the same length and SHA-256 fingerprint, its body and its direct callees), then by this tool's two fallbacks: the same
 # body digest alone (a callee changed), then a window of relocation-masked instructions that occurs once in the whole
 # text. No approximate similarity is used, and the original words of a code site are checked however it was found.
@@ -24,7 +24,7 @@
 import argparse, bisect, datetime, hashlib, re, struct, sys, tomllib
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parent.parent / 'engine' / 'tools'   # the repository's tools, found from this script's place
+TOOLS = Path(__file__).resolve().parent.parent / 'porttools'   # the repository's tools, found from this script's place
 sys.path.insert(0, str(TOOLS))
 import nso_match                     # function boundaries and fingerprints: the rewriter's cross-build matcher
 from nso_syms import load as load_nso

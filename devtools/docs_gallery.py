@@ -3,14 +3,14 @@
 # The table is the source: a new game is a row in it (usually at the end), so two pull requests that each add a game change one line each instead of moving every cell after
 # the first one; .gitattributes merges the table with the union driver. Columns: image (a file in docs/engine/images), name (the caption and the image's alt text), note (the small
 # line under it: a remark, such as "60 fps with 1.0.1"; empty for most games) and the base game's title ID, which links the name to its game note.
-# Run it after changing the table; --check only reports whether README.md is current (engine/tools/tests/test_docs.py runs it).
+# Run it after changing the table; --check only reports whether README.md is current (porttools/tests/test_docs.py runs it).
 # Usage: docs_gallery.py [--check]
 import html, pathlib, re, sys
 
-REPO = pathlib.Path(__file__).resolve().parents[2]
+REPO = pathlib.Path(__file__).resolve().parents[1]
 TABLE = REPO / 'docs/engine/images' / 'gallery.tsv'
 OUT = REPO / 'docs/engine/README.md'
-BEGIN = '<!-- gallery: written by engine/tools/docs_gallery.py from docs/engine/images/gallery.tsv; change the table, then run it -->'
+BEGIN = '<!-- gallery: written by devtools/docs_gallery.py from docs/engine/images/gallery.tsv; change the table, then run it -->'
 END = '<!-- end of gallery -->'
 PER_ROW = 3
 
@@ -25,7 +25,7 @@ def rows():
         image, name, note, tid = c
         if not (REPO / 'docs/engine/images' / image).is_file(): sys.exit(f'{TABLE.name}:{n}: no image docs/engine/images/{image}')
         if not re.fullmatch(r'[0-9A-F]{16}', tid): sys.exit(f'{TABLE.name}:{n}: a title ID is 16 hex digits: {tid!r}')
-        if not (REPO / 'engine' / 'games' / tid / 'README.md').is_file(): sys.exit(f'{TABLE.name}:{n}: no game note engine/games/{tid}/README.md')
+        if not (REPO / 'games' / tid / 'README.md').is_file(): sys.exit(f'{TABLE.name}:{n}: no game note games/{tid}/README.md')
         # A union merge can retain two different captions for the same game, so check its image and title ID too.
         for field, value in (('image', image), ('name', name), ('title ID', tid)):
             if value in seen[field]:
@@ -38,7 +38,7 @@ def rows():
 def cell(image, name, note, tid):
     # Attributes use double quotes; apostrophes in existing captions need no escaping.
     image, name, note = (html.escape(s, quote=False).replace('"', '&quot;') for s in (image, name, note))
-    caption = f'<a href="../../engine/games/{tid}/README.md">{name}</a>'
+    caption = f'<a href="../../games/{tid}/README.md">{name}</a>'
     detail = f'<br>{note}' if note else ''   # a game with no remark has only its caption
     # <small> is one step below the body text; <sub> would be smaller still and lower the baseline.
     return f'<td align="center" valign="top" width="33%"><img src="images/{image}" width="256" alt="{name}"><br><small><b>{caption}</b>{detail}</small></td>'
@@ -64,6 +64,6 @@ def readme():
 if __name__ == '__main__':
     text = readme()
     if '--check' in sys.argv[1:]:
-        if OUT.read_text(encoding='utf-8') != text: sys.exit('README.md: the gallery is out of date: run engine/tools/docs_gallery.py')
+        if OUT.read_text(encoding='utf-8') != text: sys.exit('README.md: the gallery is out of date: run devtools/docs_gallery.py')
     else:
         OUT.write_text(text, encoding='utf-8')

@@ -35,7 +35,7 @@ BOTH = [   # --platform both: run_both drives the Android chain, then the Mac ap
         ('Mac app', '', None, 'Game.app, 3.9 MB'),
     ]),
 ]
-MAC_FAILED = 'the Mac shader chain in engine/gfx/tools is older than the translator: delete dmsh_chain.lock and port again'   # porter's own sentence, shown verbatim
+MAC_FAILED = 'the Mac shader chain in porttools/shaders is older than the translator: delete dmsh_chain.lock and port again'   # porter's own sentence, shown verbatim
 
 
 def _stages(PROG, stages):

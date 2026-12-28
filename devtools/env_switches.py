@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 TABLE = REPO / 'docs/engine/env_switches.tsv'
 HEAD = 'name\tclass\tmeaning\n'
 CLASSES = ('player', 'path', 'switch', 'diagnostic', 'test')
@@ -57,7 +57,7 @@ def guess(name, files, player):   # a new row's class, for whoever writes its me
 def rows():
     """(table text, rows without a meaning or with an unknown class, names the docs quote that nothing reads)"""
     reads, docs = scan()
-    player = {l.split('\t')[0] for l in (REPO / 'engine/games/settings.tsv').read_text().split('\n') if l.startswith('DM_')}
+    player = {l.split('\t')[0] for l in (REPO / 'games/settings.tsv').read_text().split('\n') if l.startswith('DM_')}
     kept = {}
     if TABLE.exists():
         for l in TABLE.read_text().split('\n'):
@@ -77,7 +77,7 @@ if __name__ == '__main__':
     if unread: print('quoted in the docs but read nowhere (check that each mention says it was removed): ' + ' '.join(unread))
     if sys.argv[1:] == ['--check']:
         problems = []
-        if not TABLE.exists() or TABLE.read_text() != text: problems.append('docs/engine/env_switches.tsv does not list the switches the code reads: run engine/tools/env_switches.py, then write the new rows\' meanings')
+        if not TABLE.exists() or TABLE.read_text() != text: problems.append('docs/engine/env_switches.tsv does not list the switches the code reads: run devtools/env_switches.py, then write the new rows\' meanings')
         if bad: problems.append('switches without a meaning or a class (one of ' + ', '.join(CLASSES) + '): ' + ' '.join(bad))
         print('\n'.join(problems))
         sys.exit(1 if problems else 0)

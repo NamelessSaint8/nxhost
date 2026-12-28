@@ -10,7 +10,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-CROSS = ROOT / "engine/gfx/tools/spirv_cross_bin/spirv-cross"
+CROSS = ROOT / "porttools/shaders/spirv_cross_bin/spirv-cross"
 
 
 @unittest.skipUnless(

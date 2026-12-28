@@ -13,6 +13,20 @@
 *.dmsv
 __pycache__/
 
+# Files taken out of a game, and what the tools save from them
+*.bin
+*.pkl
+
+# Made from each shader build's Mac outputs (c1_guard.py, cb_extent.py; the NSP script makes them), not committed
+/games/**/c1_full.tsv
+/games/**/cb_extent.tsv
+
+# Intermediate build outputs of the .NET tools (dotnet writes them next to the sources)
+/porttools/nx_extract/obj/
+/porttools/nx_extract/bin/
+/porttools/shaders/dmsh_xlate/obj/
+/porttools/shaders/dmsh_xlate/bin/
+
 # The folder the engine was in until 2026-12: build outputs left in an older checkout
 /nxnative/
 
@@ -49,4 +63,4 @@ title.keys
 # A stray directory a shell redirect created, named like an option
 /--romfs-image/
 # A compiled probe; its source mtl_sparse_probe.m is the tracked one
-/engine/tools/mtl_sparse_probe
+/devtools/mtl_sparse_probe

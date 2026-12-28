@@ -7,7 +7,7 @@ reaching a store, and the refusal of a mode outside URZ/PT, not the runtime pred
 import json, os, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
-TOOLS = Path(__file__).resolve().parents[1] / 'tools'
+TOOLS = Path(__file__).resolve().parents[3] / 'porttools/shaders'
 EXIT = (0x000fea0003800000, 0x000000000000794d)
 # UP2UR UR6, UPR, URZ, 8 (Mario Kart World 426d59e13bc625ba +0x300): bit 3 of UR6 is UP3
 UP2UR = (0x000fe20008000000, 0x000000083f067883)

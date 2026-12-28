@@ -6,7 +6,7 @@ This is the Android port of [nxnative](https://github.com/seedds/nxnative), whic
 
 ## Games
 
-Each game is a profile in `engine/games/<title ID>/` with an `android.tsv`. Which games play: [docs/PORT_STATUS.md](docs/PORT_STATUS.md); which ones each release has been checked to port: [docs/RELEASE_CHECK.md](docs/RELEASE_CHECK.md). The device's GPU must read BC-compressed textures (Adreno, Xclipse; not Mali or PowerVR).
+Each game is a profile in `games/<title ID>/` with an `android.tsv`. Which games play: [docs/PORT_STATUS.md](docs/PORT_STATUS.md); which ones each release has been checked to port: [docs/RELEASE_CHECK.md](docs/RELEASE_CHECK.md). The device's GPU must read BC-compressed textures (Adreno, Xclipse; not Mali or PowerVR).
 
 Switch 1 games only: a Switch 2 title is refused by name (its program id starts `0400`). [docs/SWITCH2.md](docs/SWITCH2.md) has what porting one would need, measured on Mario Kart World: its 11,603 shaders split and 11,577 build, the rest being task/mesh programs this host cannot dispatch; the NVN2 command stream and services would be the work.
 
@@ -71,7 +71,7 @@ Open **Pause → Cheats** in the app and tap a cheat to toggle it. With a contro
 
 - `porter/`: the port pipeline (`python -m porter`).
 - `gui/`: the desktop app (`python -m gui`).
-- `nxnative/`: nxnative, kept as a git subtree of `seedds/nxnative` (squashed), with the Android runtime in `engine/android/` and the game profiles in `engine/games/`.
+- `nxnative/`: nxnative, kept as a git subtree of `seedds/nxnative` (squashed), with the Android runtime in `engine/android/` and the game profiles in `games/`.
 - `packaging/`: the player's bundle (`python packaging/build_bundle.py`).
 - `devtools/`: scripts for bringing up a game on a connected device (`devtools/device.json` names the device: `{"serial": "...", "package": "..."}`).
 - `probes/`, `RESEARCH.md`: the feasibility study and the first on-device probes.

@@ -2,7 +2,7 @@
 
 Do this before touching the host. Every item answers "what will break, and how much work is it".
 
-**The first pass is automatic.** Run `porttools/build_ipa_from_nsp.py` on the title's NSP folder. When no game profile (`engine/games/*/game.tsv`) has its title ID, the script does no build. It extracts only the code modules plus a RomFS manifest (`nx_extract --manifest`: path, size and first 32 bytes of every file, with no game files written). It then writes `<NSP folder>/<title ID>_survey/survey.md`, which covers:
+**The first pass is automatic.** Run `porttools/build_ipa_from_nsp.py` on the title's NSP folder. When no game profile (`games/*/game.tsv`) has its title ID, the script does no build. It extracts only the code modules plus a RomFS manifest (`nx_extract --manifest`: path, size and first 32 bytes of every file, with no game files written). It then writes `<NSP folder>/<title ID>_survey/survey.md`, which covers:
 
 - game name and display version (from the NACP). Newer SDKs compress the NACP's title area: a u16 size, then raw deflate that inflates to 32 language entries of 0x300 bytes (Mario 1.2.1 does this). LibHac 0.19 does not decode it; `nx_extract` and the script do;
 - base / update / DLC NSPs;
@@ -14,7 +14,7 @@ Do this before touching the host. Every item answers "what will break, and how m
 - the `insn_census.py` counts per module;
 - `nso_syms.py` imports vs. host hooks;
 - a short list of what that means for a port;
-- the provisional profile keys `engine/games/profile_guess.py` reads off these facts, each with its reason.
+- the provisional profile keys `games/profile_guess.py` reads off these facts, each with its reason.
 
 Fire Emblem Engage, for example, came out as:
 - Unity 2020.3 IL2CPP on SDK 12.3.7 with NVN;
@@ -35,21 +35,21 @@ The tables below are what to check by hand afterwards.
 
 ## Imports vs. host hooks
 
-`engine/tools/nso_syms.py <repo engine/host dir> <gameA ExeFS | -> <gameB ExeFS>` compares the dynamic imports of the new title (B) with the title the host already supports (A) and with the host's hook names. Use `-` for A when no supported title's ExeFS is at hand; the survey mode does.
+`porttools/nso_syms.py <repo engine/host dir> <gameA ExeFS | -> <gameB ExeFS>` compares the dynamic imports of the new title (B) with the title the host already supports (A) and with the host's hook names. Use `-` for A when no supported title's ExeFS is at hand; the survey mode does.
 
 - Mario imported 1,107 symbols, 692 of which D2R never imported (biggest gaps: `nn::audio` 197, `nn::hid` 48). 172 of the host's 186 hook names existed in Mario's `sdk`.
 - Not every import needs a hook. Many SDK functions run natively inside `sdk`; only the ones that end in an IPC to a system service (they reach `nn::sm::Initialize` / `svcSendSyncRequest`) must be replaced by a host hook on the **public entry point**. A missing one shows up at run time as an abort in `nn::sm::Initialize` with a backtrace: hook the outermost public function in that backtrace.
 
 ## SVCs and instructions to rewrite
 
-- `engine/tools/insn_census.py <module.nso> [--sites tsv]` counts every site the rewriter must handle: `svc`, `mrs/msr tpidr*`, `x18` use, exclusive windows (`ldxr`/`stxr`), timers (`cntpct`, `cntfrq`), cache maintenance, and system registers.
-- Run `python3 engine/tools/patch_nso.py <nso> <out dir> <name>` and check that its counts match the census. New system registers appear with new SDKs: SDK 16 reads `CTR_EL0` (macOS traps it), now rewritten to a constant.
+- `porttools/insn_census.py <module.nso> [--sites tsv]` counts every site the rewriter must handle: `svc`, `mrs/msr tpidr*`, `x18` use, exclusive windows (`ldxr`/`stxr`), timers (`cntpct`, `cntfrq`), cache maintenance, and system registers.
+- Run `python3 porttools/patch_nso.py <nso> <out dir> <name>` and check that its counts match the census. New system registers appear with new SDKs: SDK 16 reads `CTR_EL0` (macOS traps it), now rewritten to a constant.
 - Mario's SVC set was a subset of D2R's. A new SVC needs a case in `hle_svc.c` / `hle_thread.c`; the default case logs `SVC %#x … (placeholder returns success)` once and returns success, which is wrong for anything that returns data.
 
 ## NVN surface
 
-- First check that the game draws with NVN at all. Importing `nvnBootstrapLoader` is not enough: Digimon Story Cyber Sleuth: Complete Edition imports it and EGL, makes an NVN device for a helper beside its movie player, and renders everything with NVIDIA's desktop OpenGL (`eglBindAPI(EGL_OPENGL_API)`, a glad loader asking `eglGetProcAddress` for 2,956 names). Read the graphics setup that calls `nvnBootstrapLoader` / `eglGetDisplay` / `vkCreateInstance`, and count which loaded entry points the code really reaches: for a glad or NVN C loader that stores each pointer in a global, the GOT slots of those globals that code outside the loader loads (Digimon: 79 GL functions, 30 NVN ones, all in that helper; Balatro's LÖVE: about 150 GL functions, whose globals its code reaches through registers, which `engine/tools/loader_census.py` follows). `profile_guess.py` decides `graphics gl` when `main` imports `eglCreateWindowSurface` and names `glShaderSource`; the host's GL layer is `engine/gfx/gl/hle_gl.m` ([04](04-graphics.md)).
-- Find how the game obtains NVN entry points. Some games write the slots with `adrp`-to-slot code; Mario's loader (`main+0x1070910`) calls `GetProcAddress` per name and stores through the GOT (`engine/tools/nvn_slots_got.py <main.bin> <loader> <text end> <out tsv>`). The output lists every fetched function and every call site.
+- First check that the game draws with NVN at all. Importing `nvnBootstrapLoader` is not enough: Digimon Story Cyber Sleuth: Complete Edition imports it and EGL, makes an NVN device for a helper beside its movie player, and renders everything with NVIDIA's desktop OpenGL (`eglBindAPI(EGL_OPENGL_API)`, a glad loader asking `eglGetProcAddress` for 2,956 names). Read the graphics setup that calls `nvnBootstrapLoader` / `eglGetDisplay` / `vkCreateInstance`, and count which loaded entry points the code really reaches: for a glad or NVN C loader that stores each pointer in a global, the GOT slots of those globals that code outside the loader loads (Digimon: 79 GL functions, 30 NVN ones, all in that helper; Balatro's LÖVE: about 150 GL functions, whose globals its code reaches through registers, which `porttools/loader_census.py` follows). `profile_guess.py` decides `graphics gl` when `main` imports `eglCreateWindowSurface` and names `glShaderSource`; the host's GL layer is `engine/gfx/gl/hle_gl.m` ([04](04-graphics.md)).
+- Find how the game obtains NVN entry points. Some games write the slots with `adrp`-to-slot code; Mario's loader (`main+0x1070910`) calls `GetProcAddress` per name and stores through the GOT (`devtools/nvn_slots_got.py <main.bin> <loader> <text end> <out tsv>`). The output lists every fetched function and every call site.
 - Mario fetched 534 functions and called 236 of them; 79 were new to the host (CommandBuffer 31, Texture 15, Buffer 10, Sampler 10). Names the host doesn't know at all go into `engine/gfx/nvn/names.txt` → `gen_protos.py`.
 
 ## Data containers that matter to the host
@@ -71,7 +71,7 @@ Archives the game reads itself need nothing from the host but plain file access.
 
   ```bash
   JAVA_HOME=<jdk21> $GHIDRA/support/analyzeHeadless $W/ghidra/proj <name> -process <module>.elf \
-      -noanalysis -readOnly -scriptPath <repo>/engine/tools/ghidra -postScript Decompile.java 0x107dbc0,0x3707b0
+      -noanalysis -readOnly -scriptPath <repo>/devtools/ghidra -postScript Decompile.java 0x107dbc0,0x3707b0
   ```
 
   `analyzeHeadless` needs `JAVA_HOME` set even when Java is on PATH. Code only reachable through vtables may have no function defined at an address; use `objdump -d --start-address=… --stop-address=… <module>.elf` instead.

@@ -8,20 +8,20 @@ Build IDs (first 16 hex digits, as cheat files name them): 1.0.0 `DF154E1D08E396
 
 | Setting | Where | Why |
 |---|---|---|
-| ThreadedStreamBuffer cuts (8 per build) | [`patches.py`](patches.py) | without them the boot deadlocks in 3 of 5 runs: [Unity's stream buffer handshake loses a wake-up on Apple cores](../../../docs/engine/reference/threads.md#unitys-stream-buffer-handshake-loses-a-wake-up-on-apple-cores) |
+| ThreadedStreamBuffer cuts (8 per build) | [`patches.py`](patches.py) | without them the boot deadlocks in 3 of 5 runs: [Unity's stream buffer handshake loses a wake-up on Apple cores](../../docs/engine/reference/threads.md#unitys-stream-buffer-handshake-loses-a-wake-up-on-apple-cores) |
 | the profile's other keys | [`game.tsv`](game.tsv) | the provisional profile's static guesses (`build_ipa_from_nsp.py` / `profile_guess.py`), unchanged: they boot and play |
 | default present interval (30 fps) | none | the game logic counts frames: see [Frame rate](#frame-rate) |
 
-`engine/tools/sdk_patches.py`'s SDK-wide rules cut its `sdk` build (`5fd4f531c1195e9e5510c9e73f22cd39`, Super Smash Bros. Ultimate's).
+`porttools/sdk_patches.py`'s SDK-wide rules cut its `sdk` build (`5fd4f531c1195e9e5510c9e73f22cd39`, Super Smash Bros. Ultimate's).
 
 ## Code
 
-- **Rewriter: a jump-table form of its own.** `main+0x2d103cc` and `+0x2d10590` (1.0.0) index an offset table with a register masked in the block that branches in (`and x6,x17,#0x7ff; …; cbz w18,L`), while the bounds check in the dispatch block masks the same source again (`L: and w18,w17,#0x7ff; cmp w18,#3; b.hi`). `jump_masked_pred` in `engine/tools/patch_nso.py` resolves it, tried only after every older form has failed.
+- **Rewriter: a jump-table form of its own.** `main+0x2d103cc` and `+0x2d10590` (1.0.0) index an offset table with a register masked in the block that branches in (`and x6,x17,#0x7ff; …; cbz w18,L`), while the bounds check in the dispatch block masks the same source again (`L: and w18,w17,#0x7ff; cmp w18,#3; b.hi`). `jump_masked_pred` in `porttools/patch_nso.py` resolves it, tried only after every older form has failed.
 - **The freeze.** All guest threads asleep on condition variables before the first frame; the main thread in `AcquireSemaphore` after posting a command to `UnityGfxDeviceWorker`, the worker one wait later. The cause is a store-release followed by a plain load in Unity's `ThreadedStreamBuffer` sleep handshake (details and the fix in the threads reference above). To carry the 8 sites to another build, match ±24 instructions around each with PC-relative immediates masked: each 1.0.0 site had exactly one match in 1.0.3, all moved by +0x25380. [`patches.py`](patches.py) holds only the registered 1.0.3 build; for a base-cartridge (1.0.0, main `df154e1d08e3964689eecef47fc057e6`) build, the same `ldr` → `ldar` cuts go at `main+0x1e426d0`, `0x1e43028`, `0x1e43118`, `0x1e4319c`, `0x1e42cdc`, `0x1e42dd4`, `0x1e42e58` (`080140b9` → `08fddf88`) and `0x1e43448` (`290140b9` → `29fddf88`), in a provisional profile's `patches.py`.
 
 ## Files and shaders
 
-- The game's own maps and effects use 1,207 shaders kept as whole GLSLC outputs in the TextAsset `shader.switch.vfxsb` of `Data/resources.assets`, not in Unity `Shader` objects. Before `shader_split.py` read Unity TextAssets the terrain drew with black holes and the log listed ~57 keys "not in the shader map": [GLSLC outputs in a Unity TextAsset](../../../docs/engine/reference/shaders.md). The split gives 31,525 shaders for 1.0.3: 31,509 graphics shaders (1.0.0: 31,635) and the 16 compute kernels below.
+- The game's own maps and effects use 1,207 shaders kept as whole GLSLC outputs in the TextAsset `shader.switch.vfxsb` of `Data/resources.assets`, not in Unity `Shader` objects. Before `shader_split.py` read Unity TextAssets the terrain drew with black holes and the log listed ~57 keys "not in the shader map": [GLSLC outputs in a Unity TextAsset](../../docs/engine/reference/shaders.md). The split gives 31,525 shaders for 1.0.3: 31,509 graphics shaders (1.0.0: 31,635) and the 16 compute kernels below.
 - The 3 Unity 2018.4 `ComputeShader` objects (`EyeHistogram`, `Internal-BlendShape`, `Internal-Skinning`: 16 kernels) are read since `unityfs.py` carries the 2019.4 layout their type hash `1a95529a…` names (ecbeae1); no run has asked for one.
 
 ## Frame rate
@@ -32,16 +32,16 @@ Build IDs (first 16 hex digits, as cheat files name them): 1.0.0 `DF154E1D08E396
 ## Mac routes
 
 - Run with `DM_GAMES_DIR` unset (the profile is here) and `DM_ROMFS=<extract>/v196608/RomFS`. The intro reaches the title at about 105 s, the in-engine opening plays by itself.
-- With lldb on the running game, ignore `EXC_BAD_ACCESS` / pass `SIGBUS` and `SIGSEGV` (the host's write-protection faults) and always detach (`-k "process detach"`); a debugger killed while attached takes the game with it ([05-debugging.md](../../../docs/engine/agents/05-debugging.md)).
+- With lldb on the running game, ignore `EXC_BAD_ACCESS` / pass `SIGBUS` and `SIGSEGV` (the host's write-protection faults) and always detach (`-k "process detach"`); a debugger killed while attached takes the game with it ([05-debugging.md](../../docs/engine/agents/05-debugging.md)).
 
 ## Found on this game
 
 General changes first needed here; each applies to every game:
 
-- **Jump tables masked in the predecessor block** (`jump_masked_pred`, `engine/tools/patch_nso.py`).
+- **Jump tables masked in the predecessor block** (`jump_masked_pred`, `porttools/patch_nso.py`).
 - **`patches.py` of profiles in `DM_GAMES_DIR`** (a provisional profile can carry cuts; `patch_nso.py`, `build_ipa_from_nsp.py` `patch_files`).
-- **Unity ThreadedStreamBuffer memory order:** [threads reference](../../../docs/engine/reference/threads.md#unitys-stream-buffer-handshake-loses-a-wake-up-on-apple-cores).
-- **GLSLC outputs in Unity TextAssets** (`unity_text_glslc`, `unityfs.text_assets`): [shaders reference](../../../docs/engine/reference/shaders.md).
+- **Unity ThreadedStreamBuffer memory order:** [threads reference](../../docs/engine/reference/threads.md#unitys-stream-buffer-handshake-loses-a-wake-up-on-apple-cores).
+- **GLSLC outputs in Unity TextAssets** (`unity_text_glslc`, `unityfs.text_assets`): [shaders reference](../../docs/engine/reference/shaders.md).
 
 ## Open
 

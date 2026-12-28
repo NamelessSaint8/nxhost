@@ -14,8 +14,8 @@ import tomllib
 import unittest
 import warnings
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'porttools'))
 from nso_asm import ADRP, ADDI, B, NOP
 
 spec = importlib.util.spec_from_file_location('cheat_anchor', REPO / 'devtools/cheat_anchor.py')

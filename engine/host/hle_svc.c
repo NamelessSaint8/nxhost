@@ -538,7 +538,7 @@ static void stdalloc_init(uint64_t *r, int param) {
 }
 // ---- Unreal's engine region ----
 // Unreal Engine 4 / 5's nninitStartup reserves one address region for the engine, which the engine hands out itself: 62 GB by default (16 GB in Unreal Engine 4.18), made for the
-// Switch's 64 GB alias region. The rewriter's gate on the store of its size right before the reservation (engine/tools/ue_region.py, in any Unreal main) gives it what the alias region
+// Switch's 64 GB alias region. The rewriter's gate on the store of its size right before the reservation (porttools/ue_region.py, in any Unreal main) gives it what the alias region
 // has room for, as StandardAllocator's gate above: the size variable (the register the gate number names) and the request (x1) both take it, so the engine lays the region out from
 // the size it got. -SwitchVirtualAddressSpaceSize= gives a size too, but UE 4.26 then skips the reservation (Pikmin 4); a smaller size given that way stays. A workaround for the
 // iPhone's address space, not the game: with room for the request (a Switch-sized DM_ALIAS_SIZE) nothing changes

@@ -2,7 +2,7 @@
 compiles for the Mac and the iPhone, and shaders without a float colour 0 alpha get none. With --fixture <dir>, writes the replay test's shaders (t_alpha.m): the base
 sources and their alpha test libraries, compiled"""
 import pathlib, re, shutil, subprocess, sys, tempfile, unittest
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / 'tools'))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / 'porttools/shaders'))
 import dmsh_abi, dmsh_alpha
 
 BASE = '''#include <metal_stdlib>

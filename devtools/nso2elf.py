@@ -5,7 +5,7 @@ Keeps the NSO memory layout (vaddr = offset in the loaded image): text R-X, roda
 plus PT_DYNAMIC (located through MOD0) so dynsym imports/exports and RELA relocations are recovered,
 and PT_GNU_EH_FRAME (eh_frame_hdr from MOD0) as a function-start hint. No section headers."""
 import os, struct, sys
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../porttools'))
 import nso
 
 PAGE = 0x1000; HDR = 0x1000                     # file offset of image byte 0; keeps p_offset == p_vaddr (mod PAGE)

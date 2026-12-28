@@ -2,7 +2,7 @@
 import struct, sys, unittest, zlib
 from pathlib import Path
 
-sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[1] / 'tools')]
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parents[3] / 'porttools/shaders')]
 from test_nvn2_bnsh import S, fixture
 
 BLOCK = 0x1000

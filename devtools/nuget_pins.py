@@ -8,10 +8,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 from porter import nuget                    # noqa: E402
-from porter.paths import ENGINE, SRC       # noqa: E402
+from porter.paths import SRC               # noqa: E402
 from porter.toolchain import find_dotnet    # noqa: E402
 
-PROJECTS = [SRC / 'engine/tools/nx_extract', ENGINE / 'gfx/tools/dmsh_xlate']
+PROJECTS = [SRC / 'porttools/nx_extract', SRC / 'porttools/shaders/dmsh_xlate']
 
 
 def main():

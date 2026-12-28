@@ -1,5 +1,5 @@
 # Player-facing settings: the iOS launcher (engine/ios/Sources/Launcher.swift) and the Mac app's settings window (engine/mac/Launcher.swift) show them before the game starts; Mac front ends read the same list.
-# engine/games/settings.py writes one game's list into its app (dm/launcher.json; build_ipa.sh, and engine/mac/pack_app.py through the NSP script): the rows whose condition holds for that game, with its defaults. Each sets an environment variable the host reads when the game starts; one an env file sets
+# games/settings.py writes one game's list into its app (dm/launcher.json; build_ipa.sh, and engine/mac/pack_app.py through the NSP script): the rows whose condition holds for that game, with its defaults. Each sets an environment variable the host reads when the game starts; one an env file sets
 # (Documents/env.txt, the bundle's dm/env.txt) is shown but kept. Diagnostic switches stay environment-only, so they are not listed here. The player's page is docs/engine/settings.md.
 # Columns, separated by tabs:
 #   variable  the environment variable the setting sets

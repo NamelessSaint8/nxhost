@@ -1,12 +1,12 @@
 # The engine's own tools, used as libraries: the NSP script's steps (porttools/build_ipa_from_nsp.py: NSP scan, extraction, rewrite, shader split, stage reuse, progress), the game profiles
-# (engine/games/game.py), the guesses from game files (engine/games/profile_guess.py), the control data reader (engine/tools/nacp.py) and the Android profile (engine/android/tools/android_profile.py).
+# (games/game.py), the guesses from game files (games/profile_guess.py), the control data reader (porttools/nacp.py) and the Android profile (porttools/android/android_profile.py).
 # Importing them instead of copying keeps one implementation of each step for iOS and Android; what differs on Android (the rewrite target, the Vulkan shaders, the host, the APK)
 # is in porter.pipeline. What porter overrides in the NSP script is in _overrides, and an upstream rename of it fails at import, naming the attribute.
 import importlib.util, sys
 
-from porter.paths import ENGINE, SRC
+from porter.paths import SRC
 
-for d in (ENGINE / 'gfx/tools', ENGINE / 'games', ENGINE / 'tools', ENGINE / 'android/tools'):
+for d in (SRC / 'porttools/shaders', SRC / 'games', SRC / 'porttools', SRC / 'porttools/android'):
     if str(d) not in sys.path: sys.path.insert(0, str(d))
 
 import android_profile   # noqa: E402

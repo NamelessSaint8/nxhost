@@ -5,7 +5,7 @@ import re
 import sys
 import unittest
 
-TOOLS = Path(__file__).resolve().parents[1] / 'tools'
+TOOLS = Path(__file__).resolve().parents[3] / 'porttools/shaders'
 sys.path.insert(0, str(TOOLS))
 import dmsh_abi
 import dmsh_geometry

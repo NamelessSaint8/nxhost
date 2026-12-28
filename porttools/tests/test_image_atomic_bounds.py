@@ -3,8 +3,8 @@ using synthetic shaders only.
 
 Portable tests require Python. To exercise the actual rebuilt offline compiler:
   DMSH_TEST_XLATE=/absolute/path/to/dmsh_xlate python3 -m unittest discover \
-    -s engine/tools/tests -p test_image_atomic_bounds.py -v
-Requires spirv-val on PATH (spirv-cross is the in-repo build, engine/gfx/tools/spirv_cross_bin); optionally DMSH_TEST_METAL=1 on Mac
+    -s porttools/tests -p test_image_atomic_bounds.py -v
+Requires spirv-val on PATH (spirv-cross is the in-repo build, porttools/shaders/spirv_cross_bin); optionally DMSH_TEST_METAL=1 on Mac
 also compiles and links each generated MSL file. DMSH_TEST_METAL_SDKS defaults
 to macosx; set macosx,iphoneos to check both SDKs with the production flags.
 Set DMSH_TEST_GPU=1 with DMSH_TEST_METAL=1 to execute the returning buffer
@@ -24,11 +24,11 @@ import subprocess
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 RYU = ROOT / 'engine/third_party/ryujinx/src/Ryujinx.Graphics.Shader'
-spec = importlib.util.spec_from_file_location('dmsh_atomic', ROOT / 'engine/gfx/tools/dmsh_atomic.py')
+spec = importlib.util.spec_from_file_location('dmsh_atomic', ROOT / 'porttools/shaders/dmsh_atomic.py')
 atomic = importlib.util.module_from_spec(spec); spec.loader.exec_module(atomic)
-SPIRV_CROSS = ROOT / 'engine/gfx/tools/spirv_cross_bin/spirv-cross'   # the build dmsh_build.py runs (dmsh_chain.SPIRV_CROSS)
+SPIRV_CROSS = ROOT / 'porttools/shaders/spirv_cross_bin/spirv-cross'   # the build dmsh_build.py runs (dmsh_chain.SPIRV_CROSS)
 XC = ['--msl', '--msl-version', '20300', '--msl-argument-buffers', '--msl-texture-buffer-native']  # dmsh_build.XC without fragment padding
 
 
@@ -199,10 +199,10 @@ class Portable(unittest.TestCase):
         self.assertEqual(src.count('size is not (SuatomSize.U32 or SuatomSize.S32 or SuatomSize.Sd32)'), 2)
 
     def test_helper_participates_in_cache_digest(self):
-        source = (ROOT / 'engine/gfx/tools/dmsh_build.py').read_text()
+        source = (ROOT / 'porttools/shaders/dmsh_build.py').read_text()
         assignment = next(n for n in ast.parse(source).body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'CODE_FP' for t in n.targets))
         self.assertIn('dmsh_atomic', {n.id for n in ast.walk(assignment) if isinstance(n, ast.Name)})
-        self.assertIn("'tools/dmsh_atomic.py'", (ROOT / 'engine/gfx/tools/dmsh_chain.py').read_text())
+        self.assertIn("'porttools/shaders/dmsh_atomic.py'", (ROOT / 'porttools/shaders/dmsh_chain.py').read_text())
 
     def test_synthetic_inputs(self):
         for mode in range(4):

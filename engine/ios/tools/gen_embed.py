@@ -6,7 +6,7 @@
 #   Modules with the patch area before the base (negative PATCH_OFF, see patch_nso.py FAR): W is [round16K(TEXT_END), FILE_IMAGE_LEN), x1 is the patch area after FILE_IMAGE_LEN in the file; bss and the key page are not in the executable
 # The three pieces are not adjacent in the executable; at run time the loader (loader.c iOS branch) reserves one contiguous address range and vm_remaps them back at their original relative positions (code pages share the signed pages, W is copy-on-write),
 # so the run-time layout is byte-identical to the original image: PC-relative addressing between original code and data, relative jumps in the patch area, and the host's "base + original offset" references all need no change.
-# The NRO modules the game loads at run time (nro.tsv beside the modules, engine/tools/nro_collect.py; Super Smash Bros. Ultimate: 98) are packed instead of getting sections of their own: a Mach-O
+# The NRO modules the game loads at run time (nro.tsv beside the modules, porttools/nro_collect.py; Super Smash Bros. Ultimate: 98) are packed instead of getting sections of their own: a Mach-O
 # file has at most 255 sections, and three per module would pass it. Their pieces follow each other, each 16K aligned, in __TEXT,__dm_nro_x0 / __DM_NRO_W,__img / __TEXT,__dm_nro_x1, and
 # __DATA,__dm_nro_tab lists them: per module 32 bytes of name, then the offset and length of its x0, W and x1 pieces in their sections (u64 each); the loader maps each from there at start
 # (loader.c nro_pieces). Rows named 'refused' (an online SDK the host never loads) have no module

@@ -11,7 +11,7 @@ from porter.upstream import BuildError, PROG, nsp
 
 
 def _game_of(work, title_id):
-    sys.path.insert(0, str(paths.SRC / 'engine/games'))
+    sys.path.insert(0, str(paths.SRC / 'games'))
     import game as gamemod
     for cand in (work / 'profile' / title_id, work / f'{title_id}_survey' / 'provisional' / title_id):
         if (cand / 'game.tsv').is_file(): return gamemod.Game(cand)

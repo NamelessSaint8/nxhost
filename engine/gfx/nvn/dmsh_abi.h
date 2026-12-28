@@ -1,7 +1,7 @@
-// The shader library ABI: what the offline build (engine/gfx/tools/dmsh_build.py) and the host (nvn_mtl.m, nvn_refl.m, hle_nvn.c) must agree on, written down once.
-// The build reads this file through engine/gfx/tools/dmsh_abi.py, a strict reader of exactly this form: comment lines, #pragma once and "#define DMSH_<NAME> <value>" with a hex or
+// The shader library ABI: what the offline build (porttools/shaders/dmsh_build.py) and the host (nvn_mtl.m, nvn_refl.m, hle_nvn.c) must agree on, written down once.
+// The build reads this file through porttools/shaders/dmsh_abi.py, a strict reader of exactly this form: comment lines, #pragma once and "#define DMSH_<NAME> <value>" with a hex or
 // decimal integer or a "string" as the value and an optional // comment after it. Anything else stops the build. A value here is part of the translation chain (dmsh_chain.py FILES):
-// after changing one, run dmsh_chain.py --header and rebuild the shaders. engine/tools/tests/test_dmsh_abi.py checks the tables fit together, that Program.cs (the translator, which keeps
+// after changing one, run dmsh_chain.py --header and rebuild the shaders. porttools/tests/test_dmsh_abi.py checks the tables fit together, that Program.cs (the translator, which keeps
 // its own copy of the c2 layout) agrees, and that the numbers and kind names do not come back as literals in the host or the build.
 #pragma once
 
@@ -95,7 +95,7 @@
 #define DMSH_POOL_HEAD 8                 // bytes before element 0 of a pool buffer
 #define DMSH_KIND_UNKNOWN "?"            // a binding the build could not place: the host refuses the shader
 
-// The alpha test's state (engine/gfx/tools/dmsh_alpha.py, the <key>_ba libraries): uint function (NVN_ALPHA_FUNC_*), float reference, at this fragment buffer index (nvn_mtl.m at_bind)
+// The alpha test's state (porttools/shaders/dmsh_alpha.py, the <key>_ba libraries): uint function (NVN_ALPHA_FUNC_*), float reference, at this fragment buffer index (nvn_mtl.m at_bind)
 #define DMSH_ALPHA_BUFFER 30             // the fragment argument table's last binding; translated shaders use only buffer 0 there
 
 // Border colours Metal has no sampler state for (it has transparent black, opaque black and opaque white): the build gives each sampler member a shader samples through a twin,
@@ -104,7 +104,7 @@
 #define DMSH_BORDER_K 0x10               // byte offset of sampler bit i's factors k (a float4) in the block: DMSH_BORDER_K + 16 i
 #define DMSH_BORDER_TWIN "_w"            // the suffix of a twin sampler member's name
 #define DMSH_BORDER_MEMBER "dm_border"   // the name of the block's member in the argument buffer
-// The logic operation's state (engine/gfx/tools/dmsh_logic.py, the <key>_bl libraries): uint operation (NVN_LOGIC_OP_*), 12 bytes of padding, a uint4 channel mask per colour target, at this fragment buffer index (nvn_mtl.m lo_bind)
+// The logic operation's state (porttools/shaders/dmsh_logic.py, the <key>_bl libraries): uint operation (NVN_LOGIC_OP_*), 12 bytes of padding, a uint4 channel mask per colour target, at this fragment buffer index (nvn_mtl.m lo_bind)
 #define DMSH_LOGIC_BUFFER 29
 // Its function constants: bool, colour target n is attached (the variant reads it only then), at this index + n (nvn_mtl.m lo_fn specializes the entry point per pass's targets)
 #define DMSH_LOGIC_FC 200

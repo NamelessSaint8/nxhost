@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'porttools/shaders'))
 import uepak
 
 

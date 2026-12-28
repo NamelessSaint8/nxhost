@@ -7,8 +7,8 @@ import unittest
 import zlib
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'porttools/shaders'))
 previous_game = os.environ.get('DM_GAME')
 os.environ['DM_GAME'] = '010036E00FB20000'
 import shader_split as ss

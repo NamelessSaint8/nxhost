@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # Usage manifests and change impact (devtools/regress.py usage / impact). One chain and one host serve every profile, so a contributor who changes them needs to know which games,
-# also ones they do not own, use what the change touches (GitHub issue #272). A game's usage manifest, engine/games/<id>/usage.tsv, holds only names and counts, no game content:
+# also ones they do not own, use what the change touches (GitHub issue #272). A game's usage manifest, games/<id>/usage.tsv, holds only names and counts, no game content:
 #   shader <TAB> <feature> <TAB> shaders      features of the game's translated shaders (stages, binding kinds, image / buffer atomics and whether a result is used, transform feedback,
 #                                            layer output, integer outputs, fp64 lowering, translator notes, texture types, ...), counted from the chain build's MSL and reflection
 #   nvn <TAB> <NVN function> <TAB> calls      the NVN functions a smoke run called (DM_NVN_TSV call rows), summed over the run
@@ -11,11 +11,11 @@
 #   api <TAB> nvn|vulkan|gl <TAB> 1           the graphics API
 # Impact: the changed functions of a git range (hunks mapped to the C / Objective-C / Python function around them), widened to their callers in the host (a call graph made by
 # a scanner, not a compiler), the NVN entry points (NVN(...) in hle_nvn.c) and HLE symbols ({"symbol", fn} tables) among those callers, and the coarse rules of
-# engine/tools/impact_map.tsv (a file, or a function in it, → usage rows) → the games whose manifests hold any of them; games without a manifest are unknown.
+# devtools/impact_map.tsv (a file, or a function in it, → usage rows) → the games whose manifests hold any of them; games without a manifest are unknown.
 import collections, fnmatch, json, re, subprocess
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[2]
+REPO = Path(__file__).resolve().parents[1]
 NOTE_SKIP = ('not in the answer table',)
 
 
@@ -166,6 +166,7 @@ def host_sources(root=REPO, rev=None):
         return [(str(p.relative_to(root)), p.read_text(errors='replace')) for d in HOST_SRC for p in sorted((Path(root) / d).glob('*')) if p.suffix in HOST_EXT and p.is_file()]
     ls = subprocess.run(['git', 'ls-tree', rev, '--', *[d + '/' for d in HOST_SRC]], cwd=root, capture_output=True, text=True, check=True).stdout.splitlines()
     paths = sorted(ln.split('\t', 1)[1] for ln in ls if ln.split()[1] == 'blob' and Path(ln.split('\t', 1)[1]).suffix in HOST_EXT)
+    if not paths: raise ValueError(f'{rev} has no engine/host: it is from before the engine moved out of nxnative/ (2026-12), and only later revisions can be read')
     out = subprocess.run(['git', 'cat-file', '--batch'], cwd=root, input=''.join(f'{rev}:{p}\n' for p in paths).encode(), capture_output=True, check=True).stdout
     files, i = [], 0
     for p in paths:   # <sha> blob <size>\n<content>\n per path
@@ -227,7 +228,7 @@ def changed_functions(rng, root=REPO):
     return out
 
 
-def load_map(path=REPO / 'engine/tools/impact_map.tsv'):
+def load_map(path=REPO / 'devtools/impact_map.tsv'):
     """[(file glob, function regex or None, usage pattern, why)] of the coarse map"""
     rules = []
     for ln in Path(path).read_text().splitlines():
@@ -255,7 +256,7 @@ def rules_for(f, fns, rules):
 def impact(rng, manifests, root=REPO, rules=None):
     """→ {'changed': {file: [functions]}, 'names': [(kind, name, why)], 'patterns': [(pattern, why)], 'unmapped': [file],
           'games': {id: {'status': affected | not affected | unknown, 'matches': [(kind, name, count, why)]}}}"""
-    rules = rules if rules is not None else load_map(Path(root) / 'engine/tools/impact_map.tsv')
+    rules = rules if rules is not None else load_map(Path(root) / 'devtools/impact_map.tsv')
     ch = changed_functions(rng, root)
     callers, roots, _ = host_graph(root, rev=rng.split('..')[-1] or 'HEAD')   # the call graph of the range's head, read from git
     names, hits, unmapped = {}, [], []
@@ -277,7 +278,7 @@ def impact(rng, manifests, root=REPO, rules=None):
             if (k, n) in rows: m[k, n] = why
         for pat, why in sorted(patterns, key=lambda x: bool(BROAD.match(x[0]))):   # a narrow pattern's reason first
             if pat == 'profile':
-                if any(f'engine/games/{gid}/' in w for w in [why]): m['profile', gid] = why
+                if any(f'games/{gid}/' in w for w in [why]): m['profile', gid] = why
                 continue
             k, _, n = pat.partition(':')
             for (rk, rn) in rows:

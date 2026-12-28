@@ -1,5 +1,5 @@
-# Taiko Risshiden V DX (0100346017304000): the rewriter's patches of this game's own builds. engine/tools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
-# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in engine/tools/sdk_patches.py
+# Taiko Risshiden V DX (0100346017304000): the rewriter's patches of this game's own builds. porttools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
+# CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in porttools/sdk_patches.py
 CUTS = {
   # Taiko Risshiden V DX 1.1.1 (v131072) main: KTGL's frame end (main+0x443e8c: the present wrapper, which presents and acquires the next texture, then the wait) waits until
   # N / 60 s have passed since the frame's start tick, polling nn::os::GetSystemTick and sleeping 2 ms per round (main+0x4c9f24, SleepThread). The start tick is read at
@@ -17,7 +17,7 @@ CUTS = {
      'frame limiter threshold: N × tick frequency / 60 (umulh by 1/60 → udiv by 60), then 0 when N = 1 (cmp w20, #1; csel x20, xzr, x8, eq): one vsync a frame is the present pacing\'s; N = 2 keeps the 2 ms rounds'),
   ],
 }
-# The same cut for builds without registered CUTS (engine/tools/nso_match.py; one patch, two reviewed implementations of the frame end, exactly one of which must match). Each is
+# The same cut for builds without registered CUTS (porttools/nso_match.py; one patch, two reviewed implementations of the frame end, exactly one of which must match). Each is
 # found by its fingerprint and its direct callees' (the present wrapper, GetSystemTick / GetSystemTickFrequency, SleepThread). The function reads N through its GOT entry, so the
 # cut's assumption (N = 1 is held by the present pacing, N = 2 by the wait) moves with the code.
 #   1.1.1: main+0x443e8c, 364 bytes, the cut at +288 (the CUTS above).
@@ -32,7 +32,7 @@ MATCH_CUTS = {'main': [
      'cuts': [(104, '087c149be9e301b2291191f2087dc99b14fd45d3', '087c149b890780520809c99a9f060071f403889a', limiter + ' (as v0 main+0x43e1a8)')]},
 ]}
 
-# How general each patch is and could be (engine/tools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
+# How general each patch is and could be (devtools/docs_patches.py "Binding", listed in docs/engine/agents/game-patches.md): what, its binding now, the loosest it could have (goal),
 # purpose, why; blocked or kept: why the gap stays open (cannot close yet, or left open on purpose); checked: what was checked on game files (else a judgement)
 BINDING = [
     {'what': 'KTGL frame limiter threshold: 0 at one vsync a frame', 'now': 'game', 'goal': 'game', 'purpose': 'frame rate',

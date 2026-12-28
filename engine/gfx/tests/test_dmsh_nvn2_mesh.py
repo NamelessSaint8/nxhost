@@ -9,7 +9,7 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
-TOOLS = HERE.parent / 'tools'
+TOOLS = HERE.parents[2] / 'porttools/shaders'
 sys.path.insert(0, str(TOOLS))
 import dmsh_geometry
 import dmsh_nvn2_mesh

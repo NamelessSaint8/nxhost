@@ -29,8 +29,8 @@ Hell17's opening also ran at 59.5-60.0 FPS, without enemies. All six of its part
 
 ### Fixes this game needed
 
-- **Crash about once in 10 to 25 level loads.** Unity's NVN2 device changes two global ID sets from several threads without a lock. `patches.py` adds the lock. See [threads](../../../docs/engine/reference/threads.md#unitys-nvn2-device-changes-two-id-sets-without-a-lock).
-- **A level load that never ended.** The garbage collector stopped the thread that owned the heap lock it needed next. The host now lets that thread finish. See [threads](../../../docs/engine/reference/threads.md#a-stopped-thread-owns-the-lock-its-stopper-needs).
+- **Crash about once in 10 to 25 level loads.** Unity's NVN2 device changes two global ID sets from several threads without a lock. `patches.py` adds the lock. See [threads](../../docs/engine/reference/threads.md#unitys-nvn2-device-changes-two-id-sets-without-a-lock).
+- **A level load that never ended.** The garbage collector stopped the thread that owned the heap lock it needed next. The host now lets that thread finish. See [threads](../../docs/engine/reference/threads.md#a-stopped-thread-owns-the-lock-its-stopper-needs).
 - **Dark shapes across walls and floors.** The Vulkan backend dropped stencil writes of hidden light volumes. The fix is in `gfx_vk_exec.c`.
 - **Invisible text.** The shader translator read the wrong half of a packed register. The fix is in the Ampere part of the translator.
 
@@ -69,4 +69,4 @@ Use the cash, token and schematic cheats after you load a save. Saving keeps wha
 
 ## Build on Android
 
-`porter port` refuses Switch 2 titles, so this game has its own script, which needs only the v458752 `.nup`: [MOUSE: P.I. For Hire recipe](../../../recipes/mouse-pi/README.md). It lists the tools, the commands and the hash of every large file.
+`porter port` refuses Switch 2 titles, so this game has its own script, which needs only the v458752 `.nup`: [MOUSE: P.I. For Hire recipe](../../recipes/mouse-pi/README.md). It lists the tools, the commands and the hash of every large file.

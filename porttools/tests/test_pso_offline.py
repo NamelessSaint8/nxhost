@@ -1,4 +1,4 @@
-"""The pipeline archive made offline (engine/gfx/tools/pso_offline.py): the pairs as the host reads them, the stamp the host compares (pso_prebuild's pre_stamp), the function list of a
+"""The pipeline archive made offline (porttools/shaders/pso_offline.py): the pairs as the host reads them, the stamp the host compares (pso_prebuild's pre_stamp), the function list of a
 .metallib header, the bases the host's prebuild would make (pre_desc) and those it leaves out, the pipelines script, and the per-architecture reuse of metal-tt's archives.
 No game files, Xcode or GPU needed (metal-tt is replaced; temporary files only in a temporary folder)."""
 import contextlib
@@ -18,8 +18,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('pso_offline', REPO / 'engine/gfx/tools/pso_offline.py')
+REPO = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('pso_offline', REPO / 'porttools/shaders/pso_offline.py')
 po = importlib.util.module_from_spec(spec); spec.loader.exec_module(po)
 CHAIN = '0123456789ab'
 
@@ -374,7 +374,7 @@ class Default(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             for k, v in profile.items(): Path(d, k).mkdir(); Path(d, k, 'game.tsv').write_text(v)
             e = {k: v for k, v in os.environ.items() if k != 'DM_PSO_GPUS'}
-            e.update(env, DM=str(REPO / 'engine'), DM_GAMES_DIR=d, GD=d)
+            e.update(env, REPO=str(REPO), DM_GAMES_DIR=d, GD=d)
             return {gid: (r.stdout, r.stderr) for gid, r in
                     ((gid, subprocess.run(['bash', '-c', self.lines() + '\necho "$P4 $GPUS"'], env=dict(e, GAME=gid),
                                           capture_output=True, text=True)) for gid in profile)}
@@ -416,7 +416,7 @@ class Default(unittest.TestCase):
                     self.assertEqual(scope['gpus'], explicit or setting or expected)
 
     def test_breath_of_the_wild(self):   # the profile that turns the Metal 4 path on: its app gets the archive
-        r = subprocess.run([sys.executable, str(REPO / 'engine/games/game.py'), '01007EF00011E000', 'pso_mtl4', 'off'], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, str(REPO / 'games/game.py'), '01007EF00011E000', 'pso_mtl4', 'off'], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), 'on')
 
 

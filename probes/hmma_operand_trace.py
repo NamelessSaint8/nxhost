@@ -11,7 +11,7 @@ import subprocess
 import sys
 from raw_memory_guard import ins
 
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'engine/android/tools'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'porttools/android'))
 import hmma_spv as h
 
 def trace(binary):

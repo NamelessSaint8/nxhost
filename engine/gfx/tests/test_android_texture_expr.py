@@ -10,8 +10,8 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT/'engine/android/tools'))
-spec = importlib.util.spec_from_file_location('texture_expr', ROOT/'engine/android/tools/texture_expr.py')
+sys.path.insert(0, str(ROOT/'porttools/android'))
+spec = importlib.util.spec_from_file_location('texture_expr', ROOT/'porttools/android/texture_expr.py')
 expr = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(expr)
 

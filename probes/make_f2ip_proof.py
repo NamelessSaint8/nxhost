@@ -12,7 +12,7 @@ import subprocess
 from make_ampere_scoreboard_proof import inst, mov, predicate
 from make_warp32_proof import sreg
 
-TOOLS = Path(__file__).resolve().parents[1] / 'engine/gfx/tools'
+TOOLS = Path(__file__).resolve().parents[1] / 'porttools/shaders'
 PATTERNS = [
     0x00000000, 0x80000000, 0x00000001, 0x80000001,
     0x3effffff, 0x3f000000, 0x3f000001, 0x3fc00000,

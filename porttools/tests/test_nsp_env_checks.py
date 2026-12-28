@@ -10,11 +10,11 @@ import types
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
+REPO = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
 assert spec and spec.loader
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
-sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
+sys.path.insert(0, str(REPO / 'porttools/shaders'))
 import dmsh_chain  # noqa: E402
 import tool_lock  # noqa: E402
 
@@ -117,7 +117,7 @@ class ChainCheck(unittest.TestCase):   # dmsh_build.py run directly (tool_lock.c
         with mock.patch.object(tool_lock, 'tools_now', lambda: {**lock, 'xlate_source': xlate_source}): return tool_lock.check_tools()
 
     def test_checks_are_outside_the_chain(self):   # a fix to a check changes neither V nor any shader's cache key (dmsh_build.py CODE_FP takes dmsh_chain.py's code form)
-        self.assertNotIn('tools/tool_lock.py', dmsh_chain.FILES)
+        self.assertNotIn('porttools/shaders/tool_lock.py', dmsh_chain.FILES)
         for name in ('tools_now', 'check_tools', 'xlate_embedded'): self.assertFalse(hasattr(dmsh_chain, name), name)
 
     def test_check_tools(self):

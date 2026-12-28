@@ -10,8 +10,8 @@ import tempfile
 import unittest
 from unittest import mock
 
-REPO = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(REPO / 'engine/games')); sys.path.insert(0, str(REPO / 'engine/tools')); sys.path.insert(0, str(REPO / 'engine/gfx/tools'))
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / 'games')); sys.path.insert(0, str(REPO / 'porttools')); sys.path.insert(0, str(REPO / 'porttools/shaders'))
 import dmsh_chain, game, nacp, profile_guess
 spec = importlib.util.spec_from_file_location('build_ipa_from_nsp', REPO / 'porttools/build_ipa_from_nsp.py')
 nsp = importlib.util.module_from_spec(spec); spec.loader.exec_module(nsp)
@@ -444,7 +444,7 @@ class SplitShaders(Base):
     def setUp(self):
         super().setUp()
         self.repo = self.tmp / 'repo'
-        for f in ('engine/gfx/tools/shader_split.py', 'engine/gfx/tools/dmsh_chain.lock', 'engine/games/game.py', 'engine/ios/tools/ios_metal.py'):
+        for f in ('porttools/shaders/shader_split.py', 'porttools/shaders/dmsh_chain.lock', 'games/game.py', 'engine/ios/tools/ios_metal.py'):
             p = self.repo / f; p.parent.mkdir(parents=True, exist_ok=True); p.write_text('v1')
         self.pkg = self.tmp / 'work/shader/pkg'; self.logs = self.tmp / 'logs'; self.logs.mkdir()
         self.splits, self.rows, self.log = 0, 'derived', 'shaders: 3 (3 vertex)\n'
@@ -487,7 +487,7 @@ class SplitShaders(Base):
             self.assertEqual(derived.table(n).read_text(), self.tables[n])
         self.assertEqual(self.go(g, own=False, derive_compute=promote), first)
         self.assertEqual((self.splits, promote.call_count), (1, 2))
-        (self.repo / 'engine/gfx/tools/shader_split.py').write_text('reader_version = 2')
+        (self.repo / 'porttools/shaders/shader_split.py').write_text('reader_version = 2')
         self.go(g, own=False, derive_compute=promote)
         self.assertEqual((self.splits, promote.call_count), (2, 3))
         verifier = self.tmp / 'comparison-v2.py'; verifier.write_text('changed comparison code')
@@ -580,7 +580,7 @@ class SplitShaders(Base):
     def test_translation_and_profile_metadata_changes_keep_extraction(self):
         g = self.own(); before = self.go(g)
         for name in ('dmsh_build.py', 'dmsh_chain.py', 'pso_offline.py', 'unrelated_reader.py'):
-            (self.repo / 'engine/gfx/tools' / name).write_text('version = 2\n')
+            (self.repo / 'porttools/shaders' / name).write_text('version = 2\n')
             self.assertEqual(self.go(g), before)
             self.assertEqual(self.splits, 1, name)
         for name in ('README.md', 'bf_want.tsv', 'shader_facts.tsv.notes', 'dmsh_chain.h'):
@@ -592,9 +592,9 @@ class SplitShaders(Base):
         self.assertEqual(self.splits, 1)
 
     def test_transitive_reader_dependency_changes_reextract(self):
-        (self.repo / 'engine/gfx/tools/shader_split.py').write_text('import reader\n')
-        (self.repo / 'engine/gfx/tools/reader.py').write_text('from reader_bits import FORMAT\n')
-        helper = self.repo / 'engine/tools/reader_bits.py'; helper.parent.mkdir(parents=True)
+        (self.repo / 'porttools/shaders/shader_split.py').write_text('import reader\n')
+        (self.repo / 'porttools/shaders/reader.py').write_text('from reader_bits import FORMAT\n')
+        helper = self.repo / 'porttools/reader_bits.py'; helper.parent.mkdir(parents=True, exist_ok=True)
         helper.write_text('FORMAT = 1\n')
         g = self.own(); self.go(g)
         helper.write_text('FORMAT = 2\n')
@@ -683,7 +683,7 @@ class SplitShaders(Base):
         changes = {'manual table': lambda g: g.table('shader_facts_manual.tsv').write_text('k\t{"manual": 3}\n'),
                    'main': lambda g: nso(self.ex / 'ExeFS/main', 'ef' * 16),
                    'RomFS': lambda g: (self.ex / 'RomFS/b.bin').write_bytes(b'more'),
-                   'tool': lambda g: (self.repo / 'engine/gfx/tools/shader_split.py').write_text('v2')}
+                   'tool': lambda g: (self.repo / 'porttools/shaders/shader_split.py').write_text('v2')}
         g = self.own(); self.go(g)
         for i, (what, change) in enumerate(changes.items(), 2):
             with self.subTest(what):
@@ -815,7 +815,7 @@ class MacApp(Base):
     def test_packer_reports_reuse_and_first_pack_steps(self):
         t = self.tmp; out = t / 'Game.app'; packs = []
         def pack(cmd, log, env=None, on_line=None):
-            if not on_line: return   # the launcher settings (engine/games/settings.py)
+            if not on_line: return   # the launcher settings (games/settings.py)
             packs.append(cmd)
             (out / 'Contents/MacOS').mkdir(parents=True, exist_ok=True)
             (out / 'Contents/MacOS/dmhost').write_bytes(b'host')

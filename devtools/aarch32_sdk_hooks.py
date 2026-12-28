@@ -160,7 +160,7 @@ MAIN_NAME = b'nnMain'
 MOVIE_SYMBOLS = {
     label.encode(): kind for kind, label in re.findall(
         r'^A32_MOVIE_SYMBOL\((\w+), "([^"]+)"\)$',
-        (Path(__file__).resolve().parent.parent / 'host/aarch32/aarch32_movie_symbols.h').read_text(),
+        (Path(__file__).resolve().parents[1] / 'engine/host/aarch32/aarch32_movie_symbols.h').read_text(),
         re.MULTILINE,
     )
 }

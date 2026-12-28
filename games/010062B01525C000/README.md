@@ -62,7 +62,7 @@ Turn on USB debugging, connect the device, and run this from the repository fold
 python -m porter install "$game_dir/Android/Persona4Golden-data"
 ```
 
-This puts the app (`org.nx2a.p4g`) and its data in the device's main storage. For a microSD card, follow [the two-volume install](../../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile) with `release_dir="$game_dir/Android"`, `package="org.nx2a.p4g"` and `Persona4Golden` in place of `TombRaiderDefinitiveEdition`. Expect `versionCode=65537`, and skip its `prewarm` check. Tested on the Y700: the opening movie with sound, two loaded saves and the rooms, street and classroom at 60 fps. A new game, saving, the pause menu, battles, the on-screen gamepad and text entry are not tested.
+This puts the app (`org.nx2a.p4g`) and its data in the device's main storage. For a microSD card, follow [the two-volume install](../../docs/ANDROID_PORT_RECIPE.md#install-and-check-the-profile) with `release_dir="$game_dir/Android"`, `package="org.nx2a.p4g"` and `Persona4Golden` in place of `TombRaiderDefinitiveEdition`. Expect `versionCode=65537`, and skip its `prewarm` check. Tested on the Y700: the opening movie with sound, two loaded saves and the rooms, street and classroom at 60 fps. A new game, saving, the pause menu, battles, the on-screen gamepad and text entry are not tested.
 
 Keep a copy of `signing-key.json` from your settings folder: `~/Library/Application Support/nx2android` on a Mac, `%APPDATA%\nx2android` on Windows, `~/.config/nx2android` on Linux. Android only updates an app signed with the same key, and removing the app to get past that deletes its saves.
 
@@ -132,7 +132,7 @@ Sound in the opening movie, 2026-12-25, cold launches: Android refused the
 low-latency stream every time, and the paced feed (`DM_AUDIO_PACE`) still played
 200 of 200 blocks a second with no underrun, 3 launches of 3. With
 `DM_AUDIO_PACE=0` it was 154, about 23 % silence. The game was 80 blocks ahead of
-the speaker, 0.4 s; [the smoothing ring](../../../docs/engine/reference/audio.md#the-pcm-smoothing-ring-let-the-guest-run-400-ms-ahead)
+the speaker, 0.4 s; [the smoothing ring](../../docs/engine/reference/audio.md#the-pcm-smoothing-ring-let-the-guest-run-400-ms-ahead)
 now stops at 80 ms. With that change the same movie ran about 15 blocks ahead,
 0.07 s, still with no underrun (one cold launch, 39 s). On the same build two saves
 loaded at 60 fps, and one of them stood in a room for 26 minutes with no underrun.

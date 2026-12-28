@@ -1,5 +1,5 @@
 // Unreal console variables found by their registered names, and the texture streaming pool the profile's ue_texture_pool raises.
-// The rewriter finds each TAutoConsoleVariable the host may write in main (engine/tools/ue_cvar.py: its static constructor's registration, in any Unreal 4 / 5 build) and names it in main's
+// The rewriter finds each TAutoConsoleVariable the host may write in main (porttools/ue_cvar.py: its static constructor's registration, in any Unreal 4 / 5 build) and names it in main's
 // fixups (UE_CVAR:<name>); the object holds at +0x10 the pointer to the variable's value, the game thread's copy, then the render thread's. Called on every present (hle_nvn.c)
 #include "hle.h"
 #include <mach/mach.h>

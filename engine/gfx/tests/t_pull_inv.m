@@ -21,7 +21,7 @@ int main(void) { @autoreleasepool {
     char dir[] = "/tmp/t_pull_inv.XXXXXX"; if (!mkdtemp(dir)) return 1;
     NSString *in = [@(dir) stringByAppendingPathComponent:@"v.metal"], *out = [@(dir) stringByAppendingPathComponent:@"vp.metal"];
     [k_vs writeToFile:in atomically:NO encoding:NSUTF8StringEncoding error:nil];
-    char cmd[2048]; snprintf(cmd, sizeof cmd, "python3 -c \"import sys; sys.path.insert(0, '../tools'); import dmsh_pull; v, i = dmsh_pull.variant(open(sys.argv[1]).read()); open(sys.argv[2], 'w').write(v)\" '%s' '%s'", in.UTF8String, out.UTF8String);
+    char cmd[2048]; snprintf(cmd, sizeof cmd, "python3 -c \"import sys; sys.path.insert(0, '../../../porttools/shaders'); import dmsh_pull; v, i = dmsh_pull.variant(open(sys.argv[1]).read()); open(sys.argv[2], 'w').write(v)\" '%s' '%s'", in.UTF8String, out.UTF8String);
     if (system(cmd)) { fprintf(stderr, "dmsh_pull.variant failed\n"); return 1; }
     NSString *pull = [NSString stringWithContentsOfFile:out encoding:NSUTF8StringEncoding error:nil];
     [NSFileManager.defaultManager removeItemAtPath:@(dir) error:nil];

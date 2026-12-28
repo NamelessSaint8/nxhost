@@ -1,4 +1,4 @@
-"""The launcher's settings (engine/games/settings.tsv through engine/games/settings.py): rows by graphics API and profile, single-screen sections, toggle values and the strict format;
+"""The launcher's settings (games/settings.tsv through games/settings.py): rows by graphics API and profile, single-screen sections, toggle values and the strict format;
 the meta column's optional fields, and the written list against docs/engine/launcher.schema.json, the contract front ends read."""
 import importlib.util
 import json
@@ -9,8 +9,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[3]
-spec = importlib.util.spec_from_file_location('launcher_settings', ROOT / 'engine/games/settings.py')
+ROOT = Path(__file__).resolve().parents[2]
+spec = importlib.util.spec_from_file_location('launcher_settings', ROOT / 'games/settings.py')
 settings = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(settings)
 
