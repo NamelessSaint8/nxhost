@@ -9,7 +9,7 @@
 # Bundle (read by dm/android/gfx_vk_shader.c): "DMSV", u32 version, u32 count, then the key-sorted index and payloads.
 # Each entry holds a u64 key, u32 stage, SPIR-V offset and u32 length, reflection offset and u32 length, and u32 flags.
 # Version 1 has u32 offsets. Version 2 has u64 offsets for bundles of 4 GiB or more.
-import argparse, collections, concurrent.futures as cf, hashlib, json, os, re, struct, subprocess, sys, tempfile
+import argparse, collections, collections.abc, concurrent.futures as cf, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -56,25 +56,47 @@ def records(d):
     r = [m.start() for m in re.finditer(b'BTCDBTCD', d)]
     return [d[x:(r[k + 1] if k + 1 < len(r) else len(d))] for k, x in enumerate(r)]
 
+class BundleWriter:
+    """Writes a DMSV bundle without holding its payloads: add() appends each entry's SPIR-V and reflection to a temporary file beside the bundle and keeps
+    only the index; close() writes the header and the key-sorted index, copies the payloads after them and returns the bundle's size. Ocarina of Time's
+    full cook (52,417 shaders, 4.9 GB) held every payload until the end. shortcut: the bundle's size is on disk twice while close() copies, until it is closed."""
+    def __init__(self, path):
+        self.path, self.index = Path(path), []
+        self.payloads = tempfile.TemporaryFile(dir=self.path.resolve().parent)
+    def add(self, key, stage, spv, refl, flags):
+        offset = self.payloads.tell(); self.payloads.write(spv); self.payloads.write(refl)
+        self.index.append((key, stage, offset, len(spv), len(refl), flags))
+    def close(self):
+        self.index.sort(key=lambda e: e[0])
+        size = self.payloads.tell()
+        version = 1 if 12 + DMSV_ENTRY_V1.size * len(self.index) + size < DMSV_V1_LIMIT else 2
+        fmt = DMSV_ENTRY_V1 if version == 1 else DMSV_ENTRY_V2
+        start = 12 + fmt.size * len(self.index)
+        with open(self.path, 'wb') as f:
+            f.write(struct.pack('<4sII', b'DMSV', version, len(self.index)))
+            for key, stage, offset, spv_len, refl_len, flags in self.index:
+                f.write(fmt.pack(key, stage, start + offset, spv_len, start + offset + spv_len, refl_len, flags))
+            self.payloads.seek(0); shutil.copyfileobj(self.payloads, f, 16 << 20)
+        self.payloads.close()
+        return start + size
+
 def write_bundle(path, entries):
     """Write a DMSV bundle from entries already sorted by key and return its size."""
-    payload_size = sum(len(spv) + len(refl) for _, _, spv, refl, _ in entries)
-    version = 1 if 12 + DMSV_ENTRY_V1.size * len(entries) + payload_size < DMSV_V1_LIMIT else 2
-    fmt = DMSV_ENTRY_V1 if version == 1 else DMSV_ENTRY_V2
-    hdr = struct.pack('<4sII', b'DMSV', version, len(entries))
-    table = bytearray(fmt.size * len(entries))
-    offset = len(hdr) + len(table)
-    for i, (key, stage, spv, refl, flags) in enumerate(entries):
-        reflection_offset = offset + len(spv)
-        fmt.pack_into(table, i * fmt.size, key, stage, offset, len(spv), reflection_offset, len(refl), flags)
-        offset = reflection_offset + len(refl)
-    with open(path, 'wb') as f:
-        f.write(hdr)
-        f.write(table)
-        for _, _, spv, refl, _ in entries:
-            f.write(spv)
-            f.write(refl)
-    return offset
+    bundle = BundleWriter(path)
+    for entry in entries: bundle.add(*entry)
+    return bundle.close()
+
+class SpvFiles(collections.abc.MutableMapping):
+    """SPIR-V by key, one file each in a folder instead of in memory (a full cook's passes held every module: Ocarina of Time, 7.6 GB). The value of a key
+    is the last one set; delete or pop removes its file."""
+    def __init__(self, folder): self.folder, self.paths = Path(folder), {}
+    def __getitem__(self, k): return self.paths[k].read_bytes()
+    def __setitem__(self, k, v):
+        p = self.folder / (k + '.cur.spv'); p.write_bytes(v); self.paths[k] = p
+    def __delitem__(self, k): self.paths.pop(k).unlink(missing_ok=True)
+    def __contains__(self, k): return k in self.paths   # without this, MutableMapping reads the file to answer
+    def __iter__(self): return iter(self.paths)
+    def __len__(self): return len(self.paths)
 
 def vertex_base_instance(binary):
     """Use the actual draw's base instance for reads of NVN's c0 + 0x644."""
@@ -662,8 +684,8 @@ def main():
     for r in rs:
         for ln in r.stderr.splitlines():
             if ln.strip(): errs[ln.strip()[:120]] += 1
-    entries, fails = [], collections.Counter()
-    spvs, virtual_bindings = {}, {}
+    bundle, fails = BundleWriter(a.out), collections.Counter()
+    spvs, virtual_bindings = SpvFiles(w), {}
     raw_spv = {k: translated / (k + '.spv') for k in keys if (translated / (k + '.spv')).is_file()}
     if a.optimize_large:
         large = [k for k, path in raw_spv.items() if path.stat().st_size >= 256 << 10]
@@ -898,13 +920,12 @@ def main():
             fails[f'reflection does not fit the bundle ABI: {e}'] += 1
             print(f'[RED] {k}: reflection does not fit the bundle ABI ({e})', flush=True)
             continue
-        entries.append((int(k, 16), STAGES[st], spv, refl, flags))
+        bundle.add(int(k, 16), STAGES[st], spv, refl, flags)
     if unread: print(f'[RED] {sum(unread.values())} texture reads of {len(unread)} shaders have no handle the translator can trace and read 0: {" ".join(sorted(unread)[:20])}', flush=True)
     if negated: print(f'negations of a shared compare written as the opposite compare: {negations} in {negated} shaders', flush=True)
     if walks: print(f'lane walks written as clustered subgroup operations: {walks}', flush=True)
-    entries.sort(key=lambda e: e[0])
-    size = write_bundle(a.out, entries)
-    print(f'{len(entries)} of {len(keys)} shaders → {a.out} ({size / 2**20:.1f} MB); failed: {dict(fails)}; unparseable: {dict(unparseable)}; binding kinds: {dict(kinds_all)}')
+    size = bundle.close()
+    print(f'{len(bundle.index)} of {len(keys)} shaders → {a.out} ({size / 2**20:.1f} MB); failed: {dict(fails)}; unparseable: {dict(unparseable)}; binding kinds: {dict(kinds_all)}')
     for e, n in errs.most_common(8): print(f'  translator: {n:5d}  {e}')
 
 if __name__ == '__main__': main()
