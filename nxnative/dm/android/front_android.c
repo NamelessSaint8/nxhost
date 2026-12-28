@@ -253,26 +253,29 @@ static void on_destroy(ANativeActivity *a) { (void)a; dm_cheats_exit(); _exit(0)
 
 // A microSD card dozes: on the Legion Y700 a 4 KB read after 3 s or more of idle took 0.66-0.82 s (19-60 ms after 2 s or less), and the
 // data pack, the mapped shader bundle and an adopted app's private files all live on it. Ocarina of Time stalled 0.8-1 s once or more a
-// session on such reads. While the game is in front, read 4 KB of the data pack every 1.5 s with the page dropped first, so the read reaches
-// the card. DM_STORAGE_KEEPAWAKE=0 turns it off (read each time, so a ctl.txt env line works live).
+// session on such reads. While the game is in front, read 4 KB of the data pack every 0.5 s with O_DIRECT, which always reaches the card.
+// It was a normal read every 1.5 s, and Big Buck Hunter still stopped for 0.4-0.75 s up to three times in a hunt when its main thread read
+// 60 KB of an asset bundle: 3 of 8 reads after 1.5 s of idle took 0.67-0.70 s (none of 24 after 1 s or less), and a block trace showed only
+// 953 of 1,500 normal reads at the card (1,500 of 1,500 direct ones): the card is mounted over FUSE, and dropping a page there leaves it in
+// the cache below. DM_STORAGE_KEEPAWAKE=0 turns it off (read each time, so a ctl.txt env line works live).
 static void *storage_keepawake(void *a) {
-    int fd = (int)(intptr_t)a; off_t pages = lseek(fd, 0, SEEK_END) / 4096; char buf[4096]; uint64_t x = 0x9e3779b97f4a7c15ull;
+    int fd = (int)(intptr_t)a; off_t pages = lseek(fd, 0, SEEK_END) / 4096; static char buf[4096] __attribute__((aligned(4096))); uint64_t x = 0x9e3779b97f4a7c15ull;
     for (;;) {
-        usleep(1500000);
+        usleep(500000);
         const char *e = getenv("DM_STORAGE_KEEPAWAKE");
         if (atomic_load(&g_bg) || (e && !atoi(e))) continue;
         x ^= x << 13; x ^= x >> 7; x ^= x << 17; off_t at = (off_t)(x % (uint64_t)pages) * 4096;
-        posix_fadvise(fd, at, 4096, POSIX_FADV_DONTNEED);   // a cached page would not reach the card
+        posix_fadvise(fd, at, 4096, POSIX_FADV_DONTNEED);   // for a card that refuses O_DIRECT
         if (pread(fd, buf, sizeof buf, at) < 0) { LOG("[RED] storage keep-awake: read failed (%s), stopped", strerror(errno)); close(fd); return NULL; }
     }
 }
 static void storage_keepawake_start(void) {
     if (!strncmp(g_root, "/storage/emulated/", 18) || !strncmp(g_root, "/data/", 6)) return;   // internal flash does not doze
     const char *names[] = {"RomFS.img", "shaders.dmsv"}; char p[600]; int fd = -1;
-    for (int i = 0; i < 2 && fd < 0; i++) { snprintf(p, sizeof p, "%s/%s", g_root, names[i]); fd = open(p, O_RDONLY | O_CLOEXEC); }
+    for (int i = 0; i < 4 && fd < 0; i++) { snprintf(p, sizeof p, "%s/%s", g_root, names[i / 2]); fd = open(p, O_RDONLY | O_CLOEXEC | (i & 1 ? 0 : O_DIRECT)); }
     if (fd < 0 || lseek(fd, 0, SEEK_END) < 4096) { if (fd >= 0) close(fd); LOG("storage keep-awake: no data file to read in %s", g_root); return; }
     pthread_t t; if (pthread_create(&t, NULL, storage_keepawake, (void *)(intptr_t)fd)) { close(fd); return; }
-    pthread_detach(t); LOG("storage keep-awake: 4 KB of %s every 1.5 s while in front", p);
+    pthread_detach(t); LOG("storage keep-awake: 4 KB of %s every 0.5 s while in front", p);
 }
 
 // ---- input ----
