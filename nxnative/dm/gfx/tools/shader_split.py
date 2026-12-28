@@ -32,6 +32,7 @@
 #   · CPK (CRI's file system, Bayonetta 2): BNSH files ('.vso' / '.pso') in the PlatinumGames DAT archives of the CPK entries (CRILAYLA entries, cpk.py), see cpk_jobs
 #       NieR:Automata's DAT members instead prefix length-delimited NVN code and control sections with a binding table (pg_sized_shader)
 #   · HSG (Sega's Valkyria Chronicles 4): BNSH files of one stage each, gzip-compressed one by one in the shader package inside its CPK, see nsgz_shaders
+#   · KPKl (KAIKO, Kingdoms of Amalur: Re-Reckoning): BNSH files of one stage each in a pak inside main, whose files are cut into aPLib blocks, see kpk_shaders
 #   · HNSHV002 (Needle, Persona 5 Royal): NVN section descriptors in the shader containers embedded in main and the GSC files of its CPK archives, see needle_shaders
 #   · GFPAK (Game Freak, Pokémon Sword, Pokémon Legends: Arceus): BNSH entries of the archives under bin/archive (Sword's LZ4; Arceus's Oodle Kraken, decoded by the game's own decoder in the Mac host), see gfpak_members
 #   · .tfxo (Silicon Studio's YEBIS post effects, Pokémon Sword): control sections each followed by its code area, in a zlib stream in main, see tfxo_streams and tfxo_shaders
@@ -1277,6 +1278,65 @@ def retro_lzss8(s, n):
             flags, left = flags << 1 & 0xff, left - 1
     except IndexError: return None
     return bytes(out[:n])
+
+def aplib(s, n):
+    """One aPLib stream (the game's own decoder: Kingdoms of Amalur: Re-Reckoning main+0x89d810) → its n bytes, or None when it is damaged or not n bytes long"""
+    out, p, tag, left, last, matched = bytearray(s[:1]), 1, 0, 0, 0, False   # last: the previous match's distance; matched: the last thing written was a match
+    def bit():
+        nonlocal p, tag, left
+        if not left: tag, p, left = s[p], p + 1, 8
+        left -= 1; return tag >> left & 1
+    def gamma():
+        v = 2 | bit()
+        while bit(): v = v << 1 | bit()
+        return v
+    try:
+        while len(out) <= n:
+            if not bit(): out.append(s[p]); p += 1; matched = False; continue   # a literal
+            if not bit():
+                g = gamma()
+                if g == 2 and not matched: ln = gamma()   # the previous distance again
+                else:
+                    last = g - (2 if matched else 3) << 8 | s[p]; p += 1
+                    ln = gamma() + (last >= 1280) + (last >= 32000) + 2 * (last < 128)
+            elif not bit():
+                last, ln = s[p] >> 1, 2 + (s[p] & 1); p += 1
+                if not last: return bytes(out) if len(out) == n else None   # the end mark
+            else:   # one byte from up to 15 back, or a zero
+                o = bit() << 3 | bit() << 2 | bit() << 1 | bit(); matched = False
+                if o > len(out): return None
+                out.append(out[-o] if o else 0); continue
+            if not 0 < last <= len(out) or ln > n: return None
+            for _ in range(ln): out.append(out[-last])
+            matched = True
+    except IndexError: pass
+    return None
+
+KPK = b'KPKl\0\0\0\0'   # version 0; the paks in that game's RomFS are version 1 ('KARl') with another index and hold no shaders
+
+def kpk_shaders(d, label):
+    """BNSH files of one stage each in a pak inside main (KAIKO's engine, Kingdoms of Amalur: Re-Reckoning: 742 .fso and 699 .vso). Header: magic, u32 version, u32 file alignment, u32 block
+    size, u64 index offset. Index: u32 count, then {u32 CRC-32 of the file's name, u32 offset / alignment}. A file: u32 size, u32 block count (0: the bytes follow as they are), the blocks' sizes,
+    the blocks (one aPLib stream each). The game loads a vertex and a pixel shader by name and pairs them when it draws"""
+    out = []
+    for m in re.finditer(re.escape(KPK), d):
+        base, where = m.start(), f'{label} KPK @{m.start():#x}'
+        align, block, index = field(d, '<IIQ', base + 8, where)
+        if not align or not block: red(f'{where}: alignment {align}, block size {block}')
+        for i in range(field(d, '<I', base + index, where)[0]):
+            crc, at = field(d, '<II', base + index + 4 + 8 * i, f'{where} index entry {i}')
+            at = base + at * align; name = f'{where} file {crc:08x}'
+            size, count = field(d, '<II', at, name)
+            sizes = field(d, f'<{count}I', at + 8, name); at += 8 + 4 * count
+            if count != (size + block - 1) // block and count: red(f'{name}: {count} blocks for {size} bytes')
+            f = [] if count else [span(d, at, size, name)]
+            for k, n in enumerate(sizes):
+                b = aplib(span(d, at, n, name), min(block, size - k * block)); at += n
+                if b is None: red(f'{name}: damaged block {k}')
+                f.append(b)
+            f = b''.join(f)
+            if f[:8] == b'BNSH\0\0\0\0': out += [(f'{label}#KPK@{crc:08x}', st, ctl, code) for _, st, ctl, code in bnsh_shaders(f, 0, name)]
+    return out
 
 def retro_main_forms(d, label):
     """RFRM forms compressed into main with CBufferedCompression: a type byte and three zero bytes, then the data. Tropical Freeze's startup material archive
@@ -3113,6 +3173,7 @@ def scan_blob(d, label, out, depth=0, left=None):
     if MGFX in d: out.extend(mgfx_shaders(d, label))
     if NEEDLE in d: out.extend(needle_shaders(d, label))
     if NSGZ in d: out.extend(nsgz_shaders(d, label))
+    if KPK in d: out.extend(kpk_shaders(d, label))
     if SUMO_NX in d or NVNSH in d: out.extend(sumo_shaders(d, label))
 
 def group(label):
@@ -3134,7 +3195,7 @@ def pixel_input_cover(ins):
         k = min(ins, key=lambda k: (-len(ins[k] & left), k)); cover.append(k); left -= ins[k]
     return cover
 
-SINGLE_STAGE = ('#GLSLC@', '#VIPER', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#VPAK@', '#SUMO@', '#NVNSH@', '#FXP@', '#TIGER@', '#DXDHSC')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, Creation Engine's .fxp records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
+SINGLE_STAGE = ('#GLSLC@', '#VIPER', '#UE', '#MTSPK@', '#MGFX@', '#NLG', '#PGSO', '#RAW@', '#TFXO@', '#NEEDLE@', '#SNOWDROP@', '#PHYRE@', '#VPAK@', '#SUMO@', '#NVNSH@', '#FXP@', '#TIGER@', '#DXDHSC', '#KPK@')   # sources whose every shader is a program of one stage: GLSLC outputs, Unreal's shader records, Creation Engine's .fxp records, MT Framework's shader package (BNSH variations, Unity programs, MSHD and SDF pair theirs);
 # Unreal Engine 3's shader caches (ue3_shaders, '#UE3@'); MonoGame's effects, whose passes may name no vertex shader and keep the one bound (Celeste: 10 of its 13 effects draw through SpriteBatch's vertex shader, which is in main); Next Level Games'
 # archives (Luigi's Mansion 3 makes 5,317 programs of one stage each at boot); PlatinumGames' shader objects (Bayonetta 3: one stage each, pg_shader); control sections loose in main
 # (Advance Wars 1+2: Re-Boot Camp's Bink shaders, raw_shaders), which no file pairs; YEBIS's effect file (tfxo_shaders); and Sumo's Ninty_NX descriptors and NVNsh records, one stage

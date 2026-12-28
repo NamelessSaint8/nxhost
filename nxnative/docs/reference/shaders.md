@@ -311,6 +311,14 @@ ARC version 7 archives use `0x50`-byte entries in Resident Evil 5 and `0x90`-byt
 - **Found on:** Valkyria Chronicles 4 (`01005C600AC68000`), whose `FENRIR_SHADER_NEW_NX64_.HSG` holds 3,356 vertex and 3,356 pixel shaders. By the program headers, every vertex shader writes all that any pixel shader of its group reads.
 - **Check:** `test_nsgz.py` covers the pairing over two groups, other data in the same wrapper, an uneven group and a cut stream.
 
+### BNSH files in an aPLib-packed pak inside main
+
+- **Symptom:** The shader split stops with "found no shaders in main or the RomFS". `main` names `.vso` and `.fso` files, and the shader magics turn up in its read-only data at odd offsets, with no complete control section behind them.
+- **Cause:** `main` holds a whole pak (`KPKl`, version 0). Each of its files is cut into 4 KB blocks, and each block is an aPLib stream, which keeps the first copy of a magic readable. Each file is a BNSH of one stage.
+- **Fix:** `kpk_shaders` in `shader_split.py` reads the pak's index, unpacks the blocks (`aplib`) and reads each file with the BNSH reader. The game loads a vertex and a pixel shader by name and pairs them when it draws, so they count as single-stage programs.
+- **Found on:** Kingdoms of Amalur: Re-Reckoning (`0100EF50132BE000`): 742 `.fso` and 699 `.vso` files, 521 different shaders. The paks in its RomFS (`KARl`, version 1) use the same blocks with another index and hold no shaders: all 17 GB were unpacked and searched.
+- **Check:** `test_kpk.py` covers every kind of aPLib match, a file of two blocks, a damaged block and a cut index.
+
 ### Needle shader containers in main and GFD archives
 
 - **Symptom:** the split finds no shaders, although `main` contains NVN control sections; it reports that no data record or code-address pair identifies their code areas.
