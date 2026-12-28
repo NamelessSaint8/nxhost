@@ -1,0 +1,15 @@
+# Android bring-up uses the direct developer build while the porter rejects Switch 2 titles.
+status	experimental
+tested	v131072 on Lenovo Legion Y700 TB323FU, Android 16 and Adreno 840: 29.89 displayed FPS in the opening 40 seconds of Corneria with 100 prewarmed states and color and depth compression
+package	org.nx2a.starfox
+orientation	landscape
+requires	bcn
+setting	overlay=1
+setting	fps=1
+setting	docked=0
+# Pin the Android presentation governor for the initial 30 FPS measurements.
+env	DM_FPS_PIN=30
+env	DM_VK_METRICS=1
+env	DM_VK_UBWC=3
+benchmark	tutorial-flight	v131072	60	Start after the Collect all rings objective appears. Steer through the tutorial and capture screenshots outside the sample.
+benchmark	corneria-flight	v131072	60	Start in the Normal Corneria campaign mission once the flight HUD appears and steering responds. Steer and fire throughout the capture.
