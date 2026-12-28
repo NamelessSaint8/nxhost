@@ -196,8 +196,10 @@ int dm_opmode(void); void dm_set_opmode(int m);   // hle_oe.c: 0 handheld, 1 doc
 static void apply_frame_rate_choice(int rate60) {
     void nvn_present_set_display(int display);
     void dm_fps_lock_set_imported_target(int target);
+    void dm_fps_state_choose(int target);   // loader.c: a game with frame step stubs steps by the host's vsyncs, capped at this
     nvn_present_set_display(rate60);
     dm_fps_lock_set_imported_target(rate60 ? 60 : 30);
+    dm_fps_state_choose(rate60 ? 60 : 30);
 }
 static void settings_load(void) {
     char p[600]; snprintf(p, sizeof p, "%s/settings.txt", g_root); FILE *f = fopen(p, "r"); char line[128];

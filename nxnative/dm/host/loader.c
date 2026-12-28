@@ -358,6 +358,12 @@ static void install_settings_state(module_t *m) {
 }
 // The settings in the state page, written when the game starts (main.c, after host loading): on iOS the loading runs at app launch, before the launcher has set DM_FPS_TARGET and
 // DM_RENDER_SCALE (Launcher.swift), and nothing reads the page before the game runs
+static int g_fps_choice;
+void dm_fps_state_choose(int target) {   // the pause menu's 30 or 60 (Android), before the game starts or live; a build whose frame step is off (target 0) keeps the game's own
+    g_fps_choice = target; if (!dm_fps_state) return;
+    float f; memcpy(&f, dm_fps_state, sizeof f);
+    if (f > 0) { f = (float)target; memcpy(dm_fps_state, &f, sizeof f); }
+}
 void dm_fps_state_apply(void) {
     if (!g_settings_state) return;
     // Render scale is independent of frame step. Each game's stub decides how the factor
@@ -378,6 +384,7 @@ void dm_fps_state_apply(void) {
     if (!dm_fps_state) return;
     const char *e = getenv("DM_FPS_TARGET"); int t = e ? atoi(e) : DM_GAME_FPS_TARGET;
     if (t != 0 && t != 30 && t != 60) { LOG("[RED] DM_FPS_TARGET=%s: must be 0, 30 or 60; using the game's own frame step", e); t = 0; }
+    if (t && g_fps_choice) t = g_fps_choice;
     float f = (float)t; memcpy(dm_fps_state, &f, sizeof f);
     char cap[32]; snprintf(cap, sizeof cap, ", capped at %d fps", t);
     LOG("%s: frame step %s%s (%s)", g_settings_mod, !t ? "as the game sets it" : "in whole vsyncs decided by the host", t ? cap : "", e ? "DM_FPS_TARGET" : "game profile fps_target");
