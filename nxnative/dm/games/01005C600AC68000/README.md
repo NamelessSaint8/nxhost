@@ -62,4 +62,4 @@ All 12 packs of the dump are in the build, and the game mounts them at start. Th
 
 ## Build
 
-`python -m porter port <folder>` with the base game and the DLC packs in one folder. The build needs about 13 GB for the app's data.
+`python -m porter port <folder>` with the base game and the DLC packs in one folder. The build needs about 13 GB for the app's data. The [recipe](../../../../recipes/valkyria-chronicles-4/README.md) has every step, the expected hashes and the microSD install.
