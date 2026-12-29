@@ -25,36 +25,36 @@ class Entry(unittest.TestCase):
         env = mock.patch.dict(os.environ, XDG_DATA_HOME=str(self.data), NX2A_HOME=str(self.home)); env.start(); self.addCleanup(env.stop)
 
     def test_quoting(self):
-        exe = '/opt/my apps/nx"2a$`x\\%/nx2android'   # a str, so Windows keeps the separators as written
-        e = lines(desktop.entry(exe, '/u/nx2android.svg'))
+        exe = '/opt/my apps/nx"2a$`x\\%/nxhost'   # a str, so Windows keeps the separators as written
+        e = lines(desktop.entry(exe, '/u/nxhost.svg'))
         self.assertIn('Exec', e)
         # quote level: \" \$ \` \\ inside double quotes; string level: each \ doubled again (a literal \ is four); % is %%
-        self.assertEqual(e['Exec'], r'"/opt/my apps/nx\\"2a\\$\\`x\\\\%%/nx2android"')
-        self.assertEqual((e['TryExec'], e['Icon'], e['Terminal'], e['Categories'], e['Type']), (exe, '/u/nx2android.svg', 'false', 'Game;Utility;', 'Application'))
+        self.assertEqual(e['Exec'], r'"/opt/my apps/nx\\"2a\\$\\`x\\\\%%/nxhost"')
+        self.assertEqual((e['TryExec'], e['Icon'], e['Terminal'], e['Categories'], e['Type']), (exe, '/u/nxhost.svg', 'false', 'Game;Utility;', 'Application'))
         self.assertTrue(desktop.entry(exe, 'i').startswith('[Desktop Entry]\n'))
         with self.assertRaises(desktop.DesktopError): desktop.entry('/opt/a\nExec=evil', 'i')   # a line break would add keys of its own
 
     def test_install_writes_both(self):
-        r = desktop.install(Path('/opt/a/nx2android'))
-        d = self.data / 'applications/nx2android.desktop'; icon = self.home / 'nx2android.svg'
+        r = desktop.install(Path('/opt/a/nxhost'))
+        d = self.data / 'applications/nxhost.desktop'; icon = self.home / 'nxhost.svg'
         self.assertEqual((r['path'], r['icon']), (str(d), str(icon)))
         self.assertTrue(icon.read_text(encoding='utf-8').lstrip().startswith('<svg'))
         self.assertEqual(lines(d.read_text(encoding='utf-8'))['Icon'], str(icon))
-        desktop.install(Path('/opt/b/nx2android'))   # the bundle moved: the entry follows it
+        desktop.install(Path('/opt/b/nxhost'))   # the bundle moved: the entry follows it
         # the host's own rendering of the moved path: a Windows Path spells it with backslashes, and the Exec line backslash-escapes each and doubles it at
         # the string level again, so one separator becomes four
-        want = r'"\\\\opt\\\\b\\\\nx2android"' if os.name == 'nt' else '"/opt/b/nx2android"'
+        want = r'"\\\\opt\\\\b\\\\nxhost"' if os.name == 'nt' else '"/opt/b/nxhost"'
         self.assertEqual(lines(d.read_text(encoding='utf-8'))['Exec'], want)
-        self.assertEqual(sorted(p.name for p in d.parent.iterdir()), ['nx2android.desktop'])   # no .tmp left behind
+        self.assertEqual(sorted(p.name for p in d.parent.iterdir()), ['nxhost.desktop'])   # no .tmp left behind
 
     @unittest.skipIf(os.name == 'nt', 'symlinks need privileges on Windows')
     def test_symlink_refused(self):
         apps = self.data / 'applications'; apps.mkdir(); other = self.data / 'other'; other.write_text('orig')
-        (apps / 'nx2android.desktop').symlink_to(other)
-        with self.assertRaises(desktop.DesktopError): desktop.install(Path('/opt/a/nx2android'))
+        (apps / 'nxhost.desktop').symlink_to(other)
+        with self.assertRaises(desktop.DesktopError): desktop.install(Path('/opt/a/nxhost'))
         self.assertEqual(other.read_text(), 'orig')
-        (apps / 'nx2android.desktop').unlink(); apps.rmdir(); real = self.data / 'real'; real.mkdir(); apps.symlink_to(real, target_is_directory=True)
-        with self.assertRaises(desktop.DesktopError): desktop.install(Path('/opt/a/nx2android'))
+        (apps / 'nxhost.desktop').unlink(); apps.rmdir(); real = self.data / 'real'; real.mkdir(); apps.symlink_to(real, target_is_directory=True)
+        with self.assertRaises(desktop.DesktopError): desktop.install(Path('/opt/a/nxhost'))
         self.assertEqual(list(real.iterdir()), [])
 
     def test_cli_refuses_outside_bundle(self):

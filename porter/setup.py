@@ -6,7 +6,7 @@ import json, sys
 from porter import config, distro, hosttools, keys, paths, toolchain
 
 VERSION = 1   # bump it whenever TEXT changes: an older accepted version counts as not accepted, so the wizard asks again (D-07)
-TEXT = ('Use nx2android only with game dumps and prod.keys from a Switch you own. Nothing is uploaded: your games and keys stay on this computer and go only to your own '
+TEXT = ('Use nxhost only with game dumps and prod.keys from a Switch you own. Nothing is uploaded: your games and keys stay on this computer and go only to your own '
         'Android device. The Android NDK, the .NET SDK and Android platform-tools are downloaded from Google and Microsoft and come under their makers\' licenses:')
 # fetch.LICENSES' URLs, written out here: porter.fetch needs lz4, and a dev checkout without it must still get this document (with the red Python modules row)
 LINKS = {'Android NDK': 'https://developer.android.com/studio/terms', 'adb': 'https://developer.android.com/studio/terms', '.NET SDK': 'https://github.com/dotnet/core/blob/main/license-information.md'}

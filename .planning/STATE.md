@@ -287,6 +287,7 @@ None yet.
 | 261227-bbh | Big Buck Hunter: Ultimate Trophy 0.1.2 plays on the Y700 at a steady 60 fps in Balance (48 hunts in 64 minutes, no late frame) with 11 cheats, installed on the microSD card from its recipe; barriers that only drop shader caches keep the render pass, the keep-awake read reaches the card; one graphics hang, cause not known | 2026-12-28 | 925274ea | [261227-bbh-big-buck-hunter-bring-up](./quick/261227-bbh-big-buck-hunter-bring-up/) |
 | 261228-koa | Kingdoms of Amalur: Re-Reckoning 1.0.7 with Fatesworn plays from the first cave to Gorhart on the Y700 at 60 fps in Balance, a few single late frames, 14 cheats (13 proven), installed on the microSD card from its recipe; aPLib shader paks read, window pictures keep their own format, the coloured ground patches of Reckoning mode fixed | 2026-12-28 | 407b10ca | [261228-koa-kingdoms-of-amalur-bring-up](./quick/261228-koa-kingdoms-of-amalur-bring-up/) |
 | 47 | A one-shot whose owner goes before its started signal: no RuntimeError on quit, no process left running (gui/runner.py, test_owner_gone_before_started) | 2026-12-28 | d2c1b0d8 | — |
+| 261228-nxh | The desktop app is called nxhost (window, app, downloads, guides); settings folder and bundle identifier keep nx2android | 2026-12-28 | this row's commit | [261228-nxh-rename-the-desktop-app-to-nxhost](./quick/261228-nxh-rename-the-desktop-app-to-nxhost/) |
 
 ## Deferred Items
 

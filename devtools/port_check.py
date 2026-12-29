@@ -2,7 +2,7 @@
 #   port_check.py <bundle folder> <game folder> [<game folder> …] [--home DIR] [--fresh] [--write]
 # A game folder holds the game's NSP / XCI files: hard links to the real ones are enough (mklink /H, or ln in Git Bash), so a new folder gives a port
 # from scratch without copying the game. The bundle runs with a player folder of its own (--home, default <bundle>/../home): its settings, signing key,
-# translator and downloaded tools (`nx2android.exe -m porter tools --download` there first), so nothing from the developer's machine is used.
+# translator and downloaded tools (`nxhost.exe -m porter tools --download` there first), so nothing from the developer's machine is used.
 # --fresh deletes each folder's <title ID>_build first. --write puts each game's row in docs/RELEASE_CHECK.md, replacing that game's earlier row.
 # Each port's events go to <game folder>/port_check.jsonl.
 import argparse, datetime, json, os, re, shutil, subprocess, sys, time
@@ -60,12 +60,12 @@ def write(rows):
 
 def main():
     ap = argparse.ArgumentParser(description='port games with the player\'s bundle and record the results (docs/RELEASE_CHECK.md)')
-    ap.add_argument('bundle', help='the unzipped bundle folder (nx2android.exe in it)'); ap.add_argument('folders', nargs='+')
+    ap.add_argument('bundle', help='the unzipped bundle folder (nxhost.exe in it)'); ap.add_argument('folders', nargs='+')
     ap.add_argument('--home', help='the player folder the bundle uses (default: <bundle>/../home)')
     ap.add_argument('--fresh', action='store_true', help='delete each <title ID>_build first: a port from scratch')
     ap.add_argument('--write', action='store_true', help='put each row in docs/RELEASE_CHECK.md')
     a = ap.parse_args()
-    bundle = Path(a.bundle).resolve(); exe = bundle / ('nx2android.exe' if os.name == 'nt' else 'nx2android')
+    bundle = Path(a.bundle).resolve(); exe = bundle / ('nxhost.exe' if os.name == 'nt' else 'nxhost')
     ver = (bundle / 'VERSION').read_text().strip() if (bundle / 'VERSION').is_file() else bundle.name
     env = dict(os.environ, NX2A_HOME=str(Path(a.home).resolve() if a.home else bundle.parent / 'home'), PYTHONIOENCODING='utf-8')
     doc = subprocess.run([str(exe), '-m', 'porter', 'doctor'], env=env, capture_output=True, text=True, encoding='utf-8', errors='replace')

@@ -114,7 +114,7 @@ class Errors(unittest.TestCase):
             w.setup.check()
             self.assertTrue(until(lambda: 'Retry' in w.setup.check_msg.text(), 10000))
         self.assertIn('ValueError: &lt;boom&gt;', w.setup.check_msg.text())
-        self.assertIn('nx2android failed', w.setup.check_msg.text()); self.assertNotIn('porter failed', w.setup.check_msg.text())   # UI-REVIEW top fix 2
+        self.assertIn('nxhost failed', w.setup.check_msg.text()); self.assertNotIn('porter failed', w.setup.check_msg.text())   # UI-REVIEW top fix 2
         self.assertIn('href="retry"', w.setup.check_msg.text())
         ready.assert_called_with(False)
 
@@ -446,7 +446,7 @@ class Timeout(Fake):   # a one-shot that never answers is killed at its own limi
     def test_fatal_shows_start_failure(self):   # WR-03: the bundle's launcher shows a failed engine copy in a window
         import gui
         with mock.patch.object(QMessageBox, 'critical') as box: gui.fatal('[RED] could not copy the engine')
-        self.assertEqual(box.call_args[0][1:], ('nx2android', 'could not copy the engine'))
+        self.assertEqual(box.call_args[0][1:], ('nxhost', 'could not copy the engine'))
 
     def test_default_limits(self):   # WR-02: setup runs the NDK probe's two steps (probe.TIMEOUT each) and adb version (15 s); a run killed at the limit caches nothing
         from porter import probe

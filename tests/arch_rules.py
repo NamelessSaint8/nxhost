@@ -151,9 +151,9 @@ gen = [f for f in files if Path(f).name in ('game_profile.h', 'android_profile.h
 check('generated profile headers not committed', not gen, ', '.join(gen))
 
 # 10. Repository layout
-for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nx2android.spec', 'packaging/nx2android.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'engine', 'games', 'porttools', 'RESEARCH.md'):
+for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nxhost.spec', 'packaging/nxhost.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'engine', 'games', 'porttools', 'RESEARCH.md'):
     if not (R / d).exists(): check(f'layout: {d}', False)
-check('repository layout as documented', all((R / d).exists() for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nx2android.spec', 'packaging/nx2android.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'engine', 'games', 'porttools', 'RESEARCH.md')))
+check('repository layout as documented', all((R / d).exists() for d in ('docs/ARCHITECTURE.md', 'porter', 'gui', 'devtools', 'packaging/build_bundle.py', 'packaging/nxhost.spec', 'packaging/nxhost.py', 'packaging/INSTALL.md', 'tests', 'requirements.txt', 'probes', 'engine', 'games', 'porttools', 'RESEARCH.md')))
 check('no scripts/ or nxnative/ folder left at the root', not any(f.startswith(('scripts/', 'nxnative/')) for f in files))
 gone = [d for d in ('engine/android/', 'engine/host/', 'engine/gfx/', 'porttools/', 'porttools/android/', 'devtools/', 'games/') if not any(f.startswith(d) for f in files)]
 check('the folders these rules select files by exist (a rule over no files would pass)', not gone, ', '.join(gone))
@@ -171,8 +171,8 @@ while todo:
 check('every tool in porttools/ is used by a port or its build', tools and not unused, ', '.join(sorted(unused.values())))
 
 # 10b. Distribution: the launcher only dispatches (to the GUI, `-m porter`, or a tool's script), and the bundle takes only committed files
-launcher = (R / 'packaging/nx2android.py').read_text(encoding='utf-8')
-check('packaging/nx2android.py only dispatches', not ({i.split('.')[0] for i in imports('packaging/nx2android.py')} - {'multiprocessing', 'os', 'runpy', 'sys', 'ctypes', 'gui'}))
+launcher = (R / 'packaging/nxhost.py').read_text(encoding='utf-8')
+check('packaging/nxhost.py only dispatches', not ({i.split('.')[0] for i in imports('packaging/nxhost.py')} - {'multiprocessing', 'os', 'runpy', 'sys', 'ctypes', 'gui'}))
 check('the bundle copies only committed files', "tracked('engine', 'games', 'porttools')" in (R / 'packaging/build_bundle.py').read_text(encoding='utf-8'))
 check('frozen porter finds its sources beside the executable', "frozen" in (R / 'porter/paths.py').read_text(encoding='utf-8'))
 

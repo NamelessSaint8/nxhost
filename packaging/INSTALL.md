@@ -1,6 +1,6 @@
-# Installing nx2android
+# Installing nxhost
 
-nx2android ports your own Nintendo Switch games to Android. This folder is the whole app: there is nothing to install with pip, and you need no programming. You need:
+nxhost ports your own Nintendo Switch games to Android. This folder is the whole app: there is nothing to install with pip, and you need no programming. You need:
 
 - a Windows x64 PC, a Mac with Apple Silicon (macOS 14 or later) or a Linux x64 or arm64 PC, with about 30 GB free whichever it is (the tools take 4 GB, a port about twice the game's size);
 - an Android device whose GPU is an **Adreno** (Snapdragon) or **Xclipse** (Exynos 2200 and later). Mali and PowerVR GPUs cannot run these games;
@@ -8,17 +8,17 @@ nx2android ports your own Nintendo Switch games to Android. This folder is the w
 
 ## 1. Start the app
 
-**Windows x64.** Unzip `nx2android-<version>-windows-x64.zip` anywhere you can write (a short path such as `C:\nx2android` is best) and start **nx2android.exe**. Windows may warn about an unknown app: choose *More info* → *Run anyway*.
+**Windows x64.** Unzip `nxhost-<version>-windows-x64.zip` anywhere you can write (a short path such as `C:\nxhost` is best) and start **nxhost.exe**. Windows may warn about an unknown app: choose *More info* → *Run anyway*.
 
-A few antivirus engines may flag `nx2android.exe` (on VirusTotal, 3 of 69 flagged v0.1.1, with generic labels such as "Trojan.Stealer" or "BehavesLike.Injector"; Microsoft Defender, Kaspersky, ESET, BitDefender and the other large engines did not). It is a false positive: the app is a Python program packed with PyInstaller, whose small launcher unpacks a compressed archive of the program and runs it, which heuristic scanners mistake for a packed trojan. The app is not code-signed yet, which adds to the score. Its source is on the project's GitHub page, and you can build the same bundle yourself with `python packaging/build_bundle.py`.
+A few antivirus engines may flag `nxhost.exe` (on VirusTotal, 3 of 69 flagged v0.1.1, with generic labels such as "Trojan.Stealer" or "BehavesLike.Injector"; Microsoft Defender, Kaspersky, ESET, BitDefender and the other large engines did not). It is a false positive: the app is a Python program packed with PyInstaller, whose small launcher unpacks a compressed archive of the program and runs it, which heuristic scanners mistake for a packed trojan. The app is not code-signed yet, which adds to the score. Its source is on the project's GitHub page, and you can build the same bundle yourself with `python packaging/build_bundle.py`.
 
-**macOS 14 or later on Apple Silicon.** Open `nx2android-<version>-macos-arm64.dmg`, drag **nx2android** onto **Applications**, and start it from Applications (not from the disk image). The app is signed and notarized by Apple, so it opens without a warning. The first time you pick a game folder in Documents, Downloads, the Desktop or on an external drive, macOS asks whether nx2android may read it: allow it.
+**macOS 14 or later on Apple Silicon.** Open `nxhost-<version>-macos-arm64.dmg`, drag **nxhost** onto **Applications**, and start it from Applications (not from the disk image). If you have an older copy named nx2android there, move it to the Trash: nxhost uses the same settings and signing key. The app is signed and notarized by Apple, so it opens without a warning. The first time you pick a game folder in Documents, Downloads, the Desktop or on an external drive, macOS asks whether nxhost may read it: allow it.
 
 **Linux x64 with glibc 2.35 or later** (for example Ubuntu 22.04, Debian 12 or Fedora 36, or later) **and Linux arm64 with glibc 2.39 or later** (for example Ubuntu 24.04, Debian 13 or Fedora 40, or later). Unpack the archive and start the app:
 
 ```
-tar xzf nx2android-<version>-linux-<arch>.tar.gz
-nx2android/nx2android
+tar xzf nxhost-<version>-linux-<arch>.tar.gz
+nxhost/nxhost
 ```
 
 It runs under X11 and Wayland. It uses the system's OpenGL/EGL, xkbcommon, fontconfig, D-Bus and Wayland client libraries; most desktops have them, and on Debian or Ubuntu they are `sudo apt install libgl1 libegl1 libxkbcommon-x11-0 libfontconfig1 libwayland-client0 libwayland-egl1 libdbus-1-3`. On Linux arm64 there is no Android NDK or platform-tools from Google; see [Linux: adb and the arm64 NDK](#linux-adb-and-the-arm64-ndk) below.
@@ -48,10 +48,10 @@ The first time the app starts, a setup window walks you through four steps. **Ba
 
 1. **The notice.** Read it and press **Accept and continue**: use the tool only with games and keys from a Switch you own; nothing is uploaded; the tools come from Google and Microsoft under their licenses, which the notice links to.
 2. **prod.keys.** The window lists any `prod.keys` it finds in the usual emulator folders; pick yours, or choose the file with **Browse…**. It shows which key generation the file reaches, so you can see whether it is new enough for your game.
-3. **Tools.** The Android NDK, the .NET SDK and adb, each with a ✓ when it is found. **Download all missing** fetches what is missing (about 1 GB, into your nx2android folder) with progress and the time left. **Cancel download** stops it, and pressing **Download all missing** again resumes where it stopped. If you already have a tool installed, press **Use my own…** on its row and choose it.
+3. **Tools.** The Android NDK, the .NET SDK and adb, each with a ✓ when it is found. (A few games also need `glslang` and a newer `spirv-tools`; the **Shader tools** row on the Setup tab says so and names the command.) **Download all missing** fetches what is missing (about 1 GB, into your settings folder) with progress and the time left. **Cancel download** stops it, and pressing **Download all missing** again resumes where it stopped. If you already have a tool installed, press **Use my own…** on its row and choose it.
 4. **Device.** Turn on USB debugging (Settings › About, tap *Build number* seven times, then Settings › System › Developer options › USB debugging), plug the device in, and tap **Allow** on the "Allow USB debugging?" prompt. If the device shows `unauthorized`, `offline` or `no permissions`, the window says how to fix it (unlock the device and tap Allow; replug it; on Linux, install the udev rules, see [Linux: adb and the arm64 NDK](#linux-adb-and-the-arm64-ndk)).
 
-The last page lists the games you can port. On Linux it also offers **Add to app menu**, which puts nx2android in your desktop's application menu so you can start it from there.
+The last page lists the games you can port. On Linux it also offers **Add to app menu**, which puts nxhost in your desktop's application menu so you can start it from there.
 
 **Skip setup** (or closing the window) leaves setup for later: a banner at the top of the main window says what is still missing, and **Continue setup** opens the window again at the first step that is not done. The **Setup** tab shows the same checks at any time.
 
@@ -75,13 +75,13 @@ Select a game folder with a benchmark profile, connect the device and click **Ru
 
 ## Your signing key
 
-The first port makes a signing key, `signing-key.json`, in your nx2android folder (the folder that also holds `logs`, listed below). Every port is signed with it, which is what lets a new port of a game install over the last one. Keep a backup copy of it somewhere safe.
+The first port makes a signing key, `signing-key.json`, in your settings folder (the folder that also holds `logs`, listed below). Every port is signed with it, which is what lets a new port of a game install over the last one. Keep a backup copy of it somewhere safe.
 
 If the tool says the signing key cannot be read, put your backup copy back. If you have none, you can remove the file on purpose: the next port makes a new key, and each game you ported before must then be reinstalled with `--replace-signer`, which deletes that game's saves on the device.
 
 ## When something goes wrong
 
-The status line under the **Port** button shows the cause, and the log at the bottom of the Port tab has the details; lines in red are errors. **Open log** opens the full log of the run, which you can attach to an issue as it is (it holds no keys). The app keeps the logs of the last runs in the `logs` folder of your nx2android folder:
+The status line under the **Port** button shows the cause, and the log at the bottom of the Port tab has the details; lines in red are errors. **Open log** opens the full log of the run, which you can attach to an issue as it is (it holds no keys). The app keeps the logs of the last runs in the `logs` folder of your settings folder, which still has the app's first name, nx2android, so that your signing key stays where it is:
 
 - Windows: `%APPDATA%\nx2android\logs`
 - macOS: `~/Library/Application Support/nx2android/logs`
@@ -89,4 +89,4 @@ The status line under the **Port** button shows the cause, and the log at the bo
 
 Ask on the project's GitHub page (Issues), with the game's title ID, your device and the log. Never post your keys or game files.
 
-The command line is the same program: `nx2android.exe -m porter -h` on Windows, `/Applications/nx2android.app/Contents/MacOS/nx2android -m porter -h` on macOS, `nx2android/nx2android -m porter -h` on Linux.
+The command line is the same program: `nxhost.exe -m porter -h` on Windows, `/Applications/nxhost.app/Contents/MacOS/nxhost -m porter -h` on macOS, `nxhost/nxhost -m porter -h` on Linux.

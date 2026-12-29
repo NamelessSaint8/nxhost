@@ -1,12 +1,12 @@
 # The tools a port needs on the player's machine, found and checked (`porter doctor`, the GUI's setup screen). Nothing here is shipped with the tool:
 # the player installs the Android NDK (r27c), the .NET SDK (10) and, to install from the tool, platform-tools (adb), or has `porter tools --download` (porter.fetch)
-# fetch them from Google and Microsoft into their nx2android folder (paths.player_tools()), which the finders here also search, and the known places a bare PATH hides
+# fetch them from Google and Microsoft into their settings folder (paths.player_tools()), which the finders here also search, and the known places a bare PATH hides
 # (porter/hosttools.py).
 import glob, importlib.util, json, os, re, shutil, subprocess, sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from porter import config, distro, hosttools, probe
+from porter import childenv, config, distro, hosttools, probe
 from porter.paths import LOCAL_TOOLS, player_tools, signing_key
 
 NDK_REVISION = '27.2.12479018'   # r27c: the NDK the Android host is built and tested with
@@ -115,6 +115,17 @@ def _signing_key_check():
                  fix='restore it from a backup; or remove it on purpose and reinstall every port with --replace-signer (their saves on the device go with them)' if bad else '')
 
 
+def _shader_tools_check(ndk):
+    """What the Vulkan shader step starts by name, looked up as its scripts will find it (childenv.tool_path). Soft: the NDK's own SPIRV-Tools are enough for most games"""
+    path = childenv.tool_path(os.environ.get('PATH', ''), ndk)
+    at = {t: shutil.which(t, path=path) for t in ('spirv-opt', 'spirv-val', 'glslangValidator')}
+    miss = [t for t, w in at.items() if not w]; own = [t for t, w in at.items() if w and ndk and Path(w).is_relative_to(ndk)]
+    detail = '; '.join(([f'{", ".join(own)} from the NDK, older than some games need'] if own else []) + ([f'not found: {", ".join(miss)}, which some games need'] if miss else []))
+    return Check('Shader tools', not detail, detail or ', '.join(dict.fromkeys(str(Path(w).parent) for w in at.values())), required=False, path=at['spirv-opt'] or '',
+                 fix='' if not detail else 'brew install glslang spirv-tools' if sys.platform == 'darwin' else 'install the Vulkan SDK (vulkan.lunarg.com)' if os.name == 'nt' else
+                 'install glslang (glslang-tools on Debian and Ubuntu) and spirv-tools from your distribution')
+
+
 def checks(cfg=None, keys=None):
     """Every requirement, as Check rows (the order the setup screen shows them)"""
     cfg = cfg if cfg is not None else config.load()
@@ -143,10 +154,11 @@ def checks(cfg=None, keys=None):
     else:   # D-12: an adb before 30.0.0 has no push compression, so it pushes without -Z; one below protocol 1.0.39 lacks what porter uses
         v = hosttools.adb_version(adb) or {}; ver = v.get('version') or ''
         too_old = v.get('protocol') is not None and v['protocol'] < hosttools.ADB_MIN_PROTOCOL
-        out.append(Check('adb', not too_old, f'adb {ver} at {adb} is too old for nx2android' if too_old else str(adb), required=False, path=str(adb),
+        out.append(Check('adb', not too_old, f'adb {ver} at {adb} is too old for nxhost' if too_old else str(adb), required=False, path=str(adb),
                          fix='install a newer adb from your distribution' + ('' if hosttools.linux_arm64() else ', or Download missing tools') if too_old else '',
                          source=hosttools.source_of(adb, cfg, 'adb', _sdk_roots()), version=ver,
                          note=f'adb {ver}: pushes without -Z (it has no push compression to turn off)' if v.get('major') is not None and v['major'] < hosttools.ADB_Z_MAJOR else ''))
+    out.append(_shader_tools_check(ndk))
     k = keys or cfg.get('keys')
     out.append(Check('prod.keys', bool(k) and Path(k).is_file(), k if k and Path(k).is_file() else (f'no such file: {k}' if k else 'not set'), path=k or '',
                      fix='' if k and Path(k).is_file() else 'dump prod.keys from your own Switch and set its path'))

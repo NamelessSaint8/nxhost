@@ -89,7 +89,7 @@ def _open(a):
     try: ver = (paths.REPO / 'VERSION').read_text(encoding='utf-8').strip()
     except OSError: ver = 'dev'
     # argv only: the paths of prod.keys and the game, never a file's contents
-    f.write(f'$ porter {" ".join(sys.argv[1:])}\nnx2android {ver} · {platform.platform()} · Python {platform.python_version()}\nstarted {time.strftime("%Y-%m-%d %H:%M:%S")}\n')
+    f.write(f'$ porter {" ".join(sys.argv[1:])}\nnxhost {ver} · {platform.platform()} · Python {platform.python_version()}\nstarted {time.strftime("%Y-%m-%d %H:%M:%S")}\n')
     S.update(f=f, path=p, t0=time.time())
     return p
 
@@ -129,9 +129,9 @@ def _wrap(prog, nsp):
     return lambda: [prog.__dict__.pop(n, None) for n in orig]   # the class's methods again (tests run several commands in one process)
 
 
-def _explain(e):   # D-17: a macOS privacy denial is EPERM, not EACCES (RESEARCH Pitfall 10); the purpose strings ship in packaging/nx2android.spec
+def _explain(e):   # D-17: a macOS privacy denial is EPERM, not EACCES (RESEARCH Pitfall 10); the purpose strings ship in packaging/nxhost.spec
     if sys.platform == 'darwin' and isinstance(e, PermissionError) and e.errno == errno.EPERM:
-        return (f"macOS did not let nx2android open {e.filename or 'the game folder'}: allow nx2android in System Settings › Privacy & Security › Files and Folders "
+        return (f"macOS did not let nxhost open {e.filename or 'the game folder'}: allow nxhost in System Settings › Privacy & Security › Files and Folders "
                 '(or Full Disk Access), then try again')
     return None
 

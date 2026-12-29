@@ -5,14 +5,14 @@ from pathlib import Path
 
 FROZEN = getattr(sys, 'frozen', False)
 if FROZEN and sys.platform == 'darwin': REPO = Path(sys.executable).parent.parent / 'Resources'   # inside a .app the data files are in Contents/Resources
-elif FROZEN: REPO = Path(sys.executable).parent   # the bundle: src/ beside nx2android.exe
+elif FROZEN: REPO = Path(sys.executable).parent   # the bundle: src/ beside nxhost.exe
 else: REPO = Path(__file__).resolve().parent.parent
 LOCAL_TOOLS = REPO / 'tools'   # a developer's toolchains next to the repository (not committed); the player installs their own
 
 
 def user_dir():
-    """The player's nx2android folder: %APPDATA%\\nx2android on Windows, ~/Library/Application Support/nx2android on a Mac, ~/.config/nx2android elsewhere.
-    NX2A_HOME overrides it (tests)"""
+    """The player's settings folder: %APPDATA%\\nx2android on Windows, ~/Library/Application Support/nx2android on a Mac, ~/.config/nx2android elsewhere.
+    It keeps the app's first name: it holds the signing key, and without that key installed games cannot be updated. NX2A_HOME overrides it (tests)"""
     if os.environ.get('NX2A_HOME'): d = Path(os.environ['NX2A_HOME'])
     elif os.name == 'nt': d = Path(os.environ.get('APPDATA') or Path.home() / 'AppData/Roaming') / 'nx2android'
     elif sys.platform == 'darwin': d = Path.home() / 'Library/Application Support/nx2android'
@@ -50,7 +50,7 @@ def _engine():
                 time.sleep(0.5)
     except OSError as e:   # WR-03: this runs at import, in the GUI too: no 150 MB temp folder left behind, and a message that says what to do
         _writable(tmp); shutil.rmtree(tmp, ignore_errors=True)   # a part copy has the bundle's read-only folders: rmtree alone leaves it
-        raise OSError(f'[RED] could not copy the engine to {dst}: {e}. Free some disk space or let your antivirus allow that folder, then start nx2android again') from e
+        raise OSError(f'[RED] could not copy the engine to {dst}: {e}. Free some disk space or let your antivirus allow that folder, then start nxhost again') from e
     # the copies of other bundle versions go once this one is in place; a same-id temp folder may be another porter still copying
     # shortcut: a same-id temp folder left by a copy that was killed stays until the next version, upgrade if disk use is reported
     for p in base.iterdir():

@@ -12,8 +12,8 @@ os.environ['NX2A_HOME'] = tempfile.mkdtemp()
 from porter import keys, pins, setup   # noqa: E402
 from porter.toolchain import Check   # noqa: E402
 
-NAMES = ('Python', 'Python modules', 'Pillow', 'Android NDK', '.NET SDK', 'adb', 'prod.keys', 'Signing key', 'Disk space')
-OPTIONAL = ('Pillow', 'adb', 'Disk space')
+NAMES = ('Python', 'Python modules', 'Pillow', 'Android NDK', '.NET SDK', 'adb', 'Shader tools', 'prod.keys', 'Signing key', 'Disk space')
+OPTIONAL = ('Pillow', 'adb', 'Shader tools', 'Disk space')
 
 
 def rows(bad=()):   # stand-in toolchain.checks() rows, every one ok but those named

@@ -1,4 +1,4 @@
-# The nx2android desktop app: three tabs over porter.
+# The nxhost desktop app: three tabs over porter.
 #   Port   pick the game folder (porter inspect), options, Port (porter port --progress json): the stage list, the current stage's bar, the log; then open or install the result
 #   Setup  the tools a port needs (porter setup; gui/firstrun.py draws its banner and wizard), downloading the missing ones (porter tools --download), and the saved settings (porter.config): prod.keys, the NDK,
 #          dotnet, adb, the output folder, the device
@@ -492,7 +492,7 @@ class SetupTab(QWidget):
         self.check_msg = QLabel(''); self.check_msg.setWordWrap(True); self.check_msg.setTextFormat(Qt.RichText)   # a failed check, with Retry
         self.check_msg.linkActivated.connect(lambda _link: self.check()); gl.addWidget(self.check_msg)
         note = QLabel('A port needs the <b>Android NDK r27c</b>, the <b>.NET SDK 10</b> and, to install from here, Android <b>platform-tools</b>. '
-                      '<b>Download missing tools</b> fetches them from Google and Microsoft (about 1 GB) into your nx2android folder; or install them yourself and set their paths below. '
+                      '<b>Download missing tools</b> fetches them from Google and Microsoft (about 1 GB) into your settings folder; or install them yourself and set their paths below. '
                       'Your <b>prod.keys</b> must come from your own Switch. Keys and game files never leave your computer except to your own device.')
         note.setWordWrap(True); note.setTextFormat(Qt.RichText); gl.addWidget(note)
         dl = QHBoxLayout(); self.dl_btn = QPushButton('Download missing tools'); self.dl_btn.clicked.connect(self.download)
@@ -521,12 +521,12 @@ class SetupTab(QWidget):
     def confirm_download(self, items, code, fail):
         if self.fetch.running(): self.show_run(); return   # the wizard started a run while tools --json was answering: that run is the one to show and cancel
         self.dl_btn.setEnabled(True); self.dl_step.setText('')
-        if fail: self.dl_step.setTextFormat(Qt.RichText); self.dl_step.setText(firstrun.failed(fail)); return   # nx2android's wording (UI-REVIEW top fix 2); the real cause: a "check the connection" dialog hid a missing lz4
+        if fail: self.dl_step.setTextFormat(Qt.RichText); self.dl_step.setText(firstrun.failed(fail)); return   # nxhost's wording (UI-REVIEW top fix 2); the real cause: a "check the connection" dialog hid a missing lz4
         if not items: QMessageBox.information(self, 'Download', 'Nothing to download: every tool is there.'); return
         e = lambda x: html.escape(str(x), quote=True)   # index strings are text; quote=True for the href
         rows = ''.join(f'<li><b>{e(it["name"])}</b> {e(it["version"])}{" (untested)" if it.get("untested") else ""}, {size(it["size"])}, from {e(it["url"].split("/")[2])}'
                        f' (<a href="{e(it["license"])}">license</a>)</li>' for it in items)
-        box = QMessageBox(QMessageBox.Question, 'Download missing tools', f'<p>Download and unpack into your nx2android folder:</p><ul>{rows}</ul>',   # D-07: the legal notice covers the licenses
+        box = QMessageBox(QMessageBox.Question, 'Download missing tools', f'<p>Download and unpack into your settings folder:</p><ul>{rows}</ul>',   # D-07: the legal notice covers the licenses
                           QMessageBox.Yes | QMessageBox.No, self)
         box.setTextFormat(Qt.RichText)
         if box.exec() != QMessageBox.Yes: return
@@ -648,7 +648,7 @@ class GamesTab(QWidget):
 class Window(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle('nx2android'); self.resize(980, 820)
+        self.setWindowTitle('nxhost'); self.resize(980, 820)
         self.tabs = QTabWidget()
         self.port = PortTab(self); self.setup = SetupTab(self); self.games = GamesTab(self.use_recipe)
         self.tabs.addTab(self.port, 'Port'); self.tabs.addTab(self.setup, 'Setup'); self.tabs.addTab(self.games, 'Games')
@@ -663,7 +663,7 @@ class Window(QMainWindow):
         if self.quitting and not self.runs(): self.close()
 
     def ask_stop(self, installing):
-        box = QMessageBox(QMessageBox.Warning, 'nx2android', 'A task is still running. Stop it and quit?'
+        box = QMessageBox(QMessageBox.Warning, 'nxhost', 'A task is still running. Stop it and quit?'
                           + (' The app on the device may be left half-installed.' if installing else ''), parent=self)
         stop = box.addButton('Stop and quit', QMessageBox.DestructiveRole); keep = box.addButton('Keep running', QMessageBox.RejectRole)
         box.setDefaultButton(keep); box.exec()
@@ -693,6 +693,6 @@ class Window(QMainWindow):
 
 
 def main(argv):
-    app = QApplication(argv); app.setApplicationName('nx2android'); app.setStyle('Fusion')
+    app = QApplication(argv); app.setApplicationName('nxhost'); app.setStyle('Fusion')
     w = Window(); w.show()
     return app.exec()

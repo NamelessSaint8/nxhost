@@ -1,4 +1,4 @@
-# Run by the frozen app (nx2android packaging/smoke_gui.py) from packaging/smoke_bundle.py, under QT_QPA_PLATFORM=offscreen. It checks what only a
+# Run by the frozen app (nxhost packaging/smoke_gui.py) from packaging/smoke_bundle.py, under QT_QPA_PLATFORM=offscreen. It checks what only a
 # frozen, possibly signed, app can show: the engine's modules import, capstone disassembles under the hardened runtime with no entitlements
 # (RESEARCH Assumption A9), and the desktop Window starts and lists the profiles (its Games tab asks a porter child process for them).
 import sys, time

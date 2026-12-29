@@ -176,10 +176,10 @@ class Release(unittest.TestCase):   # fork-release.yml: who can start it, where 
 
     def test_community_ndk_step(self):   # TOOL-01: the community NDK downloads through the frozen bundle and passes its probe on a real arm64 runner
         b = self.job('build')
-        st = [s for s in b['steps'] if 'smoke_bundle.py --community-ndk dist/nx2android' in s.get('run', '')]
+        st = [s for s in b['steps'] if 'smoke_bundle.py --community-ndk dist/nxhost' in s.get('run', '')]
         self.assertEqual(len(st), 1)
         self.assertIn('matrix.target', st[0].get('if', '')); self.assertIn('linux-arm64', st[0]['if'])
-        smoke = next(i for i, s in enumerate(b['steps']) if s.get('run', '').strip() == 'python packaging/smoke_bundle.py dist/nx2android')
+        smoke = next(i for i, s in enumerate(b['steps']) if s.get('run', '').strip() == 'python packaging/smoke_bundle.py dist/nxhost')
         self.assertGreater(b['steps'].index(st[0]), smoke)
 
     def test_release_checks_four_assets(self):

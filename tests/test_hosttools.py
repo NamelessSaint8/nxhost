@@ -1,6 +1,6 @@
 # porter/hosttools.py and porter/childenv.py: the known places a bare PATH hides (D-16) and their place in the lookup order (D-13), a bare-PATH `porter doctor`,
 # the env every dotnet child gets (D-18, HARD-06), adb's version as numbers (D-12) and where a found tool came from. Standard library only.
-import json, os, subprocess, sys, tempfile, types, unittest
+import json, os, shutil, subprocess, sys, tempfile, types, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -99,7 +99,27 @@ class ChildEnv(unittest.TestCase):   # D-18: the real DOTNET_ROOT, invariant glo
         want = dict(DOTNET_ROOT=str(Path('/opt/x/dotnet')), J='4', PYTHONIOENCODING='utf-8', PYTHONUTF8='1', DOTNET_CLI_TELEMETRY_OPTOUT='1',
                     NUGET_PACKAGES=str(paths.user_dir() / 'nuget'), DOTNET_SYSTEM_GLOBALIZATION_INVARIANT='1', LANG='C.UTF-8')
         self.assertEqual({k: e.get(k) for k in want}, want)
-        self.assertEqual(e['PATH'], os.pathsep.join([str(Path('/opt/x/dotnet')), '/usr/bin']))   # upstream's build_nx_extract finds dotnet through this PATH
+        self.assertEqual(e['PATH'].split(os.pathsep)[:2], [str(Path('/opt/x/dotnet')), '/usr/bin'])   # upstream's build_nx_extract finds dotnet through this PATH
+
+    def shader_tools(self):   # an NDK with its SPIRV-Tools, and a known place that has the installed ones
+        t = Path(tempfile.mkdtemp()); ndk = t / 'ndk'; own = ndk / 'shader-tools' / childenv.probe.host_folder(ndk); brew = t / 'brew'
+        for n in ('spirv-opt', 'spirv-val'): exe(own / f'{n}{toolchain.EXE}')
+        for n in ('spirv-opt', 'spirv-val', 'glslangValidator'): exe(brew / f'{n}{toolchain.EXE}')
+        return ndk, own, brew
+
+    def test_shader_tools_order(self):   # a Finder launch stopped at the Vulkan shaders: spirv-opt was only on the terminal's PATH
+        ndk, own, brew = self.shader_tools(); user = exe(Path(tempfile.mkdtemp()) / f'spirv-opt{toolchain.EXE}').parent
+        for path, places, want in ((str(user), [brew], user), ('', [brew], brew), ('', [], own)):
+            with self.subTest(want=want), listed('10.0.403 [/opt/x/dotnet/sdk]'), mock.patch.object(hosttools, 'known', lambda n: [f'{d}/{n}' for d in places]):
+                e = childenv.dotnet('/x/dotnet', 1, base={'PATH': path}, ndk=ndk)
+                self.assertEqual(Path(shutil.which('spirv-opt', path=e['PATH'])).parent, want)
+
+    def test_shader_tools_row(self):
+        ndk, _own, brew = self.shader_tools()
+        for places, found, ok, words in (([brew], ndk, True, str(brew)), ([], ndk, False, 'spirv-opt, spirv-val from the NDK'), ([], None, False, 'not found: spirv-opt, spirv-val, glslangValidator')):
+            with self.subTest(words), mock.patch.dict(os.environ, PATH=''), mock.patch.object(hosttools, 'known', lambda n: [f'{d}/{n}' for d in places]):
+                r = toolchain._shader_tools_check(found)
+                self.assertEqual((r.ok, r.required, bool(r.fix)), (ok, False, not ok)); self.assertIn(words, r.detail)
 
     def test_keeps_lang(self):
         with listed('10.0.403 [/opt/x/dotnet/sdk]'): self.assertEqual(childenv.dotnet('/x/dotnet', 1, base={'LANG': 'de_DE.UTF-8'})['LANG'], 'de_DE.UTF-8')

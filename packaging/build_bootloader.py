@@ -1,4 +1,4 @@
-# Compile PyInstaller's bootloader (the launcher nx2android.exe is made from) on this PC and put it in place of the prebuilt one in the installed
+# Compile PyInstaller's bootloader (the launcher nxhost.exe is made from) on this PC and put it in place of the prebuilt one in the installed
 # PyInstaller. A few antivirus engines match the prebuilt launcher, which every PyInstaller app shares, and flag the bundle; a locally compiled one is a
 # different binary (packaging/INSTALL.md). build_bundle.py refuses to build with the prebuilt one.
 #   python packaging/build_bootloader.py      (needs the Microsoft C++ Build Tools: winget install Microsoft.VisualStudio.2022.BuildTools, workload VCTools)

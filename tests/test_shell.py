@@ -102,7 +102,7 @@ class Gate(unittest.TestCase):
     def test_ready_quiet(self):
         w, _ = launch(self)
         self.assertIsNotNone(w.first_run.doc); self.assertIsNone(banner(w)); self.assertIsNone(w.first_run.wizard)
-        self.assertEqual(w.windowTitle(), 'nx2android')
+        self.assertEqual(w.windowTitle(), 'nxhost')
         self.assertEqual([w.nav.item(i).text() for i in range(w.nav.count())], ['Setup'])
 
 

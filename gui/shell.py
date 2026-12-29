@@ -1,4 +1,4 @@
-# The new nx2android window, started in Phase 3 beside gui/app.py (`python -m gui.shell`; the bundle opens it by default from Phase 6): navigation on the
+# The new nxhost window, started in Phase 3 beside gui/app.py (`python -m gui.shell`; the bundle opens it by default from Phase 6): navigation on the
 # left, a stack of views on the right, and the first-run gate from gui/firstrun.py, which today's window uses too (D-01).
 # It keeps nothing on disk and reaches porter only through gui/runner.py: readiness is porter's `setup --json`, asked on every launch (FRUN-03).
 import sys
@@ -29,7 +29,7 @@ class SetupView(QWidget):   # porter's setup checklist and Run setup; downloads,
 
 class Shell(QMainWindow):   # the window protocol gui/firstrun.py draws on: fetch, recheck(), set_ready(); no port view yet, so no port_a_game (Phase 4)
     def __init__(self):
-        super().__init__(); self.setWindowTitle('nx2android'); self.resize(980, 820); self.quitting = False
+        super().__init__(); self.setWindowTitle('nxhost'); self.resize(980, 820); self.quitting = False
         self.nav = QListWidget(); self.nav.setMaximumWidth(200); self.views = QStackedWidget()
         self.fetch = Porter(self); self.setup = SetupView(self)
         for name, view in (('Setup', self.setup),): self.nav.addItem(name); self.views.addWidget(view)
@@ -57,7 +57,7 @@ class Shell(QMainWindow):   # the window protocol gui/firstrun.py draws on: fetc
         if self.quitting and not self.runs(): self.close()
 
     def ask_stop(self):
-        box = QMessageBox(QMessageBox.Warning, 'nx2android', 'A tool download is still running. Stop it and quit?', parent=self)
+        box = QMessageBox(QMessageBox.Warning, 'nxhost', 'A tool download is still running. Stop it and quit?', parent=self)
         stop = box.addButton('Stop and quit', QMessageBox.DestructiveRole); keep = box.addButton('Keep running', QMessageBox.RejectRole)
         box.setDefaultButton(keep); box.exec()
         return box.clickedButton() is stop
@@ -72,7 +72,7 @@ class Shell(QMainWindow):   # the window protocol gui/firstrun.py draws on: fetc
 
 
 def main(argv):
-    app = QApplication(argv); app.setApplicationName('nx2android'); app.setStyle('Fusion')
+    app = QApplication(argv); app.setApplicationName('nxhost'); app.setStyle('Fusion')
     w = Shell(); w.show()
     return app.exec()
 

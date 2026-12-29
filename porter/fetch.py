@@ -2,7 +2,7 @@
 # porter/pins.py (Android NDK r27c and platform-tools from Google, the community r27c build on Linux arm64, the .NET SDK 10 from Microsoft), each checked against its
 # pinned hash; Linux arm64 gets no platform-tools (Google ships none: the distribution's adb). When a vendor no longer
 # serves a pinned file (404/410), platform-tools and .NET take the vendor's newest (same .NET major) checked against the vendor's listed hash, marked untested;
-# the NDK never falls back. Then unpacked into the player's nx2android folder (paths.player_tools()), where toolchain.find_* look, and the settings point at it.
+# the NDK never falls back. Then unpacked into the player's settings folder (paths.player_tools()), where toolchain.find_* look, and the settings point at it.
 # The tool ships none of them: they come from their makers, under their licenses (LICENSES).
 import hashlib, http.client, json, os, platform, shutil, stat, sys, tarfile, urllib.error, urllib.request, xml.etree.ElementTree as ET, zipfile
 from dataclasses import dataclass

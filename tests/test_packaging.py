@@ -16,10 +16,10 @@ _spec.loader.exec_module(ndk_pin)
 class Names(unittest.TestCase):
     def test_asset_names(self):
         a = build_bundle.asset_name
-        self.assertEqual(a('0.1.2-ns.1', 'macos', 'arm64'), 'nx2android-0.1.2-ns.1-macos-arm64.dmg')
-        self.assertEqual(a('0.1.2-ns.1', 'windows', 'x64'), 'nx2android-0.1.2-ns.1-windows-x64.zip')
-        self.assertEqual(a('0.1.2-ns.1', 'linux', 'x64'), 'nx2android-0.1.2-ns.1-linux-x64.tar.gz')
-        self.assertEqual(a('0.1.2-ns.1', 'linux', 'arm64'), 'nx2android-0.1.2-ns.1-linux-arm64.tar.gz')
+        self.assertEqual(a('0.1.2-ns.1', 'macos', 'arm64'), 'nxhost-0.1.2-ns.1-macos-arm64.dmg')
+        self.assertEqual(a('0.1.2-ns.1', 'windows', 'x64'), 'nxhost-0.1.2-ns.1-windows-x64.zip')
+        self.assertEqual(a('0.1.2-ns.1', 'linux', 'x64'), 'nxhost-0.1.2-ns.1-linux-x64.tar.gz')
+        self.assertEqual(a('0.1.2-ns.1', 'linux', 'arm64'), 'nxhost-0.1.2-ns.1-linux-arm64.tar.gz')
 
     def test_target_mapping(self):
         t = build_bundle.target
@@ -46,7 +46,7 @@ class Bundle(unittest.TestCase):
 
 OBJDUMP = {
     'libQt6Gui.so.6': '0000000000000000      DF *UND*  0000000000000000 (GLIBC_2.17) memcpy\n0000000000000000      DF *UND*  0000000000000000 (GLIBC_2.34) pthread_create\n',
-    'nx2android': '0000000000000000      DF *UND*  0000000000000000 (GLIBC_2.28) fcntl64\n',
+    'nxhost': '0000000000000000      DF *UND*  0000000000000000 (GLIBC_2.28) fcntl64\n',
 }
 
 
@@ -56,8 +56,8 @@ class Glibc(unittest.TestCase):
         self.assertEqual(max(need, default=None), (2, 34))
         self.assertEqual(need.get((2, 34)), {'libQt6Gui.so.6'})
         with contextlib.redirect_stdout(io.StringIO()) as out:   # its "[RED] above" line would read as a real failure in a CI log
-            self.assertEqual(glibc_floor.main(['glibc_floor.py', 'dist/nx2android', '2.34'], OBJDUMP), 0)
-            self.assertEqual(glibc_floor.main(['glibc_floor.py', 'dist/nx2android', '2.33'], OBJDUMP), 1)
+            self.assertEqual(glibc_floor.main(['glibc_floor.py', 'dist/nxhost', '2.34'], OBJDUMP), 0)
+            self.assertEqual(glibc_floor.main(['glibc_floor.py', 'dist/nxhost', '2.33'], OBJDUMP), 1)
         self.assertIn('glibc floor 2.34: libQt6Gui.so.6', out.getvalue())
 
 

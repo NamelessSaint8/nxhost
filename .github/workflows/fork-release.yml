@@ -56,22 +56,22 @@ jobs:
       - name: Smoke-test the frozen bundle from a read-only copy
         env:
           QT_QPA_PLATFORM: offscreen
-        run: python packaging/smoke_bundle.py dist/nx2android
+        run: python packaging/smoke_bundle.py dist/nxhost
       - name: Community NDK download and probe (linux-arm64)
         if: matrix.target == 'linux-arm64'
-        run: python packaging/smoke_bundle.py --community-ndk dist/nx2android
+        run: python packaging/smoke_bundle.py --community-ndk dist/nxhost
       - name: glibc floor
         if: runner.os == 'Linux'
         env:
           FLOOR: ${{ matrix.floor }}
-        run: python packaging/glibc_floor.py dist/nx2android "$FLOOR" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: python packaging/glibc_floor.py dist/nxhost "$FLOOR" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Asset name
         id: asset
         env:
           TARGET: ${{ matrix.target }}
         run: |
-          set -- dist/nx2android-*-"$TARGET".*
-          [ $# -eq 1 ] && [ -f "$1" ] || { echo "[RED] expected one dist/nx2android-*-$TARGET.* file, found: $*"; exit 1; }
+          set -- dist/nxhost-*-"$TARGET".*
+          [ $# -eq 1 ] && [ -f "$1" ] || { echo "[RED] expected one dist/nxhost-*-$TARGET.* file, found: $*"; exit 1; }
           echo "name=${1#dist/}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -120,7 +120,7 @@ jobs:
           APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
           APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
         run: |
-          dmg=$(echo dist/nx2android-*-macos-arm64.dmg); [ -f "$dmg" ] || { echo "[RED] no DMG in dist/"; exit 1; }
+          dmg=$(echo dist/nxhost-*-macos-arm64.dmg); [ -f "$dmg" ] || { echo "[RED] no DMG in dist/"; exit 1; }
           printf '%s' "$APPLE_API_KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/key.p8"
           auth=(--key "$RUNNER_TEMP/key.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER_ID")
           out=$(xcrun notarytool submit "$dmg" "${auth[@]}" --wait --timeout 30m --output-format json) || true
@@ -132,7 +132,7 @@ jobs:
           [ "$status" = Accepted ] || { echo "[RED] notarization status: ${status:-none}"; exit 1; }
       - name: Staple and check as Gatekeeper will
         run: |
-          dmg=$(echo dist/nx2android-*-macos-arm64.dmg)
+          dmg=$(echo dist/nxhost-*-macos-arm64.dmg)
           # stapler fetches the ticket from CloudKit; run 40937559241 lost that link (-1005, error 68) right after an Accepted notarization
           for n in 1 2 3 4; do
             xcrun stapler staple "$dmg" && break
@@ -146,7 +146,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          dmg=$(echo dist/nx2android-*-macos-arm64.dmg)
+          dmg=$(echo dist/nxhost-*-macos-arm64.dmg)
           python packaging/smoke_bundle.py "$dmg"
           echo "name=${dmg#dist/}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -196,7 +196,7 @@ jobs:
           ls -l dist
           v=${TAG#v}; n=0
           for a in windows-x64.zip macos-arm64.dmg linux-x64.tar.gz linux-arm64.tar.gz; do
-            if [ -f "dist/nx2android-$v-$a" ]; then n=$((n + 1)); else echo "[RED] missing nx2android-$v-$a"; fi
+            if [ -f "dist/nxhost-$v-$a" ]; then n=$((n + 1)); else echo "[RED] missing nxhost-$v-$a"; fi
           done
           [ "$n" -eq 4 ] && [ "$(ls dist | wc -l)" -eq 4 ] || { echo "[RED] a draft needs exactly the four bundles"; exit 1; }
       - name: Draft the release
@@ -204,4 +204,4 @@ jobs:
           TAG: ${{ github.ref_name }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$TAG" dist/* --draft --title "nx2android $TAG" --notes "Built by fork-release.yml; see packaging/INSTALL.md."
+        run: gh release create "$TAG" dist/* --draft --title "nxhost $TAG" --notes "Built by fork-release.yml; see packaging/INSTALL.md."

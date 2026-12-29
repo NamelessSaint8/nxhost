@@ -1,5 +1,5 @@
 # The newest GLIBC_ symbol version any ELF in a Linux bundle needs, and a gate on it:
-#   python packaging/glibc_floor.py dist/nx2android 2.35      (exit 1 above the floor)
+#   python packaging/glibc_floor.py dist/nxhost 2.35      (exit 1 above the floor)
 # The x64 bundle is gated at 2.35 (the ubuntu-22.04 runner's libpython, libgcc_s, cairo, tcl and tk need it) and the arm64 bundle at 2.39
 # (the arm64 PySide6 wheel alone needs GLIBC_2.38). Needs binutils' objdump.
 import re, subprocess, sys
