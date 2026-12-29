@@ -34,6 +34,8 @@ def main():
     app.exec()
     n = w.games.table.rowCount()
     check(f'Window: {n} profiles', n > 0, 'the Games tab stayed empty for 30 s')
+    if getattr(sys, 'frozen', False):   # the bundle cannot make a Mac app: the first port must not start as one
+        check('Port tab: the Android APK is the only target', w.port.platform_arg() == 'android' and not w.port.mac_box.isEnabled(), w.port.platform_arg())
     return 1 if FAILS else 0
 
 

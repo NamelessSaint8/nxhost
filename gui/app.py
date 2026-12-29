@@ -12,12 +12,13 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QDia
                                QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget,
                                QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 
-from porter import config
+from porter import config, paths
 from gui import firstrun
 from gui.runner import Porter, call_json
 
 STATUS_COLOUR = {'playable': '#2e7d32', 'wip': '#ef6c00', 'boots': '#ef6c00', 'experimental': '#ef6c00', 'ios only': '#757575'}
-MAC_HOST = sys.platform == 'darwin'   # the view's one host fact (D-02, D-03): it decides whether a box is offered, never whether a game can be ported
+MAC_BUNDLE = sys.platform == 'darwin' and paths.FROZEN   # the downloaded Mac app: it carries neither fontTools nor the Metal shader translator (packaging/build_bundle.py SKIP)
+MAC_HOST = sys.platform == 'darwin' and not paths.FROZEN   # the view's one host fact (D-02, D-03): it decides whether a box is offered, never whether a game can be ported
 TARGET_LABEL = {'android': 'Android APK', 'mac-app': 'Mac app'}   # D-06, UI-SPEC rules 12-19: the noun a result row, the stage prefix and the status line reuse
 STATUS_WORD = {'ok': 'built', 'failed': 'failed', 'skipped': 'skipped'}   # rule 18: the run's own vocabulary, lower case, never computed here (T-11-10)
 STATUS_GLYPH = {'ok': '✓', 'failed': '✗', 'skipped': '–'}
@@ -58,18 +59,19 @@ class TargetChoice(QWidget):   # the Targets row (D-02, D-03, QUAL-07): two boxe
     MAC_OFF_TIP = 'A Mac app is built on a Mac: this host builds the Android APK'
     REFUSED = 'Keep at least one target ticked.'
     OFF_MAC = 'A Mac app is built on a Mac. This host builds the Android APK.'
+    OFF_BUNDLE = 'The downloaded app builds the Android APK. To build a Mac app, run nxhost from its source (README.md).'
     NO_ANDROID = 'Install on the device and the device list apply to the Android APK.'
 
     def __init__(self, port):
         super().__init__()
         self.port, self.refused = port, False
         self.android_box = QCheckBox('Android APK'); self.android_box.setToolTip(self.ANDROID_TIP)
-        self.mac_box = QCheckBox('Mac app'); self.mac_box.setToolTip(self.MAC_TIP if MAC_HOST else self.MAC_OFF_TIP); self.mac_box.setEnabled(bool(MAC_HOST))
+        self.mac_box = QCheckBox('Mac app'); self.mac_box.setToolTip(self.MAC_TIP if MAC_HOST else self.OFF_BUNDLE if MAC_BUNDLE else self.MAC_OFF_TIP); self.mac_box.setEnabled(bool(MAC_HOST))
         h = QHBoxLayout(); h.setContentsMargins(0, 0, 0, 0); h.setSpacing(8); h.addWidget(self.android_box); h.addWidget(self.mac_box); h.addStretch(1)
         self.targets_note = QLabel(''); self.targets_note.setTextFormat(Qt.PlainText); self.targets_note.setWordWrap(True)
         self.targets_note.setStyleSheet(f'color: {firstrun.colour(self, "note")}')
         v = QVBoxLayout(self); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(4); v.addLayout(h); v.addWidget(self.targets_note)
-        for box in (self.android_box, self.mac_box): box.blockSignals(True)   # rule 4, option-a: the Mac app alone on macOS, the APK everywhere else
+        for box in (self.android_box, self.mac_box): box.blockSignals(True)   # rule 4, option-a: the Mac app alone on macOS from source, the APK everywhere else
         saved = config.load().get('gui_target')
         target = saved if MAC_HOST and saved in ('android', 'mac-app', 'both') else ('mac-app' if MAC_HOST else 'android')
         self.android_box.setChecked(target in ('android', 'both')); self.mac_box.setChecked(target in ('mac-app', 'both'))
@@ -86,7 +88,7 @@ class TargetChoice(QWidget):   # the Targets row (D-02, D-03, QUAL-07): two boxe
 
     def refresh(self, clear=False):   # rule 6: one note, first match wins; it is the only label, so the three can never stack
         if clear: self.refused = False
-        text = self.REFUSED if self.refused else self.OFF_MAC if not MAC_HOST else self.NO_ANDROID if not self.android_box.isChecked() else ''
+        text = self.REFUSED if self.refused else self.OFF_BUNDLE if MAC_BUNDLE else self.OFF_MAC if not MAC_HOST else self.NO_ANDROID if not self.android_box.isChecked() else ''
         self.targets_note.setText(text); self.targets_note.setVisible(bool(text))
 
     def boxes_enabled(self, on):   # rule 11: both boxes off for a run, back afterwards with the Mac box only where it is offered

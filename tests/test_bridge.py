@@ -600,6 +600,14 @@ class Targets(unittest.TestCase):   # D-02 / UI-SPEC rules 1-11: two target boxe
         self.assertEqual(p.targets_note.text(), 'A Mac app is built on a Mac. This host builds the Android APK.')
         self.assertFalse(p.targets_note.isHidden())
 
+    def test_the_downloaded_mac_app_builds_the_apk(self):   # it cannot make a Mac app, so a target saved by a run from source does not count
+        m = mock.patch.object(app, 'MAC_BUNDLE', True); m.start(); self.addCleanup(m.stop)
+        for saved in (None, 'mac-app', 'both'):
+            with self.subTest(saved=saved), mock.patch.object(app.config, 'load', return_value={**app.config.load(), 'gui_target': saved}):
+                p = self.port(False)
+                self.assertEqual(p.platform_arg(), 'android'); self.assertFalse(p.mac_box.isEnabled())
+                self.assertIn('run nxhost from its source', p.mac_box.toolTip()); self.assertEqual(p.targets_note.text(), p.mac_box.toolTip())
+
     def test_on_macos_the_mac_box_is_offered(self):   # rules 4, 6.3, 10: the APK is one tick away and the Install row follows it
         p = self.port(True)
         self.assertTrue(p.mac_box.isEnabled())
