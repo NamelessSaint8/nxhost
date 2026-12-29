@@ -17,10 +17,10 @@ A release ships when every row of the results below has been ported by the bundl
 
 ## How
 
-1. Take the bundle from a `fork-release.yml` run, or build it (`python packaging/build_bundle.py`), and unzip it into an empty folder, say `C:\nx2a-test\nx2android`. On macOS open the DMG and port from the mounted app; on Linux unpack the tarball (`tar xzf`); the steps below are the same with `nx2android` for `nx2android.exe` and `export` for `set`.
-2. Once per test folder, with a player folder of its own: `set NX2A_HOME=C:\nx2a-test\home`, then `nx2android.exe -m porter tools --download` and `nx2android.exe -m porter config keys <prod.keys>`.
+1. Take the bundle from a `fork-release.yml` run, or build it (`python packaging/build_bundle.py`), and unzip it into an empty folder, say `C:\nx2a-test\nxhost`. On macOS open the DMG and port from the mounted app; on Linux unpack the tarball (`tar xzf`); the steps below are the same with `nxhost` for `nxhost.exe` and `export` for `set`.
+2. Once per test folder, with a player folder of its own: `set NX2A_HOME=C:\nx2a-test\home`, then `nxhost.exe -m porter tools --download` and `nxhost.exe -m porter config keys <prod.keys>`.
 3. Give each game a folder of hard links to its NSP files (`mklink /H <new> <nsp>`, or `ln` in Git Bash): a port from scratch without copying the game.
-4. `python devtools/port_check.py C:\nx2a-test\nx2android <game folder> … --fresh --write` ports each one and puts its row below, replacing that game's earlier row.
+4. `python devtools/port_check.py C:\nx2a-test\nxhost <game folder> … --fresh --write` ports each one and puts its row below, replacing that game's earlier row.
 
 ## Reproducing a gameplay benchmark
 
@@ -60,7 +60,7 @@ What a bundle must do on each host besides porting. CI fills the glibc floor row
 
 | Host | Check | Result | Bundle | Date |
 |------|-------|--------|--------|------|
-| Windows x64 | Unzip on a PC without Python and start `nx2android.exe` (PKG-01) | not run | | |
+| Windows x64 | Unzip on a PC without Python and start `nxhost.exe` (PKG-01) | not run | | |
 | macOS 14+ arm64 | The DMG downloaded in a browser opens from Finder, the app dragged to Applications starts with no Gatekeeper warning, and `spctl -a -t open --context context:primary-signature -v` accepts the DMG (PKG-02) | not run | | |
 | Linux x64 | Starts under X11 (`QT_QPA_PLATFORM=xcb`) and Wayland (`QT_QPA_PLATFORM=wayland`) with no Fontconfig errors (PKG-03) | not run | | |
 | Linux arm64 | Starts under X11 (`QT_QPA_PLATFORM=xcb`) and Wayland (`QT_QPA_PLATFORM=wayland`) with no Fontconfig errors (PKG-04) | not run | | |

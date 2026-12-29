@@ -12,13 +12,13 @@ Switch 1 games only: a Switch 2 title is refused by name (its program id starts 
 
 ## For players: port a game without programming
 
-The **nx2android** desktop app has a first-run wizard. Choose the bundle for your computer. [nxhost Releases](https://github.com/NamelessSaint8/nxhost/releases)
+The **nxhost** desktop app has a first-run wizard. Choose the bundle for your computer. [nxhost Releases](https://github.com/NamelessSaint8/nxhost/releases)
 
 | Your computer | Download | Start the app |
 |---|---|---|
-| Windows x64 | `windows-x64.zip` | Unzip and open **nx2android.exe**. |
-| Apple Silicon Mac | `macos-arm64.dmg` | Open the DMG and drag **nx2android** to **Applications**. |
-| Linux x64 or arm64 | `linux-x64.tar.gz` or `linux-arm64.tar.gz` | Unpack and open **nx2android**. The wizard can add it to the app menu. |
+| Windows x64 | `windows-x64.zip` | Unzip and open **nxhost.exe**. |
+| Apple Silicon Mac | `macos-arm64.dmg` | Open the DMG and drag **nxhost** to **Applications**. |
+| Linux x64 or arm64 | `linux-x64.tar.gz` or `linux-arm64.tar.gz` | Unpack and open **nxhost**. The wizard can add it to the app menu. |
 
 To run the source version, follow [repository setup](#setup-from-the-repository) with Python 3.12 or later, then run `python -m gui`.
 
@@ -93,7 +93,7 @@ python packaging/build_bundle.py
 
 On Windows, `build_bootloader.py` compiles PyInstaller's launcher on this PC (it needs the Microsoft C++ Build Tools), because a few antivirus engines flag the prebuilt one every PyInstaller app shares. Run it again after installing or upgrading PyInstaller. macOS and Linux use PyInstaller's own launcher.
 
-`build_bundle.py` builds for the host it runs on: `dist/nx2android-<version>-<os>-<arch>.<zip|dmg|tar.gz>` (`windows-x64.zip`, `macos-arm64.dmg` holding `nx2android.app`, `linux-x64.tar.gz`, `linux-arm64.tar.gz`), with the app, the committed `engine/`, `games/` and `porttools/`, and the install guide; no toolchains, keys or game files. `python packaging/smoke_bundle.py <archive or bundle folder>` checks it from a read-only copy.
+`build_bundle.py` builds for the host it runs on: `dist/nxhost-<version>-<os>-<arch>.<zip|dmg|tar.gz>` (`windows-x64.zip`, `macos-arm64.dmg` holding `nxhost.app`, `linux-x64.tar.gz`, `linux-arm64.tar.gz`), with the app, the committed `engine/`, `games/` and `porttools/`, and the install guide; no toolchains, keys or game files. `python packaging/smoke_bundle.py <archive or bundle folder>` checks it from a read-only copy.
 
 ## Tests
 

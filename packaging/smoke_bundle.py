@@ -1,6 +1,6 @@
 # Smoke test of a built bundle, run by the release workflow (fork-release.yml) and by hand:
-#   python packaging/smoke_bundle.py dist/nx2android-<version>-macos-arm64.dmg      (or an .app, or a bundle folder such as dist/nx2android)
-#   python packaging/smoke_bundle.py --community-ndk dist/nx2android               (Linux arm64 only: the community NDK downloads and passes its probe, TOOL-01)
+#   python packaging/smoke_bundle.py dist/nxhost-<version>-macos-arm64.dmg      (or an .app, or a bundle folder such as dist/nxhost)
+#   python packaging/smoke_bundle.py --community-ndk dist/nxhost               (Linux arm64 only: the community NDK downloads and passes its probe, TOOL-01)
 # It runs the frozen app from a read-only place (the DMG mounted read-only, or a chmod a-w copy) with a fresh NX2A_HOME, and fails unless doctor and
 # profiles answer, every tool is found with only PATH=/usr/bin:/bin (D-19: a Finder or app-menu launch, POSIX), the GUI starts offscreen (smoke_gui.py), the
 # bundle's files are unchanged afterwards (PKG-05: nothing is ever written into the bundle) and, on macOS, the signature still verifies.
@@ -88,10 +88,10 @@ def main(argv):
         if src.suffix == '.dmg':
             mount = tmp / 'mnt'; mount.mkdir()
             subprocess.run(['hdiutil', 'attach', '-nobrowse', '-readonly', '-mountpoint', str(mount), str(src)], check=True, capture_output=True)
-            root = mount / 'nx2android.app'
+            root = mount / 'nxhost.app'
         else:
             root = tmp / 'ro' / src.name; shutil.copytree(src, root, symlinks=True); set_writable(root, False)
-        exe = next((root / p for p in ('Contents/MacOS/nx2android', 'nx2android.exe', 'nx2android') if (root / p).is_file()), None)
+        exe = next((root / p for p in ('Contents/MacOS/nxhost', 'nxhost.exe', 'nxhost') if (root / p).is_file()), None)
         check('the app is in the bundle', exe is not None, str(root))
         if exe is None: return 1
         if sys.platform.startswith('linux'):   # the X11 and Wayland starts themselves are manual (docs/RELEASE_CHECK.md); the plugins must be there

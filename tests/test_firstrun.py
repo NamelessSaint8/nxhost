@@ -249,7 +249,7 @@ class Wizard(unittest.TestCase):
         w, _ = launch(self, doc('setup_first.json')); z = wiz(self, w)
         self.assertIsInstance(z, QWizard); self.assertTrue(z.isVisible()); self.assertFalse(z.isModal())
         self.assertIs(z.parentWidget(), w); self.assertTrue(z.windowFlags() & Qt.Window)
-        self.assertEqual(z.wizardStyle(), QWizard.ClassicStyle); self.assertEqual(z.windowTitle(), 'nx2android setup')
+        self.assertEqual(z.wizardStyle(), QWizard.ClassicStyle); self.assertEqual(z.windowTitle(), 'nxhost setup')
         self.assertEqual(z.minimumSize(), QSize(720, 560))
         self.assertEqual(z.currentId(), firstrun.PAGES.index('legal'))
         self.assertEqual(z.button(QWizard.CustomButton1).text(), 'Skip setup')
@@ -619,7 +619,7 @@ class Done(unittest.TestCase):   # the last page (D-20, D-28): a summary per ste
         d = doc(); d['desktop']['offer'] = True
         w, calls, z, p = self.open(d); self.assertTrue(p.menu.isVisibleTo(p)); self.assertEqual(p.menu.text(), 'Add to app menu')
         QTest.qWait(50); self.assertEqual(calls.sent('desktop-entry'), [])   # nothing written before the press (T-03-33)
-        calls.answers['desktop-entry'] = {'path': '/home/t/.local/share/applications/nx2android.desktop', 'icon': '/x.png', 'exec': '/opt/nx2android/nx2android'}
+        calls.answers['desktop-entry'] = {'path': '/home/t/.local/share/applications/nxhost.desktop', 'icon': '/x.png', 'exec': '/opt/nxhost/nxhost'}
         calls.hold.add('desktop-entry'); p.menu.click()
         self.assertEqual(calls.sent('desktop-entry'), [['desktop-entry', '--install', '--json']])
         self.assertEqual(p.menu.text(), 'saving…'); self.assertFalse(p.menu.isEnabled())

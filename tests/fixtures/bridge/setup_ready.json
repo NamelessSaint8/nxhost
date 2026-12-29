@@ -3,7 +3,7 @@
   "legal": {
     "version": 1,
     "accepted": 1,
-    "text": "Use nx2android only with game dumps and prod.keys from a Switch you own. Nothing is uploaded: your games and keys stay on this computer and go only to your own Android device. The Android NDK, the .NET SDK and Android platform-tools are downloaded from Google and Microsoft and come under their makers' licenses:",
+    "text": "Use nxhost only with game dumps and prod.keys from a Switch you own. Nothing is uploaded: your games and keys stay on this computer and go only to your own Android device. The Android NDK, the .NET SDK and Android platform-tools are downloaded from Google and Microsoft and come under their makers' licenses:",
     "links": {
       "Android NDK": "https://developer.android.com/studio/terms",
       "adb": "https://developer.android.com/studio/terms",

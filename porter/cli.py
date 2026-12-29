@@ -55,7 +55,7 @@ def _parser():
     ins.add_argument('--microsd', action='store_true', help="put the data on the device's microSD card, and the app there too when part of the card is adopted storage")
     dv = sub.add_parser('devices', help='the devices adb sees'); dv.add_argument('--json', action='store_true')
     t = sub.add_parser('tools', help='list, or download, the missing tools (Android NDK, .NET SDK, platform-tools) from Google and Microsoft')
-    t.add_argument('--download', action='store_true', help='download and unpack them into the nx2android folder (you accept their licenses)')
+    t.add_argument('--download', action='store_true', help='download and unpack them into the settings folder (you accept their licenses)')
     t.add_argument('--prepare', action='store_true', help='restore the .NET tools\' NuGet packages, check them against the pins and build the shader translator and nx_extract once, so the first port finds them ready')
     t.add_argument('--only', default='', help='these instead of the missing ones: ndk, dotnet, adb (comma-separated)'); t.add_argument('--json', action='store_true')
     t.add_argument('--progress', default='auto', choices=('auto', 'bar', 'lines', 'json', 'off'))

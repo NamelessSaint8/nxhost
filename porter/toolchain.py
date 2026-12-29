@@ -1,6 +1,6 @@
 # The tools a port needs on the player's machine, found and checked (`porter doctor`, the GUI's setup screen). Nothing here is shipped with the tool:
 # the player installs the Android NDK (r27c), the .NET SDK (10) and, to install from the tool, platform-tools (adb), or has `porter tools --download` (porter.fetch)
-# fetch them from Google and Microsoft into their nx2android folder (paths.player_tools()), which the finders here also search, and the known places a bare PATH hides
+# fetch them from Google and Microsoft into their settings folder (paths.player_tools()), which the finders here also search, and the known places a bare PATH hides
 # (porter/hosttools.py).
 import glob, importlib.util, json, os, re, shutil, subprocess, sys
 from dataclasses import dataclass, field
@@ -143,7 +143,7 @@ def checks(cfg=None, keys=None):
     else:   # D-12: an adb before 30.0.0 has no push compression, so it pushes without -Z; one below protocol 1.0.39 lacks what porter uses
         v = hosttools.adb_version(adb) or {}; ver = v.get('version') or ''
         too_old = v.get('protocol') is not None and v['protocol'] < hosttools.ADB_MIN_PROTOCOL
-        out.append(Check('adb', not too_old, f'adb {ver} at {adb} is too old for nx2android' if too_old else str(adb), required=False, path=str(adb),
+        out.append(Check('adb', not too_old, f'adb {ver} at {adb} is too old for nxhost' if too_old else str(adb), required=False, path=str(adb),
                          fix='install a newer adb from your distribution' + ('' if hosttools.linux_arm64() else ', or Download missing tools') if too_old else '',
                          source=hosttools.source_of(adb, cfg, 'adb', _sdk_roots()), version=ver,
                          note=f'adb {ver}: pushes without -Z (it has no push compression to turn off)' if v.get('major') is not None and v['major'] < hosttools.ADB_Z_MAJOR else ''))

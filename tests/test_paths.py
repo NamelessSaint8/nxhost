@@ -4,7 +4,7 @@ import json, os, shutil, stat, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-EXE = 'nx2android.exe' if os.name == 'nt' else 'nx2android'
+EXE = 'nxhost.exe' if os.name == 'nt' else 'nxhost'
 DRIVER = '''import json, os, pathlib, shutil, stat, sys
 sys.path.insert(0, {root!r})
 sys.frozen = {frozen!r}; sys.executable = {exe!r}; sys.platform = {plat!r}
@@ -32,13 +32,13 @@ class Engine(unittest.TestCase):
 
     def bundle(self, mac=True, eid='abc123'):
         """A read-only fake bundle: returns (exe, resource root)"""
-        if mac: exe = self.tmp / 'nx2android.app/Contents/MacOS' / EXE; res = self.tmp / 'nx2android.app/Contents/Resources'
-        else: exe = self.tmp / 'nx2android' / EXE; res = exe.parent
+        if mac: exe = self.tmp / 'nxhost.app/Contents/MacOS' / EXE; res = self.tmp / 'nxhost.app/Contents/Resources'
+        else: exe = self.tmp / 'nxhost' / EXE; res = exe.parent
         exe.parent.mkdir(parents=True); exe.write_bytes(b'')
         (res / 'src/games').mkdir(parents=True); (res / 'src/porttools').mkdir()
         (res / 'src/games/x.tsv').write_text('key\tvalue\n'); (res / 'src/porttools/a.py').write_text('print(1)\n')
         if eid: (res / 'ENGINE').write_text(eid + '\n')
-        for r, ds, fs in os.walk(self.tmp / ('nx2android.app' if mac else 'nx2android'), topdown=False):
+        for r, ds, fs in os.walk(self.tmp / ('nxhost.app' if mac else 'nxhost'), topdown=False):
             for n in fs + ([] if os.name == 'nt' else ds):   # Windows: the read-only attribute is for files only
                 p = os.path.join(r, n); os.chmod(p, os.stat(p).st_mode & ~(stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH))
         return exe, res
@@ -126,7 +126,7 @@ class Engine(unittest.TestCase):
 class Launcher(unittest.TestCase):
     def test_no_bytecode_flag(self):   # the bundle's interpreter writes no __pycache__ beside the bundle's or the engine's scripts
         import ast
-        tree = ast.parse((ROOT / 'packaging/nx2android.py').read_text(encoding='utf-8'))
+        tree = ast.parse((ROOT / 'packaging/nxhost.py').read_text(encoding='utf-8'))
         main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == 'main')
         self.assertEqual(ast.unparse(main.body[0]), 'sys.dont_write_bytecode = True')
 

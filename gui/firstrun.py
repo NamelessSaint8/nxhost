@@ -23,15 +23,15 @@ def colour(widget, key):   # the pair's light or dark colour for the widget's pa
     return COLOUR[key][(QGuiApplication.palette() if widget is None else widget.palette()).window().color().lightness() < 128]
 
 
-# cause/failed/size are gui/app.py's with "nx2android" for "porter" (players never see the word porter, UI-SPEC Copywriting); copies, not imports,
+# cause/failed/size are gui/app.py's with "nxhost" for "porter" (players never see the word porter, UI-SPEC Copywriting); copies, not imports,
 # because this module may import only gui.runner and PySide6 (03-07's arch rule) and gui/app.py is upstream's file, edited at hook lines only
 def cause(fail):
-    if fail.get('timeout'): return f"nx2android didn't answer in {fail['timeout']} s"
-    return fail.get('error') or (fail.get('stderr') or '').strip().rpartition('\n')[2] or 'nx2android gave no answer'
+    if fail.get('timeout'): return f"nxhost didn't answer in {fail['timeout']} s"
+    return fail.get('error') or (fail.get('stderr') or '').strip().rpartition('\n')[2] or 'nxhost gave no answer'
 
 
 def failed(fail):   # red rich text: the cause, the last lines of stderr, and a Retry link (href "retry"); porter's text is escaped
-    head = cause(fail) if fail.get('timeout') or fail.get('error') or not fail.get('stderr') else 'nx2android failed'
+    head = cause(fail) if fail.get('timeout') or fail.get('error') or not fail.get('stderr') else 'nxhost failed'
     tail = html.escape(fail.get('stderr') or '', quote=False).replace('\n', '<br>')
     return f'<span style="color:{colour(None, "bad")}">{html.escape(head, quote=False)}' + (f'<br>{tail}' if tail else '') + '</span> &nbsp;<a href="retry">Retry</a>'
 
@@ -124,7 +124,7 @@ class Wizard(QWizard):   # non-modal, shown with show() and never exec(); Skip s
     def __init__(self, win, gate):
         super().__init__(win, Qt.Window); self.win, self.gate, self.jumping = win, gate, False
         self.seen_device = None   # whether the device page's last answer had a ready device (None: it never answered); in memory only, for the done page
-        self.setWindowTitle('nx2android setup'); self.setWizardStyle(QWizard.ClassicStyle)   # Classic on every host: no Mac watermark, follows the palette
+        self.setWindowTitle('nxhost setup'); self.setWizardStyle(QWizard.ClassicStyle)   # Classic on every host: no Mac watermark, follows the palette
         self.setOptions(QWizard.NoBackButtonOnStartPage | QWizard.HaveCustomButton1 | QWizard.NoCancelButton)
         self.setButtonText(QWizard.CustomButton1, 'Skip setup'); self.setButtonText(QWizard.FinishButton, 'Close setup')
         self.setButtonLayout([QWizard.CustomButton1, QWizard.Stretch, QWizard.BackButton, QWizard.NextButton, QWizard.FinishButton])
@@ -239,7 +239,7 @@ def state(src, txt, text, on):   # a saving source's look; a row may have been r
 class KeysPage(Page):   # D-05/D-06: the files porter found with its verdict, and the result line for the configured file; porter reads the file, this page never does
     def __init__(self):
         super().__init__('Your prod.keys')
-        self.v.addWidget(body('nx2android reads your games with the keys from your own Switch. The file stays where it is; only its location is saved.'))
+        self.v.addWidget(body('nxhost reads your games with the keys from your own Switch. The file stays where it is; only its location is saved.'))
         self.list = QListWidget(); self.list.itemSelectionChanged.connect(self.pick)   # selection, not current item: focusing the list must not save its first row
         self.empty = body('No prod.keys found in the usual emulator folders. Choose your file with Browse….')
         self.browse = QPushButton('Browse…'); self.browse.clicked.connect(self.choose)   # D-06: always there, whatever porter found
@@ -297,7 +297,7 @@ class ToolsPage(StepPage):   # D-07, D-21, D-23..D-26: porter's tools rows; Down
     def __init__(self):
         super().__init__('Tools for building the app', stretch=False)
         self.doc, self.hooked, self.mine, self.kn, self.errors, self.log, self.error, self.prep, self.retry = None, False, None, '', [], None, None, None, None
-        self.v.insertWidget(2, body('A port needs the Android NDK and the .NET SDK. adb is only needed to install on your device. Downloads go to your nx2android folder.'))
+        self.v.insertWidget(2, body('A port needs the Android NDK and the .NET SDK. adb is only needed to install on your device. Downloads go to your settings folder.'))
         t = self.table = QTableWidget(0, 6); t.setHorizontalHeaderLabels(['', 'Tool', 'Version', 'Source', 'Size or note', '']); t.verticalHeader().setVisible(False)
         t.setEditTriggers(QTableWidget.NoEditTriggers); t.setSelectionMode(QTableWidget.NoSelection)
         for i in range(6): t.horizontalHeader().setSectionResizeMode(i, QHeaderView.Stretch if i == 1 else QHeaderView.ResizeToContents)

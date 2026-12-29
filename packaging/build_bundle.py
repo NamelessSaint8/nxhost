@@ -1,9 +1,9 @@
 # Build the player's bundle on the host it runs on: the app (one executable that is the GUI and the Python the pipeline runs the engine's tools with),
 # the committed engine/, games/ and porttools/ in its resource root's src/ (what the port builds from), and the install guide, archived as
-#   dist/nx2android-<version>-windows-x64.zip       Windows: dist/nx2android/ with nx2android.exe, unsigned
-#   dist/nx2android-<version>-macos-arm64.dmg       macOS: nx2android.app (resources in Contents/Resources), signed with MACOS_SIGN_IDENTITY or ad hoc
-#   dist/nx2android-<version>-linux-x64.tar.gz      Linux: dist/nx2android/ with nx2android
-#   dist/nx2android-<version>-linux-arm64.tar.gz
+#   dist/nxhost-<version>-windows-x64.zip       Windows: dist/nxhost/ with nxhost.exe, unsigned
+#   dist/nxhost-<version>-macos-arm64.dmg       macOS: nxhost.app (resources in Contents/Resources), signed with MACOS_SIGN_IDENTITY or ad hoc
+#   dist/nxhost-<version>-linux-x64.tar.gz      Linux: dist/nxhost/ with nxhost
+#   dist/nxhost-<version>-linux-arm64.tar.gz
 #   python packaging/build_bundle.py      (pip install -r requirements.txt -r requirements-build.txt; on Windows only, PyInstaller's bootloader compiled on
 #                                          this PC first: python packaging/build_bootloader.py, since antivirus engines flag the prebuilt one. macOS and
 #                                          Linux use PyInstaller's own bootloader, which those hosts do not flag)
@@ -33,7 +33,7 @@ def target(plat=sys.platform, machine=platform.machine()):
 
 
 def asset_name(version, os_, arch):
-    return f'nx2android-{version}-{os_}-{arch}.' + {'windows': 'zip', 'macos': 'dmg'}.get(os_, 'tar.gz')
+    return f'nxhost-{version}-{os_}-{arch}.' + {'windows': 'zip', 'macos': 'dmg'}.get(os_, 'tar.gz')
 
 
 def bundled(files):
@@ -57,9 +57,9 @@ def main():
         if not build_bootloader.is_local(): sys.exit('PyInstaller has its prebuilt bootloader, which antivirus engines flag: run python packaging/build_bootloader.py first')
     env = dict(os.environ, NX2A_VERSION=ver)
     if sign: env['PYINSTALLER_STRICT_BUNDLE_CODESIGN_ERROR'] = '1'   # else a failed signature is only a warning
-    subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', str(DIST), '--workpath', str(WORK), str(ROOT / 'packaging/nx2android.spec')],
+    subprocess.run([sys.executable, '-m', 'PyInstaller', '--noconfirm', '--clean', '--distpath', str(DIST), '--workpath', str(WORK), str(ROOT / 'packaging/nxhost.spec')],
                    check=True, env=env)
-    app = DIST / ('nx2android.app' if os_ == 'macos' else 'nx2android')
+    app = DIST / ('nxhost.app' if os_ == 'macos' else 'nxhost')
     res = app / 'Contents/Resources' if os_ == 'macos' else app   # porter/paths.py REPO
     files = bundled(tracked('engine', 'games', 'porttools'))   # the committed engine and profiles only: no local builds, keys or game files
     for f in files:
@@ -85,12 +85,12 @@ def main():
         stage = WORK / 'dmg'; shutil.rmtree(stage, ignore_errors=True); stage.mkdir(parents=True)
         run('ditto', app, stage / app.name)
         (stage / 'Applications').symlink_to('/Applications'); shutil.copy2(ROOT / 'packaging/INSTALL.md', stage / 'INSTALL.md')
-        run('hdiutil', 'create', '-volname', 'nx2android', '-srcfolder', stage, '-ov', '-format', 'UDZO', out)
+        run('hdiutil', 'create', '-volname', 'nxhost', '-srcfolder', stage, '-ov', '-format', 'UDZO', out)
         if sign: run('codesign', '--sign', sign, '--timestamp', out)
     elif os_ == 'windows':
-        out = Path(shutil.make_archive(str(out).removesuffix('.zip'), 'zip', DIST, 'nx2android'))
+        out = Path(shutil.make_archive(str(out).removesuffix('.zip'), 'zip', DIST, 'nxhost'))
     else:   # tar keeps PyInstaller 6's symlinks, which zip would turn into copies or drop (never zip on Linux or macOS)
-        out = Path(shutil.make_archive(str(out).removesuffix('.tar.gz'), 'gztar', DIST, 'nx2android'))
+        out = Path(shutil.make_archive(str(out).removesuffix('.tar.gz'), 'gztar', DIST, 'nxhost'))
     print(f'{app} ({len(files)} engine files)\n{out} ({out.stat().st_size / 2**20:.0f} MB)')
 
 
