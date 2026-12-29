@@ -66,7 +66,7 @@ def triage(folder, device='', runs=3, secs=45, title_id=''):
     if not patched.is_dir(): raise BuildError(f'no Android rewrite under {build} (patched_{ver})')
     cfg = config.load()
     tools = toolchain.require(cfg, str(cfg.get('keys') or ''), adb=True)
-    env = childenv.dotnet(tools['dotnet'], 8)
+    env = childenv.dotnet(tools['dotnet'], 8, ndk=tools['ndk'])
     env.update(DM_TOOL_DEVICE=device or 'any', ANDROID_NDK_HOME=str(tools['ndk']), PATH=os.pathsep.join([str(Path(tools['adb']).parent), env.get('PATH', '')]))
     env.update(DM_TOOL_ROMFS=str(nsp.rfs.source(build / 'extract' / ver)), DM_NVN_SHMAP=str(g.table('shader_map.tsv')),
                DM_VK_SHADERS=str(build / 'android' / 'shaders.dmsv'))

@@ -214,7 +214,7 @@ class Port:
         # PYTHONUTF8: the engine's tools write their tables with open() and no encoding, which is the ANSI code page on Windows (shader_split.py's "→" failed)
         # NUGET_PACKAGES: every dotnet call restores into and builds from the one folder porter/nuget.py checks against pins.NUGET (RESEARCH Pitfall 7)
         # D-18: built by porter/childenv.py (dotnet's real root, invariant globalization, a UTF-8 LANG), which Prepare's .NET tools share
-        self.env = childenv.dotnet(self.tools['dotnet'], o.jobs)
+        self.env = childenv.dotnet(self.tools['dotnet'], o.jobs, ndk=self.tools['ndk'])
         if self.mac: return self.run_mac()   # everything below is the Android port's
         if o.tool_device:   # the tool steps (heap check) boot on the device: build.py wants the NDK, boot_android wants adb (M2)
             self.env = dict(self.env, DM_TOOL_DEVICE=o.tool_device, ANDROID_NDK_HOME=str(self.tools['ndk']),
