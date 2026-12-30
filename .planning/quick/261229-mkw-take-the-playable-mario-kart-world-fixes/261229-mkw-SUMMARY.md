@@ -15,6 +15,7 @@ date: 2026-12-29
 - Verified on the Y700, with the November-based shader set: the road race and three Peach Beach races with the review fixes, no crash, no wrong picture in the recordings; Peach Beach 95-100 %, the road
   86-95 % with one stretch at 73 %. One race without the replay thread ran without a crash.
 - Open: the GPU hangs for 0.3 s and recovers, 0-3 times in a Peach Beach race. Builds before the review: 3 0 1 3 3 0 0 0 and 0 1 0, after it 1 3 1. Too few races to rule out a small effect of the fixes.
-  All 19 hangs with Qualcomm's driver came with the overlap on (190 minutes), none without it (157 minutes): the overlap is the likely trigger, the exact cause is open.
+  Corrected 2026-12-30: the overlap is not the trigger. The races without it had hardly been recorded; recorded, they hang too. The hangs come with recording the screen (22 in 62 minutes against
+  1 in 31), when the compositor's GPU job interrupts the game's scene pass. No cure found; the profile's README lists what was tried.
 - Not verified: other games with this engine; the profile as the project builds it (the port tool does not package Switch 2 titles; the races used the outside shader set and settings).
 - Not in this task: the leaner shader set with its read-only marks, the FSR step, the 1440 settings archive.

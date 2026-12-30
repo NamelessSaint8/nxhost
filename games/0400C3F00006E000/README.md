@@ -30,8 +30,11 @@ Measured and not worth building: depth or colour that never leaves the GPU's on-
 pauses). **Open:**
 
 - An object is wrong for a single picture now and then (a tree on Peach Beach, distant mountains), also with every switch above off.
-- The GPU hangs for about 0.3 s and recovers (`[RED] the chip stood still`), 0-3 times in a race, mostly on Peach Beach, with this engine and with the builds
-  before it. Qualcomm's driver did it only with the overlap on: 19 times in 190 minutes, never in 157 minutes without. Not proven: the GPU reads something the game is already rewriting.
+- The GPU hangs for about 0.3 s and recovers (`[RED] the chip stood still`), with this engine and with the builds before it. Mostly a side effect of recording the screen: 22 times in 62 filmed
+  minutes of racing on Peach Beach, once in 31 minutes without recording. In a kernel trace all six hangs began when the system's screen compositor sent its own GPU job 5-10 ms into the game's
+  long scene pass; nothing finished after that until the driver restarted the chip, 0.28 s later. Why the chip does not survive some of these interruptions is unknown.
+  Not a cure: the overlap switched off (1 hang in 14 filmed minutes, at 72-81 % speed; earlier notes blamed the overlap, wrongly), a scene pass cut into groups of 32 draws, a high GPU priority
+  (13 hangs in 14 filmed minutes), kgsl's "ringbuffer" interruption style (8 in 14: the kernel takes it, the chip still interrupts). Count hangs only in races that are not recorded.
 - Peach Beach can use more than the 16 tables `DM_VK_BIG_SNAP` copies; the others are read in place (a `[RED]` line says so once). No wrong picture was traced to it.
 
 ## Merged-branch test app (2026-12-21)
