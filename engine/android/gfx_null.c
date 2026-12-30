@@ -90,6 +90,8 @@ uint64_t mtl_sub_commit(void) {
 }
 uint64_t mtl_last_fence(void) { return g_fence; }
 int mtl_wait(uint64_t fence, uint64_t timeout_ns) { (void)fence; (void)timeout_ns; return 1; }
+void mtl_hold_timestamps(int on, uint64_t upto) { (void)on; (void)upto; }
+void mtl_held_timestamps_in(uint64_t a, uint64_t n) { (void)a; (void)n; }
 void mtl_finish(void) {}
 void mtl_drain(void) {}
 

@@ -2,7 +2,7 @@ name	class	meaning
 DM_A32_BOOT_SECONDS	switch	Maximum translated guest runtime in seconds. Defaults to 30. Set to 0 for continuous play.
 DM_A32_TRACE_SVC	diagnostic	Trace translated Horizon SVCs and selected filesystem and NVN calls when set.
 DM_AB	diagnostic	`=<frames>` splits the run into phases of that many frames and alternates every switch set to `ab` (on in the odd phases); logs an `[ab]` line per phase with GPU and frame time and attachment traffic
-DM_ADAPTIVE_FPS	switch	Enable adaptive Android presentation with a 60 FPS target and 40 or 30 FPS steps under sustained load.
+DM_ADAPTIVE_FPS	switch	Enable adaptive Android presentation with a 60 FPS target and 40 or 30 FPS steps under sustained load; `2` uses only 60 and 30.
 DM_ALIAS_SIZE	diagnostic	`=<bytes>` gives the guest an alias region of that size instead of the profile's (at least 256 MB, whole host pages; the heap and stacks stay as they are): `0x1000000000`, the Switch's 64 GB, holds what a game reserves unchanged; the NSP script's address region check sets it (Mac only: an iPhone has no room)
 DM_ALIAS_WINDOWS	diagnostic	`=<MB>` logs every 30 s how much of each window of that size in the alias region is mapped (windows aligned to their size in absolute addresses)
 DM_ALLOW_OTHER_METAL	switch	`1` lets `own_compilers.py` build the shader libraries with a Metal compiler other than the one in `dmsh_chain.lock` (it stops otherwise, GitHub issue #242); the NSP script sets it for `--allow-other-metal`
@@ -171,6 +171,7 @@ DM_NVN_SLICE_MERGE	switch	`0` keeps passes into other layers of one array or cub
 DM_NVN_SNAPRAW	diagnostic	`=1` makes `DM_NVN_TEXDUMP` also save each target's raw bytes, with a text header line, since converting an HDR target to an 8-bit image truncates
 DM_NVN_SPARSE_MAP_TRACE	diagnostic	Trace sparse texture revision changes at a pool offset or inclusive offset range.
 DM_NVN_STORAGE_FIRST_USE	switch	`0` keeps a sampled block-compressed texture in a CPU-writable pool to the one-time fill instead of making it CPU-written when its storage holds data at first use (on by default; `tex_cpu_content`), to measure it
+DM_NVN_SYNC_LAG	switch	Android: `1` lets a once-a-picture GPU wait return one picture early, so replay and GPU work overlap; needs the copies of `DM_VK_UBO_SNAP`, `DM_VK_B2T_SNAP` and `DM_VK_BIG_SNAP`.
 DM_NVN_T2T_FROM	diagnostic	`=<frame>`: `DM_NVN_T2T_TRACE` records copies only from that frame on (default 0)
 DM_NVN_T2T_TRACE	diagnostic	`=<W>x<H>:<file>`: after each copy into an RGBA16F texture of that size, copies the result into a trace buffer on the GPU timeline; 240 entries are written to the file
 DM_NVN_TBDR	switch	`=1` turns on the replay's TBDR pass optimizations (store / load elision, pass merging, same-target continuation); off by default since bindless textures defeat their read inference
@@ -328,6 +329,7 @@ DM_UDC_SELFTEST	diagnostic	`=1` runs a start-up check of DontCare load and store
 DM_UE_SHADERS	path	Folder of the Unreal shader code archives decoded by `uepak.py`, for `shader_split.py` (default `ue_shaders` beside the RomFS); needed when the RomFS has Unreal paks
 DM_UE_TEXTURE_POOL	switch	Megabytes Unreal's texture streaming pool (`r.Streaming.PoolSize`) is raised to, overriding the profile's `ue_texture_pool`; `0` keeps the game's own pool. On iOS only this switch turns it on (`Documents/env.txt`)
 DM_VK_B2T_MIRROR	switch	Mirror captured compressed buffer-to-texture uploads into eligible destination backing bytes.
+DM_VK_BIG_SNAP	switch	Android, with `DM_VK_UBO_SNAP`: `1` draws tables over 256 KB that the game rewrites from versions refreshed page by page.
 DM_VK_CAPTURE	path	`=<dir>` (Mac) writes every SPIR-V module the game creates to `<dir>/<key>.spv`; the NSP script's Vulkan shader capture stage sets it
 DM_VK_COARSE_FRAGMENT	switch	Request 2×2 fragment shading for eligible raw vertex materials on supported devices.
 DM_VK_DEBUG_DRIVER	diagnostic	Enable Vulkan debug utilities and log driver messages when available.

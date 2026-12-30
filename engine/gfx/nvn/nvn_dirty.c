@@ -98,12 +98,17 @@ static range_t *find_span(uintptr_t a, size_t len) {
     uint64_t epoch=atomic_load_explicit(&g_lookup_epoch,memory_order_acquire);
     if(hint.range && hint.epoch==epoch && atomic_load_explicit(&hint.range->live,memory_order_acquire) &&
        (hint.exact ? a==hint.a && len==hint.len : a>=hint.lo && a+len<=hint.hi))return hint.range;
+    // and the answers for the last spans asked about, by address: a sparse texture's check asks for each of its physical runs in turn, always the same ones, spread over
+    // thousands of pools (Mario Kart World: 13% of the replay thread)
+    static _Thread_local struct { range_t *range; uint64_t epoch; uintptr_t a; size_t len; } known[1024];
+    typeof(known[0]) *k = &known[((a >> 12) ^ (a >> 22) ^ (len >> 12) * 31) & 1023];
+    if (k->range && k->epoch == epoch && k->a == a && k->len == len && atomic_load_explicit(&k->range->live, memory_order_acquire)) return k->range;
     // An earlier range that overlaps only part of this query must still win a later smaller query.
     // Cache a broad interval only where no earlier live range can match; otherwise cache this exact query.
     uintptr_t lo=0,hi=UINTPTR_MAX;int exact=0;
     int n = atomic_load(&g_nr);
     for (int i = 0; i < n; i++) { range_t *r = rg(i);if(!live_at(i))continue;
-        if(a>=r->base && a+len<=r->end){hint.range=r;hint.epoch=epoch;hint.lo=lo>r->base?lo:r->base;hint.hi=hi<r->end?hi:r->end;hint.a=a;hint.len=len;hint.exact=exact;return r;}
+        if(a>=r->base && a+len<=r->end){hint.range=r;hint.epoch=epoch;hint.lo=lo>r->base?lo:r->base;hint.hi=hi<r->end?hi:r->end;hint.a=a;hint.len=len;hint.exact=exact;k->range=r;k->epoch=epoch;k->a=a;k->len=len;return r;}
         if(r->end<=a){if(r->end>lo)lo=r->end;}else if(r->base>=a+len){if(r->base<hi)hi=r->base;}else exact=1;
     }
     return NULL;
@@ -530,12 +535,14 @@ int nvn_dirty_replace_mapping(void *address, size_t size, nvn_dirty_replace_fn r
     pthread_mutex_unlock(&g_slot_mu);
     return result;
 }
+static _Atomic uint64_t g_gpu_written;
+uint64_t nvn_dirty_gpu_count(void) { return atomic_load(&g_gpu_written); }   // GPU writes stamped so far
 // Buffer copies on the GPU do not fault on CPU-protected texture pages.
 void nvn_dirty_gpu_written(const void *address, size_t size) {
     uintptr_t lo = nvn_vm_address(address), hi = lo + size;
     if (!size || hi < lo || !g_pg) return;
     pthread_mutex_lock(&g_slot_mu);
-    int count = atomic_load(&g_nr);
+    int count = atomic_load(&g_nr), stamped = 0;
     for (int i = 0; i < count; i++) {
         range_t *r = rg(i);
         if (!live_at(i) || lo >= r->end || hi <= r->base) continue;
@@ -547,10 +554,11 @@ void nvn_dirty_gpu_written(const void *address, size_t size) {
             if (atomic_load(&r->state[page]) != PG_PROT) { page++; continue; }
             uintptr_t end = page + 1;
             while (end <= last && atomic_load(&r->state[end]) == PG_PROT) end++;
-            stamp_pages(r, page, end);
+            stamp_pages(r, page, end); stamped = 1;
             page = end;
         }
     }
+    if (stamped) atomic_fetch_add(&g_gpu_written, 1);
     pthread_mutex_unlock(&g_slot_mu);
 }
 uint64_t nvn_dirty_now(void) { return atomic_load(&g_now); }

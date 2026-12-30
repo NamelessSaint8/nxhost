@@ -28,6 +28,7 @@ int nvn_dirty_defrag(int (*remap)(void *mem, size_t len));
 int nvn_dirty_sliced(void);
 int nvn_dirty_defrag_slice(int (*remap)(void *mem, size_t size, size_t offset, size_t len));
 void nvn_dirty_gpu_written(const void *addr, size_t len);
+uint64_t nvn_dirty_gpu_count(void);
 uint64_t nvn_dirty_now(void);                                      // Current generation: take the content's stamp before nvn_dirty_protect and before reading it
 // Replace a tracked pool's backing, keeping each run's current permissions.
 // On failure the callback leaves that run mapped with its original contents.

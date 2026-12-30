@@ -145,6 +145,11 @@ void vk_memory_census_request(void);
 void vk_fragment_library_stats(uint64_t *created,uint64_t *reused);
 void vk_sparse_cpu_poll(void);   // invalidate sampled descriptors when a tracked depth snapshot changes
 uint64_t vk_sparse_cpu_epoch(void);
+uint64_t nvn_dirty_gpu_count(void);
+extern uint64_t g_exec_serial;   // changes where the replay of a submission starts and where it ends (gfx_vk_core.c)
+uint64_t vk_dirty_now(void);
+// a live switch read in a per-draw path: looked up once per submission
+#define VK_LIVE_ENV(name) ({ static const char *live_; static uint64_t live_at_ = ~0ull; if (live_at_ != g_exec_serial) { live_ = getenv(name); live_at_ = g_exec_serial; } live_; })
 VkDescriptorSet vk_alloc_set(VkDescriptorSetLayout l);    // from this submission's descriptor pools
 uint64_t vk_fence_done(void);   // the highest submission fence the GPU has completed
 

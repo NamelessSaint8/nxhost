@@ -23,6 +23,7 @@ class TexelAlignment(unittest.TestCase):
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 typedef uint64_t VkDeviceSize; typedef uint8_t *VkBuffer, *VkCommandBuffer; typedef int VkFormat;
 typedef struct { VkBuffer buffer; VkFormat format; VkDeviceSize offset, range; } view_t; typedef view_t *VkBufferView;
@@ -46,6 +47,7 @@ static const vkfmt_t *vk_fmt(int f) { static const vkfmt_t u = {VK_FORMAT_R32_UI
 static void *nvn_hm_get(nvn_hmap *m, const void *k) { (void)m; (void)k; return NULL; }
 static void nvn_hm_put(nvn_hmap *m, const void *k, void *v) { (void)m; (void)k; (void)v; }
 static uint64_t mtl_last_fence(void) { return g_fence; }
+static uint64_t vk_fence_done(void) { return 0; }
 static void *vk_scratch(VkDeviceSize n, VkDeviceSize align, VkBuffer *b, VkDeviceSize *o) { used = (used + align - 1) / align * align; *b = scratch; *o = used; used += n; assert(used <= sizeof scratch); return scratch + *o; }
 static void vk_scratch_texels(VkDeviceSize n, VkDeviceSize align, VkBuffer *b, VkDeviceSize *o) { vk_scratch(n, align, b, o); }
 static VkCommandBuffer vk_upload_cmd(void) { return NULL; }
@@ -54,8 +56,9 @@ static void vk_defer_free_buffer_view(VkBufferView v) { (void)v; }
 static void vkCmdCopyBuffer(VkCommandBuffer cb, VkBuffer s, VkBuffer d, int n, const VkBufferCopy *r) { (void)cb; (void)n; copies++; memcpy(d + r->dstOffset, s + r->srcOffset, r->size); }
 static int vkCreateBufferView(int dev, const VkBufferViewCreateInfo *c, void *a, VkBufferView *v) { (void)dev; (void)a;
     assert(c->offset % 64 == 0); views[nviews] = (view_t){c->buffer, c->format, c->offset, c->range}; *v = &views[nviews++]; return 0; }
-typedef struct { uint64_t lo, hi, fence; } gpuw_t; static gpuw_t g_gw[4]; static int g_ngw;
-''' + function(core, 'int vk_gpu_wrote_open(') + function(tex, 'static void texel_aligned(') + function(tex, 'VkBufferView vk_tbuf_view(') + r'''
+enum { MAX_SUBMISSION_SLOTS = 24 };
+#define die(m) abort()
+''' + core[core.index('typedef struct { uint64_t lo, hi; } gw_range;'):core.index('void vk_gpu_wrote(uint64_t a, uint64_t n) {')] + function(core, 'int vk_gpu_wrote_open(') + function(tex, 'static void texel_aligned(') + function(tex, 'VkBufferView vk_tbuf_view(') + r'''
 static VkBufferView sampled(uint32_t at, uint32_t n) { tex_t t = {pool_mem + at, {0, n}}; return vk_tbuf_view(&t, 0, 0, NULL); }
 static void reads(VkBufferView v, uint32_t at, uint32_t n) { assert(v && v->range == n * 4 && !memcmp(v->buffer + v->offset, pool_mem + at, n * 4)); }
 int main(void) {
@@ -69,9 +72,9 @@ int main(void) {
     reads(sampled(272 + 64, 100), 272 + 64, 100); assert(copies == 3);                                   // ends past it
     g_fence++; pool_mem[272] ^= 0xff;                                                                    // the next submission: memory has changed
     reads(sampled(272, 100), 272, 100); assert(copies == 4 && !reds);
-    g_gw[g_ngw++] = (gpuw_t){pool.lo + 1000, pool.lo + 1200, g_fence};                                    // an earlier submission's write: the copy follows it
+    gws_add(g_fence, pool.lo + 1000, 200);                                    // an earlier submission's write: the copy follows it
     reads(sampled(1004, 8), 1004, 8); assert(!reds);
-    g_gw[g_ngw++] = (gpuw_t){pool.lo + 2000, pool.lo + 2200, g_fence + 1};                                // this submission's: reported
+    gws_add(g_fence + 1, pool.lo + 2000, 200);                                // this submission's: reported
     reads(sampled(2004, 8), 2004, 8); assert(reds == 1);
     tex_t st = {pool_mem + 272, {0, 8}}; assert(!vk_tbuf_view(&st, 0, 1, NULL) && reds == 2);             // storage has its own path: refused without one
     vk_texel_copy copy; assert(vk_tbuf_view(&st, 0, 1, &copy) && copy.copy.srcOffset % 64 == 0 && copy.copy.dstOffset == 272);

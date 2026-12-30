@@ -56,6 +56,15 @@ int main(int argc, char **argv) {
     assert(g_step == 1 && g_last_change == 26000000000ll);
     assert(g_up_hold == 40000000000ll);  // a failed recovery doubles the hold
     assert(g_nwork == 0 && g_nshown == 0 && g_ok_frames == 0);
+    // DM_ADAPTIVE_FPS=2: 60 and 30 only
+    g_adapt = 2; g_step = 0; g_last_change = g_last_up = 0; g_up_hold = 2000000000ll;
+    for (int i = 0; i < 64; i++) { g_work_hist[i] = 19000000; g_late[i] = 1; }
+    g_nwork = 64; g_nshown = 64; adapt_frame(19000000, 26000000000ll);
+    assert(g_step == 2);
+    for (int i = 0; i < 300; i++) adapt_frame(19000000, 31000000000ll + i * 33333333ll);
+    assert(g_step == 2);  // 19 ms would fit 40 but not 60: stays at 30
+    for (int i = 0; i < 300; i++) adapt_frame(12000000, 45000000000ll + i * 33333333ll);
+    assert(g_step == 0);
     return 0;
 }
 '''

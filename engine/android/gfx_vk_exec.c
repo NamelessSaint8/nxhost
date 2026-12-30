@@ -65,6 +65,13 @@ static void state_reset(void) {
 static void prewarm_start(void);
 static uint64_t g_set_epoch = 1;   // the submission the descriptor set cache belongs to (stage_set)
 static int32_t g_pass_bb[4];   // bounding box of the scissors the open pass's draws used (x0 y0 x1 y1)
+// The overlay's SCENE line: the area really drawn by the frame's largest pass with colour and depth. A game that scales its 3D picture (Mario Kart World: a 1440x810
+// setting, 932x524 drawn) still hands over a full-size image, so BUFFER / CROP cannot show it.
+uint32_t g_scene_size[2]; static uint32_t g_scene_next[2]; static uint64_t g_scene_draws;
+void vk_scene_frame(void) {
+    static uint32_t frame, said; frame++;   // the changes in the log too, the first 2000 of them
+    if (memcmp(g_scene_size, g_scene_next, sizeof g_scene_size) && said < 2000) { said++; VKLOG("scene %ux%u from present %u (%llu draws x pixels)", g_scene_next[0], g_scene_next[1], frame, (unsigned long long)g_scene_draws); }
+    memcpy(g_scene_size, g_scene_next, sizeof g_scene_size); memset(g_scene_next, 0, sizeof g_scene_next); g_scene_draws = 0; }
 static int g_cb_draws;   // draws in the command buffer being recorded (vk_cmd_split after DM_VK_CB_DRAWS draws, 0 = never)
 static int g_psplit, g_psplit_depth, g_psplit_now, g_ord_parts, g_setsplit;   // DM_VK_PASS_SPLIT / _DEPTH (prepare_draw); g_psplit_now: the pass being begun goes on with the one just ended (begin_pass cuts before it);
                                                                     // g_ord_parts: ordinary DM_VK_CB_DRAWS cuts in this submission, kept to the old 15 (MAIN_CBS was 16): the extra parts are for pass splits
@@ -263,7 +270,7 @@ enum { MESH_ISOLATE_OFF, MESH_ISOLATE_CAPTURE, MESH_ISOLATE_DRAW, MESH_ISOLATE_D
 static int g_mesh_isolate;
 // Per-draw diagnostics read their switches here, once a submission, not with getenv on every draw: OoT's late walk spent ~3% of its replay in those lookups.
 static int g_x_draw_debug, g_x_recipe_keys, g_index_batch_census;
-static int g_x_racewatch, g_rw_cases;   // DM_VK_X_RACEWATCH (gfx_vk_racewatch.inc)
+static int g_snap_proven, g_x_racewatch, g_rw_cases;   // DM_VK_X_RACEWATCH (gfx_vk_racewatch.inc)
 static void rw_note(int kind, int st, int reg, uint64_t a, uint64_t n);
 static void pixel_history_read(void);
 static unsigned spv_alt_keys(const char *q, uint64_t keys[8]) {
@@ -367,7 +374,8 @@ static void x_read(void) { const char *c = getenv("DM_VK_CB_DRAWS"); g_x_cbdraws
             .pkg_n = g_pkg_n, .pkg_bytes = g_pkg_bytes, .pkg_ns = g_pkg_ns,
         };
     }
-    { extern int g_ubo_snap; g_ubo_snap = (e = getenv("DM_VK_UBO_SNAP")) && atoi(e); }   // constant buffers as they are at the submit (gfx_vk_core.c vk_ubd_shadow)
+    { extern int g_big_snap; g_big_snap = (e = getenv("DM_VK_BIG_SNAP")) && atoi(e); }
+    { extern int g_ubo_snap; int v = (e = getenv("DM_VK_UBO_SNAP")) ? atoi(e) : 0; g_ubo_snap = v; g_snap_proven = v > 1; }   // 2: storage buffers only where the shader set proves they are read-only   // constant buffers as they are at the submit (gfx_vk_core.c vk_ubd_shadow)
     { extern int g_x_present_serial; g_x_present_serial = (e = getenv("DM_VK_X_PRESENT_SERIAL")) ? atoi(e) : 0; }   // bits: which of the presenting thread's waits are on (gfx_vk_core.c)
     { extern int g_x_ring; g_x_ring = (e = getenv("DM_VK_X_RING")) ? atoi(e) : 0; }   // gfx_vk_core.c
     // DM_VK_X_GMEM_NOWAIT=1 (Ocarina of Time's name) or DM_VK_GMEM_WAIT=0 (Stellar Blade's): one switch, gfx_vk_gmem.inc vk_gmem_finish
@@ -436,10 +444,11 @@ static void render_cond(const p_render_cond *rc) {
         rc->mode,(unsigned long long)rc->addr,known,g_rc_skip,(unsigned long long)x,(unsigned long long)y);
 }
 
+static uint64_t g_fb_epoch; static uint32_t g_fb_wrote, g_fb_read;
 void vk_exec_reset(void) {   // a new submission: NVN state does not carry over between command buffers, the replay starts from the defaults
     static int inited; if (!inited) { inited = 1; state_reset(); prewarm_start(); }
     g_rc_npend = 0; g_rc_skip = 0; if (rc_maps()) nvn_hm_clear(&g_rc_pend_map, NULL);
-    S.pass_open = 0; S.bound_pipe = VK_NULL_HANDLE; g_cb_draws = 0; g_ord_parts = 0; g_psplit_now = 0; g_set_epoch++; x_read();
+    S.pass_open = 0; S.bound_pipe = VK_NULL_HANDLE; g_cb_draws = 0; g_ord_parts = 0; g_psplit_now = 0; g_set_epoch++; g_fb_epoch++; g_fb_wrote = g_fb_read = 0; x_read();
 }
 
 // ---------------- render passes ----------------
@@ -1216,6 +1225,8 @@ void vk_crumbs_report(void) {
 void vk_end_pass(void) {
     if (g_x_listpasses && S.pass_open == 1) { Dl_info di; void *ra = __builtin_return_address(0); uintptr_t base = dladdr((void *)vk_end_pass, &di) ? (uintptr_t)di.dli_fbase : 0; VKLOG("    ended from %#llx (%llu draws)", (unsigned long long)((uintptr_t)ra - base), (unsigned long long)g_pass_draws); }   // (DM_VK_TRACE_PASS=-2: who ends each pass)
     if (S.pass_open == 2 && P_cleared && pass_commit() && S.daspect && P_da.loadOp == VK_ATTACHMENT_LOAD_OP_CLEAR) g_lrz_cleared = P_att[8].im;   // only clears: the pass still runs, for its load ops
+    if (S.pass_open == 1 && S.ncol && S.daspect && (uint64_t)g_pass_draws * S.pass_w * S.pass_h > g_scene_draws) {   // draws times area: a small picture with many draws is not the scene (a split scene pass has few)
+        g_scene_draws = (uint64_t)g_pass_draws * S.pass_w * S.pass_h; for (int i = 0; i < 2; i++) { int32_t e = g_pass_bb[2 + i] - (g_pass_bb[i] > 0 ? g_pass_bb[i] : 0), m = (int32_t)(i ? S.pass_h : S.pass_w); g_scene_next[i] = (uint32_t)(e < 0 ? 0 : e < m ? e : m); } }
     if (S.pass_open == 1) { if (S.rp_pass) vkCmdEndRenderPass(vk_cmd()); else vkCmdEndRendering(vk_cmd()); vk_pass_ts(1, S.pass_w, S.pass_h, (uint32_t)S.cfmt[0], (uint32_t)g_pass_draws | (g_pass_draws ? (uint32_t)((g_pass_bb[2] - g_pass_bb[0]) & 0xffff) << 16 : 0), P_scissor_divisor);  pass_dump_samples(); pass_dump(); g_pd_draw_setups = 0; if (g_x_tracepass >= 0 && g_sub_pass - 1 == g_x_tracepass) { setenv("DM_VK_TRACE_PASS", "-1", 1); g_x_tracepass = -1; } }
     if (S.pass_open == 1 && P_linear_written) {
         for (int i = 0; i < S.ncol; i++)
@@ -1224,7 +1235,7 @@ void vk_end_pass(void) {
     if (S.pass_open == 1) for (int i = 0; i < S.ncol; i++)
         if (P_color_depth[i]) copy_depth_color((unsigned)i, 0);
     if (S.pass_open == 1) crumb_mark(0, NULL, 0);
-    S.pass_open = 0; S.bound_pipe = VK_NULL_HANDLE; g_tf_in_pass = 0; g_every_pass = 0;
+    S.pass_open = 0; S.bound_pipe = VK_NULL_HANDLE; g_tf_in_pass = 0; g_every_pass = 0; g_fb_wrote = g_fb_read = 0;
 }
 // a pass end before something that reads or writes pool memory other than through a uniform binding (copies, fills, dispatches, buffer ↔ texture
 // copies, the submission's end): the deferred uniform updates land first (draws read them through their shadows, so ordinary pass ends keep them)
@@ -1396,6 +1407,8 @@ static int full_color_clear(const p_clear_color *c) {
     return 1;
 }
 static void clear_color(const p_clear_color *c) {
+    // an earlier draw of the pass read this attachment directly (feedback_view): it must not see the clear in another tile
+    if (S.pass_open && c->index >= 0 && c->index < S.rt_n && P_color_slot[c->index] < S.ncol && (g_fb_read >> P_color_slot[c->index] & 1)) vk_end_pass();
     if (!begin_pass_for_clear(full_color_clear(c) ? c->index : -1, 0)) return;
     if (c->index < 0 || c->index >= S.rt_n) return;
     uint32_t slot = P_color_slot[c->index];
@@ -1412,7 +1425,7 @@ static void clear_color(const p_clear_color *c) {
     }
     if (!pass_commit()) return;
     if (r.rect.extent.width && r.rect.extent.height) {
-        vkCmdClearAttachments(vk_cmd(), 1, &a, 1, &r);
+        vkCmdClearAttachments(vk_cmd(), 1, &a, 1, &r); g_fb_wrote |= 1u << slot;
         if (g_geometry_census) geometry_census_clear(a.aspectMask, slot, r.rect);
         P_linear_written |= P_linear_colors & (1u << slot);
     }
@@ -2037,13 +2050,19 @@ static struct {
     VkFormat format;
     VkComponentMapping components;
     uint32_t width, height;
-    uint64_t last_use;
+    uint64_t last_use, epoch;
+    VkImage source_image;
 } g_feedback[8];
 enum { FEEDBACK_NONE, FEEDBACK_RASTER, FEEDBACK_COMPUTE };
 static int g_feedback_mode;
+static uint64_t g_feedback_use;
 static unsigned g_feedback_used;
 static vkimg_t *g_feedback_storage[96];
 static unsigned g_feedback_storage_count;
+// NVN shows rendering to texture reads only from the game's next barrier on, so a draw may read a snapshot taken since the last one
+// (the Metal backend's rule, fb_prepare in nvn_mtl.m). A snapshot for every such draw cost Breath of the Wild's first scene 39 ms of GPU instead of 12.
+static uint64_t g_fb_epoch = 1;   // barriers, copies, dispatches and submissions so far: what can change what a read may see
+static uint32_t g_fb_wrote, g_fb_read, g_fb_draw_writes, g_fb_draw_read;   // colour attachments: written / read directly by earlier draws of the open pass; the same for this draw
 
 // A draw or dispatch can sample the previous contents of a colour image it
 // also writes. Copy outside rendering and bind the snapshot as the sampled view.
@@ -2053,7 +2072,9 @@ static VkImageView feedback_view(vkimg_t *image, VkImageView original) {
         !(image->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT)) return original;
     int overlap = 0;
     if (g_feedback_mode == FEEDBACK_RASTER) {
-        for (int i = 0; i < S.ncol; i++) overlap |= P_att[i].im == image;
+        uint32_t written = g_fb_wrote | g_fb_draw_writes, direct = 0;
+        for (int i = 0; i < S.ncol; i++) if (P_att[i].im == image) { overlap = 1; if (!(written >> i & 1) && P_ca[i].loadOp == VK_ATTACHMENT_LOAD_OP_LOAD) direct |= 1u << i; else { direct = 0; break; } }
+        if (direct) { g_fb_draw_read |= direct; return original; }   // nothing in this pass changes it: its memory holds what the draw may read
     } else {
         for (unsigned i = 0; i < g_feedback_storage_count; i++) overlap |= g_feedback_storage[i] == image;
     }
@@ -2069,6 +2090,8 @@ static VkImageView feedback_view(vkimg_t *image, VkImageView original) {
             if (entry->source == image && entry->source_view == original) return entry->view;
             continue;
         }
+        if (g_feedback_mode == FEEDBACK_RASTER && entry->image && entry->epoch == g_fb_epoch && entry->source == image &&
+            entry->source_image == image->img && entry->source_view == original) { g_feedback_used |= 1u << i; g_feedback[i].last_use = ++g_feedback_use; return entry->view; }
         if (!entry->image) { if (empty < 0) empty = i; continue; }
         if (oldest < 0 || entry->last_use < g_feedback[oldest].last_use) oldest = i;
         if (entry->width == image->w && entry->height == image->h && entry->format == view.format &&
@@ -2078,8 +2101,9 @@ static VkImageView feedback_view(vkimg_t *image, VkImageView original) {
     if (slot < 0) return original;
     g_feedback_used |= 1u << slot;
     typeof(g_feedback[0]) *snapshot = &g_feedback[slot];
-    static uint64_t use;
-    snapshot->last_use = ++use;
+    snapshot->last_use = ++g_feedback_use;
+    snapshot->epoch = g_feedback_mode == FEEDBACK_RASTER ? g_fb_epoch : 0;
+    snapshot->source_image = image->img;
     vk_end_pass();
     VkCommandBuffer cb = vk_cmd();
     if (match < 0) {
@@ -2354,7 +2378,7 @@ static void cbuf_desc(int st, const vkshader_t *s, const dmsv_bind *b, VkDescrip
 // cells' fences, used_fence and used_frame; mute/census are re-read there too. A verify hash difference alone can be atlas metadata copied again (as good).
 enum { MEMO_CB = 16, MEMO_WRITES = 96, MEMO_IMAGES = 96 * 4 };
 typedef struct { uint32_t binding, type, count; uint16_t image; uint8_t form; VkDescriptorBufferInfo buffer; VkBufferView view; } memo_write_t;
-typedef struct { vkshader_t *s; uint64_t epoch, pass, bind, ubo, ubd, tex, samp, h, um, im, atlas, av, sparse_epoch; uint32_t pool, binst, dofs[96]; int ncb, sparse_snapshot; uint8_t ci[MEMO_CB], cpos[MEMO_CB]; VkDescriptorBufferInfo cd[MEMO_CB]; VkDescriptorSet set;
+typedef struct { vkshader_t *s; uint64_t snap, epoch, pass, bind, ubo, ubd, tex, samp, h, um, im, atlas, av, sparse_epoch; uint32_t pool, binst, dofs[96]; int ncb, sparse_snapshot; uint8_t ci[MEMO_CB], cpos[MEMO_CB]; VkDescriptorBufferInfo cd[MEMO_CB]; VkDescriptorSet set;
     // Only filled in verify mode. Preserve the previous set's actual writes so a hash mismatch identifies the binding, not just the shader.
     uint16_t nw, ni; memo_write_t dw[MEMO_WRITES]; VkDescriptorImageInfo di[MEMO_IMAGES];
 } set_memo_t;
@@ -2422,9 +2446,10 @@ static int set_memo_ok(vkshader_t *s) {
         s->setmemo = ok && ncb <= MEMO_CB ? (atlas ? 3 : 1) : 2; }
     return s->setmemo != 2;
 }
+extern int g_ubo_snap; extern uint64_t g_snap_gen;
 static int set_memo_matches(int st, const vkshader_t *s) {
     const set_memo_t *m = &g_smemo[st];
-    return m->s == s && m->epoch == g_set_epoch && m->pass == g_cmd_gen && m->bind == g_bind_gen[st] && m->tex == g_tex_gen &&
+    return m->s == s && m->snap == (g_ubo_snap ? g_snap_gen : 0) && m->epoch == g_set_epoch && m->pass == g_cmd_gen && m->bind == g_bind_gen[st] && m->tex == g_tex_gen &&
            m->samp == __atomic_load_n(&g_samp_gen, __ATOMIC_ACQUIRE) && m->pool == vk_pool_gen() &&
            m->binst == g_draw_binst && (s->setmemo != 3 || m->av == vk_atlas_version()) &&
            (!g_lazy_sparse || !m->sparse_snapshot || m->sparse_epoch == vk_sparse_cpu_epoch());
@@ -3112,17 +3137,17 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, vk_texel
             if (g_tracing) VKLOG("  buffer descriptor: stage %d binding %u kind %u reg %d guest %#llx size %llu", st, b->binding, b->kind, b->reg,
                                  (unsigned long long)a, (unsigned long long)n);
             if (p) { buf = sparse ? vk_pool_sparse_buffer(p) : vk_pool_buffer(p); off = a - p->lo; if (!n || off + n > p->hi - p->lo) n = p->hi - p->lo - off;
-                if (st != 5) rw_note(1, st, b->reg, a, n);
                 // bound from the 256-byte boundary below it, the boundary the translator offsets every access from (shader_vk.py SB_ALIGN; a multiple of any device's minimum alignment)
                 const VkDeviceSize al = SB_ALIGN; if (V.props.limits.minStorageBufferOffsetAlignment > al) VKRED_ONCE(41, "storage buffer alignment %llu above %llu", (unsigned long long)V.props.limits.minStorageBufferOffsetAlignment, (unsigned long long)al);
                 if (b->kind == RK_SBUF_PUSH && n + off % al > V.props.limits.maxStorageBufferRange)
                     n = V.props.limits.maxStorageBufferRange - off % al;
                 bi[nw] = (VkDescriptorBufferInfo){buf, off - off % al, n + off % al};
-                if (st != 5 && !(b->flags & 4)) { int vk_mem_snap(uint64_t a, uint64_t n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off); VkBuffer sb; VkDeviceSize so;   // DM_VK_UBO_SNAP: read-only in a graphics stage
-                    if (vk_mem_snap(a - off % al, n + off % al, al, &sb, &so)) bi[nw] = (VkDescriptorBufferInfo){sb, so, n + off % al}; }
+                if (b->flags & 64 || (st != 5 && !(b->flags & 4) && !g_snap_proven)) { int vk_mem_snap(uint64_t a, uint64_t n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off); VkBuffer sb; VkDeviceSize so;   // DM_VK_UBO_SNAP: read-only in a graphics stage
+                    if (vk_mem_snap(a - off % al, n + off % al, al, &sb, &so)) bi[nw] = (VkDescriptorBufferInfo){sb, so, n + off % al}; else if (st != 5) rw_note(1, st, b->reg, a, n); }   // (64: the set's own proof that the program never stores there)
+                else if (st != 5) rw_note(1, st, b->reg, a, n);
                 if (st == 5 && (g_mesh_trace_writers || g_mesh_trace_binding_key) && b->kind != RK_UBO_PTR)
                     mesh_trace_binding(s, b, a, n, buf, off);
-                if ((st == 5 || (b->flags&4)) && b->kind != RK_UBO_PTR) { void vk_gpu_wrote(uint64_t a, uint64_t n); vk_gpu_wrote(a, n); }   // include graphics stages whose reflection declares storage writes
+                if (((st == 5 && !(b->flags & 64)) || (b->flags&4)) && b->kind != RK_UBO_PTR) { void vk_gpu_wrote(uint64_t a, uint64_t n); vk_gpu_wrote(a, n); }   // include graphics stages whose reflection declares storage writes
             } else bi[nw] = (VkDescriptorBufferInfo){vk_zero_buffer(), 0, 65536};
             break; }
         case RK_TEX: case RK_TEX_UBO: case RK_TEX_C2A: case RK_TEX_EXPR: {
@@ -3262,9 +3287,9 @@ static VkDescriptorSet stage_set(int st, vkshader_t *s, uint32_t *dofs, vk_texel
             if (bindings_bad) set_memo_describe(st, s, m, w, nw, dp, nd, vd, dofs, 1);
             if (offsets_bad) set_memo_offsets(st, s, m, w, nw, dp, nd, vd, dofs, 1);
         } }
-    if (memo && !g_feedback_used) { set_memo_t *m = &g_smemo[st];   // feedback descriptors belong to one draw
+    if (memo && !g_feedback_used && !g_fb_draw_read) { set_memo_t *m = &g_smemo[st];   // feedback descriptors belong to one draw
         m->pass = g_cmd_gen;
-        m->s = s; m->epoch = g_set_epoch; m->bind = g_bind_gen[st]; m->ubo = g_ubo_gen[st]; m->ubd = g_ubd_gen; m->tex = gtex; m->samp = gsamp; m->pool = gpool; m->binst = g_draw_binst; m->av = gav;
+        m->s = s; m->snap = g_ubo_snap ? g_snap_gen : 0; m->epoch = g_set_epoch; m->bind = g_bind_gen[st]; m->ubo = g_ubo_gen[st]; m->ubd = g_ubd_gen; m->tex = gtex; m->samp = gsamp; m->pool = gpool; m->binst = g_draw_binst; m->av = gav;
         m->sparse_snapshot = g_desc_sparse_snapshot;
         m->sparse_epoch = g_desc_sparse_epoch;
         m->h = h; m->um = g_num_um; m->im = g_num_im;m->atlas=g_num_atlas; m->set = set; memcpy(m->dofs, dofs, sizeof *dofs * (size_t)s->ndyn); m->ncb = ncb; memcpy(m->ci, mci, (size_t)ncb); memcpy(m->cd, mcd, sizeof *mcd * (size_t)ncb);
@@ -3688,6 +3713,9 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
     uint64_t t1d = tick();
     g_feedback_used = 0;
     g_feedback_mode = k.raster_discard ? FEEDBACK_NONE : FEEDBACK_RASTER;
+    g_fb_draw_writes = g_fb_draw_read = 0;
+    if (!k.raster_discard && draw_sh[1]) for (uint32_t i = 0; i < k.ncol; i++) if (k.wmask[i] && (draw_sh[1]->out_locs >> i & 1)) g_fb_draw_writes |= 1u << i;
+    if (S.pass_open && (g_fb_read & g_fb_draw_writes)) vk_end_pass();   // an earlier draw of the pass read what this one changes: it must not see it in another tile
     for (int st = 0; st < stage_count; st++) if (draw_sh[st] && !(st == 1 && k.raster_discard)) {
         sets[draw_sh[st]->set] = stage_set(gst[st], draw_sh[st], dofs[draw_sh[st]->set], NULL, NULL);
         if (st < 3) { k.um[st] = g_num_um; k.im[st] = g_num_im; k.atlas[st] = g_num_atlas; }
@@ -3700,6 +3728,7 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
         if (!begin_pass() || !pass_commit()) { g_vkst.skip_rt++; return 0; }
         cb = vk_cmd();
     }
+    g_fb_wrote |= g_fb_draw_writes; g_fb_read |= g_fb_draw_read;
     if(g_mesh_recipe_only){pipeline_recipe_record(&k,0);return 0;}
     if(shader_recipe_only(&k))return 0;
     uint64_t tdesc = tick() - t1d; g_vkst.ns_desc += tdesc;
@@ -3765,7 +3794,9 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
             if (buf && sparse_vertices[b].range < S.vbuf[b].size) size = sparse_vertices[b].range;
         }
         else if (!vk_buf_at(S.vbuf[b].address, 1, &buf, &off)) { vk_occ_unknown();buf = vk_zero_buffer(); off = 0; VKRED_ONCE(51, "vertex buffer outside the memory pools"); }
-        if (b < 16) rw_note(2, 0, (int)b, S.vbuf[b].address, S.vbuf[b].size);
+        else if (b < 16 && g_ubo_snap && S.vbuf[b].size <= (64 << 10)) { int vk_mem_snap(uint64_t a, uint64_t n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off); VkBuffer vb; VkDeviceSize vo;
+            if (vk_mem_snap(S.vbuf[b].address, S.vbuf[b].size, 16, &vb, &vo)) { buf = vb; off = vo; size = S.vbuf[b].size; } }
+        if (b < 16 && !size) rw_note(2, 0, (int)b, S.vbuf[b].address, S.vbuf[b].size);
         if (g_var_now == 5) { buf = vk_zero_buffer(); off = size = 0; }
         if (!(dbg_draw() & 2) && b < 17) {
             int fresh = bc_fresh();
@@ -4019,7 +4050,7 @@ static void draw_mesh_indirect(const p_draw_mesh_indirect *d,const uint8_t *op) 
         vk_occ_unknown();VKRED_ONCE(104, "indirect mesh arguments outside an aligned buffer"); return;
     }
     uint64_t start=stats?tick():0;
-    const char *cpu=getenv("DM_VK_MESH_INDIRECT_CPU");
+    const char *cpu=VK_LIVE_ENV("DM_VK_MESH_INDIRECT_CPU");
     if(!(cpu&&atoi(cpu)) && draw_mesh_indirect_gpu(op,d->args,source,from)){
         if(stats){stats->gpu=1;stats->draw_ns=tick()-start;mesh_indirect_add(stats);}return;
     }
@@ -4822,7 +4853,7 @@ static void copy_b2t(const p_copy_b2t *c, int to_texture) {
         vk_tex_wrote(im, c->tex, 3, d); }
     else { vkCmdCopyImageToBuffer(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, b, 1, &r);
         if (staged) { vk_img_barrier_all(cb); VkBufferCopy back = {r.bufferOffset, go, span}; vkCmdCopyBuffer(cb, b, gb, 1, &back); }
-        void vk_gpu_wrote(uint64_t a, uint64_t n); vkpool_t *p = vk_pool_of(c->src, 1); vk_gpu_wrote(c->src, p ? p->hi - c->src : 1); }   // (to the pool's end: the copy's extent in memory is not worked out here)
+        void vk_gpu_wrote(uint64_t a, uint64_t n); vk_gpu_wrote(c->src, copy_span(r.imageExtent.width, r.imageExtent.height, (uint32_t)depth, rowlen, imgh, bw, bh, tb)); }   // (what the copy covers: to the pool's end, the bindings behind it got no copies of their own)
     vk_img_barrier_all(cb);
 }
 #include "depth_stencil_scale_comp.spv.h"
@@ -4919,7 +4950,7 @@ static void copy_t2t(const p_copy_t2t *c) {
             extern int nvn_tex_mirror_t2t(const tex_t *,unsigned,unsigned,const NVNcopyRegion *,const tex_t *,unsigned,unsigned,const NVNcopyRegion *);
             unsigned sl=c->has_sv && c->sv.set_levels?c->sv.base_level:0,dl=c->has_dv && c->dv.set_levels?c->dv.base_level:0;
             unsigned ss=c->has_sv && c->sv.set_layers?c->sv.min_layer:0,ds=c->has_dv && c->dv.set_layers?c->dv.min_layer:0;
-            if(!nvn_tex_mirror_t2t(c->src,sl,ss,&c->sr,c->dst,dl,ds,&c->dr)){mtl_tex_cpu_written(c->dst);__atomic_add_fetch(&g_tex_gen,1,__ATOMIC_RELEASE);return;}
+            if(!nvn_tex_mirror_t2t(c->src,sl,ss,&c->sr,c->dst,dl,ds,&c->dr)){g_exec_serial++;mtl_tex_cpu_written(c->dst);__atomic_add_fetch(&g_tex_gen,1,__ATOMIC_RELEASE);return;}
         }
         die("[RED] compressed sparse copy needs ordered storage transfer: source serial=%llu format=%#x %ux%ux%u GPU-owned=%d destination serial=%llu format=%#x %ux%ux%u flags=%#x",(unsigned long long)c->src->serial,c->src->d.format,c->src->d.width,c->src->d.height,c->src->d.depth,mtl_tex_gpu_owned(c->src->serial),(unsigned long long)c->dst->serial,c->dst->d.format,c->dst->d.width,c->dst->d.height,c->dst->d.depth,c->flags);
     }
@@ -5321,6 +5352,7 @@ static void prof_tick(void) {
         cnt[b] = 0; }
     VKLOG("%s", line);
 }
+uint64_t g_exec_serial;
 void mtl_exec(const uint8_t *p) {   // timed at the top level only (OP_CALL nests)
     static int depth; uint64_t t0 = depth ? 0 : tnow(); depth++; if (depth == 1) { mesh_batch_stream_begin(); prof_tick(); }
     exec_ops(p);
@@ -5460,19 +5492,19 @@ static void exec_ops(const uint8_t *p) {
         case OP_TRACE_MESH_INDIRECT: if (!g_rc_skip) {vk_occ_unknown();trace_mesh_indirect((const p_trace_mesh_indirect *)a);}break;
         case OP_DRAW_MESH_INDIRECT: if (!g_rc_skip) { g_material_indirect_args=((const p_draw_mesh_indirect *)a)->args;draw_mesh_indirect((const p_draw_mesh_indirect *)a,p);g_material_indirect_args=0;pixel_history(1,"mesh-indirect",0); } break;
         case OP_DRAW_TEX: if(!g_rc_skip)vk_occ_unknown();draw_tex((const p_draw_tex *)a);break;
-        case OP_DISPATCH: dispatch((const p_dispatch *)a); break;
-        case OP_BARRIER:   // the pass ends at every barrier that orders work: kept across XC3's fragment- and primitive-order barriers (0x1 0x2 0x4) its characters drew torn in some frames
+        case OP_DISPATCH: g_fb_epoch++; dispatch((const p_dispatch *)a); break;
+        case OP_BARRIER: g_fb_epoch++;   // the pass ends at every barrier that orders work: kept across XC3's fragment- and primitive-order barriers (0x1 0x2 0x4) its characters drew torn in some frames
             if (g_x_listpasses) VKLOG("    barrier %#x", *(const int32_t *)a);
             if (!g_shbar_ends && barrier_keeps_pass(*(const int32_t *)a, S.pass_open, g_draw_wrote)) break;
             vk_end_pass(); vk_img_barrier_all(vk_cmd()); g_draw_wrote = 0; break;
         case OP_SET_TEX_POOL: case OP_SET_SAMP_POOL: {const dpool_t *pool=((const p_set_pool*)a)->pool;extern int nvn_dpool_base(const void*,int);
             if(h.op==OP_SET_TEX_POOL){S.tex_pool=pool;S.tex_base=pool?nvn_dpool_base(pool,1):0;}else{S.samp_pool=pool;S.samp_base=pool?nvn_dpool_base(pool,0):0;}break;}
         case OP_COPY_STRIDE: { const p_copy_stride *c = (const p_copy_stride *)a; if (c->image) S.image_stride = c->stride; else S.row_stride = c->stride; break; }
-        case OP_COPY_B2T: copy_b2t((const p_copy_b2t *)a, 1); break;
+        case OP_COPY_B2T: g_fb_epoch++; copy_b2t((const p_copy_b2t *)a, 1); break;
         case OP_COPY_T2B: copy_b2t((const p_copy_b2t *)a, 0); break;
-        case OP_COPY_T2T: copy_t2t((const p_copy_t2t *)a); break;
-        case OP_DLSS: dlss((const p_dlss *)a); break;
-        case OP_CLEAR_TEX: clear_tex((const p_clear_tex *)a); break;
+        case OP_COPY_T2T: g_fb_epoch++; copy_t2t((const p_copy_t2t *)a); break;
+        case OP_DLSS: g_fb_epoch++; dlss((const p_dlss *)a); break;
+        case OP_CLEAR_TEX: g_fb_epoch++; clear_tex((const p_clear_tex *)a); break;
         case OP_RENDER_COND: render_cond((const p_render_cond *)a); break;   // recorded only with the profile key render_cond (hle_nvn.c)
         case OP_TF_BIND: { const p_tf_bind *b = (const p_tf_bind *)a; if (b->index >= 0 && b->index < 4) g_tf[b->index] = *b; break; }
         case OP_TF_STATE: if (!V.has_xfb) VKRED_ONCE(80, "transform feedback: the device has none, its draws write nothing"); tf_state((const p_tf_state *)a); break;
