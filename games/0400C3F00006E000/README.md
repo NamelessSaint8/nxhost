@@ -10,6 +10,29 @@ memory use, frame-time stalls and broader rendering validation remain open.
   `Lib/agl/agl_resource.Nin_Ounce_NVN2.release.sarc` (BAHS packs, 3,924 of them), the effect set (`Effect/static.…esetb.byml.zs`, 1,017 compute
   programs) and the UI layouts.
 
+## Playable speed on the Y700 (2026-12-29)
+
+A race in the pack went from 15-17 to 25-30 pictures a second on the Legion Y700, at 1664x936 with FSR 1. Game speed (`DM_CTL` step counter `main+0x37c8438` against the wall clock) was
+94-100 % on Peach Beach and 86-95 % on the road race to the Great ? Block Ruins, with one stretch of that road at 70-73 % while new scenery loads. Other courses and modes were not raced.
+
+What it took, in the order of its effect:
+
+1. **The overlap** (`DM_NVN_SYNC_LAG=1`): the game waits for each picture's GPU work before it sends the next, so 17-20 ms of replay and about 25 ms of GPU work added up. It needs copies of
+   what the game rewrites (`DM_VK_UBO_SNAP=2`, `DM_VK_B2T_SNAP=1`, `DM_VK_BIG_SNAP=1`) and `DM_VK_INFLIGHT=12`.
+2. **A leaner shader set**: the atlas lookup without integer division and with one read per level (1,908 to 882 MB), and the read-only marks `DM_VK_UBO_SNAP=2` relies on.
+3. **Real speed** (`patches.py`): the game counted its steps from its computing time and ran in slow motion (52-74 %).
+4. **Fewer pauses**: a fast digest for atlas tiles, an atlas that grows only when it has to, `DM_VK_IMAGE_BUDGET_MB=3072` and `DM_VK_PCACHE_DEFER=1`.
+
+**Not in the repository yet:** the leaner set with its marks, the FSR step in place of the game's last bilinear sample, and the changed settings archive (3D limit 1440). They were made on top of
+the November set outside the repository. `android.tsv` therefore leaves the overlap off: without the marks it draws single wrong pictures.
+
+Measured and not worth building: depth or colour that never leaves the GPU's on-chip memory (0 +- 2 ms of 45), 2x2 shading everywhere (3 +- 2 ms), Mesa's Turnip driver (same GPU time, more
+pauses). **Open:**
+
+- An object is wrong for a single picture now and then (a tree on Peach Beach, distant mountains), also with every switch above off.
+- The GPU hangs for about 0.3 s and recovers (`[RED] the chip stood still`), 0-3 times in a Peach Beach race, with this engine and with the builds before it; seen once with the overlap off. Cause unknown.
+- Peach Beach can use more than the 16 tables `DM_VK_BIG_SNAP` copies; the others are read in place (a `[RED]` line says so once). No wrong picture was traced to it.
+
 ## Merged-branch test app (2026-12-21)
 
 A debuggable test app, `org.nx2a.mariokartworld.test`, built from `feat/android-switch2-perf` (cb496424 plus the two host fixes below, f441d821), reached a VS race on the Y700 with the November rewritten modules and the 2026-12-14 shader bundle, on a copy of `reference-save`.

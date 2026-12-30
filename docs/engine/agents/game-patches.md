@@ -21,7 +21,7 @@ A patch's binding is what its correctness is anchored to, from the loosest. A pa
 
 ## Gaps
 
-Every patch bound tighter than it could be: the open gaps, then the blocked, kept and unreviewed ones; in each, those reaching the most games first (the games whose profiles register the builds it touches), then those farthest from their goal. 2 patches have no reviewed goal yet.
+Every patch bound tighter than it could be: the open gaps, then the blocked, kept and unreviewed ones; in each, those reaching the most games first (the games whose profiles register the builds it touches), then those farthest from their goal. 3 patches have no reviewed goal yet.
 
 | Now → goal | Patch | Purpose | Status | Evidence | Games | Where | Why |
 |---|---|---|---|---|---|---|---|
@@ -78,6 +78,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `build` → `game` | frame step | frame rate | blocked: frame-step stubs have no function-matched form yet | judgement | 1 | [Valkyria Chronicles 4](../../../games/01005C600AC68000/README.md) | the game's own fixed step |
 | `build` → `game` | frame step floor 2 → 1 vsync, and its frame step | frame rate | blocked: frame-step stubs have no function-matched form yet | judgement | 1 | [Paper Mario: The Thousand-Year Door](../../../games/0100ECD018EBE000/README.md) | the game's own clock floor and step |
 | `build` → unreviewed | 60 FPS gameplay timing and triple buffering | frame rate | unreviewed | judgement | 2 | [METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version](../../../games/0100A4301AA0C001/README.md); [METAL GEAR SOLID 3: Snake Eater - Master Collection Version](../../../games/010047F01AA10001/README.md) | The two offsets and original byte sequences were verified for this exact main NSO build. |
+| `build` → unreviewed | Steps per picture from the picture's own time | frame rate | unreviewed | judgement | 1 | [Mario Kart World](../../../games/0400C3F00006E000/README.md) | the instruction sits in the game's own frame loop; no other build of the game has been looked at |
 | `build` → unreviewed | Use the host 60 FPS target for the game timer and dynamic resolution | frame rate | unreviewed | judgement | 1 | [INAZUMA ELEVEN: Victory Road](../../../games/0100B36008F90000/README.md) | the two instruction sites were verified in the 5.0.0 main |
 
 ## Summary
@@ -101,6 +102,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [Luigi's Mansion 3](#luigis-mansion-3) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Mario + Rabbids Kingdom Battle](#mario--rabbids-kingdom-battle) | 6 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Mario + Rabbids® Sparks of Hope](#mario--rabbids-sparks-of-hope) | 7 | 0 | 0 | 0 | 0 | `build` → `game` ×2 |
+| [Mario Kart World](#mario-kart-world) | 1 | 0 | 0 | 0 | 0 | `build` → unreviewed |
 | [Mario Tennis Aces](#mario-tennis-aces) | 1 | 0 | 0 | 0 | 0 | `build` |
 | [METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version](#metal-gear-solid-2-sons-of-liberty---master-collection-version) | 2 | 0 | 0 | 0 | 0 | `build` → unreviewed |
 | [METAL GEAR SOLID 3: Snake Eater - Master Collection Version](#metal-gear-solid-3-snake-eater---master-collection-version) | 2 | 0 | 0 | 0 | 0 | `build` → unreviewed |
@@ -453,6 +455,15 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
   - cut `+0x16430c`: Snowdrop allocator: override the large range-size field to 2 GB (str x1,[x19,#0xa8]); AllocateAddressRegion wrapper never reads x2
   - cut `+0x164338`: Snowdrop large allocator: maximum 64 KB page count 65536 -> 32768, matching its 2 GB range (mov w5,#0x8000)
   - cut `+0x94354`: Unused 272-byte slot pool: 4,194,304 -> 65,536 slots, 1.06 GB -> 17 MB of address space (mov w1,#0x10000)
+
+### Mario Kart World
+
+[Mario Kart World](../../../games/0400C3F00006E000/README.md), `0400C3F00006E000`, [patches.py](../../../games/0400C3F00006E000/patches.py).
+
+- **`build` → unreviewed**, frame rate, unreviewed, judgement: Steps per picture from the picture's own time. The instruction sits in the game's own frame loop; no other build of the game has been looked at
+
+- **1.8.0 `main`** `d00e4f39…` ([patches.py:6](../../../games/0400C3F00006E000/patches.py#L6))
+  - cut `+0x69cc78`: steps per picture: ldr x9,[x19,#0x128] (computing time) → ldr x9,[x19,#0xe8] (the picture's time)
 
 ### Mario Tennis Aces
 
