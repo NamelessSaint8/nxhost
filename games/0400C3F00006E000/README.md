@@ -30,7 +30,8 @@ Measured and not worth building: depth or colour that never leaves the GPU's on-
 pauses). **Open:**
 
 - An object is wrong for a single picture now and then (a tree on Peach Beach, distant mountains), also with every switch above off.
-- The GPU hangs for about 0.3 s and recovers (`[RED] the chip stood still`), 0-3 times in a Peach Beach race, with this engine and with the builds before it; seen once with the overlap off. Cause unknown.
+- The GPU hangs for about 0.3 s and recovers (`[RED] the chip stood still`), 0-3 times in a race, mostly on Peach Beach, with this engine and with the builds
+  before it. Qualcomm's driver did it only with the overlap on: 19 times in 190 minutes, never in 157 minutes without. Not proven: the GPU reads something the game is already rewriting.
 - Peach Beach can use more than the 16 tables `DM_VK_BIG_SNAP` copies; the others are read in place (a `[RED]` line says so once). No wrong picture was traced to it.
 
 ## Merged-branch test app (2026-12-21)
