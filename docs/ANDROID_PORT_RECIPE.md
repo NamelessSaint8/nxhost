@@ -14,7 +14,7 @@ The [recipe catalog](../games/android_recipes.tsv) records the selected update, 
 
 Recipe builds use their own Android work directory and ignore supplemental shaders and cheat files from earlier development builds. For clean verification, start with a folder containing only the packages. Record the source revision, APK and data-pack result, and the furthest verified checkpoint on the reference device. For a benchmark also record the save or route, settings, and cache state. A successful build establishes that the artifacts can be regenerated. Verify boot, rendering and gameplay separately on the device.
 
-The catalog has 52 recipes for Switch 1 games. The Games tab offers a recipe only when the checkout also has the profile of its game. The [Metal Gear Solid 4 recipe](../games/0100D0B01C4F4002/README.md#build-on-android) uses the current reader to recover the startup shader from the registered executable. The Xenoblade Chronicles 3 recipe uses the newer 2.2.1 first-field result in its [Android profile](../games/010074F013262000/android.tsv). The 2.2.0 results included a separate shader-capture session.
+The catalog has 53 recipes for Switch 1 games. The Games tab offers a recipe only when the checkout also has the profile of its game. The [Metal Gear Solid 4 recipe](../games/0100D0B01C4F4002/README.md#build-on-android) uses the current reader to recover the startup shader from the registered executable. The Xenoblade Chronicles 3 recipe uses the newer 2.2.1 first-field result in its [Android profile](../games/010074F013262000/android.tsv). The 2.2.0 results included a separate shader-capture session.
 
 ### Clean recipe checks
 

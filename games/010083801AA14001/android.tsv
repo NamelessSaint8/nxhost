@@ -1,0 +1,7 @@
+# Metal Gear & Metal Gear 2: Solid Snake 1.1.1, program 1. The collection launcher passes the game, region and language.
+# This profile starts Metal Gear; README.md has the one word to change for Metal Gear 2.
+status	wip
+tested	1.1.1 opening areas of both games on Lenovo Legion Y700 TB323FU
+package	org.nx2a.t010083801aa14001
+orientation	landscape
+env	DM_LAUNCH_PARAMETER=-mgst mg1 -region eu -lan en -selfregion EU -launcherpath 0

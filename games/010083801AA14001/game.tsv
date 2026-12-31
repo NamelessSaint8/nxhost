@@ -1,0 +1,37 @@
+# Version-pinned profile verified on Android. See README.md for the build recipe.
+
+# ---- Identity ----
+title_id	010083801AA14001
+program_id	010083801AA14001
+
+# ---- App ----
+name	Metal Gear & Metal Gear 2: Solid Snake
+ipa	MetalGearMetalGear2SolidSnake.ipa
+app_category	public.app-category.games
+
+# ---- Versions ----
+build	v131072	1.1.1	main=6dfc1fdcc7a16a8cdf02d5cae6182528	subsdk0=c781dd63daf0ddcdb9975da50a198f93	sdk=2aef2cffb104ee7c9e212fd2f4c731e9
+package	v131072
+shader_versions	v131072
+
+# ---- Files ----
+# not loaded, main takes nothing from them the host does not supply: subsdk1 (GLSLC)
+modules	main subsdk0 sdk
+romfs_marker	us/bgm_2/mg2_bgm35_opening1.sdt
+zip_store	.raw:.sdt:.sdx:.metallib
+
+# ---- Memory ----
+# the NPDM declares 16 MB of system resource (virtual address memory) and main sets a heap: a 5 GB block with a large alias region; the heap check sizes the heap region from the heap the game asks for
+mem_reserve	0x140000000
+mem_stack	0x10000000
+app_pool	0xCD500000
+# the NPDM declares 16 MB of system resource
+sys_resource	0x1000000
+
+# ---- Shader split ----
+shader_groups	/textures/=textures /assets/=assets /us/=us /fr/=fr /jp/=jp /EngineSupport/=enginesupport /gr/=gr /it/=it /sp/=sp /Misc/=misc /.nro/=nro /.nrr/=nrr
+shader_note	Metal Gear & Metal Gear 2: Solid Snake shaders
+
+# ---- Heap layout measured on Android ----
+# the game asked for a 2.45 GB heap: a 2.500 GB heap region
+mem_alias	0x80000000
