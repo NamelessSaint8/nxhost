@@ -292,11 +292,20 @@ NVN(nvnMemoryPoolInitialize, NVNboolean, NVNmemoryPool *p, const NVNmemoryPoolBu
 }
 static void fl_add(const uint8_t *a, uint64_t n); static void fl_drop(const uint8_t *a, uint64_t n);   // flushed ranges, see nvn_flushed
 static void sparse_forget_physical(const pool_t *pool);
+static void held_timestamps(const pool_t *p) {   // the reports DM_NVN_SYNC_LAG keeps back reach the game now: all of them, or those in a pool about to go
+#ifdef DM_ANDROID
+    void mtl_held_timestamps_in(uint64_t a, uint64_t n); if (!p) mtl_held_timestamps_in(0, ~0ull); else if (p->mem) mtl_held_timestamps_in((uint64_t)(uintptr_t)p->mem, p->size);
+#else
+    (void)p;
+#endif
+}
 // Under asynchronous replay the submissions queued before it are replayed first: they may still read the pool (Unicorn Overlord's skipped scenes freed theirs
 // right after submitting, and the replay then found its index buffers outside every pool and the command memory overwritten: a black screen, the sound going on)
 NVN(nvnMemoryPoolFinalize, void, NVNmemoryPool *p) { nvn_drain();
     sparse_forget_physical((const pool_t *)p);
-    mtl_alias_drop_pool(p); ((pool_t *)p)->magic = 0;
+    // Under the replay lock like the steps below: the images it drops join the open submission's release list. Without it a loading thread added to a list the replay thread
+    // was emptying (Mario Kart World: a crash in img_sub_free 25 s after the start, an image memory record released twice)
+    replay_lock(); held_timestamps((const pool_t *)p); mtl_alias_drop_pool(p); replay_unlock(); ((pool_t *)p)->magic = 0;
     if (((pool_t *)p)->flags & 0x200 && ((pool_t *)p)->vp) vpool_release((pool_t *)p);
     if (((pool_t *)p)->mem && !(((pool_t *)p)->flags & 0x200)) {   // A virtual pool's storage is borrowed from a physical pool; do not unregister it
  nvn_dirty_remove_range(((pool_t *)p)->mem); replay_lock(); mtl_pool_del(((pool_t *)p)->mem); replay_unlock(); fl_drop(((pool_t *)p)->mem, ((pool_t *)p)->size); } }
@@ -803,7 +812,7 @@ NVN(nvnSyncInitialize, NVNboolean, NVNsync *s, NVNdevice *d) { (void)d; *(sync_t
 NVN(nvnSyncFinalize, void, NVNsync *s) { ((sync_t *)s)->magic = 0; }
 NVN(nvnSyncSetDebugLabel, void, NVNsync *s, const char *l) { (void)s; (void)l; }
 // Fence = "all commands previously submitted to the queue have completed": record the fence value of the most recent submit
-static uint64_t nvn_fence_now(void); static int nvn_fence_wait(uint64_t f, uint64_t timeout_ns);
+static uint64_t nvn_fence_now(void); static int nvn_fence_wait(uint64_t f, uint64_t timeout_ns), sync_wait_lag(uint64_t f, uint64_t timeout_ns);
 static uint64_t g_frame;
 // DM_NVN_SEQ=N (live, a DM_CTL env line): the next N frames' submissions, fences, acquires, sync waits and presents in order, with thread and time
 // (how Xenoblade Chronicles 3's render thread was found waiting in SyncWait on the acquire sync for its whole frame's GPU work)
@@ -824,7 +833,7 @@ NVN(nvnSyncWait, NVNsyncWaitResult, const NVNsync *s, uint64_t timeout) {
     const sync_t *o = (const sync_t *)s;
     if (!o->fenced) { SEQ("syncwait %p unfenced", (void *)s); return NVN_SYNC_WAIT_RESULT_TIMEOUT_EXPIRED; }
     if (nvn_fence_wait(o->fence, 0)) { SEQ("syncwait %p kind %u fence %llu already", (void *)s, o->fenced, (unsigned long long)o->fence); return NVN_SYNC_WAIT_RESULT_ALREADY_SIGNALED; }
-    uint64_t t0 = now_ns(); int r = nvn_fence_wait(o->fence, timeout);
+    uint64_t t0 = now_ns(); int r = sync_wait_lag(o->fence, timeout);
     uint64_t waited = now_ns() - t0;
     atomic_fetch_add_explicit(&g_sync_ns, waited, memory_order_relaxed);
     SEQ("syncwait %p kind %u fence %llu timeout %llu waited %.2f ms -> %d", (void *)s, o->fenced, (unsigned long long)o->fence, (unsigned long long)timeout, waited / 1e6, r);
@@ -876,7 +885,7 @@ NVN(nvnQueueGetError, NVNqueueGetErrorResult, NVNqueue *q, NVNqueueErrorInfo *in
     (void)q; if (info) memset(info, 0, sizeof *info); return NVN_QUEUE_GET_ERROR_RESULT_GPU_NO_ERROR;
 }
 NVN(nvnQueueFlush, void, NVNqueue *q) { (void)q; }
-NVN(nvnQueueFinish, void, NVNqueue *q) { (void)q; uint64_t t0 = now_ns(); nvn_drain(); mtl_finish(); SEQ("finish %.2f ms", (now_ns() - t0) / 1e6); }
+NVN(nvnQueueFinish, void, NVNqueue *q) { (void)q; uint64_t t0 = now_ns(); nvn_drain(); mtl_finish(); held_timestamps(NULL); SEQ("finish %.2f ms", (now_ns() - t0) / 1e6); }
 
 // ---------- Command buffer: record into the game's command memory, perform CPU-visible side effects at submit ----------
 #define CB(c) ((cmd_t *)(c))
@@ -1471,9 +1480,30 @@ static int nvn_fence_wait(uint64_t f, uint64_t timeout_ns) {
         if (g_tl_n == 300) { LOG("[timeline] per frame: game gap %.1f ms, queue delay %.1f, replay %.1f, GPU tail %.1f; %.1f jobs", g_tl_sum[0] / 3e8, g_tl_sum[1] / 3e8, g_tl_sum[2] / 3e8, g_tl_sum[3] / 3e8, g_tl_jobs / 300.0); memset(g_tl_sum, 0, sizeof g_tl_sum); g_tl_n = 0; g_tl_jobs = 0; } }
     return r;
 }
+#ifdef DM_ANDROID
+// DM_NVN_SYNC_LAG=1 (live): a game that waits for each picture's GPU work before it submits the next one never lets the CPU's replay and the GPU overlap (Mario Kart
+// World: 18-20 ms of replay, then 25 ms of GPU). Its once-a-picture wait then returns when the picture is replayed and the GPU has finished the picture BEFORE it. The game may then
+// write memory the GPU still reads: safe only for a game that keeps one more set of per-picture buffers, or with those buffers copied (DM_VK_UBO_SNAP=2, DM_VK_B2T_SNAP, DM_VK_BIG_SNAP)
+static int sync_wait_lag(uint64_t f, uint64_t timeout_ns) {
+    static _Thread_local uint64_t last; static _Thread_local int run; uint64_t fr = g_frame; run = fr - last <= 8 ? run + (fr != last) : 0; last = fr;   // (with the overlap on two presents can fall between two waits)
+    const char *e = getenv("DM_NVN_SYNC_LAG");
+    void mtl_hold_timestamps(int on, uint64_t upto); static _Thread_local int on;
+    if (!e || atoi(e) <= 0 || !(f & ASYNC_FENCE) || run < 30) { if (on) { on = 0; mtl_hold_timestamps(0, ~0ull); } return nvn_fence_wait(f, timeout_ns); }
+    uint64_t id = f & ~ASYNC_FENCE; if (job_wait(id, timeout_ns) < 0) return 0;
+    static _Thread_local uint64_t asked, before;   // the fence this thread's waits ask for now, and the one they asked for a picture earlier
+    pthread_mutex_lock(&g_job_mu); uint64_t real = g_job_done - id < JOB_RING ? g_job_fence[id % JOB_RING] : mtl_last_fence(); pthread_mutex_unlock(&g_job_mu);
+    if (real != asked) { before = asked; asked = real; }
+    static _Thread_local int said; if (!said++) LOG("[nvn] sync lag: a once-a-picture wait returns one picture early (fence %llu for %llu, thread run %d)", (unsigned long long)before, (unsigned long long)real, run);
+    int ok = mtl_wait(before, timeout_ns); on = 1; mtl_hold_timestamps(1, before);
+    return ok;
+}
+#else
+static int sync_wait_lag(uint64_t f, uint64_t timeout_ns) { return nvn_fence_wait(f, timeout_ns); }
+#endif
 static void nvn_drain(void) { if (nvn_async()) job_wait(g_job_enq, ~0ull); }   // every job queued so far replayed
-static void replay_lock(void) { if (nvn_async()) pthread_mutex_lock(&g_sub_mu); }
-static void replay_unlock(void) { if (nvn_async()) pthread_mutex_unlock(&g_sub_mu); }
+// (without DM_NVN_ASYNC too: the game thread that submits then holds g_sub_mu for its replay, and a loading thread's pool is as much in its way)
+static void replay_lock(void) { dm_host_mutex_lock(&g_sub_mu); }
+static void replay_unlock(void) { pthread_mutex_unlock(&g_sub_mu); }
 // Under asynchronous replay the game may record into its command memory again before the replay thread reaches what it submitted (Unicorn Overlord's skipped
 // scenes: the replay read overwritten records, "unknown record op", and drew nothing while the sound went on). So each submitted handle is copied whole when it
 // is submitted: JUMPs followed, CALLs inlined, and the pointers a record keeps to its own texture snapshots (tex_snap) moved with it. out NULL: only the size

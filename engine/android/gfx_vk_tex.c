@@ -261,7 +261,15 @@ static nvn_hmap g_sparse_cpu = {.klen = sizeof(sparse_cpu_key)};
 static pthread_mutex_t g_sparse_cpu_mu=PTHREAD_MUTEX_INITIALIZER;
 static uint64_t g_sparse_cpu_revision;
 extern uint64_t g_tex_gen;
-uint64_t vk_sparse_cpu_epoch(void) { return nvn_sparse_gen() + nvn_dirty_now(); }
+// The dirty clock as the submission being replayed found it, or as the last GPU write into tracked pages left it. The CPU writes some page of some pool all the
+// time, so checks against nvn_dirty_now() walked every sparse texture's pages again at each descriptor (Mario Kart World: a fifth of the replay thread); what the
+// CPU writes while a submission runs is a race on the console too, and the next one sees it
+uint64_t vk_dirty_now(void) {
+    static _Thread_local uint64_t serial = ~0ull, gpu, now; uint64_t g = nvn_dirty_gpu_count();
+    if (serial != g_exec_serial || gpu != g) { serial = g_exec_serial; gpu = g; now = nvn_dirty_now(); }
+    return now;
+}
+uint64_t vk_sparse_cpu_epoch(void) { return nvn_sparse_gen() + vk_dirty_now(); }
 static int sparse_cpu_update(sparse_cpu_state *s,uint64_t gen,uint64_t stamp) {
     int changed=0;const void *pool=(const void *)(uintptr_t)s->key.storage.pool;
     if(!s->revision || gen!=s->seen_gen || stamp!=s->seen_stamp) {
@@ -286,7 +294,7 @@ static int sparse_cpu_update(sparse_cpu_state *s,uint64_t gen,uint64_t stamp) {
     return changed;
 }
 void vk_sparse_cpu_poll(void) {
-    uint64_t gen=nvn_sparse_gen(),stamp=nvn_dirty_now();int changed=0;
+    uint64_t gen=nvn_sparse_gen(),stamp=vk_dirty_now();int changed=0;
     static _Thread_local uint64_t seen_gen, seen_stamp;
     if (gen == seen_gen && stamp == seen_stamp) return;
     pthread_mutex_lock(&g_sparse_cpu_mu);
@@ -316,7 +324,7 @@ static void sparse_cpu_current(const tex_t *t, akey *key) {
         state->bytes = t->L.size;
         nvn_hm_put(&g_sparse_cpu, &lookup, state);
     }
-    uint64_t gen = nvn_sparse_gen(), stamp = nvn_dirty_now();
+    uint64_t gen = nvn_sparse_gen(), stamp = vk_dirty_now();
     if (sparse_cpu_update(state, gen, stamp))
         __atomic_add_fetch(&g_tex_gen, 1, __ATOMIC_RELEASE);
     key->revision = state->revision;
@@ -1199,14 +1207,14 @@ VkImageView vk_tbuf_rows_view(const tex_t *t, const view_t *v, vkimg_t **img_out
 
 VkImageView vk_tex_view(const tex_t *t, const view_t *vw, int dim, int arrayed, int purpose, vkimg_t **img_out) {
     int as_attachment=purpose==1 || purpose==3,storage=purpose==2;
-    if(t && t->pool && nvn_sparse_pool(t->pool) && getenv("DM_NVN_SPARSE_TRACE"))
+    if(t && t->pool && nvn_sparse_pool(t->pool) && VK_LIVE_ENV("DM_NVN_SPARSE_TRACE"))
         VKLOG("sparse view ser=%llu format=%#x attachment=%d dim=%d arrayed=%d CPU-readable=%d view-layers=%u+%u set=%d view-levels=%u+%u set=%d",(unsigned long long)t->serial,t->d.format,as_attachment,dim,arrayed,nvn_sparse_cpu_readable(t->pool,(uint64_t)(uintptr_t)t->mem,t->L.size),vw?vw->min_layer:0,vw?vw->nlayers:0,vw?vw->set_layers:0,vw?vw->base_level:0,vw?vw->nlevels:0,vw?vw->set_levels:0);
     vkimg_t *im = resolve_texture(t, purpose == 0, purpose==3); if (img_out) *img_out = im;
     if (purpose == 3) purpose = 1;
     if (!im) return VK_NULL_HANDLE;
     if (storage && !(im->usage & VK_IMAGE_USAGE_STORAGE_BIT)) die("[RED] [vk] storage view of image without storage usage (format %d, nvn flags %#x)", im->fmt, t->d.flags);
     if (!purpose) {   // DM_VK_TEXPAINT=map: magenta BC7, green BC1, blue 4-byte uncompressed, yellow 1-2 byte
-        const char *pt = getenv("DM_VK_TEXPAINT");
+        const char *pt = VK_LIVE_ENV("DM_VK_TEXPAINT");
         if (pt && !strcasecmp(pt, "map")) {
             const vkfmt_t *pf = vk_fmt(t->d.format); int c = -1;
             if (pf && pf->compressed) c = pf->bpb >= 16 ? 0 : 1; else if (pf) c = pf->bpb >= 4 ? 2 : 3;

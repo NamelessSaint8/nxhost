@@ -6,8 +6,8 @@
 #include "nvn_dirty.h"
 #include "nvn_hmap.h"
 #include "../gfx/tex/nvn_deswizzle.h"
-#include <CommonCrypto/CommonDigest.h>
 #include <string.h>
+#include <time.h>
 
 #define VA_GRID 8u
 #define VA_HEADER 96u
@@ -136,6 +136,19 @@ static va_context *context(const tex_t *t) {
     for(uint32_t mip=0;mip<t->d.levels;mip++){uint32_t w=t->d.width>>mip,h=t->d.height>>mip;if(!w)w=1;if(!h)h=1;uint64_t entries=(uint64_t)((w+c->tw-1)/c->tw)*((h+c->th-1)/c->th)*t->L.layers;if(entries>UINT32_MAX-c->count)die("[RED] [vk] atlas table too large");c->count+=(uint32_t)entries;}
     c->next=g_context;g_context=c;return c;
 }
+// A tile's 256-bit content key: four lanes of 64x64 multiplies. It was a SHA-256 in software, 0.153 of the 0.158 ms a 64 KB tile took (this one: 0.0025), all on the
+// replay thread: one draw of a Mario Kart World race stood 700-830 ms while its texture's tiles were packed again (4 pauses in 72 s).
+static void tile_digest_block(uint64_t h[4],const uint8_t *p) {
+    static const uint64_t K[4]={0x9E3779B97F4A7C15ull,0xC2B2AE3D27D4EB4Full,0x165667B19E3779F9ull,0xD6E8FEB86659FD93ull};uint64_t w[8];memcpy(w,p,64);
+    for(int i=0;i<4;i++){__uint128_t m=(__uint128_t)(h[i]^w[2*i]^K[i])*(w[2*i+1]^K[(i+1)&3]|1);h[i]=(h[i]<<23|h[i]>>41)+w[2*i+1]+((uint64_t)m^(uint64_t)(m>>64));}
+}
+static void tile_digest(const uint8_t *p,size_t n,uint8_t out[32]) {
+    uint64_t h[4]={0x9E3779B97F4A7C15ull^n,0xC2B2AE3D27D4EB4Full,0x165667B19E3779F9ull,0xD6E8FEB86659FD93ull};
+    for(;n>=64;p+=64,n-=64)tile_digest_block(h,p);
+    if(n){uint8_t rest[64]={0};memcpy(rest,p,n);tile_digest_block(h,rest);}
+    for(int r=0;r<3;r++)for(int i=0;i<4;i++){__uint128_t m=(__uint128_t)(h[i]^0x9E3779B97F4A7C15ull)*(h[(i+1)&3]|1);h[i]+=(uint64_t)m^(uint64_t)(m>>64)^h[(i+2)&3];}
+    memcpy(out,h,32);
+}
 static uint32_t cell_get(va_context *c,const va_key *key,int *fresh) {
     void *found=nvn_hm_get(&c->by_content,key);if(found){*fresh=0;g_reused++;return (uint32_t)(uintptr_t)found-1;}
     uint64_t done=vk_fence_done();uint32_t id=0;
@@ -143,7 +156,9 @@ static uint32_t cell_get(va_context *c,const va_key *key,int *fresh) {
     if(id==c->slots){if(c->slots==c->capacity){c->capacity=c->capacity?c->capacity*2:64;c->cell=realloc(c->cell,c->capacity*sizeof*c->cell);memset(c->cell+c->slots,0,(c->capacity-c->slots)*sizeof*c->cell);}c->slots++;}
     va_cell *cell=&c->cell[id];if(cell->valid)nvn_hm_del(&c->by_content,&cell->key);cell->key=*key;cell->valid=1;cell->fence=0;cell->refs=0;nvn_hm_put(&c->by_content,key,(void*)(uintptr_t)(id+1));*fresh=1;return id;
 }
+static uint64_t atlas_ns(void){struct timespec t;clock_gettime(CLOCK_MONOTONIC,&t);return (uint64_t)t.tv_sec*1000000000ull+(uint64_t)t.tv_nsec;}
 static void plan_build(va_context *c,const tex_t *t,const vkfmt_t *f) {
+    uint64_t begun=atlas_ns(),uploaded=g_uploaded;int first=!c->table;uint32_t old_layers=c->layers;
     uint64_t gen=nvn_sparse_gen(),stamp=nvn_dirty_now();
     nvn_sparse_protect(t->pool,(uint64_t)(uintptr_t)t->mem,t->L.size);
     uint32_t *table=malloc((size_t)c->count*4);for(uint32_t i=0;i<c->count;i++)table[i]=VA_MISSING;memset(table,0,VA_HEADER*4);
@@ -178,7 +193,9 @@ static void plan_build(va_context *c,const tex_t *t,const vkfmt_t *f) {
     plan_release(c);uint64_t done=vk_fence_done();uint32_t available=0;
     for(uint32_t i=0;i<c->slots;i++)if(!c->cell[i].refs && c->cell[i].fence<=done)available++;
     uint32_t extra=mapped>available?mapped-available:0;
-    if(c->slots+extra)cache_size(c,c->slots+extra,f);
+    // An update grows the image only when a fresh tile lies past its end (below). Sized for every changed tile, it went from 41 to 62 layers for 1,344 tiles that were
+    // all known ones and back at the next update, a whole image copied and waited for each time (Mario Kart World, 76-115 ms on the replay thread)
+    if(!c->layers && c->slots+extra)cache_size(c,c->slots+extra,f);
     uint8_t *source=malloc(65536),*linear=malloc(65536);uint64_t previous=UINT64_MAX;
     for(uint32_t mip=0;mip<t->d.levels;mip++){
         uint32_t w=table[32+4*mip],h=table[33+4*mip],nx=table[34+4*mip],ny=(h+c->th-1)/c->th;uint32_t start=table[35+4*mip];
@@ -193,8 +210,9 @@ static void plan_build(va_context *c,const tex_t *t,const vkfmt_t *f) {
             unsigned sh,sd;nvn_tex_level_tiles(&t->d,mip,&sh,&sd);nvn_texdesc local=t->d;local.target=NVN_TEXTURE_TARGET_2D;local.flags=0;local.width=cw;local.height=ch;local.depth=local.levels=1;local.pkg_block_h=(int)sh+1;
             uint64_t so=mip<c->tail?0:nvn_tex_level_offset(&t->d,mip)-nvn_tex_level_offset(&t->d,c->tail);
             if(nvn_deswizzle(&local,0,0,source+so,linear,pitch))die("[RED] [vk] atlas native deswizzle failed");
-            va_key key={.w=cw,.h=ch};CC_SHA256(linear,(CC_LONG)bytes,key.digest);int fresh;uint32_t id=cell_get(c,&key,&fresh);c->cell[id].refs++;table[index]=id;
-            if(fresh){if(g_stage_used+bytes>VA_STAGE || g_ncopy==256)upload_flush(c);transfer_init();memcpy(g_stage_map+g_stage_used,linear,bytes);
+            va_key key={.w=cw,.h=ch};tile_digest(linear,bytes,key.digest);int fresh;uint32_t id=cell_get(c,&key,&fresh);c->cell[id].refs++;table[index]=id;
+            if(fresh){if(id/(VA_GRID*VA_GRID)>=c->layers)cache_size(c,(id/(VA_GRID*VA_GRID)+1+c->layers/16)*VA_GRID*VA_GRID,f);
+                if(g_stage_used+bytes>VA_STAGE || g_ncopy==256)upload_flush(c);transfer_init();memcpy(g_stage_map+g_stage_used,linear,bytes);
                 // A small logical mip occupies complete compressed blocks in
                 // an interior cache cell; the copy extent must cover those blocks.
                 uint32_t upload_w=(cw+f->bw-1)/f->bw*f->bw,upload_h=(ch+f->bh-1)/f->bh*f->bh;
@@ -204,6 +222,8 @@ static void plan_build(va_context *c,const tex_t *t,const vkfmt_t *f) {
     upload_flush(c);free(source);free(linear);c->table=table;c->gen=gen;c->stamp=stamp;c->revision++;__atomic_add_fetch(&g_atlas_gen,1,__ATOMIC_RELEASE);
     c->mapped_entries=mapped_entries;c->mapped_native_pages=mapped_pages;c->total_native_pages=total_pages;
     if(!c->used_fence && c->slots)cache_size(c,c->slots,f);   // startup deduplication can release the conservative allocation immediately
+    uint64_t spent=atlas_ns()-begun;if(spent>20000000ull)VKLOG("atlas: %ux%ux%u of format %#x %s in %.0f ms: %u tiles read, %.1f MB uploaded, layers %u -> %u",t->d.width,t->d.height,t->L.layers,t->d.format,first?"built":"updated",
+        spent/1e6,mapped,(g_uploaded-uploaded)/1048576.0,old_layers,c->layers);
 }
 static VkComponentSwizzle channel(uint32_t x){return x==0?VK_COMPONENT_SWIZZLE_ZERO:x==1?VK_COMPONENT_SWIZZLE_ONE:(VkComponentSwizzle)(VK_COMPONENT_SWIZZLE_R+x-2);}
 static VkComponentMapping view_swizzle(const tex_t *t,const view_t *v,const vkfmt_t *f) {
@@ -235,10 +255,13 @@ int vk_atlas_descriptor(const tex_t *t,const view_t *view,VkSampler sampler,VkDe
         && !vk_tex_gpu_content(t)))return 0;
     pthread_mutex_lock(&g_atlas_mu);collect();
     samp_par sp;if(!vk_samp_parameters(sampler,&sp))die("[RED] [vk] atlas sampler parameters unavailable");
-    if(sp.minf>5 || sp.cmp_mode || sp.reduction || (sp.aniso>1 && directional) || sp.lod_bias!=0 || (sp.ws>1 && sp.ws!=NVN_WRAP_MODE_CLAMP_TO_EDGE) || (sp.wt>1 && sp.wt!=NVN_WRAP_MODE_CLAMP_TO_EDGE) || (view && view->set_format && (!vk_fmt(view->format) || vk_fmt(view->format)->vk!=f->vk)) || (view && view->set_target && view->target!=NVN_TEXTURE_TARGET_2D_ARRAY && view->target!=NVN_TEXTURE_TARGET_2D)){
+    if(sp.minf>5 || sp.cmp_mode || sp.reduction || (sp.aniso>1 && directional && !compressed) || sp.lod_bias!=0 || (sp.ws>1 && sp.ws!=NVN_WRAP_MODE_CLAMP_TO_EDGE) || (sp.wt>1 && sp.wt!=NVN_WRAP_MODE_CLAMP_TO_EDGE) || (view && view->set_format && (!vk_fmt(view->format) || vk_fmt(view->format)->vk!=f->vk)) || (view && view->set_target && view->target!=NVN_TEXTURE_TARGET_2D_ARRAY && view->target!=NVN_TEXTURE_TARGET_2D)){
         if(!compressed){pthread_mutex_unlock(&g_atlas_mu);return 0;}
         die("[RED] [vk] atlas sampler/view mode is not implemented (filter %u/%u wrap %u/%u bias %g aniso %g compare %u reduction %u)",sp.minf,sp.magf,sp.ws,sp.wt,sp.lod_bias,sp.aniso,sp.cmp_mode,sp.reduction);}
-    va_context *c=context(t);uint64_t epoch=mtl_last_fence()+1,gen=nvn_sparse_gen(),stamp=nvn_dirty_now();int cached=check_cache_enabled();
+    // Explicit gradients take the major axis' mip (atlas_glsl.py TAG_grad): softer at a glancing angle than the game's anisotropy. Mario Kart World's Peach Beach race
+    // asks for 2x with such a shader in some races only, and stopped here.
+    if(sp.aniso>1 && directional){static int said;if(!said){said=1;VKLOG("[RED] [vk] atlas: gradients with anisotropy %g are filtered isotropically",sp.aniso);}}
+    va_context *c=context(t);uint64_t epoch=mtl_last_fence()+1,gen=nvn_sparse_gen(),stamp=vk_dirty_now();int cached=check_cache_enabled();
     // Live switches, read once per submission instead of per descriptor (under g_atlas_mu); this also keeps the sampler and data[15] consistent within it.
     static uint64_t env_epoch;static int native_on,residency_big;if(env_epoch!=epoch){const char *e=getenv("DM_VK_ATLAS_NATIVE_FILTER");native_on=e && atoi(e);e=getenv("DM_VK_ATLAS_RESIDENCY");residency_big=e && !strcmp(e,"big");env_epoch=epoch;}
     // Finalizing physical storage drains replay but does not bump the mapping

@@ -1138,7 +1138,9 @@ int vk_cmd_parts_left(void) { vksub_t *s = cur(); return MAIN_CBS - (s->nmain_us
 uint64_t g_up_gen;   // upload command buffers begun (gfx_vk_tex.c lin_copy: once per upload buffer)
 VkCommandBuffer vk_upload_cmd(void) {
     vksub_t *s = cur();
-    if (!s->up_used) { VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}; VKCHK(vkBeginCommandBuffer(s->up, &bi)); s->up_used = 1; g_up_gen++; }
+    if (!s->up_used) { VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}; VKCHK(vkBeginCommandBuffer(s->up, &bi)); s->up_used = 1; g_up_gen++;
+        // after the draws of earlier submissions: an upload rewrites a texture they may still sample when two pictures are in flight (DM_NVN_SYNC_LAG)
+        vk_img_barrier_all(s->up); }
     return s->up;
 }
 static scratch_blk *scratch_take(VkDeviceSize n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off, enum scratch_kind kind) {
@@ -1473,7 +1475,7 @@ int vk_compact_dirty_pools(int at_present) {
 int g_x_present_serial; static uint64_t g_ps_fence; static pid_t g_ps_tid; static volatile int g_ps_busy;
 void vk_present_serial_mark(void) { g_ps_busy = 0; if (g_x_present_serial) { g_ps_tid = gettid(); if (g_x_present_serial & 1) g_ps_fence = g_fence; } }
 void mtl_sub_begin(void) {
-    vk_init();
+    vk_init(); g_exec_serial++;
     if (g_ps_tid == gettid()) { uint64_t f = g_ps_fence; g_ps_fence = 0; g_ps_busy = g_x_present_serial & 4; wait_fence(f); }
     uint64_t hitch = g_submit_hitch_ns ? vk_monotonic_ns() : 0;
     pthread_mutex_lock(&g_sub_lock);
@@ -1769,7 +1771,7 @@ static void infl_prune(void) {
     for (int i = 0; i < g_ninfl; i++) if (g_infl[i].fence > done) g_infl[o++] = g_infl[i];
     g_ninfl = o;
 }
-static void sub_gpu_wrote(uint64_t a, uint64_t n);
+static void sub_gpu_wrote(uint64_t a, uint64_t n), big_wrote(uint64_t a, uint64_t n); extern uint64_t g_snap_gen;
 void vk_ubd_land(VkCommandBuffer cb) {   // outside a render pass
     if (!g_nubd) return;
     infl_prune();
@@ -1787,40 +1789,45 @@ void vk_ubd_land(VkCommandBuffer cb) {   // outside a render pass
 int vk_ubd_overlaps(uint64_t a, uint64_t n) { for (int i = 0; i < g_nubd; i++) if (g_ubd[i].lo < a + n && a < g_ubd[i].hi) return 1; return 0; }
 // GPU writes to pool memory (buffer copies and fills, texture → buffer copies, storage buffers of dispatches) whose submission may not have completed:
 // until it has, a CPU read of that memory (vk_ubd_read: a shadow, a handle in a uniform buffer) may see the bytes from before them or after them
-typedef struct { uint64_t lo, hi, fence; } gpuw_t; enum { GW_MAX = 1024 };
-static gpuw_t g_gw[GW_MAX]; static int g_ngw; static uint64_t g_gw_overflow_fence; uint64_t g_ubd_racy;
+uint64_t g_ubd_racy;
 uint64_t g_vk_sparse_write_epoch;
 static void sub_gpu_wrote(uint64_t a, uint64_t n) {   // into the open submission's list (pools_copy_back)
-    if (g_cur < 0 || !n) return;
+    g_snap_gen++; big_wrote(a, n); if (g_cur < 0 || !n) return;
     vksub_t *s = &g_slot[g_cur]; uint64_t lo = a, hi = a + n, bd = ~0ull; int best = -1;
     for (int k = 0; k < s->ngw; k++) { uint64_t d = lo > s->gw[k].hi ? lo - s->gw[k].hi : s->gw[k].lo > hi ? s->gw[k].lo - hi : 0; if (d < bd) { bd = d; best = k; } }
     if (best >= 0 && (bd <= 65536 || s->ngw == GW_SUB)) { if (lo < s->gw[best].lo) s->gw[best].lo = lo; if (hi > s->gw[best].hi) s->gw[best].hi = hi; }
     else { s->gw[s->ngw].lo = lo; s->gw[s->ngw].hi = hi; s->ngw++; }
 }
 #include "gfx_vk_gmem.inc"
+uint64_t g_snap_gen;   // GPU writes recorded so far: a copy vk_ubd_shadow or vk_mem_snap made before one is not what a later draw reads
+// The ranges each submission writes, in order and merged: one list per submission in flight and one for the submission being recorded. It was one list of 1,024 for all. With two of
+// Mario Kart World's pictures in flight (DM_NVN_SYNC_LAG) a crowded scene had more, every range then counted as pending, no binding got its copy (vk_ubd_shadow, vk_mem_snap), and
+// the GPU read what the game had written for the next picture: HUD icons in each other's places, black drivers
+typedef struct { uint64_t lo, hi; } gw_range;
+static struct { uint64_t fence; gw_range *r; int n, cap; } g_gws[MAX_SUBMISSION_SLOTS + 1];
+static int gws_first(const gw_range *r, int n, uint64_t a) { int lo = 0, hi = n; while (lo < hi) { int mid = (lo + hi) / 2; if (r[mid].hi < a) lo = mid + 1; else hi = mid; } return lo; }   // the first range that ends at or after a
+static int gws_hit(int k, uint64_t a, uint64_t n) { const gw_range *r = g_gws[k].r; int c = g_gws[k].n, i = gws_first(r, c, a + 1); return i < c && r[i].lo < a + n; }
+static int gws_add(uint64_t f, uint64_t a, uint64_t n) {   // 0: the submission's ranges cover it already
+    typeof(&g_gws[0]) s = &g_gws[f % (MAX_SUBMISSION_SLOTS + 1)]; if (s->fence != f) { s->fence = f; s->n = 0; }   // (that list's submission is done: its slot has been taken again)
+    uint64_t lo = a, hi = a + n; int i = gws_first(s->r, s->n, lo), j = i;
+    if (i < s->n && s->r[i].lo <= lo && hi <= s->r[i].hi) return 0;
+    while (j < s->n && s->r[j].lo <= hi) { if (s->r[j].lo < lo) lo = s->r[j].lo; if (s->r[j].hi > hi) hi = s->r[j].hi; j++; }
+    if (j == i && s->n == s->cap) { s->cap = s->cap ? 2 * s->cap : 256; if (!(s->r = realloc(s->r, sizeof *s->r * (size_t)s->cap))) die("[RED] pending GPU write list allocation failed"); }
+    memmove(s->r + i + 1, s->r + j, sizeof *s->r * (size_t)(s->n - j)); s->r[i] = (gw_range){lo, hi}; s->n += 1 - (j - i); return 1;
+}
 void vk_gpu_wrote(uint64_t a, uint64_t n) {
-    g_vk_sparse_write_epoch++;
-    uint64_t f = g_fence + 1;
-    for (int i = g_ngw - 1; i >= 0 && g_gw[i].fence == f; i--) if (g_gw[i].lo <= a && a + n <= g_gw[i].hi) return;
-    if (g_ngw == GW_MAX) { uint64_t done = vk_fence_done(); int o = 0; for (int i = 0; i < g_ngw; i++) if (g_gw[i].fence > done) g_gw[o++] = g_gw[i]; g_ngw = o; }
-    if (g_ngw == GW_MAX) { if(g_gw[0].fence>g_gw_overflow_fence)g_gw_overflow_fence=g_gw[0].fence;memmove(g_gw, g_gw + 1, sizeof *g_gw * (GW_MAX - 1)); g_ngw--; }
-    g_gw[g_ngw++] = (gpuw_t){a, a + n, f};
-    sub_gpu_wrote(a, n);
+    g_vk_sparse_write_epoch++; g_snap_gen++; big_wrote(a, n);
+    if (n && gws_add(g_fence + 1, a, n)) sub_gpu_wrote(a, n);
 }
 int vk_sub_gpu_wrote_any(uint64_t a, uint64_t n) {   // DM_VK_X_RACEWATCH=2: did the open submission's own GPU work (copies, fills, deferred uniform updates, dispatches) write at or near this range
     if (g_cur < 0) return 0;
     const vksub_t *s = &g_slot[g_cur]; for (int k = 0; k < s->ngw; k++) if (s->gw[k].lo < a + n && a < s->gw[k].hi) return 1;
     return 0;
 }
-int vk_gpu_wrote_open(uint64_t a, uint64_t n) {
-    for (int i = g_ngw - 1; i >= 0 && g_gw[i].fence == g_fence + 1; i--) if (g_gw[i].lo < a + n && a < g_gw[i].hi) return 1;
-    return 0;
-}
+int vk_gpu_wrote_open(uint64_t a, uint64_t n) { int k = (int)((g_fence + 1) % (MAX_SUBMISSION_SLOTS + 1)); return n && g_gws[k].fence == g_fence + 1 && gws_hit(k, a, n); }
 int vk_gpu_pending(uint64_t a, uint64_t n) {
-    if (!g_ngw && !g_gw_overflow_fence) return 0;
-    uint64_t done = vk_fence_done();
-    if(g_gw_overflow_fence>done)return 1; // forgotten pending ranges cannot make a host read appear safe
-    for (int i = g_ngw - 1; i >= 0; i--) if (g_gw[i].fence > done && g_gw[i].lo < a + n && a < g_gw[i].hi) return 1;
+    uint64_t done = vk_fence_done(); if (!n) return 0;
+    for (int k = 0; k <= MAX_SUBMISSION_SLOTS; k++) if (g_gws[k].fence > done && gws_hit(k, a, n)) return 1;
     return 0;
 }
 // Memory the GPU uses in place (zero-copy, not a copied shadow), readable by the CPU, under no other pool or GPU alias, and with no GPU write to it
@@ -1832,11 +1839,15 @@ static int pool_cpu_exact(const vkpool_t *p, uint64_t a, uint64_t n, int sparse)
     ok = p->zero_copy && !p->shadow && (p->flags & 7) != NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS &&
       !(p->flags & (NVN_MEMORY_POOL_FLAGS_VIRTUAL | (sparse ? 0 : NVN_MEMORY_POOL_FLAGS_PHYSICAL)))
       && !__atomic_load_n(&p->linear_gpu_aliases, __ATOMIC_ACQUIRE) && a >= p->lo && end >= a && end <= p->hi;
-    // (no other pool over any of this one: then none over the range. Kept per pool until pools change: OoT has about 4,600 chunks, and DM_VK_UBO_SNAP asks per binding)
-    static _Thread_local struct { const vkpool_t *p; uint32_t gen; int alone; } one[256]; unsigned k = (unsigned)((uintptr_t)p >> 6) % 256; uint32_t gen = __atomic_load_n(&g_pool_gen, __ATOMIC_ACQUIRE);
-    if (ok && (one[k].p != p || one[k].gen != gen)) { int alone = 1; for (int i = 0; alone && i < g_npool && g_pool[i]->lo < p->hi; i++) if (g_pool[i] != p && p->lo < g_pool[i]->hi) alone = 0;
-        one[k].p = p; one[k].gen = gen; one[k].alone = alone; }
-    if (ok && !one[k].alone) for (int i = 0; ok && i < g_npool && g_pool[i]->lo < end; i++) if (g_pool[i] != p && a < g_pool[i]->hi) ok = 0;
+    // (no other pool over the range. top[i]: the highest end among pools 0..i, which start in order, so the pools near the range are enough. DM_VK_UBO_SNAP asks per
+    // binding, and Mario Kart World adds pools all the time: an answer kept per pool was worked out again over thousands of pools, 11% of the replay thread)
+    static _Thread_local struct { uint64_t *top; int cap; uint32_t gen; } t; uint32_t gen = __atomic_load_n(&g_pool_gen, __ATOMIC_ACQUIRE);
+    if (ok) {
+        if (!t.top || t.gen != gen) { if (t.cap < g_npool) { t.cap = g_npool * 2; free(t.top); t.top = malloc(sizeof *t.top * (size_t)t.cap); if (!t.top) die("[RED] pool index allocation failed"); }
+            uint64_t m = 0; for (int i = 0; i < g_npool; i++) { if (g_pool[i]->hi > m) m = g_pool[i]->hi; t.top[i] = m; } t.gen = gen; }
+        int lo = 0, hi = g_npool; while (lo < hi) { int mid = (lo + hi) / 2; if (g_pool[mid]->lo < end) lo = mid + 1; else hi = mid; }
+        for (int i = lo - 1; ok && i >= 0 && t.top[i] > a; i--) if (g_pool[i] != p && a < g_pool[i]->hi) ok = 0;
+    }
     pthread_rwlock_unlock(&g_pool_mu);
     return ok && !vk_gpu_pending(a, n);
 }
@@ -1870,33 +1881,56 @@ int g_ubo_snap;
 int vk_ubd_shadow(uint64_t a, uint64_t n, VkBuffer *buf, VkDeviceSize *off, int unaligned) {
     int upd = g_nubd && vk_ubd_overlaps(a, n);
     if (!upd && !g_ubo_snap && !unaligned) return 0;
-    enum { NC = 1024 }; static struct { uint64_t a, n, gen, sub; VkBuffer b; VkDeviceSize o; } c[NC];   // (sub: scratch lives for one submission, and the generation moves with updates alone)
+    const uint64_t snap = g_ubo_snap ? g_snap_gen : 0;
+    enum { NC = 1024 }; static struct { uint64_t a, n, gen, sub, snap; VkBuffer b; VkDeviceSize o; } c[NC];   // (sub: scratch lives for one submission, and the generation moves with updates alone)
     unsigned k = (unsigned)((a ^ n * 0x9E3779B97F4A7C15ull) >> 6) % NC;
-    extern int g_x_noshc; if (c[k].a == a && c[k].n == n && c[k].gen == g_ubd_gen && c[k].sub == g_fence && !g_x_noshc) { *buf = c[k].b; *off = c[k].o; return 1; }
+    extern int g_x_noshc; if (c[k].a == a && c[k].n == n && c[k].gen == g_ubd_gen && c[k].sub == g_fence && c[k].snap == snap && !g_x_noshc) { *buf = c[k].b; *off = c[k].o; return 1; }
     if (!upd) { const vkpool_t *p = vk_pool_of(a, n); if (!p || !vk_pool_cpu_exact(p, a, n)) return 0; }   // memory the GPU wrote or will write: read on the GPU, as before
     uint8_t *d = vk_scratch(n, V.props.limits.minUniformBufferOffsetAlignment, buf, off); vk_ubd_read(a, n, d); g_ubd_bytes += n;
-    c[k].a = a; c[k].n = n; c[k].gen = g_ubd_gen; c[k].sub = g_fence; c[k].b = *buf; c[k].o = *off; g_ubd_shadows++;
+    c[k].a = a; c[k].n = n; c[k].gen = g_ubd_gen; c[k].sub = g_fence; c[k].snap = snap; c[k].b = *buf; c[k].o = *off; g_ubd_shadows++;
     return 1;
 }
 // DM_VK_UBO_SNAP=1 for memory a graphics stage only reads through a storage buffer (gfx_vk_exec.c RK_SBUF): the same copy, made when the draw is replayed
 // (Ocarina of Time's instanced foliage reads its instances there, stage 0 registers 0, 10, 11). Up to SNAP_MAX bytes; 0: bind the pool as before
+#include "gfx_vk_bigsnap.inc"
 int vk_mem_snap(uint64_t a, uint64_t n, VkDeviceSize align, VkBuffer *buf, VkDeviceSize *off) {
-    enum { NC = 1024, SNAP_MAX = 256 << 10 }; static struct { uint64_t a, n, sub; VkBuffer b; VkDeviceSize o; } c[NC];
+    enum { NC = 1024, SNAP_MAX = 256 << 10 }; static struct { uint64_t a, n, sub, snap; VkBuffer b; VkDeviceSize o; } c[NC];
+    if (g_big_snap && n > SNAP_MAX) return big_snap(a, n, buf, off);
     if (!g_ubo_snap || !n || n > SNAP_MAX) return 0;
     unsigned k = (unsigned)((a ^ n * 0x9E3779B97F4A7C15ull) >> 8) % NC;
-    if (c[k].a == a && c[k].n == n && c[k].sub == g_fence) { *buf = c[k].b; *off = c[k].o; return 1; }
+    if (c[k].a == a && c[k].n == n && c[k].sub == g_fence && c[k].snap == g_snap_gen) { *buf = c[k].b; *off = c[k].o; return 1; }
     const vkpool_t *p = vk_pool_of(a, n); if (!p || !vk_pool_cpu_exact(p, a, n)) return 0;
     memcpy(vk_scratch(n, align, buf, off), (const void *)(uintptr_t)a, n); g_ubd_bytes += n;
-    c[k].a = a; c[k].n = n; c[k].sub = g_fence; c[k].b = *buf; c[k].o = *off;
+    c[k].a = a; c[k].n = n; c[k].sub = g_fence; c[k].snap = g_snap_gen; c[k].b = *buf; c[k].o = *off;
     return 1;
 }
 void mtl_sub_index(const uint64_t *h, int n) { (void)h; (void)n; }
-void mtl_exec_rest(const uint64_t *h, int n) { (void)h; (void)n; }
+void mtl_exec_rest(const uint64_t *h, int n) { (void)n; if (!h) g_exec_serial++; }
 
 // completion: a queue of committed submissions, each with its CPU-visible effects
 typedef struct cpend { uint64_t fence, frame, trace_begin_ns, trace_first_submit_ns, trace_last_submit_ns; post_op *ops; int n; int slot, rslot; VkQueryPool oq;uint32_t noq;int npass, pass_steps; pass_meta pmeta[PASSQ]; struct cpend *next; } cpend;
 static cpend *g_ch, *g_ct; static pthread_mutex_t g_cmu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_ccv = PTHREAD_COND_INITIALIZER;
 uint64_t guest_ns(void);
+// Under DM_NVN_SYNC_LAG a game reads a picture's timestamps while the GPU still works on it: a start from this picture with an end from an older one (Mario Kart World then took
+// the GPU for idle and raised its resolution ten times a second). Its lagged wait therefore hands them over itself, whole pictures at a time, before it returns
+static struct { uint64_t fence, addr, rec[2]; } g_held[512]; static int g_nheld; static _Atomic int g_hold_ts; static pthread_mutex_t g_held_mu = PTHREAD_MUTEX_INITIALIZER;
+void mtl_hold_timestamps(int on, uint64_t upto) {   // the reports up to fence `upto` reach the game's memory now; on: later ones are kept until the next call
+    pthread_mutex_lock(&g_held_mu); int k = 0;
+    for (int i = 0; i < g_nheld; i++) if (g_held[i].fence <= upto) memcpy((void *)(uintptr_t)g_held[i].addr, g_held[i].rec, 16); else g_held[k++] = g_held[i];
+    g_nheld = k; g_hold_ts = on; pthread_mutex_unlock(&g_held_mu);
+}
+void mtl_held_timestamps_in(uint64_t a, uint64_t n) {   // the reports kept for [a, a + n) reach it now: the game finishes its queue, or gives the memory back
+    pthread_mutex_lock(&g_held_mu); int k = 0;
+    for (int i = 0; i < g_nheld; i++) if (g_held[i].addr - a < n) memcpy((void *)(uintptr_t)g_held[i].addr, g_held[i].rec, 16); else g_held[k++] = g_held[i];
+    g_nheld = k; pthread_mutex_unlock(&g_held_mu);
+}
+static int hold_timestamp(uint64_t fence, uint64_t addr, const uint64_t rec[2]) {
+    if (!g_hold_ts) return 0;
+    if (g_nheld && (g_nheld == 512 || fence > g_held[0].fence + 64)) mtl_hold_timestamps(0, ~0ull);   // several pictures without a lagged wait: the thread that made them has stopped
+    pthread_mutex_lock(&g_held_mu); int held = g_hold_ts;
+    if (held) { g_held[g_nheld].fence = fence; g_held[g_nheld].addr = addr; memcpy(g_held[g_nheld++].rec, rec, 16); }
+    pthread_mutex_unlock(&g_held_mu); return held;
+}
 static uint64_t gpu_ticks(void) { uint64_t g = guest_ns(); if (!g) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); g = (uint64_t)t.tv_sec * 1000000000ull + (uint64_t)t.tv_nsec; } return nvn_timestamp_from_ns(g); }
 // GPU time per NVN frame (the sum of its submissions' timestamp spans), for the timing line's GPU column: the frame a submission belongs to is the one being replayed
 static uint64_t g_cur_frame, g_frame_gpu[64], g_frame_gpu_of[64];
@@ -1995,7 +2029,7 @@ static void *completion_main(void *a) {
                 (o->type==NVN_COUNTER_TYPE_SAMPLES_PASSED && o->occ && !o->occ->completed_bad);
             uint64_t rec[2]={o->type==NVN_COUNTER_TYPE_SAMPLES_PASSED?(known?o->occ->samples:(1u<<20)):0,ts};
             if(o->ticket)occ_publish(o,rec,known);
-            else memcpy((void *)(uintptr_t)o->addr,rec,sizeof rec);
+            else if(!((o->type==NVN_COUNTER_TYPE_TIMESTAMP || o->type==0x10) && hold_timestamp(c->fence,o->addr,rec)))memcpy((void *)(uintptr_t)o->addr,rec,sizeof rec);
             occ_release(o->occ);
         }
         free(oq);

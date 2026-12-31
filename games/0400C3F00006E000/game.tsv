@@ -1,11 +1,12 @@
-# Mario Kart World (Switch 2, loose dump of update 917504). Direct Mac host runs reach a rendered race; no packaged build or registered
-# version hashes. android.tsv is experimental; remaining colour, memory and performance issues are recorded in README.md.
+# Mario Kart World (Switch 2, loose dump of update 917504). Direct Mac host runs reach a rendered race; the port tool does not package it yet.
+# android.tsv is experimental; remaining colour, memory and performance issues are recorded in README.md.
 # Nintendo EPD's engine (Nin_Ounce: sead / agl / gsys, Phive), NVN2 (Ampere shaders); modules main + sdk + subsdk0 + subsdk1.
 # Shaders: Shader/*.Nin_Ounce_NVN2.bfsha.zs (BNSH), one .sarc.zs holding agl sharcb packs, and the effect set's esetb. See docs/SWITCH2.md.
 
 # ---- Identity ----
 title_id	0400C3F00006E000
 program_id	0400C3F00006E000
+build	v917504	1.8.0	main=d00e4f399e411d0613aa8d26b1c02fef	subsdk0=746302f49f095cfca3d2188423c2bd77	subsdk1=8dec9c0b1bed821364e77b10a07b9a28	sdk=7a68b13d88183767fb9c7babffe89f3d
 
 # ---- App ----
 name	Mario Kart World

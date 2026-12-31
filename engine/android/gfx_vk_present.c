@@ -452,6 +452,7 @@ static uint64_t ov_proc_kb(const char *path,const char *key) {
     FILE *f=fopen(path,"r");if(!f)return 0;char line[256];unsigned long long kb=0;size_t n=strlen(key);
     while(fgets(line,sizeof line,f))if(!strncmp(line,key,n)){sscanf(line+n,"%llu",&kb);break;}fclose(f);return kb;
 }
+extern uint32_t g_scene_size[2]; void vk_scene_frame(void);
 static void ov_fps(VkCommandBuffer cb, int64_t now) {
     static uint64_t n0;static int64_t t0,mem_time;static double fps=-1;static uint64_t rss,available;
     static int metrics=-1;static char model[PROP_VALUE_MAX],android[PROP_VALUE_MAX];
@@ -459,7 +460,7 @@ static void ov_fps(VkCommandBuffer cb, int64_t now) {
     uint64_t n=atomic_load(&g_fps_frames);
     if(!t0 || (now-t0>2000000000ll && n==n0)){t0=now;n0=n;fps=-1;}
     else if(now-t0>=500000000ll){fps=(double)(n-n0)*1e9/(double)(now-t0);t0=now;n0=n;}
-    char lines[9][96];unsigned count=1;
+    char lines[10][96];unsigned count=1;
     if(fps<0)snprintf(lines[0],sizeof lines[0],"-- FPS");else snprintf(lines[0],sizeof lines[0],"%.1f FPS",fps);
     if(metrics){
         if(now-mem_time>1000000000ll){rss=ov_proc_kb("/proc/self/status","VmRSS:");available=ov_proc_kb("/proc/meminfo","MemAvailable:");mem_time=now;}
@@ -468,10 +469,11 @@ static void ov_fps(VkCommandBuffer cb, int64_t now) {
         snprintf(lines[2],sizeof lines[2],"%s / VK %u.%u",V.props.deviceName,VK_API_VERSION_MAJOR(V.props.apiVersion),VK_API_VERSION_MINOR(V.props.apiVersion));
         snprintf(lines[3],sizeof lines[3],"PRESENT %ux%u",g_sext.width,g_sext.height);
         snprintf(lines[4],sizeof lines[4],"BUFFER %ux%u CROP %ux%u",g_source_size[0],g_source_size[1],g_source_size[2],g_source_size[3]);
-        if(fps>0)snprintf(lines[5],sizeof lines[5],"FRAME AVG %.2f MS",1000.0/fps);else snprintf(lines[5],sizeof lines[5],"FRAME AVG -- MS");
-        snprintf(lines[6],sizeof lines[6],"VK ALLOC %.2f GIB",live/1073741824.0);
-        snprintf(lines[7],sizeof lines[7],"CPU RSS %.2f GIB",rss/1048576.0);
-        snprintf(lines[8],sizeof lines[8],"SYS AVAIL %.2f GIB",available/1048576.0);count=9;
+        if(g_scene_size[0])snprintf(lines[5],sizeof lines[5],"SCENE %ux%u",g_scene_size[0],g_scene_size[1]);else snprintf(lines[5],sizeof lines[5],"SCENE --");   // what the 3D picture was drawn at, before the game's own scaling
+        if(fps>0)snprintf(lines[6],sizeof lines[6],"FRAME AVG %.2f MS",1000.0/fps);else snprintf(lines[6],sizeof lines[6],"FRAME AVG -- MS");
+        snprintf(lines[7],sizeof lines[7],"VK ALLOC %.2f GIB",live/1073741824.0);
+        snprintf(lines[8],sizeof lines[8],"CPU RSS %.2f GIB",rss/1048576.0);
+        snprintf(lines[9],sizeof lines[9],"SYS AVAIL %.2f GIB",available/1048576.0);count=10;
     }
     float k=(float)g_sext.width/g_ov.w*(metrics?0.48f:1.0f),cw=ov_fps_cell()*k,ch=g_ov.gh*k,m=g_sext.height*0.02f,pad=ch*0.2f;
     size_t longest=0;for(unsigned i=0;i<count;i++)if(strlen(lines[i])>longest)longest=strlen(lines[i]);
@@ -759,6 +761,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     VkClearColorValue black = {{0, 0, 0, 1}}; VkImageSubresourceRange rg = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(cb, g_simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1, &rg);
     int cx = crop ? crop[0] : 0, cy = crop ? crop[1] : 0, cw = crop && crop[2] ? crop[2] : (int)im->w, ch = crop && crop[3] ? crop[3] : (int)im->h;
+    vk_scene_frame();
     g_source_size[0] = im->w; g_source_size[1] = im->h; g_source_size[2] = (uint32_t)cw; g_source_size[3] = (uint32_t)ch;
     double s = fmin((double)g_sext.width / cw, (double)g_sext.height / ch); int dw = (int)(cw * s), dh = (int)(ch * s), dx = ((int)g_sext.width - dw) / 2, dy = ((int)g_sext.height - dh) / 2;
     vk_pic_set((float)dx / g_sext.width, (float)dy / g_sext.height, (float)dw / g_sext.width, (float)dh / g_sext.height);
