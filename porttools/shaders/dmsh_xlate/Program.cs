@@ -154,6 +154,9 @@ static class SwshXlate
         public bool QueryHostSupportsWideGmemMap() => _job["wide_gmem_map"] is JsonNode n && (bool)n;
         public bool QueryHostSupportsIndexedGmemMap() => _job["indexed_gmem_map"] is JsonNode n && (bool)n;
         public bool QueryHasUnalignedStorageBuffer() => _job["sb_align"] != null;
+        // Job "gather_bias" (the Android chain, shader_vk.py): sub-texel bits of the host's textureGather. A coordinate exactly on a texel centre rounds up on NVIDIA and down on Adreno, which then
+        // returns the four texels one up-left (Tears of the Kingdom's dark blocks on sunlit hills, Adreno 840); the translator adds 1 / 2^(bits + 1) texel. Absent = no bias, the Apple chain's output
+        public int QueryHostGatherBiasPrecision() => _job["gather_bias"] is JsonNode n ? (int)n : 0;
         // Job "gs_passthrough" = false (the Android chain): passthrough geometry shaders (Maxwell's fast GS) are written out as ordinary ones. VK_NV_geometry_shader_passthrough is NVIDIA's
         // alone; with its capability declared, Adreno refused every pipeline of Xenoblade Chronicles 3's effect geometry shaders (VK_ERROR_UNKNOWN)
         JsonObject Xfb(int b) => _job["xfb"] is JsonArray a && b < a.Count ? a[b] as JsonObject : null;

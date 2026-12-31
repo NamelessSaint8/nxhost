@@ -661,6 +661,7 @@ def main():
     for job in jobs.values():
         job['wide_gmem_map'] = True
         job['uniform_image_handles'] = True
+        job['gather_bias'] = 8   # 1/512 texel: Adreno rounds a gather exactly on a texel centre the other way than NVIDIA (dmsh_xlate QueryHostGatherBiasPrecision)
         if a.nvn2_ubo_handles and job.get('arch') == 'sm86':
             job['ubo_handles' if job['stage'] == 'cs' else 'ubo_texel_buffers'] = True
         if a.indexed_gmem_map:
