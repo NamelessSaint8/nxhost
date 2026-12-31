@@ -124,6 +124,9 @@ class Apk(unittest.TestCase):
             at += size
         self.assertEqual(at, end); self.assertEqual(struct.unpack_from('<I', t, 4)[0], len(t)); return out, names
 
+    def test_no_change_of_configuration_restarts_the_app(self):   # a controller, a fold, dark mode: a restart ends the game (mkapk.py CONFIG_CHANGES)
+        man = self.build()[1].read('AndroidManifest.xml'); self.assertIn(struct.pack('<HBBI', 8, 0, 0x11, 0xd800ffff), man)
+
     def test_icon_theme_and_launch_picture(self):
         for args in ((), ('--icon', self.icon)):
             with self.subTest(args=args):

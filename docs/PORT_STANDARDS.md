@@ -40,11 +40,12 @@ The standard is buttery smooth play: relatively few hitches, and none a player w
 
 ## 4. External controllers
 
-- **Must** work over Bluetooth and over USB-C, connected before the start or during play.
+- **Must** work over Bluetooth and over USB-C, connected before the start or during play. Connecting or losing one **must** never restart or close the game.
 - The gamepad on screen **must** hide within 2 seconds of a controller connecting, and come back when the last one goes, without a restart.
 - Both sticks, the D-pad, all face and shoulder buttons, analog triggers, stick clicks, − and + **must** reach the game. Confirm and back sit where the Switch has them.
 - **Must** be tested with at least one real controller. A virtual one proves the mapping, not the pairing. The README names the controller.
-- Rumble **should** work on controllers that support it, and local multiplayer with more than one controller in games that have it.
+- Rumble **should** work on controllers that support it.
+- In a game with local multiplayer, a second controller **should** be the second player.
 - A controller that drops out in play **must** not leave a button or stick held.
 
 ## 5. Menus, cheats and enhancements
@@ -80,6 +81,7 @@ The standard is buttery smooth play: relatively few hitches, and none a player w
 
 - A save **must** survive: write one, force-stop the app, open it and load it.
 - The game **must** come back from Home, a locked screen and a phone call after 10 seconds and after 10 minutes, with its sound and at the same place.
+- Turning the device, opening a foldable, and a change of dark mode, language or font size **must** not close the game.
 - An update installed over the old app **must** keep saves and settings. That needs the same signing key and package name. A finished port has no `.test` package.
 - No crash and no freeze in 60 minutes of play, and no steady growth in memory.
 - After 30 minutes of play the last 5 minutes **should** be within 5% of the first 5. The README gives the device's power mode.
@@ -130,7 +132,7 @@ Copy this into the game's README or the pull request.
 - [ ] No sound gaps in 30 minutes
 - [ ] On-screen gamepad complete, covers nothing important
 - [ ] Real controller: Bluetooth and USB-C, connected before and during play (name it)
-- [ ] On-screen gamepad hides, and comes back
+- [ ] On-screen gamepad hides, and comes back; the game never closes when a controller comes or goes
 - [ ] Pause menu opened and every page used with the controller only, then touch only
 - [ ] All known cheats in the menu and checked, or the search recorded
 - [ ] Every enhancement in the menu

@@ -28,6 +28,13 @@ ATTR_IDS = {  # android: attribute resource IDs (frameworks/base/core/res/res/va
 T_REF, T_STRING, T_INT_DEC, T_INT_HEX, T_BOOL, T_COLOR = 0x01, 0x03, 0x10, 0x11, 0x12, 0x1c
 BACK_ID, FORE_ID, ICON_ID, THEME_ID = 0x7f010000, 0x7f010001, 0x7f020000, 0x7f030000   # drawable/icon_back, drawable/icon_fore, mipmap/icon, style/Launch in resources.arsc (res_table)
 
+# Every configuration change the system can make is the app's own to handle: for one left out it destroys the activity and starts it again, and this app ends with its
+# activity (front_android.c on_destroy), so the game would close under the player. A controller is such a change: one that reports a D-pad sets `navigation`, one that
+# reports a keyboard too sets `keyboard` (Android 16's DisplayContent.computeScreenConfiguration), and both were missing here. So were a foldable opened
+# (smallestScreenSize, screenLayout), dark mode (uiMode), the language and the font size. The low 16 bits are mcc to grammaticalGender; above them
+# resourcesUnused (from Android 16: never restarted), fontWeightAdjustment, fontScale and assetsPaths.
+CONFIG_CHANGES = 0xffff | 0x08000000 | 0x10000000 | 0x40000000 | 0x80000000
+
 # (tag, [(ns_android?, name, value)], children)
 MANIFEST = ('manifest', [(False, 'package', PKG), (True, 'versionCode', ARGS.version_code), (True, 'versionName', ARGS.version_name)], [
     ('uses-sdk', [(True, 'minSdkVersion', MIN_SDK), (True, 'targetSdkVersion', TARGET_SDK)], []),
@@ -37,7 +44,7 @@ MANIFEST = ('manifest', [(False, 'package', PKG), (True, 'versionCode', ARGS.ver
         # no predictive back: from target SDK 36 the system takes the back gesture itself and finishes the activity, which ends the game (front_android.c on_destroy), without
         # dispatching KEYCODE_BACK; opted out, the gesture comes as the Back key, which opens the front end's menu
         (True, 'enableOnBackInvokedCallback', False)], [
-        ('activity', [(True, 'name', 'android.app.NativeActivity'), (True, 'exported', True), (True, 'configChanges', ('hex', 0x4a0 | 0x80 | 0x1000))] + ([(True, 'screenOrientation', 6)] if ARGS.landscape else []), [
+        ('activity', [(True, 'name', 'android.app.NativeActivity'), (True, 'exported', True), (True, 'configChanges', ('hex', CONFIG_CHANGES))] + ([(True, 'screenOrientation', 6)] if ARGS.landscape else []), [
             ('meta-data', [(True, 'name', 'android.app.lib_name'), (True, 'value', LIB)], []),
             ('intent-filter', [], [
                 ('action', [(True, 'name', 'android.intent.action.MAIN')], []),

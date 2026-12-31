@@ -2,7 +2,7 @@
 
 Every game with an Android profile (66), checked against the player-facing points of [PORT_STANDARDS.md](PORT_STANDARDS.md): on-screen gamepad, external controllers, cheats and enhancements, the metrics overlay, and the icon and launch screen. The other 111 game folders have no Android profile and are not covered.
 
-How it was checked: by reading the code, the profiles, the recipes and the test records in this repository. **No game was run on a device for this assessment**, and the fixes below have not been tried on one either. The frame rates and controller tests are the ones each game's README, profile or [PORT_STATUS.md](PORT_STATUS.md) records, nearly all on a Lenovo Legion Y700.
+How it was checked: by reading the code, the profiles, the recipes and the test records in this repository. **No game was run on a device for this assessment**, and the fixes below have not been tried on one either. They were compiled with the Android NDK: the NVN and direct Vulkan app libraries were built whole and packed into APKs that Google's `aapt2`, `zipalign` and `apksigner` accept. The 32-bit variant was compiled file by file, all but `aarch32_cpu.cpp`, whose few changed lines were compiled apart: Dynarmic was not at hand, so that variant was not linked. The frame rates and controller tests are the ones each game's README, profile or [PORT_STATUS.md](PORT_STATUS.md) records, nearly all on a Lenovo Legion Y700.
 
 ## Result
 
@@ -10,7 +10,8 @@ How it was checked: by reading the code, the profiles, the recipes and the test 
 |---|---|
 | On-screen gamepad | All 66. It is part of the shared front end. Unpacking and Brain Training start with it off because they are played by touch or pen; their menu button stays. |
 | External controller, Bluetooth or USB-C | All 66 by code: Android reports both the same way. The gamepad on screen hides within about a second and comes back when the last controller goes. Only Skyrim and Hades II record play with a real controller on Android; 10 more record a virtual one. |
-| Menus with a controller | Was unreliable, now fixed in code: see below. |
+| Connecting during play | Could close the game, now fixed: see below. |
+| Menus with a controller | Was unreliable, now fixed: see below. |
 | Cheats | 17 games ship cheats, 103 in all. 49 ship none. Two of those, Castlevania and Princess Peach: Showtime!, take a cheat file from the player's own game folder. |
 | Other enhancements | All 66 have the picture mode switch. 54 have the 60/30 FPS switch; in the other 12 the game sets its own rate. |
 | Metrics overlay | All 66 have an FPS counter, and **Show FPS** in the pause menu hides it. It is off at first start in 59, and on in 7 that are still being measured. |
@@ -23,14 +24,15 @@ How it was checked: by reading the code, the profiles, the recipes and the test 
 
 All of these were in the shared code, so each fix reaches every game at its next build. Installed apps do not change until they are ported again.
 
-1. **No sure way to the pause menu with a controller.** The on-screen menu button hides with the gamepad, and the only controller key for it was Mode, which some controllers do not have or Android keeps for itself. Holding Select and Start together (− and +) now opens it. `DM_MENU_CHORD=0` turns that off for a game that needs both.
-2. **Nothing said how to open it.** A line at the foot of the window now names the buttons for eight seconds when a controller connects, until the player has opened the menu that way once.
-3. **The left stick did nothing in the menu or on the on-screen keyboard.** It now moves the selection like the D-pad.
-4. **The menu kept its old picture** when a controller came or went while it was open. It is redrawn now.
-5. **32-bit games kept running behind "PAUSED"** (Luigi's Mansion 2 HD, Valkyria Chronicles, Ni no Kuni). They now stop, and the pause does not count as game time.
-6. **No launch screen.** The app now opens on the game's icon over a blurred backdrop, held until the game draws its first pictures.
-7. **Plain icon.** The launcher gets an adaptive icon made from the game's own. A game without a readable icon gets a drawn gamepad.
-8. **Fallout 4's recipe never passed the game's icon** to the APK. It does now.
+1. **Connecting a controller could close the game.** Android restarts an app when a controller brings a D-pad or keyboard setting the app has not declared, and this app ends when it is restarted, so progress since the last save was lost. The app now declares every such change. The same gap closed the game when a foldable was opened or when dark mode, the language or the font size changed. Found in the manifest and in Android 16's own code, not seen on a device.
+2. **No sure way to the pause menu with a controller.** The on-screen menu button hides with the gamepad, and the only controller key for it was Mode, which some controllers do not have or Android keeps for itself. Holding Select and Start together (− and +) now opens it. `DM_MENU_CHORD=0` turns that off for a game that needs both.
+3. **Nothing said how to open it.** A line at the foot of the window now names the buttons for eight seconds when a controller connects, until the player has opened the menu that way once.
+4. **The left stick did nothing in the menu or on the on-screen keyboard.** It now moves the selection like the D-pad.
+5. **The menu kept its old picture** when a controller came or went while it was open. It is redrawn now.
+6. **32-bit games kept running behind "PAUSED"** (Luigi's Mansion 2 HD, Valkyria Chronicles, Ni no Kuni). They now stop, and the pause does not count as game time.
+7. **No launch screen.** The app now opens on the game's icon over a blurred backdrop, held until the game draws its first pictures.
+8. **Plain icon.** The launcher gets an adaptive icon made from the game's own. A game without a readable icon gets a drawn gamepad.
+9. **Fallout 4's recipe never passed the game's icon** to the APK. It does now.
 
 ## Still open
 
@@ -43,8 +45,9 @@ In the order that brings the most to players:
 5. **Stops on record:** Skyrim 200-900 ms when an area loads, Castlevania 825 ms on a first run, Final Fantasy X up to 233 ms in a fight, Ocarina of Time two freezes of 9-11 s, Stellar Blade and Mario Kart World about 0.3 s. Ni no Kuni II has an open freeze and Big Buck Hunter an unexplained crash.
 6. **The counter is on at first start** in LEGO Star Wars, Metroid Prime 4, MOUSE, Persona 5 Royal, Mario Kart World, Ocarina of Time and Star Fox. It goes off before any of them is marked playable; `tests/arch_rules.py` checks that.
 7. **Fallout 4's status.** Its profile says playable, [PORT_STATUS.md](PORT_STATUS.md) lists it under experimental testing, its package still ends in `.test`, and Diamond City runs at about 30 FPS.
-8. **Gamepad size and opacity** cannot be set by the player in any game. The size follows the screen's density.
-9. **Fallout 4's console code** (`engine/android/fallout_console.inc`) is game code inside the shared runtime, which [ARCHITECTURE.md](ARCHITECTURE.md) does not allow. The rule check reads no `.inc` files, so it does not report it.
+8. **Only one player.** A second controller takes over player 1 instead of joining as player 2, in every game. The Switch side already handles more players; the Android front end does not pass them on. It matters most for Mario Kart 8, Mario Party, Smash Ultimate, Mario Tennis and Mario Golf.
+9. **Gamepad size and opacity** cannot be set by the player in any game. The size follows the screen's density.
+10. **Fallout 4's console code** (`engine/android/fallout_console.inc`) is game code inside the shared runtime, which [ARCHITECTURE.md](ARCHITECTURE.md) does not allow. The rule check reads no `.inc` files, so it does not report it.
 
 ## Game by game
 
