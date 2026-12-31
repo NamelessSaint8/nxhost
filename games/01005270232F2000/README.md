@@ -54,7 +54,7 @@ The startup log should show the game files and `RomFS.img` on portable microSD a
 
 ### Controller and cheats
 
-Use the left stick for movement and the D-pad for menus. With an Xbox-layout controller, the right face button is Switch A and confirms, and the bottom face button is Switch B and goes back. The Mode button opens the host pause menu. In the name or dish entry screen, the D-pad moves the keyboard highlight, Switch A types, Switch B erases, and Start accepts the text.
+Use the left stick for movement and the D-pad for menus. With an Xbox-layout controller, the right face button is Switch A and confirms, and the bottom face button is Switch B and goes back. Hold Select and Start together (− and +), or press the Mode button, to open the host pause menu. In the name or dish entry screen, the D-pad moves the keyboard highlight, Switch A types, Switch B erases, and Start accepts the text.
 
 Open **Pause → Cheats** for **Refill SP in battle**, **Refill BP in battle**, or **Double battle rewards**. The first two set SP to 999 or BP to five when the game updates those values. The reward toggle doubles EXP, JP and leaves. All three start off on a fresh install. Turning a toggle off restores the original instruction. The codes are pinned to the 1.0.5 executable. [Original 1.0.5 codes and credits](https://www.deepfun.net/thread-38579-1-1.html)
 

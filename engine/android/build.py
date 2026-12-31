@@ -67,6 +67,7 @@ GFX = srcs('gfx/*.c', 'gfx/nvn/*.c', 'gfx/tex/*.c')
 PORT = [p for p in srcs('android/compat/*.c', 'android/*.c') if not (p.name == 'gfx_null.c' and a.gfx != 'null') and not (p.name.startswith('gfx_vk') and a.gfx != 'vk')]   # one graphics backend
 if not a.guest_vulkan: PORT = [p for p in PORT if p.name != 'guest_vk.c']
 elif a.gfx == 'vk': PORT += srcs('android/guest_*.cpp')  # NDK surface_control.h uses C++ references
+PORT += srcs('android/launch_screen.cpp')   # every backend (C++ for the same header)
 ASM = srcs('host/entry.S', 'gfx/nvn/nvn_entry.S', 'gfx/nvn/nvn_thunks.S')
 VPX = srcs('third_party/libvpx/**/*.c')
 # dav1d (engine/third_party/dav1d): the AV1 movie decoder (android/movie_av1.c). The same source list and arm64 assembly the Mac host builds.

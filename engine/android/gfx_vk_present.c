@@ -69,6 +69,8 @@ __attribute__((weak)) void dm_overlay_knob(int stick, float *dx, float *dy) { (v
 __attribute__((weak)) int64_t dm_overlay_pressed(int ctl, uint64_t bit) { (void)ctl; (void)bit; return 0; }
 __attribute__((weak)) int dm_menu_state(void) { return -1; }
 __attribute__((weak)) int dm_overlay_fps(void) { return 0; }   // front_android.c: the pause menu's Show FPS
+__attribute__((weak)) int dm_overlay_hint(void) { return 0; }  // front_android.c: name the menu's keys for the controller just attached
+__attribute__((weak)) void dm_launch_frame(int now) { (void)now; }   // launch_screen.cpp: the launch picture goes once the game presents
 __attribute__((weak)) void dm_overlay_menu_xy(float *x, float *y) { *x = *y = 0; for (int i = 0; i < OV_N; i++) if (OV_CTLS[i].kind == OV_MENU) { *x = OV_CTLS[i].x; *y = OV_CTLS[i].y; } }
 __attribute__((weak)) int dm_text_entry(char *title, int tcap, char *text, int xcap, int *sel, int *shift) { (void)title; (void)tcap; (void)text; (void)xcap; (void)sel; (void)shift; return 0; }
 static void pace_reset(void); static void ov_fb_drop(void);
@@ -138,7 +140,7 @@ static void barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImage
 // panel is rasterized again whenever the menu's state (dm_menu_state) changes. Under the panel, the frame rate counter's characters (OV_FPS_CHARS, gh rows: one
 // cell each), from which the counter is put together on every present, so a changing number needs no upload.
 enum { SP_DISC = OV_N, SP_BLACK, SP_N };
-#define OV_FPS_CHARS "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ .:-()/"
+#define OV_FPS_CHARS "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ .:-()/+"
 static struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkSampler samp; VkDescriptorSetLayout dsl; VkPipelineLayout layout; VkDescriptorPool pool; VkDescriptorSet set;
                 VkDescriptorPool pic_pool; VkDescriptorSet pic_set[8];   // the game's picture, drawn through the same pipeline when the window origin is lower left
                 VkPipeline pipe; VkPipeline pipe_pic;   // pipe_pic: the same shaders with blending off, for the opaque picture
@@ -484,7 +486,15 @@ static void ov_fps(VkCommandBuffer cb, int64_t now) {
     ov_rect(cb,m,m,m+width,m+count*ch+2*pad,bx-2,by-2,bx+2,by+2,0.6f);
     for(unsigned i=0;i<count;i++)ov_hud_text(cb,lines[i],m+pad,m+pad+i*ch,cw,ch);
 }
-static void ov_render(VkCommandBuffer cb, int mode, int menu, int fps) {
+static void ov_hint(VkCommandBuffer cb) {   // OV_HINT on a dark block, centred at the foot of the window
+    size_t n = strlen(OV_HINT); float W = (float)g_sext.width, H = (float)g_sext.height, k = W / g_ov.w * 0.7f;
+    if (n * ov_fps_cell() * k > W * 0.9f) k = W * 0.9f / (n * ov_fps_cell());
+    float cw = ov_fps_cell() * k, ch = g_ov.gh * k, pad = ch * 0.5f, w = n * cw + 2 * pad, x = (W - w) / 2, y = H * 0.94f - ch - 2 * pad;
+    float bx = g_ov.sp[SP_BLACK][0], by = g_ov.sp[SP_BLACK][1];
+    ov_rect(cb, x, y, x + w, y + ch + 2 * pad, bx - 2, by - 2, bx + 2, by + 2, 0.6f);
+    ov_hud_text(cb, OV_HINT, x + pad, y + pad, cw, ch);
+}
+static void ov_render(VkCommandBuffer cb, int mode, int menu, int fps, int hint) {
     float W = (float)g_sext.width, H = (float)g_sext.height;
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); int64_t now = (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
     if (menu >= 0) {   // paused: the frame dimmed, the panel, and the menu button (which closes it)
@@ -512,6 +522,7 @@ static void ov_render(VkCommandBuffer cb, int mode, int menu, int fps) {
         if (g > 0) ov_sprite(cb, SP_DISC, mx * W, my * H, cr * 0.93f, g);
     }
     if (fps && menu < 0) ov_fps(cb, now);
+    if (hint && menu < 0) ov_hint(cb);
 }
 static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: this present's slot (its fence is not signalled yet)
     uint32_t w = g_sext.width / 2, h = g_sext.height / 2;
@@ -765,12 +776,12 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     g_source_size[0] = im->w; g_source_size[1] = im->h; g_source_size[2] = (uint32_t)cw; g_source_size[3] = (uint32_t)ch;
     double s = fmin((double)g_sext.width / cw, (double)g_sext.height / ch); int dw = (int)(cw * s), dh = (int)(ch * s), dx = ((int)g_sext.width - dw) / 2, dy = ((int)g_sext.height - dh) / 2;
     vk_pic_set((float)dx / g_sext.width, (float)dy / g_sext.height, (float)dw / g_sext.width, (float)dh / g_sext.height);
-    int ovm = dm_overlay_visible(), menu = dm_menu_state(), fps = dm_overlay_fps();
+    int ovm = dm_overlay_visible(), menu = dm_menu_state(), fps = dm_overlay_fps(), hint = dm_overlay_hint();
     // A lower-left origin game (NVN's default, kept by any game that never calls nvnDeviceSetWindowOriginMode) renders GL-style into a top-left Vulkan image,
     // so its window texture is stored bottom-up: Metal and GL flip it at present, and here the picture is drawn through the quad pipeline with V flipped instead
     // of blitted. The overlay still draws on top, upright. DM_VK_PRESENT_FLIP=0/1 forces the blit or the flip (P4G keeps the lower-left origin)
     int flip = present_flip() && im->samples == 1 && (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) && im->img;
-    int ov_ok = (ovm || menu >= 0 || fps || flip) && overlay_ready(cb, k, menu) && (V.has_dynrender || ov_fb(idx));   // without dynamic rendering, only with the image's framebuffer
+    int ov_ok = (ovm || menu >= 0 || fps || hint || flip) && overlay_ready(cb, k, menu) && (V.has_dynrender || ov_fb(idx));   // without dynamic rendering, only with the image's framebuffer
     if (flip && (!ov_ok || (!im->full && !pic_view(im)))) flip = 0;   // no drawing path or no view to sample: keep the blit rather than show nothing
     if (!flip) { VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, cy, 0}, {cx + cw, cy + ch, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{dx, dy, 0}, {dx + dw, dy + dh, 1}}};
                  vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, g_simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR); }
@@ -798,7 +809,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
         }
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ov.pipe);
         vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ov.layout, 0, 1, &g_ov.set, 0, NULL);
-        ov_render(cb, ovm, menu, fps);
+        ov_render(cb, ovm, menu, fps, hint);
         if (V.has_dynrender) vkCmdEndRendering(cb); else vkCmdEndRenderPass(cb);
     }
     barrier(cb, g_simg[idx], lay, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR);
@@ -826,6 +837,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     r = vkQueuePresentKHR(g_vk_present_q, &pi);
     if (V.has_dtiming && r >= 0) present_time_map(ptm.presentID, ticket);
     if (!own) pthread_mutex_unlock(&g_vk_queue_mu);
+    if (r >= 0 && (ticket || menu >= 0)) dm_launch_frame(menu >= 0);
     if (trace) pace_trace_write(trace, ptm, ticket, r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) swap_destroy();
 }
@@ -896,6 +908,27 @@ static void *present_thread(void *arg) {
     return NULL;
 }
 static void present_thread_start(void) { pthread_t t; pthread_create(&t, NULL, present_thread, NULL); pthread_detach(t); }
+#ifdef DM_AARCH32_BOOT
+// The pause menu under a 32-bit game (aarch32_boot.c dm_a32_presented): the guest's one thread stays in here until held() says no, and does the redraws, for which
+// this runtime has no present thread. A present without a picture shows no menu either, so it does not hold: the game goes on to its next one
+static typeof(g_pq[0]) g_held_pic;   // the last present's; im NULL: it had none
+void vk_present_hold(int (*held)(void)) {
+    void nvn_replay_drain(void); void dm_gfx_enter(void); void dm_gfx_leave(void);
+    nvn_replay_drain();
+    while (g_held_pic.im && held()) {
+        pthread_mutex_lock(&g_pq_mu);
+        while (!atomic_load(&g_redraw)) pthread_cond_wait(&g_pq_cv, &g_pq_mu);   // menu_close asks for one too, after held() turned false
+        atomic_store(&g_redraw, 0);
+        pthread_mutex_unlock(&g_pq_mu);
+        if (!held()) break;
+        dm_gfx_enter();   // waits while the app is in the background
+        pthread_mutex_lock(&g_present_mu);
+        if (swap_make()) present_window(g_held_pic.im, g_held_pic.has_crop ? g_held_pic.crop : NULL, -1, 0);
+        pthread_mutex_unlock(&g_present_mu);
+        dm_gfx_leave();
+    }
+}
+#endif
 static uint64_t present_enqueue(vkimg_t *im, const int crop[4], uint64_t n, double period) {   // im NULL: nothing to show, the ticket still completes in order
     extern _Atomic uint64_t dm_present_ns;   // guest present heartbeat for DM_HITCH_DUMP, as on Apple
     atomic_store(&dm_present_ns, now_ns());
@@ -904,6 +937,7 @@ static uint64_t present_enqueue(vkimg_t *im, const int crop[4], uint64_t n, doub
     // A32 teardown can release the backing immediately after the native queue
     // finishes. The Android present worker keeps an image for overlay redraws.
     const int sync = 1;
+    g_held_pic.im = im; g_held_pic.has_crop = crop != NULL; if (crop) memcpy(g_held_pic.crop, crop, sizeof g_held_pic.crop);
 #else
     static int sync = -1;
     if (sync < 0) sync = getenv("DM_VK_SYNC_PRESENT") != NULL;

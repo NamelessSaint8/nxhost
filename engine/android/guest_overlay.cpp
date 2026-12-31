@@ -16,6 +16,8 @@
 extern "C" {
 #include "overlay_layout.h"
 int dm_overlay_fps(void);
+int dm_overlay_hint(void);
+void dm_launch_frame(int now);
 int dm_overlay_sprite_layout(int h, float sprites[][3]);
 void dm_overlay_draw_atlas(uint8_t *rgba, int w, int h, int strip, const float sprites[][3]);
 void dm_overlay_draw_panel(uint8_t *rgba, int w, int h, int menu);
@@ -25,7 +27,7 @@ void dm_overlay_draw_fps(uint8_t *rgba, int w, int h, const char *text);
 namespace {
 // The static control artwork and sprites share one immutable buffer. A stick move
 // changes just its child layer's destination. The panel changes only with menu state.
-enum { BASE, CONTROL, DPAD = CONTROL + OV_N, PANEL = DPAD + 4, MENU_BUTTON, MENU_FLASH, FPS, LAYERS };
+enum { BASE, CONTROL, DPAD = CONTROL + OV_N, PANEL = DPAD + 4, MENU_BUTTON, MENU_FLASH, FPS, HINT, LAYERS };
 enum { DISC = OV_N, BLACK, SPRITES };
 struct Layer {
     ASurfaceControl *control;
@@ -36,7 +38,7 @@ struct Layer {
 };
 struct Scene {
     ASurfaceControl *root;
-    AHardwareBuffer *atlas, *panel, *fps;
+    AHardwareBuffer *atlas, *panel, *fps, *hint;
     float sprites[SPRITES][3];
     int width, height, aw, ah, panel_state;
     Layer layers[LAYERS];
@@ -63,7 +65,7 @@ void discard_scene() {
     }
     for (auto &layer : scene.layers) if (layer.control) ASurfaceControl_release(layer.control);
     if (scene.root) ASurfaceControl_release(scene.root);
-    release(scene.atlas); release(scene.panel); release(scene.fps);
+    release(scene.atlas); release(scene.panel); release(scene.fps); release(scene.hint);
     scene = {};
     fps_time = 0;
 }
@@ -224,6 +226,18 @@ void show_fps(Draw &d, int64_t now) {
     quad(d, FPS, scene.fps, {0,0,w,h}, rect(margin,margin,margin+w*scale,margin+h*scale), 1);
 }
 
+void show_hint(Draw &d) {   // OV_HINT, centred at the foot of the window
+    constexpr int w = 12 * (sizeof OV_HINT - 1) + 8, h = 22;   // dm_overlay_draw_fps: 12 pixels a character, 4 clear on each side
+    if (!scene.hint) {
+        static uint8_t rgba[w*h*4];
+        memset(rgba, 0, sizeof rgba);
+        dm_overlay_draw_fps(rgba, w, h, OV_HINT);
+        scene.hint = upload(rgba, w, h);
+    }
+    float scale = fminf(scene.height / 720.f, scene.width * .9f / w), x = (scene.width - w*scale) / 2, y = scene.height * .94f - h*scale;
+    quad(d, HINT, scene.hint, {0,0,w,h}, rect(x,y,x+w*scale,y+h*scale), 1);
+}
+
 int update() {
     if (!window) return -1;
     int w = ANativeWindow_getWidth(window), h = ANativeWindow_getHeight(window);
@@ -238,7 +252,7 @@ int update() {
     int mode = dm_overlay_visible(), menu = dm_menu_state();
     int delay = -1;
     int64_t now = monotonic_ns();
-    if (menu >= 0) show_panel(d, menu);
+    if (menu >= 0) { dm_launch_frame(1); show_panel(d, menu); }   // the launch picture is above these layers
     else if (mode == 1) quad(d, BASE, scene.atlas, {0,0,scene.aw,scene.ah}, {0,0,w,h}, 1);
     for (int i = 0; i < OV_N; ++i) {
         const ov_ctl &c = OV_CTLS[i];
@@ -264,6 +278,7 @@ int update() {
     }
     if (dm_overlay_fps() && menu < 0) { show_fps(d, now); if (delay < 0) delay = 500; }
     else fps_time = 0;
+    if (dm_overlay_hint() && menu < 0) { show_hint(d); if (delay < 0) delay = 500; }   // looked at again: it goes by itself
     for (int i = 0; i < LAYERS; ++i) {
         Layer &l = scene.layers[i];
         if (!d.active[i] && l.shown) {

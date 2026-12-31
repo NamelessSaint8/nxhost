@@ -12,6 +12,11 @@ static const ov_ctl OV_CTLS[] = {DM_AOV_TABLE};
 #define OV_KNOB 0.42f        // a stick's knob radius, of the stick's
 #define OV_MENU_ALPHA 0.70f
 #define OV_FLASH_NS 180000000ll   // a pressed button's flash fades to its held glow in this time
+// what an attached controller presses for the pause menu (pad_menu.h), shown at the foot of the window until one has opened it, and for how long at most: by
+// the names Android pads carry and by the Switch's
+#define OV_HINT "PAUSE MENU: SELECT + START (- AND +)"
+#define OV_HINT_NS 8000000000ll
+int dm_overlay_hint(void);
 // front_android.c → gfx_vk_present.c: what to draw (0 nothing: a controller is attached, and its keys open the menu; 1 the gamepad; 2 only the menu
 // button: the player hid the gamepad, or keys came from a device not counted as a controller), where a stick's knob is (its offset from the stick's centre
 // in stick radii, -1..1), and when each button was pressed (0 = not held; for the d-pad, its four directions by DM_BTN_* bit)

@@ -42,8 +42,12 @@ build_apk() {
         "$work/host/java/org/nx2a/NativeTextInput.class"
     "$python" engine/android/build.py --game "$DM_GAME" --ndk "$ndk" --out "$work/host" --lib
     signing_path=$("$python" -c 'from porter.paths import signing_key; print(signing_key())')
+    local icon="$work/extract/v0/icon.jpg"   # the package's own, when it carries one; without it mkapk.py draws one
+    if [[ -f "$icon" ]]; then
+        "$python" -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").resize((256, 256), Image.LANCZOS).save(sys.argv[2])' "$icon" "$work/icon.png"
+    else icon=; fi
     "$python" engine/android/apk/mkapk.py "$work/host/libdmhost.so" \
-        "$apk" "$signing_path" --dex "$work/host/dex/classes.dex" --package org.nx2a.fallout4.test \
+        "$apk" "$signing_path" ${icon:+--icon "$work/icon.png"} --dex "$work/host/dex/classes.dex" --package org.nx2a.fallout4.test \
         --label 'Fallout 4 Anniversary Edition' --version-name 1.11.290.0 --version-code 1 --lib dmhost --landscape
 }
 

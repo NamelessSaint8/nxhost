@@ -28,7 +28,7 @@ bash recipes/mouse-pi/build.sh "/path/to/MOUSE P.I. For Hire.nup" ../mouse-pi-wo
 
 The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version of the branch; its files can then differ from the table.
 
-The work and release folders must be two different, new folders outside the repository. The reference `.nup` holds no icon, so the app gets Android's plain one. To choose your own, add the path of a square picture as a fourth argument.
+The work and release folders must be two different, new folders outside the repository. The reference `.nup` holds no icon, so the app gets a drawn gamepad. To choose your own, add the path of a square picture as a fourth argument.
 
 On an Apple M4 Max with 64 GB of memory the whole build took 7 minutes, with other work going on beside it:
 

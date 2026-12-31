@@ -23,7 +23,7 @@ To regenerate the seed, replay the opening through the riverbank on the matching
 
 For this update, the porter picks up `cheats/0f1169aa7d0fa452.txt` from the game folder. The local build uses pspmaster's health and mana codes. Both start off. Open **Cheats** from **Pause** to toggle them. [Build-matched codes](https://github.com/sthetix/nx-cheats-db/blob/87fed51597b053eb0d5fcea84d470d79350916e3/cheats/0100BA4026E94000.json)
 
-On an Xbox-style controller, use the left stick to move, the bottom face button to jump, the left face button to attack, and the right face button to dash or confirm. The Mode button opens the host pause menu. Use the D-pad and right face button to select a cheat.
+On an Xbox-style controller, use the left stick to move, the bottom face button to jump, the left face button to attack, and the right face button to dash or confirm. Hold Select and Start together (− and +), or press the Mode button, to open the host pause menu. Use the D-pad and right face button to select a cheat.
 
 ### Tablet verification
 

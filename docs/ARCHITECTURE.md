@@ -20,7 +20,7 @@ games/<title ID>/   profiles: game.tsv + shader tables (+ patches.py) + android.
 | Layer | Where | Holds | Must not hold |
 |---|---|---|---|
 | **Core, shared** | `engine/{host,gfx,third_party}` | What every game and every platform needs. Android differences behind `DM_ANDROID` / `__APPLE__` / `DM_TARGET`. | Game-specific branches. |
-| **Core, Android runtime** | `engine/android/` | Vulkan replay backend (`gfx_vk_*`), the NativeActivity front end (on-screen gamepad, pause menu, settings, text entry with an on-screen keyboard, haptics, audio, performance hints, a keep-awake read for a data pack on removable storage), the NDK build (`build.py`), the APK writer (`apk/mkapk.py`), the gamepad's default layout (`overlay_default.tsv`). | Code that depends on a game: no title IDs, game names or per-game branches in code (comments may name the game a rule was found with, as upstream's do). A game that needs something different gets a profile key. |
+| **Core, Android runtime** | `engine/android/` | Vulkan replay backend (`gfx_vk_*`), the NativeActivity front end (on-screen gamepad, pause menu, settings, the launch screen in `launch_screen.cpp`, controller keys for the menu in `pad_menu.h`, text entry with an on-screen keyboard, haptics, audio, performance hints, a keep-awake read for a data pack on removable storage), the NDK build (`build.py`), the APK writer (`apk/mkapk.py`, with the adaptive icon and launch picture from `apk/launch_art.py`), the gamepad's default layout (`overlay_default.tsv`). | Code that depends on a game: no title IDs, game names or per-game branches in code (comments may name the game a rule was found with, as upstream's do). A game that needs something different gets a profile key. |
 | **Game profile** | `games/<title ID>/` | Data only: `game.tsv` (upstream keys), shader tables, `patches.py` (per-build rewriter cuts), and `android.tsv` (Android keys, below). | Code paths. |
 | **Port pipeline** | `porter/` | The stages that turn game files into the APK and the data pack, the Mac app, or both in one run; the toolchain check; the profile registry; installing over adb. Runs headless. | UI. |
 | **GUI** | `gui/` | Screens over `porter`: setup check, game folder, profile status, options, progress, install. | Pipeline logic: everything it does, the CLI does too. |
@@ -34,7 +34,7 @@ The experimental reconstruction path and planned cross-game integration are desc
 
 ## Game profiles on Android
 
-A profile is offered for Android when it has an `android.tsv`; the profiles without one (52 of the 54 today, upstream's iOS games) show as "ios only": an experimental port can still try them. `android.tsv` holds, one `key<TAB>value` row each:
+A profile is offered for Android when it has an `android.tsv`; the profiles without one show as "ios only": an experimental port can still try them. `android.tsv` holds, one `key<TAB>value` row each:
 
 | Key | Meaning |
 |---|---|
@@ -44,7 +44,7 @@ A profile is offered for Android when it has an `android.tsv`; the profiles with
 | `orientation` | `landscape` (default) or `any` |
 | `runtime` | `aarch64` (default) or `aarch32`. The [AArch32 builder](../devtools/aarch32_boot.py) takes the extracted game and translated Vulkan bundle. |
 | `requires` | Device features the game needs, checked by the installer: `bcn` (BC texture compression) |
-| `setting` | `<name>=<value>`: the pause menu's defaults on first launch (`overlay`, `rumble`, `docked`, `rate60` for the display-rate option, `fps` for the on-screen counter), written to the data pack's `settings.txt` |
+| `setting` | `<name>=<value>`: the pause menu's defaults on first launch (`overlay`, `rumble`, `docked`, `rate60` for the display-rate option, `fps` for the on-screen counter: off in a `playable` profile, `hint=0` to leave out the line that tells how a controller opens the menu), written to the data pack's `settings.txt` |
 | `env` | `<KEY>=<VALUE>`: a host switch the game needs on Android, written to the data pack's `env.txt` |
 | `overlay` | `<control> <x> <y> [<r>]`: moves one on-screen control of the default layout (`engine/android/overlay_default.tsv`), compiled into `android_profile.h` |
 | `benchmark` | `<name> <registered version> <seconds> <start cue>` selects the update for `porter port --benchmark NAME` on AArch64 profiles. `devtools/frame_pacing.py --profile TITLE_ID --benchmark NAME` checks the installed version and uses the named cue and capture duration for either runtime. |

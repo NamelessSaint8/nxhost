@@ -35,6 +35,7 @@ constexpr uint32_t memory_code_data = 4;
 constexpr uint32_t memory_normal = 5;
 constexpr uint32_t memory_stack = 11;
 constexpr uint32_t counter_frequency = 19'200'000;
+std::atomic<uint64_t> skipped_ns;   // dm_a32_cpu_skip_ns: the time the game was held
 // Above the maximum ARM SVC immediate. Only the translation hook emits it.
 constexpr uint32_t hostcall_flag = 0x01000000;
 
@@ -151,12 +152,9 @@ public:
     CallbackOrAccessTwoWords CompileGetTwoWords(bool two, unsigned op, Reg m) override {
         if (two || op != 0 || m != Reg::C14) return {};
         return Callback{[](void *, uint32_t, uint32_t) -> uint64_t {
-            using namespace std::chrono;
-            const auto now = steady_clock::now().time_since_epoch();
-            const auto whole = duration_cast<seconds>(now);
-            const auto nanos = duration_cast<nanoseconds>(now - whole);
-            return whole.count() * counter_frequency +
-                   nanos.count() * counter_frequency / 1'000'000'000;
+            const uint64_t now = dm_a32_cpu_now_ns();
+            return now / 1'000'000'000 * counter_frequency +
+                   now % 1'000'000'000 * counter_frequency / 1'000'000'000;
         }, nullptr};
     }
 
@@ -753,6 +751,12 @@ void dm_a32_cpu_restore(struct dm_a32_cpu *cpu, const struct dm_a32_cpu_context 
     cpu->cp15->tpidruro = context->tls_readonly;
     cpu->cp15->tpidrurw = context->tls_readwrite;
 }
+
+uint64_t dm_a32_cpu_now_ns(void) {
+    using namespace std::chrono;
+    return (uint64_t)duration_cast<nanoseconds>(steady_clock::now().time_since_epoch()).count() - skipped_ns.load(std::memory_order_relaxed);
+}
+void dm_a32_cpu_skip_ns(uint64_t ns) { skipped_ns.fetch_add(ns, std::memory_order_relaxed); }
 
 struct dm_a32_event dm_a32_cpu_run(struct dm_a32_cpu *cpu, uint64_t ticks) {
     cpu->remaining = ticks;

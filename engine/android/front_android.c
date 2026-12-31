@@ -8,6 +8,7 @@
 #include "front.h"
 #include "dm_input.h"
 #include "overlay_layout.h"
+#include "pad_menu.h"
 #include <math.h>
 #include <time.h>
 #include <android/configuration.h>
@@ -157,7 +158,6 @@ __attribute__((weak)) void dm_guest_vk_window_changed(ANativeWindow *window);
 static void guest_overlay_update(void) { if (dm_guest_overlay_request) dm_guest_overlay_request(); }
 static void guest_overlay_window(ANativeWindow *w) { if (dm_guest_overlay_window) dm_guest_overlay_window(w); }
 static void guest_vk_window(ANativeWindow *w) { if (dm_guest_vk_window_changed) dm_guest_vk_window_changed(w); }
-static void on_window_resized(ANativeActivity *a, ANativeWindow *w) { (void)a; guest_vk_window(w); guest_overlay_update(); }
 #else
 static inline void guest_overlay_update(void) {}
 static inline void guest_overlay_window(ANativeWindow *w) { (void)w; }
@@ -165,16 +165,18 @@ static inline void guest_vk_window(ANativeWindow *w) { (void)w; }
 #endif
 __attribute__((weak)) void vk_window_lost(void) {}   // the backend lets go of the window's swapchain before the window goes
 static void redraw_held_window(void);
+void dm_launch_window(ANativeWindow *w, AAssetManager *assets); int dm_launch_shown(void);   // launch_screen.cpp: the picture shown until the game's first frames
 static void on_window_created(ANativeActivity *a, ANativeWindow *w) {
-    (void)a;
     guest_vk_window(w);
     pthread_mutex_lock(&g_win_mu);
     g_win = w;
     pthread_cond_broadcast(&g_win_ready);
     pthread_mutex_unlock(&g_win_mu);
     guest_overlay_window(w);
+    dm_launch_window(w, a->assetManager);
     redraw_held_window();
 }
+static void on_window_resized(ANativeActivity *a, ANativeWindow *w) { guest_vk_window(w); guest_overlay_update(); dm_launch_window(w, a->assetManager); }
 static void on_window_destroyed(ANativeActivity *a, ANativeWindow *w) {
     (void)a; (void)w;
     pthread_mutex_lock(&g_win_mu);
@@ -182,6 +184,7 @@ static void on_window_destroyed(ANativeActivity *a, ANativeWindow *w) {
     pthread_mutex_unlock(&g_win_mu);
     guest_vk_window(NULL);
     guest_overlay_window(NULL);
+    dm_launch_window(NULL, NULL);
     vk_window_lost();
 }
 
@@ -189,6 +192,7 @@ void dm_focus_set(int st); void dm_audio_suspend(int on); void guest_clock_freez
 // ---- settings (the pause menu's), kept in the files folder as KEY=VALUE lines ----
 static char g_root[512];
 static _Atomic int g_set_overlay = 1, g_set_rumble = 1, g_set_fps;   // the gamepad shown; rumble and tap vibration; the frame rate counter (top left)
+static _Atomic int g_set_hint = 1;   // name the controller's menu keys on the screen; 0 once a controller has opened the menu
 static _Atomic int g_set_rate60 = -1;   // the pause menu's frame rate: 1 = 60 fps (one frame per display tick), 0 = 30 (the game's own present interval 2). -1 until the profile or settings.txt decides
 static int g_game_rate;              // set at startup for builds whose guest controls timing
 static _Atomic int g_mpos[2] = {-1, -1};   // where the player dragged the menu button: its centre in 1/10000 of the window's width and height, -1 the table's
@@ -206,6 +210,7 @@ static void settings_load(void) {
     if (!f) return;
     while (fgets(line, sizeof line, f)) { int v; if (sscanf(line, "overlay=%d", &v) == 1) atomic_store(&g_set_overlay, v != 0); else if (sscanf(line, "rumble=%d", &v) == 1) atomic_store(&g_set_rumble, v != 0);
         else if (sscanf(line, "fps=%d", &v) == 1) atomic_store(&g_set_fps, v != 0);
+        else if (sscanf(line, "hint=%d", &v) == 1) atomic_store(&g_set_hint, v != 0);
         else if (sscanf(line, "rate60=%d", &v) == 1) atomic_store(&g_set_rate60, v != 0);
         else if (sscanf(line, "docked=%d", &v) == 1) setenv("DM_OPMODE", v ? "1" : "0", 1);   // over env.txt's: the host reads it once, at its first query
         else if (sscanf(line, "menu_x=%d", &v) == 1 && v >= 0 && v <= 10000) atomic_store(&g_mpos[0], v); else if (sscanf(line, "menu_y=%d", &v) == 1 && v >= 0 && v <= 10000) atomic_store(&g_mpos[1], v); }
@@ -214,7 +219,7 @@ static void settings_load(void) {
 static void settings_save(void) {
     char p[600], tmp[610]; snprintf(p, sizeof p, "%s/settings.txt", g_root); snprintf(tmp, sizeof tmp, "%s.new", p);
     FILE *f = fopen(tmp, "w"); if (!f) { LOG("[RED] cannot write %s", tmp); return; }
-    fprintf(f, "overlay=%d\nrumble=%d\ndocked=%d\nfps=%d\n", atomic_load(&g_set_overlay), atomic_load(&g_set_rumble), dm_opmode() != 0, atomic_load(&g_set_fps));
+    fprintf(f, "overlay=%d\nrumble=%d\ndocked=%d\nfps=%d\nhint=%d\n", atomic_load(&g_set_overlay), atomic_load(&g_set_rumble), dm_opmode() != 0, atomic_load(&g_set_fps), atomic_load(&g_set_hint));
     { int r = atomic_load(&g_set_rate60); if (r >= 0) fprintf(f, "rate60=%d\n", r); }   // only once the player (or the profile) has chosen
     if (atomic_load(&g_mpos[0]) >= 0 && atomic_load(&g_mpos[1]) >= 0) fprintf(f, "menu_x=%d\nmenu_y=%d\n", atomic_load(&g_mpos[0]), atomic_load(&g_mpos[1]));
     fclose(f); rename(tmp, p);
@@ -228,10 +233,10 @@ static _Atomic int g_running, g_bg, g_menu;
 static pthread_mutex_t g_hold_mu = PTHREAD_MUTEX_INITIALIZER; static int g_held;
 static _Atomic int g_tx_on;   // text entry open (front_text_input): the game is held as by the menu
 static void pad_reset(void);
+int dm_game_held(void) { return atomic_load(&g_menu) || atomic_load(&g_tx_on); }   // by the menu or the text entry (aarch32_boot.c too)
 static void redraw_held_window(void) {
     // A paused guest will not submit the first frame to a recreated window.
-    if (!atomic_load(&g_bg) && (atomic_load(&g_menu) || atomic_load(&g_tx_on)) && dm_front_window())
-        dm_overlay_redraw();
+    if (!atomic_load(&g_bg) && dm_game_held() && dm_front_window()) dm_overlay_redraw();
 }
 static void hold_sync(void) {
     pthread_mutex_lock(&g_hold_mu);
@@ -289,7 +294,8 @@ static android_pad g_attached[16];
 static int g_attached_count;
 static int32_t g_pad_device = NO_PAD;
 static uint64_t g_btn;
-static float g_ax[8], g_menu_hat_x, g_menu_hat_y;   // lx ly rx ry lt rt hatx haty
+static float g_ax[8];        // lx ly rx ry lt rt hatx haty
+static int g_menu_dir[2];    // the direction held in the pause menu (pad_menu_step)
 // Android reports the face buttons by the letter printed on them, so the same key code sits at a different place from one pad to another: an
 // Xbox-style pad (GameSir, 8BitDo in X-input) prints A at the bottom, a Switch Pro Controller prints A on the right. The Switch UI wants the
 // Nintendo positions, so the default swaps (the bottom button becomes B), and a pad whose own layout is already Nintendo must not be swapped:
@@ -320,7 +326,7 @@ static void pad_clear_locked(void) {
     g_pad_device = NO_PAD;
     g_btn = 0;
     memset(g_ax, 0, sizeof g_ax);
-    g_menu_hat_x = g_menu_hat_y = 0;
+    memset(g_menu_dir, 0, sizeof g_menu_dir);
     dm_pad_clear();
     dm_haptics_android_device(-1);
 }
@@ -338,6 +344,7 @@ static void pad_use_locked(int32_t device) {
 }
 // ---- the on-screen gamepad (overlay_layout.h): a pointer that goes down on a control keeps it until it lifts; every other pointer is the game's touch screen ----
 static _Atomic int g_overlay = 1;   // shown until a physical controller is used, again at the next touch (when the player has it on)
+static _Atomic int64_t g_hint_t;    // when the hint was first drawn for the controller now attached, 0 = not yet
 static _Atomic int g_pads;          // controllers attached (pad_watch): while there is one, nothing of the gamepad is shown, the menu button neither
 static _Atomic int g_knob[2][2];    // the sticks' knob offsets, in 1/10000 of the stick radius
 static _Atomic int64_t g_press_t[16], g_menu_t;   // when each overlay button (by DM_BTN_* bit) and the menu button went down, 0 = not held
@@ -394,7 +401,7 @@ static void menu_drag(const ov_ctl *m, float x, float y, float W, float H) {   /
 
 // ---- controllers attached: InputDevice's list, read once a second through JNI (a code-less NativeActivity has no InputManager listener). A device counts
 // when it is a gamepad or a joystick and not virtual (the tablet's own keys, touch screen and pen are neither). While one is attached nothing of the gamepad
-// is shown and every touch is the game's; its keys open the menu (Back, Mode, Menu: handle_event). When the last one goes, the gamepad comes back ----
+// is shown and every touch is the game's; its keys open the menu (− and + together, Mode, Menu, Back: handle_event). When the last one goes, the gamepad comes back ----
 static int jx(JNIEnv *E) { if (!(*E)->ExceptionCheck(E)) return 0; (*E)->ExceptionClear(E); return 1; }
 static int pad_slot(const android_pad *pads, int count, int32_t id) {
     for (int i = 0; i < count; i++) if (pads[i].id == id) return i;
@@ -494,11 +501,12 @@ static void *pad_watch(void *a) {
         memcpy(g_attached, pads, n * sizeof(*pads)); g_attached_count = n;
         pthread_mutex_unlock(&g_pad_mu);
         for (int k = 0; k < np; k++) if (pad_slot(pads, n, prev[k].id) < 0) LOG("[input] controller detached (device %d)", prev[k].id);
+        if (!atomic_load(&g_pads)) atomic_store(&g_hint_t, 0);   // before g_pads says there is one
         if (atomic_exchange(&g_pads, n) && !n) {   // the last one went: the gamepad again, and the device's motor for rumble
             atomic_store(&g_overlay, 1);
             LOG("[input] no controller attached: the gamepad is shown");
         }
-        if (n != np) guest_overlay_update();
+        if (n != np) { guest_overlay_update(); redraw_held_window(); }   // a held game draws no frame of its own: the menu button comes or goes here
         memcpy(prev, pads, n * sizeof(*pads)); np = n;
         sleep(1);
     }
@@ -518,17 +526,35 @@ int dm_menu_state(void) {
     return atomic_load(&g_set_overlay) | atomic_load(&g_set_rumble) << 1 | (dm_opmode() != 0) << 2 | atomic_load(&g_set_fps) << 3 | (atomic_load(&g_menu_hi) + 1) << 4 | (atomic_load(&g_set_rate60) != 0) << 8 | (g_game_rate ? OV_MENU_GAME_RATE : 0);
 }
 int dm_overlay_fps(void) { return atomic_load(&g_set_fps) && !atomic_load(&g_menu); }   // gfx_vk_present.c draws the counter (not while the menu holds the game)
+// DM_MENU_CHORD=0 leaves − and + together to the game, for one that uses them (an env row of its profile)
+static int menu_chord_on(void) { const char *e = getenv("DM_MENU_CHORD"); return !e || atoi(e); }
+// With a controller attached nothing on the screen leads to the menu, so its keys are named there (OV_HINT) for the first OV_HINT_NS of play with it. The
+// backends ask on every frame: the time starts at the first one drawn after the launch picture, not while the game loads
+int dm_overlay_hint(void) {
+    if (!atomic_load(&g_pads) || !atomic_load(&g_set_hint) || !menu_chord_on() || atomic_load(&g_menu) || atomic_load(&g_tx_on) || dm_launch_shown()) return 0;
+    int64_t now = mono_ns(), none = 0;
+    atomic_compare_exchange_strong(&g_hint_t, &none, now);
+    return now - atomic_load(&g_hint_t) < OV_HINT_NS;
+}
 static void menu_open(int hi) {
     if (!atomic_load(&g_running) || atomic_exchange(&g_menu, 1)) return;
     atomic_store(&g_menu_hi, hi); g_menu_ptr = -1;
     dm_input_set(0, 0, 0, 0, 0); dm_touch_set(NULL, 0); g_touch_btn = 0;   // nothing stays pressed in the game
     for (int i = 0; i < 16; i++) atomic_store(&g_press_t[i], 0);
     for (int s = 0; s < 2; s++) for (int a = 0; a < 2; a++) atomic_store(&g_knob[s][a], 0);
-    pad_reset();
+    pthread_mutex_lock(&g_pad_mu);
+    float ax[8]; memcpy(ax, g_ax, sizeof ax);
+    pad_clear_locked();
+    pad_menu_step(ax[6], ax[7], ax[0], ax[1], g_menu_dir);   // a stick already pushed when the menu opens moves nothing until it is let go
+    pthread_mutex_unlock(&g_pad_mu);
     for (int i = 0; i < 32; i++) g_ptr_ctl[i] = 0;
     dm_haptics_suspend(4, 1);   // (bits 1 and 2 are the iOS front end's reasons)
     hold_sync(); dm_overlay_redraw();
     LOG("[menu] opened: the game is paused");
+}
+static void menu_open_pad(void) {   // by a controller's own keys: whoever holds it knows the way in, so the hint has done its work (dm_overlay_hint)
+    menu_open(0);
+    if (atomic_load(&g_menu) && atomic_exchange(&g_set_hint, 0)) settings_save();
 }
 static void menu_close(void) {
     if (!atomic_exchange(&g_menu, 0)) return;
@@ -712,11 +738,11 @@ static void menu_key(uint64_t bit) {   // a controller key pressed while the men
 
 // ---- text entry: the game's software keyboard (nn::swkbd, hle_swkbd.c → front_text_input), as an on-screen keyboard of the overlay ----
 // The game thread that asks waits here while the player types; the game is held as by the menu and the last frame is shown with the entry's panel and keys
-// (overlay_layout.h ov_kb_*, drawn by gfx_vk_present.c ov_text_panel from dm_text_entry). Touch: tap the keys. Controller: the d-pad moves the highlight,
+// (overlay_layout.h ov_kb_*, drawn by gfx_vk_present.c ov_text_panel from dm_text_entry). Touch: tap the keys. Controller: the d-pad or left stick moves the highlight,
 // A presses it, B erases, + accepts, − cancels. A physical keyboard types (letters, digits, space, punctuation as ASCII, the overlay's font), Del erases,
 // Enter accepts. Back cancels and preserves the game's initial text. This fallback works in APKs without the Java dialog.
 static pthread_mutex_t g_tx_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_tx_cv = PTHREAD_COND_INITIALIZER;
-static struct { char title[128], text[256]; int n, max, done, ok, sel, shift, ptr, hat_x, hat_y; } g_tx;
+static struct { char title[128], text[256]; int n, max, done, ok, sel, shift, ptr, dir[2]; } g_tx;
 int dm_text_entry(char *title, int tcap, char *text, int xcap, int *sel, int *shift) {   // the panel's content (the present thread); 0 when no entry is open
     if (!atomic_load(&g_tx_on)) return 0;
     pthread_mutex_lock(&g_tx_mu);
@@ -774,12 +800,10 @@ static int tx_key(AInputEvent *e) {   // every key goes to the entry while it is
     tx_changed();
     return 1;
 }
-static void tx_hat(float x, float y) {
-    int hat_x = (x > 0.5f) - (x < -0.5f), hat_y = (y > 0.5f) - (y < -0.5f);
+static void tx_dir(float hat_x, float hat_y, float stick_x, float stick_y) {   // the d-pad's hat or the left stick
     pthread_mutex_lock(&g_tx_mu);
-    int dx = hat_x != g_tx.hat_x ? hat_x : 0, dy = hat_y != g_tx.hat_y ? hat_y : 0;
-    g_tx.hat_x = hat_x;
-    g_tx.hat_y = hat_y;
+    uint64_t b = pad_menu_step(hat_x, hat_y, stick_x, stick_y, g_tx.dir);
+    int dx = !!(b & DM_BTN_RIGHT) - !!(b & DM_BTN_LEFT), dy = !!(b & DM_BTN_DOWN) - !!(b & DM_BTN_UP);
     if (dx || dy) g_tx.sel = ov_kb_move(g_tx.sel, dx, dy);
     pthread_mutex_unlock(&g_tx_mu);
     if (dx || dy) tx_changed();
@@ -809,7 +833,7 @@ int front_text_input(const char *title, const char *sub, const char *guide, cons
     g_tx.text[g_tx.n] = 0;
     g_tx.max = max_chars > 0 && max_chars < (int)sizeof g_tx.text - 1 ? max_chars : (int)sizeof g_tx.text - 1;
     if (g_tx.max > out_cap - 1) g_tx.max = out_cap - 1;
-    g_tx.done = g_tx.ok = g_tx.hat_x = g_tx.hat_y = 0;
+    g_tx.done = g_tx.ok = g_tx.dir[0] = g_tx.dir[1] = 0;
     g_tx.sel = 11; g_tx.shift = g_tx.n == 0; g_tx.ptr = -1;   // a capital first, as on a phone
     pthread_mutex_unlock(&g_tx_mu);
     dm_input_set(0, 0, 0, 0, 0); dm_touch_set(NULL, 0); g_touch_btn = 0;   // nothing stays pressed in the game
@@ -890,7 +914,7 @@ static int handle_event(AInputEvent *e) {
         if (atomic_load(&g_tx_on)) return tx_key(e);   // the text entry takes every key while it is open
         int32_t k = AKeyEvent_getKeyCode(e), down = AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_DOWN;
         if (k == AKEYCODE_BACK || k == AKEYCODE_BUTTON_MODE || k == AKEYCODE_MENU) {   // the menu, both ways (Back would otherwise finish the activity, and the game with it)
-            if (down && AKeyEvent_getRepeatCount(e) == 0) { if (atomic_load(&g_menu)) menu_back(); else menu_open(k == AKEYCODE_BACK ? -1 : 0); }
+            if (down && AKeyEvent_getRepeatCount(e) == 0) { if (atomic_load(&g_menu)) menu_back(); else if (k == AKEYCODE_BACK) menu_open(-1); else menu_open_pad(); }
             return 1;
         }
         uint64_t bit = key_bit(k, device);
@@ -901,40 +925,38 @@ static int handle_event(AInputEvent *e) {
             return 0;
         }
         if (atomic_load(&g_menu)) { if (down && AKeyEvent_getRepeatCount(e) == 0) menu_key(bit); return 1; }
+        int chord = 0;
         pthread_mutex_lock(&g_pad_mu);
         if (!atomic_load(&g_bg) && !atomic_load(&g_tx_on)) {
             if (down && (g_pad_device == device || AKeyEvent_getRepeatCount(e) == 0)) {
                 atomic_store(&g_overlay, 0);
                 pad_use_locked(device);
-                g_btn |= bit;
-                pad_publish();
+                chord = pad_menu_chord(g_btn, bit) && menu_chord_on();
+                if (!chord) { g_btn |= bit; pad_publish(); }   // the button that completes − and + never reaches the game
             } else if (g_pad_device == device && AKeyEvent_getAction(e) == AKEY_EVENT_ACTION_UP) {
                 g_btn &= ~bit;
                 pad_publish();
             }
         }
         pthread_mutex_unlock(&g_pad_mu);
+        if (chord) menu_open_pad();
         return 1;
     }
     if (pad_source && type == AINPUT_EVENT_TYPE_MOTION) {
         float hat_x = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_X, 0);
         float hat_y = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_HAT_Y, 0);
-        if (atomic_load(&g_tx_on)) { tx_hat(hat_x, hat_y); return 1; }
-        if (atomic_load(&g_menu)) {   // the hat moves the selection
+        float stick_x = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_X, 0), stick_y = AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Y, 0);
+        if (atomic_load(&g_tx_on)) { tx_dir(hat_x, hat_y, stick_x, stick_y); return 1; }
+        if (atomic_load(&g_menu)) {   // the hat and the left stick move the selection
             pthread_mutex_lock(&g_pad_mu);
-            float prev_x = g_menu_hat_x, prev_y = g_menu_hat_y;
-            g_menu_hat_x = hat_x;
-            g_menu_hat_y = hat_y;
+            uint64_t b = pad_menu_step(hat_x, hat_y, stick_x, stick_y, g_menu_dir);
             pthread_mutex_unlock(&g_pad_mu);
-            if (hat_x < -0.5f && prev_x >= -0.5f) menu_key(DM_BTN_LEFT);
-            else if (hat_x > 0.5f && prev_x <= 0.5f) menu_key(DM_BTN_RIGHT);
-            else if (hat_y < -0.5f && prev_y >= -0.5f) menu_key(DM_BTN_UP);
-            else if (hat_y > 0.5f && prev_y <= 0.5f) menu_key(DM_BTN_DOWN);
+            if (b) menu_key(b & (DM_BTN_LEFT | DM_BTN_RIGHT) ? b & (DM_BTN_LEFT | DM_BTN_RIGHT) : b);
             return 1;
         }
         int rxry = pad_info(device).right_rxry;
         float axes[] = {
-            AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_X, 0), AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_Y, 0),
+            stick_x, stick_y,
             AMotionEvent_getAxisValue(e, rxry ? AMOTION_EVENT_AXIS_RX : AMOTION_EVENT_AXIS_Z, 0),
             AMotionEvent_getAxisValue(e, rxry ? AMOTION_EVENT_AXIS_RY : AMOTION_EVENT_AXIS_RZ, 0),
             AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_LTRIGGER, 0), AMotionEvent_getAxisValue(e, AMOTION_EVENT_AXIS_RTRIGGER, 0),
@@ -1214,9 +1236,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
     g_act = act;
     { AConfiguration *cfg = AConfiguration_new(); AConfiguration_fromAssetManager(cfg, act->assetManager); g_dpi = AConfiguration_getDensity(cfg); AConfiguration_delete(cfg); }
     act->callbacks->onNativeWindowCreated = on_window_created; act->callbacks->onNativeWindowDestroyed = on_window_destroyed;
-#ifdef DM_GUEST_VULKAN
     act->callbacks->onNativeWindowResized = on_window_resized;
-#endif
     act->callbacks->onInputQueueCreated = on_queue_created; act->callbacks->onInputQueueDestroyed = on_queue_destroyed;
     act->callbacks->onPause = on_pause; act->callbacks->onResume = on_resume; act->callbacks->onDestroy = on_destroy;
     ANativeActivity_setWindowFlags(act, AWINDOW_FLAG_KEEP_SCREEN_ON | AWINDOW_FLAG_FULLSCREEN, 0);

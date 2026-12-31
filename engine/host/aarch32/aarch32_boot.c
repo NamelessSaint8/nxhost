@@ -278,9 +278,20 @@ static void free_tls(void *opaque, uint32_t address)
 static uint64_t monotonic_ns(void *opaque)
 {
     (void)opaque;
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    return (uint64_t)now.tv_sec * 1000000000 + (uint64_t)now.tv_nsec;
+    return dm_a32_cpu_now_ns();
+}
+
+// The front end's pause menu freezes the 64-bit host's guest clock (guest_clock_freeze_for), which this runtime does not
+// read: a 32-bit game played on behind the panel. All guest threads run on this one host thread, so it stays here, right
+// after a present (the picture under the panel cannot be torn down meanwhile), until the menu closes.
+__attribute__((weak)) int dm_game_held(void) { return 0; }
+__attribute__((weak)) void vk_present_hold(int (*held)(void)) { (void)held; }
+void dm_a32_presented(void)
+{
+    if (!dm_game_held()) return;
+    const uint64_t start = dm_a32_cpu_now_ns();
+    vk_present_hold(dm_game_held);
+    dm_a32_cpu_skip_ns(dm_a32_cpu_now_ns() - start);
 }
 
 static int thread_svc(void *opaque, uint32_t immediate, uint32_t regs[16])

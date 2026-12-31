@@ -2,15 +2,16 @@
 # mkapk.py: build and sign a NativeActivity APK using the Python standard library.
 #   binary AndroidManifest.xml (AXML) -> stored ZIP with the .so page-aligned -> APK Signature Scheme v2 (RSA-2048, SHA-256) with a self-signed cert.
 # Usage: mkapk.py <lib.so> <out.apk> [key.json] [--package P] [--label L] [--lib NAME] [--landscape] [--icon icon.png] [--release] [--version-code N] [--version-name V]   (the key is created on first use, whole and readable only by its owner, and reused, so reinstalls keep the same signer;
-#   a key that exists but cannot be read stops the build instead of being replaced)
+#   a key that exists but cannot be read stops the build instead of being replaced). The launcher icon, the start window and the launch picture come from --icon (launch_art.py)
 import hashlib, json, os, secrets, struct, sys, tempfile, time, zlib
+import launch_art
 
 import argparse as _ap
 _p = _ap.ArgumentParser(); _p.add_argument('so'); _p.add_argument('out'); _p.add_argument('key', nargs='?'); _p.add_argument('--package', default='org.nx2a.probe')
 _p.add_argument('--label', default='NX2A Probe'); _p.add_argument('--lib', default='probe'); _p.add_argument('--landscape', action='store_true')
 _p.add_argument('--extra-so', action='append', default=[], help='another arm64 library packed beside the main one (a Vulkan validation layer)')
 _p.add_argument('--dex', help='optional classes.dex for Java UI helpers')
-_p.add_argument('--icon', help='launcher icon (a PNG, used at its own size: nodpi)')
+_p.add_argument('--icon', help='the app\'s icon, a square 8-bit PNG: the launcher icon, the start window and the launch picture are made from it (launch_art.py); without one, a drawn gamepad')
 _p.add_argument('--release', action='store_true', help='not debuggable')
 _p.add_argument('--version-code', type=int, default=1, help='versionCode: a later port of the game must have a higher one to install over it')
 _p.add_argument('--version-name', default='1.0', help='versionName: the version the player sees (the game\'s display version)'); ARGS = _p.parse_args()
@@ -20,18 +21,18 @@ ANDROID_NS = 'http://schemas.android.com/apk/res/android'
 
 # ---------------- binary XML ----------------
 ATTR_IDS = {  # android: attribute resource IDs (frameworks/base/core/res/res/values/public.xml)
-    'label': 0x01010001, 'icon': 0x01010002, 'name': 0x01010003, 'hasCode': 0x0101000c, 'debuggable': 0x0101000f, 'exported': 0x01010010,
+    'theme': 0x01010000, 'label': 0x01010001, 'icon': 0x01010002, 'name': 0x01010003, 'hasCode': 0x0101000c, 'debuggable': 0x0101000f, 'exported': 0x01010010,
     'configChanges': 0x0101001f, 'screenOrientation': 0x0101001e, 'value': 0x01010024, 'minSdkVersion': 0x0101020c, 'versionCode': 0x0101021b,
-    'versionName': 0x0101021c, 'targetSdkVersion': 0x01010270, 'isGame': 0x010103f4, 'extractNativeLibs': 0x010104ea, 'appCategory': 0x01010545,
+    'versionName': 0x0101021c, 'drawable': 0x01010199, 'targetSdkVersion': 0x01010270, 'isGame': 0x010103f4, 'extractNativeLibs': 0x010104ea, 'appCategory': 0x01010545,
     'enableOnBackInvokedCallback': 0x0101066c}
-T_REF, T_STRING, T_INT_DEC, T_INT_HEX, T_BOOL = 0x01, 0x03, 0x10, 0x11, 0x12
-ICON_ID = 0x7f010000   # drawable/icon in resources.arsc (res_table)
+T_REF, T_STRING, T_INT_DEC, T_INT_HEX, T_BOOL, T_COLOR = 0x01, 0x03, 0x10, 0x11, 0x12, 0x1c
+BACK_ID, FORE_ID, ICON_ID, THEME_ID = 0x7f010000, 0x7f010001, 0x7f020000, 0x7f030000   # drawable/icon_back, drawable/icon_fore, mipmap/icon, style/Launch in resources.arsc (res_table)
 
 # (tag, [(ns_android?, name, value)], children)
 MANIFEST = ('manifest', [(False, 'package', PKG), (True, 'versionCode', ARGS.version_code), (True, 'versionName', ARGS.version_name)], [
     ('uses-sdk', [(True, 'minSdkVersion', MIN_SDK), (True, 'targetSdkVersion', TARGET_SDK)], []),
     ('uses-permission', [(True, 'name', 'android.permission.VIBRATE')], []),   # rumble and the touch gamepad's taps (a normal permission: granted at install)
-    ('application', [(True, 'label', LABEL)] + ([(True, 'icon', ('ref', ICON_ID))] if ARGS.icon else []) + [(True, 'hasCode', bool(ARGS.dex)), (True, 'debuggable', not ARGS.release), (True, 'isGame', True), (True, 'extractNativeLibs', True),
+    ('application', [(True, 'theme', ('ref', THEME_ID)), (True, 'label', LABEL), (True, 'icon', ('ref', ICON_ID)), (True, 'hasCode', bool(ARGS.dex)), (True, 'debuggable', not ARGS.release), (True, 'isGame', True), (True, 'extractNativeLibs', True),
         (True, 'appCategory', 0),   # a game (appCategory game = 0, and the older isGame): Android's game mode and game dashboard, and the device maker's game tools, apply to it
         # no predictive back: from target SDK 36 the system takes the back gesture itself and finishes the activity, which ends the game (front_android.c on_destroy), without
         # dispatching KEYCODE_BACK; opted out, the gesture comes as the Back key, which opens the front end's menu
@@ -81,7 +82,12 @@ def axml(root):
     rmap = chunk(0x0180, 8, b''.join(struct.pack('<I', ATTR_IDS[n]) for n in res_names))
     return chunk(0x0003, 8, pool + rmap + nodes)
 
-# ---------------- resources.arsc: one drawable (the icon), any density ----------------
+# ---------------- resources.arsc: the icon's two layers, the adaptive icon, and the theme of the start window ----------------
+# mipmap/icon is an adaptive icon (every Android this app runs on has them): a launcher cuts its own shape out of two layers, where it would shrink a plain picture onto a white plate.
+ICON_XML = ('adaptive-icon', [], [('background', [(True, 'drawable', ('ref', BACK_ID))], []), ('foreground', [(True, 'drawable', ('ref', FORE_ID))], [])])
+FILES = ['res/drawable-nodpi-v4/icon_back.png', 'res/drawable-nodpi-v4/icon_fore.png', 'res/mipmap-anydpi-v26/icon.xml']   # the table's global strings
+PARENT_THEME = 0x0103012a   # android:style/Theme.DeviceDefault.NoActionBar.Fullscreen
+WINDOW_BACKGROUND, SPLASH_BACKGROUND = 0x01010054, 0x0101062c   # android:windowBackground, android:windowSplashScreenBackground (API 31)
 def rchunk(t, hsize, header, body=b''): return struct.pack('<HHI', t, hsize, hsize + len(body)) + header + body
 def string_pool(strings):   # UTF-16 string pool chunk
     offs, data = [], b''
@@ -89,15 +95,33 @@ def string_pool(strings):   # UTF-16 string pool chunk
         offs.append(len(data)); data += struct.pack('<H', len(x)) + x.encode('utf-16-le') + b'\0\0'
     data += b'\0' * (-len(data) % 4)
     return rchunk(0x0001, 28, struct.pack('<IIIII', len(strings), 0, 0, 28 + 4 * len(strings), 0), b''.join(struct.pack('<I', o) for o in offs) + data)
-def res_table(path):
-    types, keys = string_pool(['drawable']), string_pool(['icon'])
-    spec = rchunk(0x0202, 16, struct.pack('<BBHI', 1, 0, 0, 1), struct.pack('<I', 0))
-    config = struct.pack('<I', 64) + b'\0' * 10 + struct.pack('<H', 0xffff) + b'\0' * 48   # ResTable_config: density nodpi, the rest any
-    entry = struct.pack('<HHI', 8, 0, 0) + struct.pack('<HBBI', 8, 0, T_STRING, 0)        # key "icon" -> global string 0 (the file's path)
-    typ = rchunk(0x0201, 20 + 64, struct.pack('<BBHII', 1, 0, 0, 1, 20 + 64 + 4) + config, struct.pack('<I', 0) + entry)
+def res_table(splash):   # splash: the start window's colour from Android 12 on, where the system draws the icon over it; before that the window shows its background, the backdrop
+    types, keys = string_pool(['drawable', 'mipmap', 'style']), string_pool(['icon_back', 'icon_fore', 'icon', 'Launch'])
+    def value(key, kind, data): return struct.pack('<HHI', 8, 0, key) + struct.pack('<HBBI', 8, 0, kind, data)
+    def style(key, parent, items): return struct.pack('<HHIII', 16, 1, key, parent, len(items)) + b''.join(struct.pack('<IHBBI', a, 8, 0, k, d) for a, k, d in sorted(items))
+    def spec(t, flags): return rchunk(0x0202, 16, struct.pack('<BBHI', t, 0, 0, len(flags)), b''.join(struct.pack('<I', f) for f in flags))   # flags: what its values differ by
+    def typ(t, entries, density=0, sdk=0):   # one configuration's values. ResTable_config, 64 bytes: density at 14, sdkVersion at 24, the rest any
+        config = struct.pack('<I10xH8xHH36x', 64, density, sdk, 0); at, offs = 0, []
+        for e in entries: offs.append(at); at += len(e)
+        return rchunk(0x0201, 20 + 64, struct.pack('<BBHII', t, 0, 0, len(entries), 20 + 64 + 4 * len(entries)) + config, struct.pack(f'<{len(offs)}I', *offs) + b''.join(entries))
+    window = (WINDOW_BACKGROUND, T_REF, BACK_ID)
+    body = (types + keys
+            + spec(1, [0x100, 0x100]) + typ(1, [value(0, T_STRING, 0), value(1, T_STRING, 1)], density=0xffff)      # nodpi: a picture at its own size
+            + spec(2, [0x100 | 0x400]) + typ(2, [value(2, T_STRING, 2)], density=0xfffe, sdk=26)                  # anydpi
+            + spec(3, [0x400]) + typ(3, [style(3, PARENT_THEME, [window])]) + typ(3, [style(3, PARENT_THEME, [window, (SPLASH_BACKGROUND, T_COLOR, splash)])], sdk=31))
     name = PKG.encode('utf-16-le')[:254].ljust(256, b'\0')
-    pkg = rchunk(0x0200, 288, struct.pack('<I', 0x7f) + name + struct.pack('<IIIII', 288, 1, 288 + len(types), 1, 0), types + keys + spec + typ)
-    return rchunk(0x0002, 12, struct.pack('<I', 1), string_pool([path]) + pkg)
+    pkg = rchunk(0x0200, 288, struct.pack('<I', 0x7f) + name + struct.pack('<IIIII', 288, 3, 288 + len(types), 4, 0), body)
+    return rchunk(0x0002, 12, struct.pack('<I', 1), string_pool(FILES) + pkg)
+
+def art_entries():   # everything made from the icon, as APK entries
+    icon = None
+    if ARGS.icon:
+        with open(ARGS.icon, 'rb') as f: icon = f.read()
+    try: art, back = launch_art.pictures(icon, PKG)
+    except launch_art.ArtError as e:
+        print(f'[RED] {ARGS.icon}: {e}: the app gets the drawn gamepad as its icon'); art, back = launch_art.pictures(None, PKG)
+    return [('resources.arsc', res_table(launch_art.mean(back)), 4), (FILES[0], launch_art.write_png(back), 4), (FILES[1], launch_art.write_png(launch_art.foreground(art)), 4),
+            (FILES[2], axml(ICON_XML), 4), ('assets/launch.bin', launch_art.launch_bin(back, art), 4)]
 
 def walk_attrs(n):
     for a in n[1]: yield a
@@ -229,7 +253,7 @@ def main():
     entries += [(f'lib/arm64-v8a/{os.path.basename(x)}', open(x, 'rb').read(), 16384) for x in ARGS.extra_so]
     if ARGS.dex:
         with open(ARGS.dex, 'rb') as f: entries.append(('classes.dex', f.read(), 4))
-    if ARGS.icon: entries += [('resources.arsc', res_table('res/drawable-nodpi-v4/icon.png'), 4), ('res/drawable-nodpi-v4/icon.png', open(ARGS.icon, 'rb').read(), 4)]
+    entries += art_entries()
     z, cd, eocd = build_zip(entries)
     apk = sign_v2(z, cd, eocd, k, crt)
     with open(out + '.partial', 'wb') as f: f.write(apk)
