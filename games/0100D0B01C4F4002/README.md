@@ -4,6 +4,8 @@
 
 The Japanese Master Collection update `v262144` has a work-in-progress Android profile. The collection application is `0100D0B01C4F4000`. The port runs gameplay program 2 (`0100D0B01C4F4002`) and opens the local user that the collection launcher would pass to it. The package is `org.nx2a.t0100d0b01c4f4002`.
 
+The launcher also passes the region and language. The profile supplies `-region us -lan en -launcherpath 0`, which makes the game mount the multilingual add-on and use its English data. Without this argument the text is Japanese, whatever `DM_LANG` says. The two sequels in Vol. 1 also take `-selfregion`; this game does not.
+
 The profile starts in Resolution mode at 30 FPS. Graphics replay runs on a separate thread on the prime CPU cores. The [frame-rate table](android-fpslock/3f3713a6149c24fa0d3c6ef3d9fc1f0b.tsv) preserves the FPSLocker settings used for RC3 and applies only to the registered main build. The pause menu selects 30 or 60 FPS. The four bundled cheat toggles apply to the same build and start off on a fresh install.
 
 ## Build on Android
@@ -35,7 +37,9 @@ Load the **MIDDLE EAST: RED ZONE NW SECTOR** save, dismiss the item prompt, and 
   --samples "$game/Android/Test/Act 1/repeat.tsv"
 ```
 
-RC3 measured 29.99 displayed FPS in Resolution mode and 60.00 in Performance mode over the 35-second camera sweeps. The 99th-percentile frame gaps were 33.34 ms and 16.67 ms respectively. Switching from Resolution 30 to Performance 60 during play averaged 42.60 FPS. Sustained combat and later acts remain unchecked. The opening Bink video runs at a separate 24 FPS cadence. The multilingual add-on was detected, and the OctoCamo prompt still appeared in Japanese.
+RC3 measured 29.99 displayed FPS in Resolution mode and 60.00 in Performance mode over the 35-second camera sweeps. The 99th-percentile frame gaps were 33.34 ms and 16.67 ms respectively. Switching from Resolution 30 to Performance 60 during play averaged 42.60 FPS. Sustained combat and later acts remain unchecked. The opening Bink video runs at a separate 24 FPS cadence. RC3 still showed Japanese text, because it lacked the launch argument above.
+
+On 2026-12-30 a build with the engine of `b291d3db` (pull request 16) and the launch argument showed the menus, subtitles and Codec text in English. In the opening area, **MIDDLE EAST: GROUND ZERO**, a 45-second run through the street held 30.00 displayed FPS in Resolution mode, with a 33.34 ms longest gap. 60 FPS does not hold in the battle there. After a fresh launch, 25-second camera sweeps averaged 41.47 in Resolution mode and 51.61 in Performance mode. The voices were not checked by ear.
 
 ### Found on this game
 
