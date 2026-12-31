@@ -68,6 +68,34 @@ int main(void) {
 }
 ''')
 
+    def test_a_draws_writes_are_noted_before_its_first_set(self):
+        # Stage 0 (mesh) reads the table that stage 2 (task) of the same draw writes: noted too late, stage 0 is given a copy from before the write
+        draw = cut('gfx_vk_exec.c', '    // DM_VK_UBO_SNAP=2: note what any stage', 'NULL, NULL);')
+        self.run_c(r'''
+enum { RK_CBUF = 1, RK_SBUF = 4 };
+typedef struct { uint8_t kind, flags; int16_t reg; } dmsv_bind;
+typedef struct { int set, nbind; dmsv_bind b[4]; } shader;
+static struct { struct { uint64_t addr, size; } ssbo[8][16]; } S;
+static int g_snap_proven; static uint64_t wrote[8]; static int nw, at_set[3], nset;
+void vk_gpu_wrote(uint64_t a, uint64_t n) { assert(n == 64); wrote[nw++] = a; }
+static int stage_set(int st, const shader *s, void *d, void *x, void *y) { (void)st; (void)s; (void)d; (void)x; (void)y; at_set[nset++] = nw; return 1; }
+static void draw(const shader *const *draw_sh, int discard) {
+    const int stage_count = 3, gst[3] = {7, 1, 6}; struct { int raster_discard; } k = {discard}; int sets[3], dofs[3][1]; nw = nset = 0;
+''' + draw + r'''    }
+}
+int main(void) {
+    for (int st = 0; st < 8; st++) for (int r = 0; r < 16; r++) { S.ssbo[st][r].addr = 0x1000 * st + 0x100 * r + 0x100; S.ssbo[st][r].size = 64; }
+    S.ssbo[6][3].addr = 0;
+    const shader mesh = {0, 1, {{RK_SBUF, 64, 2}}}, pixel = {1, 1, {{RK_SBUF, 0, 5}}};   // 64: proven read-only
+    const shader task = {2, 4, {{RK_SBUF, 0, 1}, {RK_SBUF, 64, 2}, {RK_CBUF, 0, 4}, {RK_SBUF, 0, 3}}};   // register 3: nothing bound
+    const shader *sh[3] = {&mesh, &pixel, &task};
+    g_snap_proven = 1; draw(sh, 0); assert(nset == 3 && at_set[0] == 2 && nw == 2 && wrote[0] == 0x1600 && wrote[1] == 0x6200);
+    draw(sh, 1); assert(nset == 2 && at_set[0] == 1 && nw == 1 && wrote[0] == 0x6200);   // no pixel stage
+    g_snap_proven = 0; draw(sh, 0); assert(nset == 3 && !nw);
+    return 0;
+}
+''')
+
     def test_tile_digest_sees_every_byte_and_its_place(self):
         digest = cut('gfx_vk_atlas.c', 'static void tile_digest_block(', 'memcpy(out,h,32);\n}')
         self.run_c(digest + r'''

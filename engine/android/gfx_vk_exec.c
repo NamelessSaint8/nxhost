@@ -3716,6 +3716,11 @@ static int prepare_draw_impl(int prim, int indexed, int mesh, const p_draw *draw
     g_fb_draw_writes = g_fb_draw_read = 0;
     if (!k.raster_discard && draw_sh[1]) for (uint32_t i = 0; i < k.ncol; i++) if (k.wmask[i] && (draw_sh[1]->out_locs >> i & 1)) g_fb_draw_writes |= 1u << i;
     if (S.pass_open && (g_fb_read & g_fb_draw_writes)) vk_end_pass();   // an earlier draw of the pass read what this one changes: it must not see it in another tile
+    // DM_VK_UBO_SNAP=2: note what any stage of the draw may write before the first set is made. Mario Kart World's terrain has a task program that writes the table its mesh program
+    // reads; the mesh program's set is made first and was given a copy from before the write
+    if (g_snap_proven) for (int st = 0; st < stage_count; st++) if (draw_sh[st] && !(st == 1 && k.raster_discard)) for (uint32_t i = 0; i < (uint32_t)draw_sh[st]->nbind; i++) {
+        const dmsv_bind *b = &draw_sh[st]->b[i]; if (b->kind != RK_SBUF || b->flags & 64 || b->reg < 0 || b->reg > 15) continue;
+        void vk_gpu_wrote(uint64_t a, uint64_t n); if (S.ssbo[gst[st]][b->reg].addr) vk_gpu_wrote(S.ssbo[gst[st]][b->reg].addr, S.ssbo[gst[st]][b->reg].size); }
     for (int st = 0; st < stage_count; st++) if (draw_sh[st] && !(st == 1 && k.raster_discard)) {
         sets[draw_sh[st]->set] = stage_set(gst[st], draw_sh[st], dofs[draw_sh[st]->set], NULL, NULL);
         if (st < 3) { k.um[st] = g_num_um; k.im[st] = g_num_im; k.atlas[st] = g_num_atlas; }
