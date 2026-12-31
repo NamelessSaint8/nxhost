@@ -37,7 +37,7 @@ python -m porter port "/path/to/Tears of the Kingdom" \
   --title-id 0100F2C0115B6000 --benchmark cave-walk -k "/path/to/prod.keys"
 ```
 
-The `cave-walk` and `cave-idle` benchmarks both select update 1.4.3 (`v720896`). The porter writes `ZeldaTearsOfTheKingdom.apk` and `ZeldaTearsOfTheKingdom-data/` to the game folder. New installs start docked at `DM_RENDER_SCALE=1.0` with a 30 FPS target. The pack includes `vk_pipeline_seed.ppe` when the executable and shader bundle match the recorded build.
+The `cave-walk` and `cave-idle` benchmarks both select update 1.4.3 (`v720896`). The porter writes `ZeldaTearsOfTheKingdom.apk` and `ZeldaTearsOfTheKingdom-data/` to the game folder. New installs start docked at `DM_RENDER_SCALE=1.0` with a 30 FPS target. The pack includes `vk_pipeline_seed.ppe` when the executable matches the recorded build.
 
 A fresh source build on macOS with NDK r27c from the base XCI and the 1.4.3 update NSP rebuilt all 28,669 shaders and reproduced the shader bundle and pipeline seed byte for byte.
 
@@ -92,7 +92,7 @@ The fixed Vulkan bundle contains all 28,669 shaders. Vertex shader `1eee2726aae7
 
 ### Pipeline prewarming and replay tuning
 
-The Android pack prewarms 256 graphics pipelines when the executable and Vulkan shader bundle match the recipe file. The recipes prioritize shader combinations that took at least 50 ms to compile on the title-to-cave route. With empty application caches, all 256 finished prewarming in 2.43–2.44 s.
+The Android pack prewarms 256 graphics pipelines when the executable matches the recorded build. The recipes prioritize shader combinations that took at least 50 ms to compile on the title-to-cave route. With empty application caches, all 256 finished prewarming in 2.43–2.44 s.
 
 Each 40-second sample began at the title and included loading the same autosave. The earlier prewarming comparison used identical docked settings at 75% render scale. Compilation counts start at Continue and exclude compute pipelines.
 

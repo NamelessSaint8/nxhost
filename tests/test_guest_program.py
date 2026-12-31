@@ -130,6 +130,11 @@ class ComponentOutputs(unittest.TestCase):
         pack = self.enterContext(patch.object(pipeline.datapack, 'build', return_value={'files': 0, 'bytes': 0}))
         port.data()
         self.assertEqual(pack.call_args.kwargs['pipeline_seed'], (build_id, recipe))
+        pipeline.say.assert_any_call('preloaded pipelines: the list recorded with this version of the game')
+        main.write_bytes(bytes(0x60))   # another version of the game
+        port.data()
+        self.assertIsNone(pack.call_args.kwargs['pipeline_seed'])
+        pipeline.say.assert_any_call('preloaded pipelines: none, the profile has a list for another version of the game only')
 
     def test_extract_reads_program_from_parent_and_mounts_parents_dlc(self):
         port = self.port(2)

@@ -11,7 +11,7 @@ game_dir="/path/to/Castlevania Belmonts Curse"
 python -m porter port "$game_dir" -p v65536 -o "$game_dir/Android/Release"
 ```
 
-The profile packages 160 Vulkan pipeline states learned from the title screen through the Bank of the River Seine. The porter selects the seed when both the executable build ID and the shader bundle hash match. The tablet creates its Vulkan pipelines from the seed at startup.
+The profile packages 160 Vulkan pipeline states learned from the title screen through the Bank of the River Seine. The porter selects the seed when the executable build ID matches. The tablet creates its Vulkan pipelines from the seed at startup.
 
 | Build input or output | ID or SHA-256 |
 |---|---|

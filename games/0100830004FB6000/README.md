@@ -33,7 +33,7 @@ python devtools/frame_pacing.py --profile 0100830004FB6000 --benchmark patrol-in
 
 Handheld mode is the default for new installs. Both modes presented a 1920×1080 guest swapchain. Handheld mode allocated smaller internal targets. Prime-core Vulkan replay, format-listed color images and deferred cache and counter writes brought typical docked GPU p95 windows from about 21 to 22 ms down to 17 to 19 ms. The longest stall occurred during graphics submission with zero new graphics pipelines. The profile uses classic Vulkan render passes. A focus interruption prevented a comparable dynamic-rendering sample.
 
-The pack preloads 256 graphics pipeline recipes from the opening and first driving route when the exact executable and shader bundle hashes match. Selection prioritizes shader pairs that took over 50 ms to compile, recipes from the first handheld drive and early boot states. With the two application cache files moved aside, the release build prepared all 256 pipelines in 2.11 seconds. The preloaded recipes contain Vulkan state and shader keys.
+The pack preloads 256 graphics pipeline recipes from the opening and first driving route when the exact executable matches. Selection prioritizes shader pairs that took over 50 ms to compile, recipes from the first handheld drive and early boot states. With the two application cache files moved aside, the release build prepared all 256 pipelines in 2.11 seconds. The preloaded recipes contain Vulkan state and shader keys.
 
 The opening produced nonzero 48 kHz stereo PCM from the game's FMOD output. The Android audio logs recorded no underruns in the sampled output windows.
 

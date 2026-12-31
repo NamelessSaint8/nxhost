@@ -12,7 +12,7 @@ python -m porter port "/path/to/Metroid Prime 4 Beyond" --benchmark opening
 
 The porter produces `MetroidPrime4Beyond.apk` and `MetroidPrime4Beyond-data/`. A fresh build extracts the RomFS and regenerates the Vulkan shader bundle. The Android data pack is about 39.3 GiB, including its 13.0 GiB shader bundle. Allow extra space for extraction and translation. Use a data volume that supports files over 4 GiB.
 
-The [pipeline recipes](android-pipelines/8275fbe1ec5191c279f3a943ad8524f4/86e4d7392f6acd358e1344caa4d49e2b8f695652ffec6b8d75c2b8b13ce36358.ppe) preload 256 Vulkan pipeline states. The porter includes them when the main build ID and shader bundle SHA-256 match their directory and file names.
+The [pipeline recipes](android-pipelines/8275fbe1ec5191c279f3a943ad8524f4/86e4d7392f6acd358e1344caa4d49e2b8f695652ffec6b8d75c2b8b13ce36358.ppe) preload 256 Vulkan pipeline states. The porter includes them when the main build ID matches their directory name.
 
 A clean build from the XCI and update NSP regenerated the 259,989-shader bundle and matched the tested RomFS and shader bundle byte for byte.
 
