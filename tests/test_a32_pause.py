@@ -11,7 +11,7 @@ HARNESS = r'''
 #include <string.h>
 #include <unistd.h>
 typedef struct { int id; } vkimg_t;
-static struct { vkimg_t *im; int crop[4], has_crop; uint64_t n; double period; } g_pq[4];
+extern struct { vkimg_t *im; int crop[4], has_crop; uint64_t n; double period; } g_pq[4];   // only its type is read: a static one is a warning in clang
 static pthread_mutex_t g_present_mu = PTHREAD_MUTEX_INITIALIZER, g_pq_mu = PTHREAD_MUTEX_INITIALIZER; static pthread_cond_t g_pq_cv = PTHREAD_COND_INITIALIZER;
 static _Atomic int g_redraw, menu, window = 1, drawn, inside, out;
 static int swap_make(void) { return atomic_load(&window); }
