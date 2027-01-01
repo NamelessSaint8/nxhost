@@ -67,7 +67,7 @@ The recipe enables `player.additem <hex form ID> [count]` for individual invento
 
 Use the touch controls or connect an Android-compatible gamepad. Movement, camera, menus, and saves were tested with an Xbox-style virtual controller. GameSir hardware still needs a physical test. A USB cable on the tablet's bottom port can disable the controller on its side port.
 
-The 40 FPS target was measured in lighter scenes, including the healed clinic. The dense Diamond City market overlook measured about 30 displayed FPS on the Y700 with `DM_VK_INFLIGHT=12`, and market traversal reached the mid-30s. The 12-slot setting can be added to a copy of `env.txt` for this test device. Keep the default slot count when establishing a baseline on another device.
+The 40 FPS target was measured in lighter scenes, including the healed clinic. The dense Diamond City market overlook measured about 30 displayed FPS on the Y700 with the profile's `DM_VK_INFLIGHT=12`, and market traversal reached the mid-30s. On another device, compare with the default of 6 slots first: remove that line from a copy of `env.txt`.
 
 To measure displayed frames, open the requested checkpoint and run the benchmark. For Diamond City, it records a 120-second run with start and end screenshots.
 

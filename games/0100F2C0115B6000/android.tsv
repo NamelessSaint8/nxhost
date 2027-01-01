@@ -5,6 +5,8 @@
 # 52-54 pictures a second, against 20-25 with a 30 fps target and no overlap.
 # DIRTY_BATCH_FAULTS keeps the process below Linux's limit of 65,530 memory
 # areas: without it, reloading an outdoor save ended the app.
+# The picture is enlarged twice, scene -> 1920x1080 -> screen, both times with
+# FSR 1.0: patches.py SHADER_GLSL and DM_PRESENT_UPSCALE.
 status	wip
 tested	1.4.3 Lenovo Legion Y700 TB323FU
 package	org.nx2a.totk
@@ -20,6 +22,7 @@ env	DM_VK_B2T_SNAP=1
 env	DM_VK_BIG_SNAP=1
 env	DM_NVN_DIRTY_BATCH_FAULTS=1
 env	DM_VK_FDZ=0
+env	DM_PRESENT_UPSCALE=fsr
 env	DM_ADAPTIVE_FPS=0
 env	DM_RENDER_SCALE=1.0
 env	DM_PIN_REPLAY=prime

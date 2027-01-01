@@ -117,6 +117,7 @@ def compose(source, stage=None):
             # select layer zero; size queries retain their original ivec2 type.
             source = source.replace(decl[0], decl[0].replace('sampler2D', 'sampler2DArray'), 1)
         prefixes.append(f'layout(set={int(descriptor_set[1]) if descriptor_set else 0},binding={extra},std430) readonly buffer DmAtlas_{number} {{ uint d[]; }} dm_atlas_{number};\n'
+                        f'layout(set={int(descriptor_set[1]) if descriptor_set else 0},binding={extra},std430) readonly buffer DmAtlasV_{number} {{ uvec4 v[]; }} dm_atlasv_{number};\n'
                         f'ivec3 {tag}_size(int l); int {tag}_levels(); vec4 {tag}_fetch(ivec3 p,int l); vec4 {tag}_lod(vec3 p,float l);\n'
                         +(f'vec2 {tag}_query(vec2 p); vec4 {tag}_sample(vec3 p); vec4 {tag}_sample(vec3 p,float bias);\n' if fragment else '')
                         +_advanced_prototypes(tag, operations))
@@ -143,64 +144,50 @@ def _advanced_prototypes(tag, operations):
 
 
 def _functions(tag, sampler, metadata, fragment=False, operations=frozenset()):
+    # Header and level records are read as whole uvec4s through a second view of the same buffer (METAV), tile arithmetic is in float (no integer division),
+    # and a filtered read is one table word and one hardware bilinear read per level. Mario Kart World's shaders shrank from 1,908 to 882 MB and ran faster.
+    # shortcut: a footprint that straddles two tiles is clamped to the nearer one (half a texel at a seam); exact needs a gutter in the packed cells (gfx_vk_atlas.c)
     text = r'''
 uint TAG_word(uint i){return META.d[i];}
-vec4 TAG_hole(){return vec4(uintBitsToFloat(TAG_word(16)),uintBitsToFloat(TAG_word(17)),uintBitsToFloat(TAG_word(18)),uintBitsToFloat(TAG_word(19)));}
-int TAG_levels(){if(TAG_word(0)==0u)return textureQueryLevels(SAMPLER);return int(TAG_word(1));}
+int TAG_levels(){if(TAG_word(0)==0u)return textureQueryLevels(SAMPLER);return int(METAV.v[0].y);}
 ivec3 TAG_size(int level){
     if(TAG_word(0)==0u)return textureSize(SAMPLER,level);
-    uint m=uint(clamp(level,0,int(TAG_word(1))-1))+TAG_word(2);
-    return ivec3(TAG_word(32u+m*4u),TAG_word(33u+m*4u),TAG_word(4));
+    uvec4 head=METAV.v[0];uvec4 l=METAV.v[8u+uint(clamp(level,0,int(head.y)-1))+head.z];return ivec3(l.xy,METAV.v[1].x);
 }
 vec4 TAG_fetch(ivec3 p,int level){
     if(TAG_word(0)==0u)return texelFetch(SAMPLER,p,level);
-    if(level<0 || level>=int(TAG_word(1)))return TAG_hole();
-    uint m=uint(level)+TAG_word(2),h=32u+m*4u;
-    ivec2 extent=ivec2(TAG_word(h),TAG_word(h+1u));
-    if(any(lessThan(p,ivec3(0))) || any(greaterThanEqual(p,ivec3(extent,int(TAG_word(4))))))return TAG_hole();
-    uvec2 tile=uvec2(TAG_word(5),TAG_word(6)),q=uvec2(p.xy)/tile;
-    uint page=TAG_word(TAG_word(h+3u)+((uint(p.z)+TAG_word(3))*((uint(extent.y)+tile.y-1u)/tile.y)+q.y)*TAG_word(h+2u)+q.x);
-    if(page==0xffffffffu)return TAG_hole();
-    uint grid=TAG_word(7),layer=page/(grid*grid),cell=page%(grid*grid);
-    ivec2 xy=ivec2(uvec2(cell%grid,cell/grid)*tile+uvec2(p.xy)%tile);
-    return texelFetch(SAMPLER,ivec3(xy,int(layer)),0);
+    uvec4 head=METAV.v[0],grid=METAV.v[1];vec4 hole=uintBitsToFloat(METAV.v[4]);
+    if(level<0 || level>=int(head.y))return hole;
+    uvec4 l=METAV.v[8u+uint(level)+head.z];
+    if(any(lessThan(p,ivec3(0))) || any(greaterThanEqual(p,ivec3(l.xy,grid.x))))return hole;
+    vec2 tile=vec2(grid.yz),q=floor((vec2(p.xy)+.5)/tile);uint ny=uint((float(l.y)-.5)/tile.y)+1u;
+    uint page=META.d[l.w+((uint(p.z)+head.w)*ny+uint(q.y))*l.z+uint(q.x)];
+    if(page==0xffffffffu)return hole;
+    return texelFetch(SAMPLER,ivec3(ivec2(uvec2(page&7u,(page>>3)&7u)*grid.yz)+p.xy-ivec2(q*tile),int(page>>6)),0);
 }
 int TAG_address(int p,int extent,uint mode){if(mode==1u)return ((p%extent)+extent)%extent;return clamp(p,0,extent-1);}
-vec4 TAG_tap_extent(ivec2 p,int layer,int level,ivec2 e){return TAG_fetch(ivec3(TAG_address(p.x,e.x,TAG_word(10)),TAG_address(p.y,e.y,TAG_word(11)),layer),level);}
-vec4 TAG_tap(ivec2 p,int layer,int level){return TAG_tap_extent(p,layer,level,TAG_size(level).xy);}
-// Four adjacent logical taps can use one hardware filter only when they all
-// belong to the same mapped tile. Edges, wrapping and holes retain exact taps.
-bool TAG_linear(ivec2 i,vec2 f,int layer,int level,ivec2 extent,out vec4 value){
-    if(TAG_word(15)==0u)return false;
-    if(any(lessThan(i,ivec2(0))) || any(greaterThanEqual(i+1,extent)))return false;
-    uvec2 tile=uvec2(TAG_word(5),TAG_word(6)),q=uvec2(i)/tile;
-    if(any(notEqual(q,uvec2(i+1)/tile)))return false;
-    uint h=32u+(uint(level)+TAG_word(2))*4u;
-    uint page=TAG_word(TAG_word(h+3u)+((uint(layer)+TAG_word(3))*((uint(extent.y)+tile.y-1u)/tile.y)+q.y)*TAG_word(h+2u)+q.x);
-    if(page==0xffffffffu)return false;
-    uint grid=TAG_word(7),physicalLayer=page/(grid*grid),cell=page%(grid*grid);
-    vec2 xy=vec2(uvec2(cell%grid,cell/grid)*tile+uvec2(i)%tile)+.5+f;
-    value=textureLod(SAMPLER,vec3(xy/vec2(textureSize(SAMPLER,0).xy),float(physicalLayer)),0.0);
-    return true;
+vec4 TAG_tap(ivec2 p,int layer,int level){ivec2 e=TAG_size(level).xy;uvec4 c=METAV.v[2];return TAG_fetch(ivec3(TAG_address(p.x,e.x,c.z),TAG_address(p.y,e.y,c.w),layer),level);}
+vec4 TAG_near(vec2 uv,float layer,float level,float smooth_,vec2 offset){
+    uvec4 head=METAV.v[0],grid=METAV.v[1],c=METAV.v[2],l=METAV.v[8u+uint(level)+head.z];
+    vec2 e=vec2(l.xy),tile=vec2(grid.yz),u=uv+offset/e;
+    u=mix(clamp(u,0.0,1.0),fract(u),equal(c.zw,uvec2(1u)));
+    vec2 p=min(u*e,e-.00390625),q=floor(p/tile),r=p-q*tile;
+    r=mix(floor(r)+.5,clamp(r,vec2(.5),min(tile,e-q*tile)-.5),smooth_);
+    uint ny=uint((e.y-.5)/tile.y)+1u,page=META.d[l.w+((uint(layer)+head.w)*ny+uint(q.y))*l.z+uint(q.x)];
+    vec4 hit=textureLod(SAMPLER,vec3((vec2(page&7u,(page>>3)&7u)*tile+r)/(tile*8.0),float((page>>6)&0xffffu)),0.0);
+    return page==0xffffffffu?uintBitsToFloat(METAV.v[4]):hit;
 }
-vec4 TAG_filter(vec2 uv,int layer,int level,bool linearFilter){
-    ivec2 extent=TAG_size(level).xy;
-    vec2 p=uv*vec2(extent);
-    if(!linearFilter)return TAG_tap_extent(ivec2(floor(p)),layer,level,extent);
-    p-=.5;ivec2 i=ivec2(floor(p));vec2 f=fract(p);
-    vec4 nativeValue;if(TAG_linear(i,f,layer,level,extent,nativeValue))return nativeValue;
-    return mix(mix(TAG_tap_extent(i,layer,level,extent),TAG_tap_extent(i+ivec2(1,0),layer,level,extent),f.x),mix(TAG_tap_extent(i+ivec2(0,1),layer,level,extent),TAG_tap_extent(i+ivec2(1,1),layer,level,extent),f.x),f.y);
+vec4 TAG_lodo(vec3 p,float lod,vec2 offset){
+    uvec4 head=METAV.v[0],c=METAV.v[2];vec2 range=uintBitsToFloat(METAV.v[3].xy);
+    float x=clamp(lod,range.x,range.y),top=float(head.y-1u),layer=clamp(floor(p.z+.5),0.0,float(METAV.v[1].x)-1.0);
+    bool lin=x<=0.0?c.y!=0u:(c.x&1u)!=0u;
+    x=c.x<=1u?0.0:clamp(x,0.0,top);if(c.x<4u)x=floor(x+.5);
+    float low=floor(x),s=lin?1.0:0.0;
+    return mix(TAG_near(p.xy,layer,low,s,offset),TAG_near(p.xy,layer,min(low+1.0,top),s,offset),x-low);
 }
 vec4 TAG_lod(vec3 p,float lod){
     if(TAG_word(0)==0u)return textureLod(SAMPLER,p,lod);
-    float lambda=clamp(lod,uintBitsToFloat(TAG_word(12)),uintBitsToFloat(TAG_word(13)));
-    uint minFilter=TAG_word(8);bool linearFilter=lambda<=0.0?TAG_word(9)!=0u:(minFilter==1u || minFilter==3u || minFilter==5u);
-    int layer=clamp(int(floor(p.z+.5)),0,int(TAG_word(4))-1);
-    lambda=clamp(lambda,0.0,float(TAG_word(1)-1u));
-    if(minFilter<=1u)lambda=0.0;
-    if(minFilter<4u)return TAG_filter(p.xy,layer,int(floor(lambda+.5)),linearFilter);
-    int low=int(floor(lambda)),high=min(low+1,int(TAG_word(1))-1);
-    return mix(TAG_filter(p.xy,layer,low,linearFilter),TAG_filter(p.xy,layer,high,linearFilter),fract(lambda));
+    return TAG_lodo(p,lod,vec2(0));
 }
 '''
     if 'textureGrad' in operations:
@@ -216,45 +203,29 @@ vec4 TAG_grad(vec3 p,vec2 dx,vec2 dy){
 }
 '''
     if fragment:
-        # Keep the device's derivative/LOD calculation: scaling normalized
-        # coordinates makes its physical texel footprint equal the logical one.
-        # Query Y is unclamped; query X must use the logical view's mip count.
+        # The device's own derivatives give the level: scaling the normalized coordinates makes its physical texel footprint equal the logical one.
         text += r'''
 vec2 TAG_query(vec2 p){
     if(TAG_word(0)==0u)return textureQueryLod(SAMPLER,p);
-    vec2 scale=vec2(TAG_size(0).xy)/vec2(textureSize(SAMPLER,0).xy);
-    float raw=textureQueryLod(SAMPLER,p*scale).y;
-    float level=clamp(clamp(raw,uintBitsToFloat(TAG_word(12)),uintBitsToFloat(TAG_word(13))),0.0,float(TAG_word(1)-1u));
-    if(TAG_word(8)<4u)level=floor(level+.5);
+    uvec4 head=METAV.v[0],c=METAV.v[2];vec2 range=uintBitsToFloat(METAV.v[3].xy);
+    float raw=textureQueryLod(SAMPLER,p*(vec2(METAV.v[8u+head.z].xy)/(vec2(METAV.v[1].yz)*8.0))).y;
+    float level=clamp(clamp(raw,range.x,range.y),0.0,float(head.y-1u));
+    if(c.x<4u)level=floor(level+.5);
     return vec2(level,raw);
 }
+float TAG_raw(vec2 p){return textureQueryLod(SAMPLER,p*(vec2(METAV.v[8u+METAV.v[0].z].xy)/(vec2(METAV.v[1].yz)*8.0))).y;}
 vec4 TAG_sample(vec3 p,float bias){
     if(TAG_word(0)==0u)return texture(SAMPLER,p,bias);
-    float limit=uintBitsToFloat(TAG_word(14));
-    return TAG_lod(p,TAG_query(p.xy).y+clamp(bias,-limit,limit));
+    float limit=uintBitsToFloat(METAV.v[3].z);
+    return TAG_lodo(p,TAG_raw(p.xy)+clamp(bias,-limit,limit),vec2(0));
 }
-vec4 TAG_sample(vec3 p){return TAG_sample(p,0.0);}
+vec4 TAG_sample(vec3 p){
+    if(TAG_word(0)==0u)return texture(SAMPLER,p);
+    return TAG_lodo(p,TAG_raw(p.xy),vec2(0));
+}
 '''
     if operations & {'textureLodOffset','textureOffset'}:
-        text += r'''
-vec4 TAG_filter_offset(vec2 uv,int layer,int level,bool linearFilter,ivec2 offset){
-    ivec2 extent=TAG_size(level).xy;
-    vec2 p=uv*vec2(extent);
-    if(!linearFilter)return TAG_tap_extent(ivec2(floor(p))+offset,layer,level,extent);
-    p-=.5;ivec2 i=ivec2(floor(p))+offset;vec2 f=fract(p);
-    vec4 nativeValue;if(TAG_linear(i,f,layer,level,extent,nativeValue))return nativeValue;
-    return mix(mix(TAG_tap_extent(i,layer,level,extent),TAG_tap_extent(i+ivec2(1,0),layer,level,extent),f.x),mix(TAG_tap_extent(i+ivec2(0,1),layer,level,extent),TAG_tap_extent(i+ivec2(1,1),layer,level,extent),f.x),f.y);
-}
-vec4 TAG_lod_offset(vec3 p,float lod,ivec2 offset){
-    float lambda=clamp(lod,uintBitsToFloat(TAG_word(12)),uintBitsToFloat(TAG_word(13)));
-    uint minFilter=TAG_word(8);bool linearFilter=lambda<=0.0?TAG_word(9)!=0u:(minFilter==1u || minFilter==3u || minFilter==5u);
-    int layer=clamp(int(floor(p.z+.5)),0,int(TAG_word(4))-1);
-    lambda=clamp(lambda,0.0,float(TAG_word(1)-1u));if(minFilter<=1u)lambda=0.0;
-    if(minFilter<4u)return TAG_filter_offset(p.xy,layer,int(floor(lambda+.5)),linearFilter,offset);
-    int low=int(floor(lambda)),high=min(low+1,int(TAG_word(1))-1);
-    return mix(TAG_filter_offset(p.xy,layer,low,linearFilter,offset),TAG_filter_offset(p.xy,layer,high,linearFilter,offset),fract(lambda));
-}
-'''
+        text += '\nvec4 TAG_lod_offset(vec3 p,float lod,ivec2 offset){return TAG_lodo(p,lod,vec2(offset));}\n'
     if 'textureOffset' in operations:
         text += r'''
 vec4 TAG_sample_offset(vec3 p,ivec2 offset,float bias){float limit=uintBitsToFloat(TAG_word(14));return TAG_lod_offset(p,TAG_query(p.xy).y+clamp(bias,-limit,limit),offset);}
@@ -282,4 +253,4 @@ vec4 TAG_gather_offsets(vec3 p,ivec2 offsets[4],int component){
 }
 vec4 TAG_gather_offsets(vec3 p,ivec2 offsets[4]){return TAG_gather_offsets(p,offsets,0);}
 '''
-    return text.replace('TAG', tag).replace('SAMPLER', sampler).replace('META', metadata)
+    return text.replace('TAG', tag).replace('SAMPLER', sampler).replace('METAV', metadata.replace('dm_atlas_', 'dm_atlasv_')).replace('META', metadata)

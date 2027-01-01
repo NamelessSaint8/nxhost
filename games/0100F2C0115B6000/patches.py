@@ -1,6 +1,6 @@
 # The Legend of Zelda: Tears of the Kingdom (0100F2C0115B6000): the rewriter's patches of this game's own builds. porttools/patch_nso.py loads every profile's patches.py and applies those of a module's NSO build ID;
 # CUTS, OBS and FRAME_STEP as described there ("Registered patches"). Patches of Nintendo SDK module builds are in porttools/sdk_patches.py
-import struct
+import re, struct
 from nso_asm import ADRP, B, NOP, STP_PRE
 
 # Tears of the Kingdom picks a present interval each frame (main+0x2db174: 2 = 30 fps, 3 under load) and steps its game time by 60 / fps (int fps at timing +0x50, read at main+0x2daa54
@@ -141,4 +141,21 @@ BINDING = [
     {'what': '60 fps frame step and render scale', 'now': 'build', 'goal': 'game', 'purpose': 'frame rate',
      'why': "the game's own timing object",
      'blocked': 'frame-step stubs have no function-matched form yet'},
+    {'what': "FSR 1.0 in the program that enlarges the scene (`SHADER_GLSL`)", 'now': 'game', 'goal': 'game', 'purpose': 'rendering',
+     'why': "the shader's own code hash; an update that changes the shader keeps the game's program, and the build says so"},
 ]
+
+# ac58fc18eda5f387 enlarges the scene to 1920x1080 with AMD CAS, which sharpens the stair-steps of an edge along with the picture. Wherever the scene is really enlarged,
+# FSR 1.0's EASU takes its place; a scene drawn at full size keeps CAS. Measured on a Y700 outdoors: 54.5 / 53.7 pictures a second with EASU, 54.5 / 52.8 with CAS (2026-12-31)
+def enlarge_with_fsr(source, easu):
+    uv, = re.findall(r'layout\(location = 0\) in vec4 (\w+);', source); out, = re.findall(r'layout\(location = 0\) out vec4 (\w+);', source)
+    assert source.count('void main()\n{') == 1 and 'uniform sampler2D fp_t_tcb_8;' in source
+    return source.replace('void main()\n{', '#define DM_TEXEL(p) texelFetch(fp_t_tcb_8, p, 0).rgb\n' + easu + f'''
+void main()
+{{
+    vec4 dm_k = fp_c3_1._m0[0]; vec2 dm_out = vec2(floatBitsToUint(fp_c3_1._m0[4].xy));   // texel = floor(uv * output size) * k.xy + k.zw, CAS's own setup
+    if (max(dm_k.x, dm_k.y) < 0.98) {{
+        ivec2 dm_n = min(textureSize(fp_t_tcb_8, 0), ivec2(round(dm_out * dm_k.xy)));   // the part of the texture that holds the scene
+        {out} = vec4(dm_easu(max(trunc(dm_out * {uv}.xy), vec2(0.0)) * dm_k.xy + dm_k.zw, ivec2(0), dm_n - 1), 1.0); return;
+    }}''')
+SHADER_GLSL = {'ac58fc18eda5f387': enlarge_with_fsr}

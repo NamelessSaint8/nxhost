@@ -1,6 +1,7 @@
 # Experimental optimized preview. Completes Crown City on the tested Adreno 840.
 # Broader devices/courses, first-use pauses and total RAM remain under test.
-# The overlap (DM_NVN_SYNC_LAG) stays off until the shader tool marks read-only buffers: README.md, Playable speed on the Y700.
+# The overlap (DM_NVN_SYNC_LAG and the three SNAP lines) needs a shader file made with shader_vk.py --mark-read-only, as recipes/mario-kart-world/build.sh does:
+# without the marks single pictures are wrong. README.md, Playable speed on the Y700.
 status	experimental
 tested	0.17-preview Lenovo TB323FU / Adreno 840 / Android 16: completed Crown City (three laps)
 package	org.nx2a.mariokartworld
@@ -14,7 +15,7 @@ env	DM_NVN_ASYNC=1
 env	DM_VK_COMPILER_PURGE=1
 env	DM_VK_NOPREWARM=1
 env	DM_VK_METRICS=1
-env	DM_VK_INFLIGHT=3
+env	DM_VK_INFLIGHT=12
 env	DM_VK_CPU_BACKING=file
 env	DM_VK_LAZY_CACHED_POOLS=1
 env	DM_VK_LAZY_POOLS=1
@@ -23,3 +24,8 @@ env	DM_VK_PCACHE_DEFER=1
 env	DM_PRESENT_INTERVAL=display
 env	DM_ADAPTIVE_FPS=2
 env	DM_VK_ATLAS_NATIVE_FILTER=1
+env	DM_PIN_REPLAY=prime
+env	DM_NVN_SYNC_LAG=1
+env	DM_VK_UBO_SNAP=2
+env	DM_VK_B2T_SNAP=1
+env	DM_VK_BIG_SNAP=1

@@ -1,5 +1,6 @@
 # Fallout 4 Anniversary Edition, Creation Engine, Ounce SDK 20.5.17.
 # 2026-12-14: Sanctuary Hills gameplay and save reload on Legion Y700 TB323FU.
+# INFLIGHT: the market overlook sends 14 batches a frame; with 12 slots instead of 6 it went from 22.3 to 29.0 fps, the clinic from 24.6 to 36.9.
 # Some world and character surfaces are missing or flicker. Frame rate varies in gameplay.
 status	playable
 tested	1.11.290.0 Lenovo Legion Y700 TB323FU
@@ -17,6 +18,7 @@ env	DM_VK_PCACHE_DEFER=1
 env	DM_NVN_DIRTY_SLICE=1
 env	DM_ANDROID_DEFER_REPORTS=1
 env	DM_ANDROID_RENDER_AHEAD_MS=42
+env	DM_VK_INFLIGHT=12
 env	DM_VK_PACE_GRACE_MS=16
 env	DM_NVN_DIRTY_BATCH_FAULTS=1
 env	DM_VK_SPARSE_LAZY_CHECK=1
