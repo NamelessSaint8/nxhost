@@ -20,7 +20,7 @@ brew install glslang spirv-tools
 bash recipes/mario-kart-world/build.sh "/path/to/Mario Kart World/917504" ../mario-kart-world-work ../mario-kart-world-release
 ```
 
-The dump holds no icon, so the app gets Android's plain one. To choose your own, add the path of a square picture as a fourth argument.
+The dump holds no icon, so the app gets a drawn gamepad. To choose your own, add the path of a square picture as a fourth argument.
 
 The shader step ends with `11603 of 11603 shaders` and `168 workgroup modules lowered`. If the build stops after that step, run the same command again: it keeps the finished `shaders.dmsv` in the work folder. Delete that file after an update of the repository.
 

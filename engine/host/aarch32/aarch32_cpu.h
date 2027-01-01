@@ -51,6 +51,10 @@ void dm_a32_cpu_set_inline_hostcall(struct dm_a32_cpu *cpu, uint32_t first, dm_a
 // the initial contents. Guest permissions use Horizon's R=1, W=2, X=4 bits.
 void *dm_a32_cpu_map(struct dm_a32_cpu *cpu, uint32_t address, uint32_t size,
                      uint32_t permission, uint32_t state);
+// The guest's time: what its counter register reads and its waits are measured with. It is the host's monotonic clock less what
+// dm_a32_cpu_skip_ns took out, the time the pause menu held the game (aarch32_boot.c), so nothing in the game jumps by the pause.
+uint64_t dm_a32_cpu_now_ns(void);
+void dm_a32_cpu_skip_ns(uint64_t ns);
 int dm_a32_cpu_resize_heap(struct dm_a32_cpu *cpu, uint32_t address, uint32_t capacity, uint32_t size);
 int dm_a32_cpu_move_memory(struct dm_a32_cpu *cpu, uint32_t dst, uint32_t src, uint32_t size, int unmap);
 int dm_a32_cpu_query(void *cpu, uint32_t address, struct dm_a32_memory_info *out);

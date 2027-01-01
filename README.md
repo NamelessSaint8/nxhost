@@ -6,7 +6,7 @@ This is the Android port of [nxnative](https://github.com/seedds/nxnative), whic
 
 ## Games
 
-Each game is a profile in `games/<title ID>/` with an `android.tsv`. Which games play: [docs/PORT_STATUS.md](docs/PORT_STATUS.md); which ones each release has been checked to port: [docs/RELEASE_CHECK.md](docs/RELEASE_CHECK.md). The device's GPU must read BC-compressed textures (Adreno, Xclipse; not Mali or PowerVR).
+Each game is a profile in `games/<title ID>/` with an `android.tsv`. Which games play: [docs/PORT_STATUS.md](docs/PORT_STATUS.md); what a finished port must do: [docs/PORT_STANDARDS.md](docs/PORT_STANDARDS.md), with an [assessment of every game](docs/PORT_ASSESSMENT.md); which ones each release has been checked to port: [docs/RELEASE_CHECK.md](docs/RELEASE_CHECK.md). The device's GPU must read BC-compressed textures (Adreno, Xclipse; not Mali or PowerVR).
 
 Switch 1 games only: a Switch 2 title is refused by name (its program id starts `0400`). [docs/SWITCH2.md](docs/SWITCH2.md) has what porting one would need, measured on Mario Kart World: its 11,603 shaders split and 11,577 build, the rest being task/mesh programs this host cannot dispatch; the NVN2 command stream and services would be the work.
 
@@ -65,7 +65,7 @@ On a Mac with Apple silicon, `python -m porter port "…" --platform mac-app` ma
 
 To preload Atmosphère cheats, put the build's `.txt` file in `cheats/` inside the game folder before porting. Name it with the first 16 hexadecimal digits of the main executable's build ID, for example `cheats/1234567890abcdef.txt`. The Android data pack includes that file and its matching `.meta.tsv`, if present.
 
-Open **Pause → Cheats** in the app and tap a cheat to toggle it. With a controller, open Pause with the Mode button, select a row with the D-pad, confirm with the right face button, and go back with the bottom face button. Use left/right or the shoulder buttons to change pages. The host remembers choices per build. Turning a cheat off stops repeated writes and runs its paired restore code when supplied. If Android ends the app while cheats are on, choose **Restore saved cheats** to reapply them on the next launch.
+Open **Pause → Cheats** in the app and tap a cheat to toggle it. With a controller, hold Select and Start together (− and +) to open Pause; the Mode button and Back open it too. Select a row with the D-pad or the left stick, confirm with the right face button, and go back with the bottom face button. Use left/right or the shoulder buttons to change pages. The host remembers choices per build. Turning a cheat off stops repeated writes and runs its paired restore code when supplied. If Android ends the app while cheats are on, choose **Restore saved cheats** to reapply them on the next launch.
 
 ## Layout
 

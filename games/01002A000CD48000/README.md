@@ -51,7 +51,7 @@ The expected version code is `131073`. The APK and private path should start wit
 
 ## Controller and cheats
 
-Use the D-pad to navigate, the right face button to confirm, and the bottom face button to go back. Use the left stick to move and the right stick to aim. The controller's Mode button opens the host pause menu. Open **Cheats** to toggle **Rapid fire**, **Prevent enemy grabs**, **Infinite health** or **Infinite stamina**. All four start off on a fresh install.
+Use the D-pad to navigate, the right face button to confirm, and the bottom face button to go back. Use the left stick to move and the right stick to aim. Hold Select and Start together (− and +), or press the Mode button, to open the host pause menu. Open **Cheats** to toggle **Rapid fire**, **Prevent enemy grabs**, **Infinite health** or **Infinite stamina**. All four start off on a fresh install.
 
 Rapid fire and Prevent enemy grabs check the stock instruction before applying their edits and restore it when disabled. The original Switch codes target the base executable. The two equivalent sites in 1.0.2 were checked against the extracted NSO. [Base build cheat archive](https://github.com/ibnux/switch-cheat/blob/master/atmosphere/titles/01002A000CD48000/cheats/2a797a895c35383b.txt) · [1.0.2 site reference](https://github.com/MithrandirTheBrave/re6-recomp/blob/da47b88a1e888812c3f7d62d2d16d8343b8bb24f/runtime/src/nnsdk/re6_version.h)
 

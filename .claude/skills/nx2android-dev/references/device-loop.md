@@ -35,7 +35,7 @@ Append lines to `$F/ctl.txt` (read from the end of the file, every 100 ms):
 | `env KEY=VALUE` | Set a switch live (`DM_VK_TRACE_PASS=-2` lists passes, `=N` traces one; `DM_VK_PASSDUMP=1`; `DM_VK_SHOTS=N` shoots the next N presents; `DM_FPS_PIN=40`) |
 | `shot <path>`, `passdump <n>`, `texdump <path%d>` | Frame captures |
 
-DM_CTL presses go to the game's pad, not to the front end: to test the overlay, pause menu or text entry use `adb shell input tap x y` (screen pixels; enough for the front end, which acts when the finger lifts, while a held touch for the game itself needs `input swipe x y x y 150`), `input text …` (keyboard letters) and `input keyevent KEYCODE_DPAD_* / KEYCODE_BUTTON_*` (controller keys; Nintendo layout by position: `BUTTON_B` = A, `BUTTON_A` = B, `BUTTON_X` = Y, `START` = +, `SELECT` = −).
+DM_CTL presses go to the game's pad, not to the front end: to test the overlay, pause menu or text entry use `adb shell input tap x y` (screen pixels; enough for the front end, which acts when the finger lifts, while a held touch for the game itself needs `input swipe x y x y 150`), `input text …` (keyboard letters) and `input keyevent KEYCODE_DPAD_* / KEYCODE_BUTTON_*` (controller keys; Nintendo layout by position: `BUTTON_B` = A, `BUTTON_A` = B, `BUTTON_X` = Y, `START` = +, `SELECT` = −; both held open the pause menu, which `input keycombination KEYCODE_BUTTON_SELECT KEYCODE_BUTTON_START` should do on Android 13 and later: not tried yet).
 
 Before concluding a game is soft-locked, read the screen: Viractal's "Hey! Not that way!" was the game rejecting a wrong choice.
 

@@ -12,9 +12,13 @@ Tested on a Lenovo Legion Y700 (Snapdragon 8 Elite, Adreno 830). The device's GP
 | ![Unpacking](images/unpacking.jpg)<br>Unpacking<br><sub>update 2.01 · 60 fps · played by touch</sub> | ![Viractal: Will You Trust Your Party?](images/viractal.jpg)<br>Viractal: Will You Trust Your Party?<br><sub>update 1.4.5</sub> |
 | ![Xenoblade Chronicles 3](images/xenoblade-chronicles-3.jpg)<br>Xenoblade Chronicles 3<br><sub>update 2.2.0 · 30 fps · **work in progress**: some effects and models don't draw yet</sub> | ![Persona 4 Golden](images/persona-4-golden.jpg)<br>Persona 4 Golden<br><sub>update 1.0.1 · **boots**: the opening movie, the title screen and loading a save; a new game, saving, the pause menu and battles not tested yet</sub> |
 
-Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CHECK.md).
+Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CHECK.md). What a finished port must do: [PORT_STANDARDS.md](PORT_STANDARDS.md). Every game against it: [PORT_ASSESSMENT.md](PORT_ASSESSMENT.md).
 
 ## Profile build and benchmark notes
+
+**The Elder Scrolls V: Skyrim** is playable on Android with update 1.1.177. On the Legion Y700 it ran at 60 FPS with a 16.67 ms p99, twice the Switch's rate, played by hand with a GameSir G8+: travel, interiors, combat, magic and saves. Loading a new area stops the picture for 200 to 900 ms. [Profile and measurements](../games/01000A10041EA000/README.md)
+
+**Final Fantasy X/X-2 HD Remaster** 1.0.0 has a work-in-progress Android profile. On the Legion Y700 TB323FU a 106-second walk in X averaged 30.00 displayed FPS and an arena battle in X-2 averaged 29.98. A first fight in X had gaps of up to 233 ms. It stays at 30: at 60 the older parts of the game run too fast. [Android profile and measurements](../games/0100BC300CB48000/README.md#android)
 
 **Fallout 4 Anniversary Edition** has an Android recipe for 1.11.290.0. The 40 FPS target is suitable for lighter scenes on the Legion Y700 TB323FU. The dense Diamond City overlook measured about 30 displayed FPS with the 12-slot setting. [Build and controller instructions](../recipes/fallout4/README.md) · [Renderer and benchmark notes](../games/0400B7A02454A000/README.md)
 
@@ -97,6 +101,16 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 **Monster Hunter Stories** has a work-in-progress Android profile for update 1.2.2. Two 30-second Secret Path runs held 60.00 displayed FPS in 1280×720 Performance mode on the Legion Y700 TB323FU. Virtual controller navigation, movement, camera control, and the money cheat worked. The kinship switch applied and restored both edits. Secret Path minimap icons show texture corruption. [Build recipe and tablet results](../games/010069301B1D4000/README.md#tablet-results)
 
 ## Experimental Android testing
+
+**Mario Kart World** (Switch 2) has an experimental Android profile. In a race on the Legion Y700 it shows 25 to 30 pictures a second at 1664x936. Game speed was 94-100% on Peach Beach and 70-95% on one road race. The first races of a new install are slower, 16 to 17 pictures a second, while the driver builds the effects. The graphics chip can stop for 0.3 seconds. Other courses were not raced. [Measurements and open problems](../games/0400C3F00006E000/README.md)
+
+**The Legend of Zelda: Ocarina of Time** (Switch 2) has an experimental Android profile, paused on 2026-12-22. One walk showed 29.2 FPS, but the game looks slower than the counter says, the colours are wrong, and one build froze twice for 9 to 11 seconds. [State and next steps](../games/0400486024DEC000/README.md)
+
+**Ni no Kuni: Wrath of the White Witch** 1.0.2 (32-bit) has an experimental Android profile. A 45-second walk in Motorville averaged 29.5 displayed FPS on the Legion Y700 TB323FU, with 17 gaps over 50 ms. Saving and everything after Motorville were not played again on this build. [Android notes](../games/0100E5600D446000/README.md#android-102)
+
+**Kingdom Hearts Final Mix** 1.0.0 has an experimental Android profile. On the Lenovo TB323FU it plays through the first tutorial combat, saves, and loads the save after a force-stop. No frame rate is published. [Android notes](../games/010090C022978001/README.md)
+
+**Unicorn Overlord**, Asian release, has an experimental Android profile, tested on the Legion Y700 TB320FC with Android 15. No frame rate is published for it. [Profile](../games/010054B01AD92000/android.tsv)
 
 **Fallout 4 Anniversary Edition** 1.11.290.0 averaged 59.95 displayed FPS with a 16.67 ms p99 on a 30-second Sanctuary Hills walk on the Lenovo Legion Y700 TB323FU. Corrected uniform-buffer ranges restored the house geometry. The Android recipe disables the god-rays effect to prevent white flashes. The build reopened the Sanctuary Hills save, and a virtual Xbox-style controller verified movement, camera input and both cheat toggles. [Android profile and test details](../games/0400B7A02454A000/README.md#android-bring-up)
 

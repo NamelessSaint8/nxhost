@@ -16,6 +16,7 @@ ANativeWindow *dm_front_acquire_window(void);
 void dm_fps_lock_tick(void);
 extern _Atomic uint64_t dm_present_ns;
 void dm_guest_overlay_presented(void) __attribute__((weak));
+void dm_launch_frame(int now);   // launch_screen.cpp
 void dm_guest_overlay_buffer_extent(uint32_t width, uint32_t height) __attribute__((weak));
 typedef struct dm_vk_image_source dm_vk_image_source;
 dm_vk_image_source *dm_guest_vk_source_create(int width, int height, ANativeWindow **window) __attribute__((weak));
@@ -593,6 +594,7 @@ static VkResult bridge_vkQueuePresentKHR(VkQueue queue, const VkPresentInfoKHR *
         dm_fps_lock_tick();
         dm_guest_frame_tick();
         if (dm_guest_overlay_presented) dm_guest_overlay_presented();
+        dm_launch_frame(0);
         if (!atomic_exchange(&first_present, 1)) LOG("[guest-vk] first successful Android swapchain present");
     }
     return result;

@@ -5,7 +5,7 @@ The core is everything every game shares. Know which layer a change belongs to (
 | Layer | Path | Notes |
 |---|---|---|
 | Shared engine (upstream) | `engine/host` (Horizon services, threads, memory, loader), `engine/gfx/nvn` (the NVN layer the game calls), `porttools/shaders` (shader split, readers such as `unityfs.py`), `porttools` (`patch_nso.py` the rewriter, `nx_extract`), `engine/third_party/ryujinx` (the shader translator's base) | Shared with iOS. Smallest possible diff; Android differences behind `__ANDROID__` / `__APPLE__` / `DM_TARGET` (`dm_uc.h`, `DM_ASM_*`, `dm_tsd_*` show the pattern). A third-party fix gets an entry in that folder's README. |
-| Android runtime | `engine/android/` | Vulkan replay (`gfx_vk_core/exec/tex/shader/present.c`), front end (`front_android.c`: input, on-screen gamepad, pause menu, text entry), `overlay_layout.h` (shared geometry), `perf_android.c`, `haptics_android.c`, `compat/`, `build.py` (NDK build), `apk/mkapk.py`, `porttools/android/shader_vk.py`, `porttools/android/android_profile.py` |
+| Android runtime | `engine/android/` | Vulkan replay (`gfx_vk_core/exec/tex/shader/present.c`), front end (`front_android.c`: input, on-screen gamepad, pause menu, text entry), `pad_menu.h` (− and + open the menu, the stick moves in it), `launch_screen.cpp` (the picture before the game's first), `overlay_layout.h` (shared geometry), `perf_android.c`, `haptics_android.c`, `compat/`, `build.py` (NDK build), `apk/mkapk.py`, `apk/launch_art.py` (icon and launch picture), `porttools/android/shader_vk.py`, `porttools/android/android_profile.py` |
 | Port pipeline | `porter/` | Stages in `pipeline.py`; reuses upstream's `porttools/build_ipa_from_nsp.py` through `upstream.py` (imported, never copied). No UI. |
 | GUI | `gui/` | Only calls `python -m porter …` (`runner.py`); anything it does, the CLI must do too. |
 | Bundle | `packaging/` | `nxhost.py` is both the app and the Python the tools run under; a new tool started as `[sys.executable, script.py, …]` works frozen, other forms (`-c`, flags) do not. |
@@ -16,7 +16,7 @@ The core is everything every game shares. Know which layer a change belongs to (
 2. **Write the general rule**, with the evidence in a comment beside it ("Viractal, Unity on SDK 21, calls it over and over from its title screen on, where it was a red stub"). If you must add a switch for A/B testing, make it an env variable read at use (`DM_VK_*` pattern) so it can be flipped live through DM_CTL.
 3. **Check it against every game it can reach**: port and run NEO and Viractal (both, when the change is in shared code); for shader-tool changes compare outputs byte for byte where nothing should change (the Ryujinx fix left NEO's 25,514 shaders byte-identical).
 4. **Build checks**: the host builds for each profile (`python engine/android/build.py --game <id> --ndk tools/android-ndk-r27c --out <scratch> --lib [--release]`), `python -m unittest discover tests`.
-5. **Device check** via [device-loop.md](device-loop.md); a change in the front end or overlay is checked by touch, controller keys and the pause menu.
+5. **Device check** via [device-loop.md](device-loop.md); a change in the front end or overlay is checked by touch, controller keys and the pause menu, in all three runtimes (NVN, direct Vulkan, 32-bit): [PORT_STANDARDS.md](../../../../docs/PORT_STANDARDS.md) sections 3 to 7.
 
 ## Specific areas
 

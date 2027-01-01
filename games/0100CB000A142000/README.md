@@ -62,7 +62,7 @@ adb push "$release/first-turnabout-presents.tsv" "$release/first-turnabout.json"
 
 ### Controller and cheats
 
-Use the D-pad to move, the right face button to confirm and the bottom face button to go back. The game shows the Switch A and B labels. Open the host pause menu from the screen-edge tab or the Android Back action and select **Cheats**. Both switches start off.
+Use the D-pad to move, the right face button to confirm and the bottom face button to go back. The game shows the Switch A and B labels. Open the host pause menu by holding Select and Start together (− and +) on the controller, with the on-screen menu button or with the Android Back action, and select **Cheats**. Both switches start off.
 
 - **No penalties** uses the game's built-in damage-prevention branches for the first game's strikes and the later games' life gauge.
 - **Fast dialogue text** halves the game's per-character wait in both text layout paths. Page advance still uses the game's usual controls and Auto-play settings.

@@ -71,6 +71,7 @@ for f in atsv:
     st = [r[1] for r in rows if r[0] == 'status']
     if len(st) != 1 or st[0] not in STATUS: bad.append(f'{f}: status {st}')
     if st in (['playable'], ['wip']) and not any(r[0] == 'tested' for r in rows): bad.append(f'{f}: {st[0]} without tested')
+    if st == ['playable'] and ['setting', 'fps=1'] in rows: bad.append(f'{f}: playable with the FPS counter on at first start (docs/PORT_STANDARDS.md)')
 check(f'android.tsv keys and status valid ({len(atsv)} profiles)', not bad, '; '.join(bad))
 ap = (R / 'porttools/android/android_profile.py').read_text(encoding='utf-8')
 missing = [k for k in KEYS if f"'{k}'" not in ap]

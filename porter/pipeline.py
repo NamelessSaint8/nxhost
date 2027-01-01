@@ -683,9 +683,9 @@ class Port:
 
     def icon(self):   # the game's icon (nx_extract saves the control data's English one as icon.jpg) as a 256 px PNG; None without Pillow or an icon
         src = next((d / 'icon.jpg' for d in (self.game, self.base) if (d / 'icon.jpg').exists()), None)
-        if not src: say('[RED] no game icon in the extraction: the app gets the system\'s default icon'); return None
+        if not src: say('[RED] no game icon in the extraction: the app gets a drawn gamepad as its icon'); return None
         try: from PIL import Image
-        except ImportError: say('[RED] no Pillow (pip install pillow): the app gets the system\'s default icon'); return None
+        except ImportError: say('[RED] no Pillow (pip install pillow): the app gets a drawn gamepad as its icon'); return None
         dst = self.aw / 'icon.png'
         Image.open(src).convert('RGB').resize((256, 256), Image.LANCZOS).save(dst)
         return dst

@@ -66,6 +66,8 @@ When the game boots on the device:
 
 ## 4. Playable
 
+[docs/PORT_STANDARDS.md](../../../../docs/PORT_STANDARDS.md) says what `playable` requires and has the checklist: 30 FPS held and 60 as the goal, no hitches, controllers, cheats, the counter, icon and launch screen, saves, and the evidence for each. Update the game's row in [docs/PORT_ASSESSMENT.md](../../../../docs/PORT_ASSESSMENT.md).
+
 - Play it on the device: title, menus, gameplay, a save, the pause menu, the on-screen gamepad, a controller if the game uses one, text entry if it asks for names, a few minutes of steady frame rate (`[perf]` lines) and no new `[RED]` lines.
 - Set `status playable` and `tested <version> <device>`; update the header comment and the games table in docs/PORT_STATUS.md (the game's icon is the build's `<title ID>_build/extract/<version>/icon.jpg`, copied to docs/images/).
 - Run `python -m unittest discover tests`; uninstall the test app; commit when asked.

@@ -56,7 +56,7 @@ The startup log should show the RomFS and game data under the portable `files` p
 
 ## Controller and coin cheat
 
-Use the D-pad to navigate and move in the Super Mario Bros. challenge. On an Xbox-layout controller, use the right face button for Switch A (confirm and jump) and the bottom face button for Switch B (back and dash). Hold both triggers to quit a run. The Mode button opens the host's pause menu. A virtual Android HID controller verified navigation, movement, and exiting the run. Physical pairing remains untested.
+Use the D-pad to navigate and move in the Super Mario Bros. challenge. On an Xbox-layout controller, use the right face button for Switch A (confirm and jump) and the bottom face button for Switch B (back and dash). Hold both triggers to quit a run. Hold Select and Start together (− and +), or press the Mode button, to open the host's pause menu. A virtual Android HID controller verified navigation, movement, and exiting the run. Physical pairing remains untested.
 
 Open **Pause → Cheats** and press Down to select **Show 1,000 coins**, then confirm. The cheat starts off. Return to Speedrun Mode and open a challenge to refresh the balance. Disabling the cheat restores the stock instruction and the next challenge screen shows the saved balance. The test went from zero to 1,000 and back to zero without a purchase. Use the cheat offline. [Original coin code](https://github.com/HamletDuFromage/switch-cheats-db/releases/tag/2026-11-22) · [Code author’s thread](https://gbatemp.net/threads/nintendo-world-championships-nes-edition-1-1-0-tid-0100ad10185f8000-bid-b9beab0b3adc694d.658468/)
 

@@ -1465,6 +1465,7 @@ static int job_wait(uint64_t id, uint64_t timeout_ns) {
     while (g_job_done < id) if (pthread_cond_timedwait(&g_jobdone_cv, &g_job_mu, &dl) && g_job_done < id) { if (timeout_ns > 100000000000ull) { clock_gettime(CLOCK_REALTIME, &dl); dl.tv_sec += 100; continue; } pthread_mutex_unlock(&g_job_mu); return -1; }
     pthread_mutex_unlock(&g_job_mu); return 1;
 }
+void nvn_replay_drain(void) { if (nvn_async()) job_wait(__atomic_load_n(&g_job_enq, __ATOMIC_RELAXED), ~0ull); }   // everything queued so far is replayed and presented
 // The fence a sync takes now: the last job queued, or the last commit when replay is synchronous
 static uint64_t nvn_fence_now(void) { return nvn_async() ? ASYNC_FENCE | g_job_enq : mtl_last_fence(); }
 // mtl_wait for a fence nvn_fence_now gave: first the job's replay, then its commit fence on the GPU (a job too old for the ring has long been replayed: the latest fence covers it)

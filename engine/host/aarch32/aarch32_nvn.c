@@ -12,6 +12,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+__attribute__((weak)) void dm_a32_presented(void) {}   // aarch32_boot.c: the pause menu holds the game here
+
 enum nvn_entry {
     GET_PROC_ADDRESS, DEVICE_GET_INTEGER, DEVICE_BUILDER_DEFAULTS, DEVICE_BUILDER_FLAGS,
     DEVICE_INITIALIZE, DEVICE_SET_DEBUG_LABEL, DEVICE_SET_WINDOW_ORIGIN, DEVICE_SET_DEPTH_MODE,
@@ -2485,6 +2487,7 @@ static int call_native(struct dm_a32_nvn *nvn, struct dm_a32_cpu *cpu,
             regs[2] >= window->swapchain.count) return -1;
         ((NVNT_nvnQueuePresentTexture)native)(present_queue->host, window->host, (int)regs[2]);
         present_queue->submitted = 1;
+        dm_a32_presented();
         return 0;
     }
     case MEMORY_POOL_MAP: {

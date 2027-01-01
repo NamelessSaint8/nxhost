@@ -58,7 +58,7 @@ The startup log should show the game data and RomFS under `/storage/<portable UU
 
 ## Controller and cheats
 
-Use the left stick to move and the right stick to look around. On an Xbox-layout controller, the right face button is Switch A (confirm), the bottom is Switch B (back), and the left is Switch X (Camp Menu). Open host Pause with the controller's Mode button, the screen-edge tab, or Android Back. The test used a virtual Android HID controller for first-run setup, menu navigation, both sticks, and the cheat menu. Physical pairing remains untested.
+Use the left stick to move and the right stick to look around. On an Xbox-layout controller, the right face button is Switch A (confirm), the bottom is Switch B (back), and the left is Switch X (Camp Menu). Open host Pause by holding Select and Start together (− and +) on the controller, with its Mode button, the on-screen menu button, or Android Back. The test used a virtual Android HID controller for first-run setup, menu navigation, both sticks, and the cheat menu. Physical pairing remains untested.
 
 Open **Pause → Cheats** after loading into the world. The controls start off.
 

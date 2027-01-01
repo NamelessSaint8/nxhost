@@ -45,7 +45,7 @@ A fresh source build on macOS with NDK r27c from the base XCI and the 1.4.3 upda
 
 ### Android cheats
 
-Open **Pause → Cheats** to toggle entries. Use the on-screen menu button or the controller's Mode button to pause. Use D-pad up/down and the right face button to select and toggle. Left/right or the shoulder buttons change pages. The bottom face button goes back. Cheats start off on a fresh install, and the menu remembers your choices for this build.
+Open **Pause → Cheats** to toggle entries. Pause with the on-screen menu button, or by holding Select and Start together (− and +) on the controller; the Mode button works too. Use D-pad up/down and the right face button to select and toggle. Left/right or the shoulder buttons change pages. The bottom face button goes back. Cheats start off on a fresh install, and the menu remembers your choices for this build.
 
 The profile includes **Moon Jump (hold X)** and **Glider boost (hold A)** for update 1.4.3. The glider returns to normal speed when you release A or disable the boost.
 

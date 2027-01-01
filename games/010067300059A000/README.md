@@ -89,7 +89,7 @@ The startup log should show the portable game data and the adopted save director
 
 ### Controller and cheats
 
-Use the left stick to move, the right stick for the camera, and the D-pad for menu navigation. On an Xbox-layout controller, the right face button is Switch A (confirm), the bottom is Switch B (back), and the left is Switch Y (skip when prompted). Open the host pause menu with the controller's Mode button or Android Back.
+Use the left stick to move, the right stick for the camera, and the D-pad for menu navigation. On an Xbox-layout controller, the right face button is Switch A (confirm), the bottom is Switch B (back), and the left is Switch Y (skip when prompted). Open the host pause menu by holding Select and Start together (− and +) on the controller, with its Mode button, or with Android Back.
 
 Open **Pause → Cheats** after loading a campaign. The three toggles start off. On the World 1-1 path, **Mario Infinite Health** raised Mario's HP from 220 to 999, and **99999 Coins** raised the HUD balance from 1 to 99,999. The release APK reloaded the save with 220 HP and the original balance after both cheats were switched off. **Mario Max Attack** targets Mario's equipped weapon. Its effect remains unverified. [Build-matched codes by patjenova](https://gbatemp.net/threads/cheat-codes-ams-and-sx-os-add-and-request.520293/page-1293#post-9119130)
 
