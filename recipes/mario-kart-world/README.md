@@ -48,13 +48,15 @@ shasum -a 256 RomFS.img shaders.dmsv mods/*.patched.bin overlay-1440/System/Gyml
 
 | File | Bytes | SHA-256 |
 |---|---|---|
-| `RomFS.img` | 23,512,391,287 | `b144a4ddeea3405f097b7414d20a75a2059eeca31ab8eb30ef4a313da6a23da0` |
+| `RomFS.img` | 23,512,315,104 | `15da1ed0f39ea356e0a0f68ad946f70f0e134ca1de33a722908afe7126445dcf` |
 | `shaders.dmsv` | 676,785,716 | `886244c707086148d99d5ca19bb3c6cbb7168d1ec28b0f31fd0d9559ac78a82e` |
 | `mods/main.patched.bin` | 60,387,560 | `114610c80467a44a0f980113bc0cd79e3af739bbf0fceaba2cf42f7320d15dd6` |
 | `mods/sdk.patched.bin` | 17,938,172 | `2d46dcd4768327760bb448efdae99ea8df285b73996f1ee9837817f691cc55b6` |
 | `mods/subsdk0.patched.bin` | 1,125,920 | `4b0057e474ec8ee79b4557828b8b3c5a5d84dbcfb1e1aedf0c715d05379309d3` |
 | `mods/subsdk1.patched.bin` | 9,460,616 | `dfc2289788f0da48cd965f9b3d2030044ae1e42f2a11975598ac96e639bf99b7` |
 | `overlay-1440/System/GymlArchive/general_format.Product_180.sarc.zs` | 1,510,869 | `bc63f2737a515f24f5b4f47c9ee00c5a2e325bc8cccfa7f715a15246686a4b00` |
+
+These checksums come from a build at commit `1df8f290` on 2027-01-01, from a freshly unpacked dump. Every file in `romfs/` goes into `RomFS.img`, also the `.DS_Store` files that the macOS Finder leaves in folders you open. They do no harm in the game but change the checksum, so delete them before the build: `find "/path/to/Mario Kart World/917504" -name .DS_Store -delete`. The image installed on the Y700 has eleven of them.
 
 `shaders.dmsv` changes whenever the repository's shader tools do. The APK's own hash differs on every computer: it is signed with your key and holds the paths of your folders.
 

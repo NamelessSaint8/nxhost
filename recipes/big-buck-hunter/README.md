@@ -14,9 +14,9 @@ This recipe rebuilds the Android port of version 0.1.2 (title `0100DC802164A000`
 ## Build
 
 ```sh
-git clone --branch feat/android-switch2-perf https://github.com/NamelessSaint8/nxhost.git
+git clone https://github.com/NamelessSaint8/nxhost.git
 cd nxhost
-git checkout 925274ea
+git checkout 1df8f290
 python3 -m venv .venv
 .venv/bin/python -m pip install --require-hashes -r requirements.txt
 .venv/bin/python -m porter tools --download
@@ -27,7 +27,7 @@ python3 -m venv .venv
 
 `porter inspect` lists the base game and the update it found. If the update is missing there, fix its file name before you build.
 
-The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version of the branch; its files can then differ from the table.
+The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version; its files can then differ from the table.
 
 On an Apple M4 Max the whole build took under 2 minutes. The slow steps:
 
@@ -51,13 +51,15 @@ shasum -a 256 RomFS.img shaders.dmsv mods/*.patched.bin cheats/* env.txt
 | File | Bytes | SHA-256 |
 |---|---|---|
 | `RomFS.img` | 6,362,987,994 | `6d6e1e0f8a7e6653cf52404519ae010df91ad786fd633b0af901cb4049c01919` |
-| `shaders.dmsv` | 384,054,056 | `8652938661412744c0dc5e272b24449b52fad30c23402693953502a60d27e542` |
+| `shaders.dmsv` | 384,058,856 | `ccea60b4bfd298b786fe445b3b247b48b26e836e3005c0d8b7726677270ffe09` |
 | `mods/main.patched.bin` | 82,237,012 | `6bc574acf78fb9f6667443414e365f256510d39fdf65985c30dfa9d785e19fb1` |
 | `mods/sdk.patched.bin` | 13,365,960 | `4cb871a285501d474827f856d4b42e53df1d87db8ecb8a6e510f38566aaddcbd` |
 | `mods/subsdk0.patched.bin` | 7,320,196 | `46abc6f0fb6722a99f237322e10812c8e0553eb33f3e874bc88bfeb4dfe3f527` |
 | `cheats/421f7cb18310390e.meta.tsv` | 1,550 | `58aefdb7fc324d0fa3ba99ce5e854cf133e583d4aa607eb167b93a5f0c27bf88` |
 | `cheats/421f7cb18310390e.txt` | 2,822 | `ba5b0e7e97edd69179b169bcd455e5766c6e2268eebca014e4ed9ac3f41f1189` |
-| `env.txt` | 434 | `5ca59b7cc975ac88328f33c592366dcd057ec8a1ab3f8dce33a167929306f02a` |
+| `env.txt` | 664 | `8df3994dbaac9be395a9958cdf7d3e10142b94e103f3cf4388ecb3398ec9625f` |
+
+These checksums come from a build at commit `1df8f290` on 2027-01-01. `shaders.dmsv` changes when the shader tools change.
 
 | Program file | Build ID |
 |---|---|
@@ -95,9 +97,11 @@ Always install the app and its data from the same build. After an update of the 
 
 ## Tested so far
 
+The tests below ran with the shader file of commit `925274ea`. On 2027-01-01 the Y700 got the new `shaders.dmsv` of this page: the title screen came up as before at 60 FPS; no hunt has been played with it. Only 2 of the 13,806 shaders changed, all to correct how they read neighbouring texture points on Adreno chips.
+
 On 2026-12-28, on macOS with an Apple M4 Max, and on the Lenovo Legion Y700 (TB323FU, Adreno 840, Android 16) in its default Balance mode:
 
-- A fresh clone of the commit above, with a new Python environment and only the base game and the update in the folder, gave the hashes of this page. It used the keys and tools already set up on that Mac.
+- A fresh clone of commit `925274ea`, with a new Python environment and only the base game and the update in the folder, gave the hashes this page had then. It used the keys and tools already set up on that Mac.
 - `porter port --recipe 0100DC802164A000`, the command behind the Games tab, gave the same files.
 - `porter install --microsd` put the app on the card's adopted part and the data on the shared part in 8 minutes.
 - That app started from the card, held 60.0 FPS on the title screen for 12 seconds and showed all cheats. The hunts were measured before that, with a test build of the same code and data.
