@@ -40,7 +40,7 @@ def load():
                         () if dlc == '-' else tuple(dlc.split()))
         if (not re.fullmatch(r'01[0-9A-F]{14}', title) or title in recipes
                 or recipe.program > 255 or not re.fullmatch(r'v(?:0|[1-9][0-9]*)', version)
-                or recipe.flags - {'fps60', 'debug', 'resplit'}
+                or recipe.flags - {'fps60', 'debug', 'resplit', 'experimental'}
                 or any(not re.fullmatch(r'01[0-9A-F]{14}', tid) for tid in recipe.dlc)):
             raise BuildError(f'{path}:{n}: invalid or duplicate recipe for {title}')
         recipes[title] = recipe

@@ -48,6 +48,14 @@ class BuildRecipes(unittest.TestCase):
         port.inputs()
         self.assertEqual((port.o.title_id, port.o.program_index, port.pkg_ver), ('0100A4301AA0C000', 1, 'v720896'))
 
+    def test_recipe_can_select_the_direct_vulkan_bridge(self):
+        for title in ('010099C022B96000', '0100FD8022DAA000'):   # Super Mario Galaxy 1 and 2: porter refuses their Vulkan without --experimental
+            with self.subTest(title=title):
+                port = self.port(title, [(327680, self.folder / 'update.nsp')])
+                port.inputs()
+                self.assertEqual((port.pkg_ver, port.o.experimental, port.o.debug, port.derived), ('v327680', True, True, ''))
+        self.assertFalse(self.port('010062B01525C000').o.experimental)
+
     def test_recipe_does_not_substitute_another_update_or_omit_required_dlc(self):
         port = self.port('0100152000022000', [(1441792, self.folder / 'update.nsp')])
         with self.assertRaisesRegex(pipeline.BuildError, 'v1507328.*not in the folder'):

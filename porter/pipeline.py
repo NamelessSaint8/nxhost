@@ -142,6 +142,7 @@ class Port:
             o.title_id, o.program_index, o.version = self.recipe.application, self.recipe.program, self.recipe.version
             o.debug = 'debug' in self.recipe.flags
             o.fps60 = 'fps60' in self.recipe.flags
+            o.experimental = 'experimental' in self.recipe.flags
         if o.benchmark and o.platform != 'android':
             raise BuildError('--benchmark requires --platform android')
         if o.program_romfs:

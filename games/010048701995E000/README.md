@@ -10,18 +10,7 @@ On the Legion Y700 TB323FU, the translated build rendered Gloomy Manor A-1 Front
 
 ### Build from local game data
 
-Use an extraction of the base dump with `ExeFS`, `control.nacp` and a DMROMFS1 `RomFS.img`. The `nx_extract` tool produces this layout with `--romfs-image`. The Vulkan bundle for this build contains 985 material stages from `materials/material_new.dict` and three movie shader stages from the SDK compiler capture. Use the bundle produced by `shader_vk.py` from the local split and capture. Keep those inputs in the game's work folder.
-
-From the NXhost root, set `NDK` to the Android NDK, `WORK` to a directory on the game drive, `EXTRACT` to the extraction and `SHADERS` to that build's Vulkan bundle.
-
-```sh
-python devtools/build_dynarmic.py --ndk "$NDK" --out "$WORK/dynarmic"
-python devtools/aarch32_boot.py "$EXTRACT" --ndk "$NDK" \
-  --dynarmic "$WORK/dynarmic/prefix" --out "$WORK/luigi2" \
-  --romfs-image "$EXTRACT/RomFS.img" --shaders "$SHADERS"
-```
-
-The builder selects this profile, emits the SDK hooks and writes the APK and its separate data pack under `$WORK/luigi2/artifacts`. Install the APK and keep app-private files on the tablet's adopted microSD volume. Stage the contents of `AArch32Boot-data` in the package-specific files directory on the portable microSD volume. Verify both mounts and the package paths before launching.
+The [Luigi's Mansion 2 HD Android recipe](../../recipes/luigis-mansion-2/README.md) builds the app and its data pack from the base dump. The Vulkan bundle contains 985 material stages from `materials/material_new.dict` and three movie shader stages, which the recipe makes with the game's own compiler. Install the APK and keep app-private files on the tablet's adopted microSD volume. Stage the contents of `LuigisMansion2HD-data` in the package-specific files directory on the portable microSD volume. Verify both mounts and the package paths before launching.
 
 ### Measure Front Yard pacing
 
