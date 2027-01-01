@@ -137,6 +137,7 @@ class AndroidProfile:
                 bad.append(f'benchmark {name!r} given twice')
                 continue
             self.benchmarks[name] = Benchmark(version, int(seconds), cue)
+        if self.status == 'playable' and self.settings.get('fps') == '1': bad.append('playable with the FPS counter on at first start (docs/PORT_STANDARDS.md)')
         names = {r['name'] for r in default_layout()}
         for v in self.values('overlay'):
             c = v.split()

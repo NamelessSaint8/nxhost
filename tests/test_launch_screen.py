@@ -54,12 +54,14 @@ int main(int argc, char **argv) {
     dm_launch_window(&wide, &none); gone();      // an APK without the picture, a damaged one, no layer to be had: no picture, and nothing kept
     dm_launch_window(&wide, &cut); gone();
     no_layer = 1; dm_launch_window(&wide, &m); gone(); no_layer = 0;
-    dm_launch_window(&wide, &m); assert(dm_launch_shown() && controls == 2 && buffers == 2 && !assets);
+    dm_launch_window(&wide, &m); assert(dm_launch_shown() && controls == 3 && buffers == 3 && !assets);
     assert(dst[BACK].right == 2560 && dst[BACK].bottom == 1600 && src[BACK].left == 0 && src[BACK].right == 96 && src[BACK].top == 18 && src[BACK].bottom == 78);
     assert(dst[ART].right - dst[ART].left == 672 && dst[ART].left == 944 && dst[ART].top == 464);
-    wide.w = 1600; wide.h = 2560; dm_launch_window(&wide, &m); assert(controls == 2 && src[BACK].left == 18 && src[BACK].right == 78 && dst[ART].left == 464);   // turned
+    wide.w = 1600; wide.h = 2560; dm_launch_window(&wide, &m); assert(controls == 3 && src[BACK].left == 18 && src[BACK].right == 78 && dst[ART].left == 464);   // turned
     dm_launch_window(nullptr, nullptr); gone();   // the app left while the game loads, and entered again
-    dm_launch_window(&unknown, &m); assert(dm_launch_shown()); dm_launch_window(&tall, &m); assert(dm_launch_shown() && controls == 2 && dst[BACK].bottom == 2400);
+    dm_launch_window(&unknown, &m); assert(dm_launch_shown()); dm_launch_window(&tall, &m); assert(dm_launch_shown() && controls == 3 && dst[BACK].bottom == 2400);
+    place_sign(&tall, 0); int from = dst[0].left; place_sign(&tall, SIGN_STEPS); int to = dst[0].right; place_sign(&tall, 2 * SIGN_STEPS);   // the sign of work: under the art, from its one side to the other and back
+    assert(from == (1080 - 453) / 2 && to == from + 453 && dst[0].left == from && dst[0].top > (2400 + 453) / 2 && dst[0].bottom < 2400);
     for (int i = 1; i < end; i++) { dm_launch_frame(0); assert(dm_launch_shown()); }
     if (end > 1) { dm_launch_frame(1); gone(); }   // the menu is open: at once
     else { dm_launch_frame(0); gone(); }

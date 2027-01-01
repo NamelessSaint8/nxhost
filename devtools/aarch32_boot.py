@@ -42,7 +42,7 @@ def build(args, staging):
         raise ValueError('main.npdm does not identify a program')
     title = f'{program:016X}'
     android = registered_profile(program, extracted)
-    package = args.package or (android.package if android else f'org.nx2a.t{title.lower()}.a32boot')
+    package = args.package or (android.package if android else f'org.nx2a.t{title.lower()}.test.a32boot')   # no profile yet: a test build (porttools/android/standards.py)
     if not re.fullmatch(r'[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)+', package) or not package.endswith('.a32boot'):
         raise ValueError('use an Android package ending in .a32boot so it installs beside normal game builds')
     control = extracted / 'control.nacp'

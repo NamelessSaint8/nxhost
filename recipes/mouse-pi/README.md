@@ -23,12 +23,12 @@ python3 -m venv .venv
 .venv/bin/python -m porter tools --download
 brew install glslang spirv-tools
 
-bash recipes/mouse-pi/build.sh "/path/to/MOUSE P.I. For Hire.nup" ../mouse-pi-work ../mouse-pi-release
+bash recipes/mouse-pi/build.sh "/path/to/MOUSE P.I. For Hire.nup" ../mouse-pi-work ../mouse-pi-release cover.png
 ```
 
 The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version; its files can then differ from the table.
 
-The work and release folders must be two different, new folders outside the repository. The reference `.nup` holds no icon, so the app gets a drawn gamepad. To choose your own, add the path of a square picture as a fourth argument.
+The work and release folders must be two different, new folders outside the repository. The reference `.nup` holds no icon, so name a square picture of the game as the fourth argument (`cover.png` above). Without one the build stops: a finished app carries its game's icon ([PORT_STANDARDS.md](../../docs/PORT_STANDARDS.md)).
 
 On an Apple M4 Max with 64 GB of memory the whole build took 7 minutes, with other work going on beside it:
 

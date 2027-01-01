@@ -1,0 +1,55 @@
+# Games that had their status before docs/PORT_STANDARDS.md was checked (2027-01-01) and do not hold it yet. This list only gets shorter: a game goes out when
+# `python porttools/android/standards.py gate <id>` prints nothing, and no game comes in (tests/test_standards.py)
+0100005027A18000  playable  Graveyard Keeper 2
+010006E0230AC000  playable  Tales of Eternia Remastered
+0100092021C80000  wip  Tomb Raider: Definitive Edition
+01000A10041EA000  playable  The Elder Scrolls V: Skyrim
+010015100B514000  playable  Super Mario Bros. Wonder
+0100152000022000  wip  Mario Kart 8 Deluxe
+010018100CD46000  wip  Resident Evil 5
+010019A01E2F2000  wip  Metroid Prime 4: Beyond
+01002A000CD48000  wip  Resident Evil 6
+0100300012F2A000  playable  Advance Wars 1+2: Re-Boot Camp
+01003FC01670C000  playable  13 Sentinels: Aegis Rim
+010042D00D900000  wip  LEGO® Star Wars™: The Skywalker Saga
+010043B013C5C000  playable  NEO: The World Ends with You
+010047F01AA10001  wip  METAL GEAR SOLID 3: Snake Eater - Master Collection Version
+010048701995E000  wip  Luigi’s Mansion 2 HD
+01005270232F2000  wip  OCTOPATH TRAVELER 0
+01005C600AC68000  wip  Valkyria Chronicles 4
+01005CA01580E000  wip  Persona 5 Royal
+010067300059A000  wip  Mario + Rabbids Kingdom Battle
+010069301B1D4000  wip  Monster Hunter Stories
+01006A800016E000  playable  Super Smash Bros. Ultimate
+01006BB00C6F0000  wip  The Legend of Zelda: Link's Awakening
+01006D0017F7A000  wip  Mario & Luigi: Brothership
+0100701015846000  playable  Unpacking
+010074F013262000  wip  Xenoblade Chronicles 3
+01007A3009184000  wip  Princess Peach: Showtime!
+0100830004FB6000  wip  L.A. Noire
+010083801AA14001  wip  Metal Gear & Metal Gear 2: Solid Snake
+010099A00BC1E000  wip  resident evil 4
+01009D901BC56000  playable  Donkey Kong Country Returns HD
+0100A00019DE0000  playable  Hades II
+0100A4301AA0C001  wip  METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version
+0100AD10185F8000  wip  Nintendo World Championships: NES Edition
+0100B36008F90000  wip  INAZUMA ELEVEN: Victory Road
+0100B99019412000  playable  Mario vs. Donkey Kong
+0100BA4026E94000  wip  Castlevania: Belmont's Curse
+0100BC300CB48000  wip  FINAL FANTASY X/X-2 HD Remaster
+0100BDE00862A000  wip  Mario Tennis Aces
+0100BE7013E06000  wip  Ni no Kuni II: Revenant Kingdom PRINCE’S EDITION
+0100C1301A9C2000  wip  METAL GEAR SOLID - Master Collection Version
+0100C9C00E25C000  wip  Mario Golf: Super Rush
+0100CAF00B744000  wip  Valkyria Chronicles
+0100CB000A142000  wip  Phoenix Wright: Ace Attorney Trilogy
+0100D0B01C4F4002  wip  METAL GEAR SOLID 4: Guns of the Patriots - Master Collection Version
+0100DC802164A000  wip  Big Buck Hunter: Ultimate Trophy
+0100DCA0064A6000  wip  Luigi's Mansion 3
+0100ED000D390000  wip  Dr Kawashima’s Brain Training for Nintendo Switch
+0100EF50132BE000  wip  Kingdoms of Amalur: Re-Reckoning
+0100F2C0115B6000  wip  The Legend of Zelda: Tears of the Kingdom
+0100FD501F95A000  playable  Viractal
+0400341027E14000  wip  Stellar Blade Complete Edition
+040094B02455C000  wip  MOUSE P.I. For Hire
+0400B7A02454A000  playable  Fallout 4 Anniversary Edition

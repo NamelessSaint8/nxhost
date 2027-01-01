@@ -15,7 +15,7 @@ How it was checked: by reading the code, the profiles, the recipes and the test 
 | Cheats | 21 games ship cheats, 121 in all. 45 ship none. A player can add a cheat file for any game before porting it. |
 | Other enhancements | All 66 have the picture mode switch. 54 have the 60/30 FPS switch; in the other 12 the game sets its own rate. |
 | Metrics overlay | All 66 have an FPS counter, and **Show FPS** in the pause menu hides it. It is off at first start in 59, and on in 7 that are still being measured. |
-| Icon | The game's own, taken from the dump. It was a plain square; it is now an adaptive icon. The dumps used for Mario Kart World, MOUSE and Star Fox hold no icon: those recipes take a picture from the player, and without one the app gets a drawn gamepad. |
+| Icon | The game's own, taken from the dump. It was a plain square; it is now an adaptive icon. The dumps used for Mario Kart World, MOUSE and Star Fox hold no icon: those recipes take a picture from the player and stop without one. |
 | Launch screen | None had one. All 66 get one with their next build. |
 | 60 FPS | 42 games on record, 10 in part. |
 | 30 FPS | 7 more hold 30. 5 do not hold it yet, and 2 have no published figure. |
@@ -31,7 +31,7 @@ All of these were in the shared code, so each fix reaches every game at its next
 5. **The menu kept its old picture** when a controller came or went while it was open. It is redrawn now.
 6. **32-bit games kept running behind "PAUSED"** (Luigi's Mansion 2 HD, Valkyria Chronicles, Ni no Kuni). They now stop, and the pause does not count as game time.
 7. **No launch screen.** The app now opens on the game's icon over a blurred backdrop, held until the game draws its first pictures.
-8. **Plain icon.** The launcher gets an adaptive icon made from the game's own. A game without a readable icon gets a drawn gamepad.
+8. **Plain icon.** The launcher gets an adaptive icon made from the game's own. Only a test build may go without one; it gets a drawn gamepad.
 9. **Fallout 4's recipe never passed the game's icon** to the APK. It does now.
 
 ## Still open
@@ -43,11 +43,11 @@ In the order that brings the most to players:
 3. **The five games under 30 FPS:** Mario Kart World, Ni no Kuni (32-bit), Ocarina of Time, Star Fox, Stellar Blade.
 4. **Benchmarks for the playable games.** 34 profiles have a repeatable benchmark, but of the 14 playable games only Smash Ultimate does. A bare "60" in the table is what the status page or profile says, with no capture behind it.
 5. **Stops on record:** Skyrim 200-900 ms when an area loads, Castlevania 825 ms on a first run, Final Fantasy X up to 233 ms in a fight, Ocarina of Time two freezes of 9-11 s, Stellar Blade and Mario Kart World about 0.3 s. Ni no Kuni II has an open freeze and Big Buck Hunter an unexplained crash.
-6. **The counter is on at first start** in LEGO Star Wars, Metroid Prime 4, MOUSE, Persona 5 Royal, Mario Kart World, Ocarina of Time and Star Fox. It goes off before any of them is marked playable; `tests/arch_rules.py` checks that.
+6. **The counter is on at first start** in LEGO Star Wars, Metroid Prime 4, MOUSE, Persona 5 Royal, Mario Kart World, Ocarina of Time and Star Fox. It goes off before any of them is marked playable; the profile reader refuses it otherwise.
 7. **Fallout 4's status.** Its profile says playable, [PORT_STATUS.md](PORT_STATUS.md) lists it under experimental testing, its package still ends in `.test`, and Diamond City runs at 29 to 30 FPS.
-8. **Only one player.** A second controller takes over player 1 instead of joining as player 2, in every game. The Switch side already handles more players; the Android front end does not pass them on. It matters most for Mario Kart 8, Mario Party, Smash Ultimate, Mario Tennis and Mario Golf.
-9. **Gamepad size and opacity** cannot be set by the player in any game. The size follows the screen's density.
-10. **Fallout 4's console code** (`engine/android/fallout_console.inc`) is game code inside the shared runtime, which [ARCHITECTURE.md](ARCHITECTURE.md) does not allow. The rule check reads no `.inc` files, so it does not report it.
+8. **Second player, tried with virtual controllers only.** Each controller is a player of its own now, in the order of their first key. A game without local multiplayer takes them all as player 1. Rumble reaches player 1's controller only. Mario Kart 8, Mario Party, Smash Ultimate, Mario Tennis and Mario Golf still need a session with two real controllers.
+9. **The records.** Since 2027-01-01 each game keeps what was seen in `games/<title ID>/standards.tsv`, and a new port gets its status only with them. The 53 games that had theirs before (`tests/fixtures/standards_before.txt`) have most rows still to fill. `python porttools/android/standards.py` counts them.
+10. **Fallout 4's console code** (`engine/android/fallout_console.inc`) is game code inside the shared runtime, which [ARCHITECTURE.md](ARCHITECTURE.md) does not allow. The rule check finds title IDs, names and packages, and this file has none of them.
 
 ## Game by game
 

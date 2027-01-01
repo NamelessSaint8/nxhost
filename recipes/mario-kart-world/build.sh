@@ -50,6 +50,8 @@ PY
 
 step '2/6 split the shaders'
 rm -rf "$work/shader"; mkdir "$work/shader"
+[[ -n $icon || ! -f $game/icon.jpg ]] || icon="$game/icon.jpg"
+[[ -n $icon || -n ${NX2A_ICON:-} ]] || { printf '[RED] this dump holds no icon: name a square picture of the game as the fourth argument\n' >&2; exit 1; }
 "$python" porttools/shaders/shader_split.py "$game/RomFS.img" "$game/ExeFS/main" "$work/shader/pkg" \
     "$work/shader/shader_map.tsv" "$work/shader/shader_facts.tsv" "$work/shader/shader_pairs.tsv" > "$work/logs/split.log" 2>&1 ||
     { tail -5 "$work/logs/split.log" >&2; exit 1; }
@@ -112,7 +114,6 @@ step '5/6 the app'
 ndk=$("$python" -c 'from porter import config, toolchain; print(toolchain.find_ndk(config.load())[0] or "")')
 [[ -n $ndk ]] || { printf 'Android NDK r27c is required\n' >&2; exit 1; }
 "$python" engine/android/build.py --game "$DM_GAME" --ndk "$ndk" --out "$work/host" --lib
-[[ -n $icon || ! -f $game/icon.jpg ]] || icon="$game/icon.jpg"
 if [[ -n $icon ]]; then
     "$python" -c 'import sys; from PIL import Image; Image.open(sys.argv[1]).convert("RGB").resize((256, 256), Image.LANCZOS).save(sys.argv[2])' "$icon" "$work/icon.png"
 fi

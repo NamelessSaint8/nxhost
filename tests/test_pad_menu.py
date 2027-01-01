@@ -25,6 +25,26 @@ int main(void) {
     assert(STEP(0, 0, -0.9f, 0.2f) == DM_BTN_LEFT && STEP(0, 0, -0.9f, 0.8f) == 0 && STEP(0, 0, 0, 0) == 0);
     // the hat wins over a stick at rest or drifting
     assert(STEP(-1, 0, 0.1f, -0.1f) == DM_BTN_LEFT);
+    // the first controller to press a key is player 1, the next one player 2; each keeps its place, and a free place is filled again
+    enum { NO = INT32_MIN };
+    int32_t own[DM_PLAYERS] = {NO, NO, NO, NO, NO, NO, NO, NO};
+    assert(pad_player(own, 0, 7, 1, NO) == 0); own[0] = 7;
+    assert(pad_player(own, 1, 7, 1, NO) == 0 && pad_player(own, 1, 9, 1, NO) == 1); own[1] = 9;
+    assert(pad_player(own, 3, 9, 1, NO) == 1 && pad_player(own, 3, 12, 1, NO) == 2);
+    own[0] = NO; assert(pad_player(own, 2, 12, 1, NO) == 0 && pad_player(own, 2, 9, 1, NO) == 1);
+    // adb's input command and a keyboard are player 1, whose place a controller takes
+    own[0] = 7; assert(pad_player(own, 3, -1, 0, NO) == 0);
+    own[0] = -1; assert(pad_player(own, 2, 7, 1, NO) == 0);
+    for (int p = 0; p < DM_PLAYERS; p++) own[p] = 20 + p;
+    assert(pad_player(own, 0xff, 99, 1, NO) == DM_PLAYERS - 1);
+    char o[16];
+    #define LANG(list, l, c) (pick_language(list, l, c, o, sizeof o) ? o : "-")
+    const char *all = "en-US,en-GB,ja,fr,de,es-419,es,it,nl,fr-CA,pt,ru,ko,zh-Hant,zh-Hans,pt-BR";
+    assert(!strcmp(LANG(all, "en", "US"), "en-US") && !strcmp(LANG(all, "en", "GB"), "en-GB") && !strcmp(LANG(all, "en", "AU"), "en-US"));
+    assert(!strcmp(LANG(all, "fr", "FR"), "fr") && !strcmp(LANG(all, "fr", "CA"), "fr-CA") && !strcmp(LANG(all, "pt", "BR"), "pt-BR") && !strcmp(LANG(all, "pt", "PT"), "pt"));
+    assert(!strcmp(LANG(all, "es", "ES"), "es") && !strcmp(LANG(all, "es", "MX"), "es-419") && !strcmp(LANG("en-US,es", "es", "MX"), "es"));
+    assert(!strcmp(LANG(all, "zh", "TW"), "zh-Hant") && !strcmp(LANG(all, "zh", "CN"), "zh-Hans") && !strcmp(LANG("en-US,zh-Hans", "zh", "TW"), "-"));
+    assert(!strcmp(LANG("en-US,ja", "de", "DE"), "-") && !strcmp(LANG("en-US,es-419", "es", "ES"), "es-419") && !strcmp(LANG("", "en", "US"), "-"));
     return 0;
 }
 '''

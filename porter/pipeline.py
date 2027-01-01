@@ -12,7 +12,7 @@ from pathlib import Path
 from porter import childenv, config, datapack, fpslocker, install, nuget, paths, pins, profiles, recipes, toolchain
 from porter.adb import Adb, AdbError
 from porter.paths import ENGINE, SRC
-from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say
+from porter.upstream import BuildError, PROG, android_profile, game, nacp, nsp, profile_guess, say, standards
 
 PY = sys.executable
 BOTH = ('android', 'mac-app')   # D-04: a both run's order — Android first, so a broken toolchain or profile fails in minutes, not after the Metal chain
@@ -120,6 +120,7 @@ class Port:
         self.work = None              # set by begin(): a child of a both run inherits it, and so neither scans nor takes the lock again (QUAL-13)
         self.parent_app = None        # required by the extractor when targeting a secondary program
         self.program_images = {}
+        self.langs = ()               # the game's languages, when the player chose none (extract)
         self.shader_overrides = ()
         self.guest_vulkan = False
         self.runtime_glslc = False
@@ -447,8 +448,10 @@ class Port:
         want = nsp.language_code(lang_in) if lang_in else 'en-US'
         if not want: raise BuildError(f'unknown game language {lang_in!r}')
         have = nacp.languages(self.game / 'control.nacp') or nacp.languages(self.base / 'control.nacp')
-        self.lang = nsp.game_language(want, bool(lang_in), have)
+        self.lang = nsp.game_language(want, bool(lang_in), have); self.langs = () if lang_in else have   # no choice made: the device's language, when the game has it (front_android.c)
         say(f'app: {self.app_name} {self.display}' + (f' ({self.package})' if self.package else '') + f', game language {self.lang}')
+        # mkapk.py refuses the same, an hour of shaders later
+        if not self.mac and (faults := standards.app_faults(self.package, self.app_name, self.icon())): raise BuildError('not a finished app (docs/PORT_STANDARDS.md): ' + '; '.join(faults))
 
     def check_graphics(self):
         """Select the graphics path from the game's imports and shader sources."""
@@ -678,11 +681,11 @@ class Port:
                  '--version-code', str(version_code(self.pkg_ver)), '--version-name', self.display]
                 + (['--landscape'] if self.ap.landscape else []) + (['--icon', icon] if icon else []) + ([] if self.o.debug else ['--release']),
                 self.logs / 'android_apk.log', env=self.env)
-        self.result['apk'] = str(self.apk_path)
+        self.result['apk'] = str(self.apk_path); say(standards.summary(self.ap))
         PROG.end(f'{self.apk_path.name}, {self.apk_path.stat().st_size / 2**20:.1f} MB')
 
     def icon(self):   # the game's icon (nx_extract saves the control data's English one as icon.jpg) as a 256 px PNG; None without Pillow or an icon
-        src = next((d / 'icon.jpg' for d in (self.game, self.base) if (d / 'icon.jpg').exists()), None)
+        src = self.env.get('NX2A_ICON') or next((d / 'icon.jpg' for d in (self.game, self.base) if (d / 'icon.jpg').exists()), None)
         if not src: say('[RED] no game icon in the extraction: the app gets a drawn gamepad as its icon'); return None
         try: from PIL import Image
         except ImportError: say('[RED] no Pillow (pip install pillow): the app gets a drawn gamepad as its icon'); return None
@@ -717,7 +720,7 @@ class Port:
             fps_files['fpslock.tsv'] = fpslock
             fps_env.append(f'DM_FPS_LOCKS={datapack.files_folder(self.package)}/fpslock.tsv')
         man = datapack.build(dst, profile=self.ap, version=self.pkg_ver, display=self.display, patched=self.patched, romfs=Path(nsp.rfs.source(self.game)), shaders=self.dmsv, fonts=(SRC / 'engine/font/standard.ttf', SRC / 'engine/font/nintendo_ext.ttf'),
-                             aoc=self.aoc, language=self.lang, package=self.package, build=self.work, env=fps_env, files={**fps_files, **cheats}, pipeline_seed=seed, program_images=self.program_images,
+                             aoc=self.aoc, language=self.lang, package=self.package, build=self.work, env=fps_env, files={**fps_files, **cheats}, pipeline_seed=seed, program_images=self.program_images, languages=self.langs,
                              guest_vulkan_shaders=self.shader_overrides, progress=lambda what: PROG.set(step=f'linking {what}'))
         self.data_path = dst; self.result['data'] = str(dst)
         PROG.end(f'{man["files"]:,} files, {man["bytes"] / 2**30:.1f} GB')

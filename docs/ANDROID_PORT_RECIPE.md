@@ -166,6 +166,10 @@ For the GUI equivalent of the named shipwreck capture, choose the game folder, c
 
 Use the same build, scene, settings, and cache procedure. Record your device model, Android version, GPU and Vulkan driver from `log.txt`, display refresh rate, and storage layout. Compare displayed FPS, p99 frame interval, longest gap, and any visual or audio differences. The Y700 timings are a baseline for the listed device and settings. When sharing a result, include the capture JSON and a reviewable excerpt of the startup log. Keep keys, dumps, and extracted game files private.
 
+## Check the port against the standards
+
+`python devtools/standards_check.py "<title ID>"` tries the installed game against [PORT_STANDARDS.md](PORT_STANDARDS.md): launch screen, pause menu by touch and by a virtual controller, a controller coming and going, Home, and changed system settings. It runs on an empty save of its own, puts the settings back and writes the rows into `games/<title ID>/standards.tsv`. Leave the device on its home screen. `--pacing` measures the profile's benchmark routes while you play them.
+
 ## Profile template
 
 Copy this block into the game's profile README and replace the angle-bracket placeholders. In `android.tsv`, set a `benchmark` row with a tab after the key and the value `<name> <version> <seconds> <start cue>` so both commands use the same update and timing.

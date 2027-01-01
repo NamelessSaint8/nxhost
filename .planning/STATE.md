@@ -309,6 +309,7 @@ Items acknowledged and deferred at milestone close, most recent first:
 | fast | Android missing-shader log and capture without the 256-key cap (nvn_hmap under a mutex): Ocarina of Time logged 330 keys on the woods run; the 88 skipped on the stream route fixed white Link (tn27b) | 2026-12-21 | 045b086c | - |
 | fast | shader_vk.py skips a capture whose NVN2 mesh layout is refused ([RED] line) instead of ending the cook and the re-port; tests/test_shader_vk_capture.py | 2026-12-22 | adeac4a9 | - |
 | fast | MOUSE: P.I. For Hire (Switch 2) port: profile, 27 cheats, translator, stencil and thread fixes, and a from-scratch recipe built twice with equal files; run on the Y700 | 2026-12-26 | 3dc176e3..eac2279e | - |
+| 270101-enf | Every rule of docs/PORT_STANDARDS.md as data (`porttools/android/standards.py`), checked in every app build and by `devtools/standards_check.py` on the device; status needs evidence; gamepad size and opacity, player 2, save warning, sign of work; 14 of 15 rows pass on three kinds of app on the Y700 | 2027-01-01 | this row's commit | [270101-enf-enforce-port-standards](./quick/270101-enf-enforce-port-standards/) |
 
 ## Session Continuity
 

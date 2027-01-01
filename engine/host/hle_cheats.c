@@ -110,6 +110,7 @@ typedef struct {
     uint8_t label;             // no code words (and no meta action): a credits line or a section marker, never a cheat
     uint8_t sec_mark;          // 1 = [--SectionStart:…--], 2 = [--SectionEnd:…--]
     uint8_t once;              // meta "set": runs one pass, then turns itself off
+    uint8_t saves;             // meta "save": the game can write its effect into the save, so the menu asks first
     uint8_t restore_once;      // the off half of a pair just switched off: runs one pass (the restore), then turns itself off
     uint8_t heap_wait;         // it waited for the game's heap once (logged once)
     int junk_line;             // the first line under it that was not code words (an entry left without code is broken, not a label)
@@ -1762,8 +1763,8 @@ static void meta_load(const char *txt_path) {
     if (!f) return;
     g_have_meta = 1;
     meta_source(path, g_meta_src, sizeof g_meta_src);
-    enum { NAME, KIND, SECTION, TYPE, ACTION, ASK, VWORDS, ONCE, PAIR, RESOLVED, NOTE, ADDRESS, NCOL };
-    static const char *cols[NCOL] = {"name", "kind", "section", "type", "action", "ask", "value_words", "once", "pair", "resolved", "note", "address"};
+    enum { NAME, KIND, SECTION, TYPE, ACTION, ASK, VWORDS, ONCE, PAIR, RESOLVED, NOTE, ADDRESS, SAVE, NCOL };
+    static const char *cols[NCOL] = {"name", "kind", "section", "type", "action", "ask", "value_words", "once", "pair", "resolved", "note", "address", "save"};
     int at[NCOL]; for (int k = 0; k < NCOL; k++) at[k] = -1;
     char line[4096]; int cursor = 0, head = 0;
     while (fgets(line, sizeof line, f)) {
@@ -1794,6 +1795,7 @@ static void meta_load(const char *txt_path) {
         if (COL(SECTION)[0] && !c->section[0]) snprintf(c->section, CHEAT_NAME_CAP, "%s", COL(SECTION));
         snprintf(c->type, sizeof c->type, "%s", COL(TYPE));
         if (!strcmp(COL(ONCE), "1")) c->once = 1;
+        if (!strcmp(COL(SAVE), "1")) c->saves = 1;
         if (!strcmp(kind, "patch-off")) c->pair_off = 1;
         snprintf(c->pairname, CHEAT_NAME_CAP, "%s", COL(PAIR));
         if (strstr(COL(RESOLVED), "weak")) c->weak = 1;
@@ -2136,7 +2138,7 @@ int dm_cheats_menu_view(int start, dm_cheat_menu_row *rows, int cap, int *safe) 
         if (c->label || c->master || c->pair_off) continue;
         int row = total++ - start;
         if (row < 0 || row >= cap) continue;
-        rows[row] = (dm_cheat_menu_row){.index = i, .on = c->on, .disabled = c->broken || c->dead, .once = c->once};
+        rows[row] = (dm_cheat_menu_row){.index = i, .on = c->on, .disabled = c->broken || c->dead, .once = c->once, .saves = c->once || c->saves};
         snprintf(rows[row].name, sizeof rows[row].name, "%s", c->name);
     }
     pthread_mutex_unlock(&g_lock);
