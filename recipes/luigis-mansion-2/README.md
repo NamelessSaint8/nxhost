@@ -48,8 +48,8 @@ shasum -a 256 RomFS.img shaders.dmsv mods/* env.txt
 | `mods/aarch32-hooks.tsv` | 10,522 | `092d8e604efba738918adbb3e945a139aa1b82000bdce380cdfe57184b8e74e5` |
 | `env.txt` | 141 | `b144751786b2cf74c0ffeb92b00371f8adb21eee8a5108eb899edbfd68535d9d` |
 
-`shaders.dmsv` changes when the shader tools change. The port tested on 5 December 2026 has the file `46371a55…` (40,511,548 bytes), which the shader tools of commit `d2fdbcc6` make from the same dump. The app itself also differs on every computer: it is signed with your key and holds the paths of your folders.
+These checksums come from a build at commit `1df8f290` on 2027-01-01. `shaders.dmsv` changes when the shader tools change. The port tested on 5 December 2026 has the file `46371a55…` (40,511,548 bytes), which the shader tools of commit `d2fdbcc6` make from the same dump. The app itself also differs on every computer: it is signed with your key and holds the paths of your folders.
 
 ## Tested so far
 
-On 2026-12-31, on macOS with an Apple M4 Max, `RomFS.img`, both files in `mods/` and the settings came out the same as in the port installed on the Lenovo Legion Y700. The rebuilt shader file itself has not been played.
+On 2026-12-31, on macOS with an Apple M4 Max, `RomFS.img`, both files in `mods/` and the settings came out the same as in the port installed on the Lenovo Legion Y700. On 2027-01-01 the rebuilt shader file replaced the older one there. The game reaches its title screen with all 58 stored pipelines and the same picture as before; nothing past the title has been played with it.

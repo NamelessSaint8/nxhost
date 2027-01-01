@@ -40,7 +40,7 @@ shasum -a 256 RomFS.img shaders.dmsv mods/* env.txt
 | `mods/aarch32-hooks.tsv` | 10,446 | `019f478989ad88baa187f768966a21b171e47eabf3d952ae5b81e768ce996c6f` |
 | `env.txt` | 136 | `f3ff15e184a7f7c7e77e17e34720914cbcc2590cc553722674d35cf617bcabfa` |
 
-The app itself differs on every computer: it is signed with your key and holds the paths of your folders.
+These checksums come from a build at commit `1df8f290` on 2027-01-01, with the `shaders.dmsv` of the installed port handed in. The app itself differs on every computer: it is signed with your key and holds the paths of your folders.
 
 ## Tested so far
 

@@ -14,9 +14,9 @@ This recipe rebuilds the Android port of version 1.0.0 (title `01005C600AC68000`
 ## Build
 
 ```sh
-git clone --branch feat/android-switch2-perf https://github.com/NamelessSaint8/nxhost.git
+git clone https://github.com/NamelessSaint8/nxhost.git
 cd nxhost
-git checkout 38a446fa
+git checkout 1df8f290
 python3 -m venv .venv
 .venv/bin/python -m pip install --require-hashes -r requirements.txt
 .venv/bin/python -m porter tools --download
@@ -27,7 +27,7 @@ python3 -m venv .venv
 
 `porter inspect` lists the base game and each DLC pack it found. If a pack is missing there, fix its file name before you build.
 
-The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version of the branch; its files can then differ from the table.
+The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version; its files can then differ from the table.
 
 On an Apple M4 Max the whole build took 2 minutes 42 seconds. The slow steps:
 
@@ -51,13 +51,15 @@ shasum -a 256 RomFS.img shaders.dmsv mods/*.patched.bin cheats/* env.txt
 | File | Bytes | SHA-256 |
 |---|---|---|
 | `RomFS.img` | 11,448,327,547 | `517f29a29ca76dccf5fb4ff9f9ea7ec1ea738c3614a9f8f33f56170594c9cce8` |
-| `shaders.dmsv` | 205,690,496 | `b3354f8bc7b764bc9c43444ed958d12943806331ab4c8c0b4c9eadc18f06e220` |
+| `shaders.dmsv` | 206,558,568 | `b4721a6d5548618fc54d97a6be99f8be9533605cadaf1a2080aba22f6d11d48b` |
 | `mods/main.patched.bin` | 30,446,336 | `0327416e24b41f86ec597856f87497910babf9e3eecf9090f99ab5d0968ce1b7` |
 | `mods/sdk.patched.bin` | 11,389,184 | `2533e1c76c6af70b9ee643ebd546ca7e1e8185aa4aa191040b1a54e0951dcd06` |
 | `mods/subsdk0.patched.bin` | 7,645,288 | `9a219f798ff13d9ddafe684b863d312ab2466b3f7c55de095c6dc28b99fca2f9` |
 | `cheats/3758602aa47add37.meta.tsv` | 945 | `38f397f5d62134eb0285198cd79de0d4b8ba1cbea6d9ef199a04f6ed7cda8820` |
 | `cheats/3758602aa47add37.txt` | 1,428 | `ad9c7b25073389f934abadf1238c1a5482a8a14566fec1a2af1bb0adf053b0db` |
-| `env.txt` | 467 | `85d98835ada2893a55bcf7d9145a980fb3fc3e34f26b41b828658d7fc4cdb481` |
+| `env.txt` | 693 | `c6d95b56275403d15dfa168dfe9fe61bb170d4002801ae611e46fa138d1f071f` |
+
+These checksums come from a build at commit `1df8f290` on 2027-01-01. `shaders.dmsv` changes when the shader tools change.
 
 | Program file | Build ID |
 |---|---|
@@ -97,6 +99,8 @@ Always install the app and its data from the same build. After an update of the 
 - The Japanese voices of DLC pack 7 are in the title screen's options.
 
 ## Tested so far
+
+The tests below ran with the shader file of commit `38a446fa`. On 2027-01-01 the Y700 got the new `shaders.dmsv` of this page: the opening film ran as before; no battle has been played or measured with it. 2,644 of the 6,870 shaders changed, all to correct how they read neighbouring texture points on Adreno chips.
 
 On 2026-12-27, on macOS with an Apple M4 Max, and on the Lenovo Legion Y700 (TB323FU, Adreno 840, Android 16) in its default Balance mode:
 

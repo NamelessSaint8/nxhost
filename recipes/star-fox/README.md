@@ -43,8 +43,8 @@ shasum -a 256 RomFS.img shaders.dmsv vk_pipeline_seed.ppe mods/*.patched.bin env
 | `mods/subsdk3.patched.bin` | 197,488 | `8e6bf96faa1626d40df36bdc27ad4d275d8afe818438bba80b22f6bcd7e98962` |
 | `env.txt` | 618 | `2b6295cbb16ac769f411e013c1e6f0d4ad26011e626dadd78dc7bf36beeee40b` |
 
-`shaders.dmsv` changes when the shader tools change. The app itself also differs on every computer: it is signed with your key and holds the paths of your folders.
+These checksums come from a build at commit `1df8f290` on 2027-01-01. `shaders.dmsv` changes when the shader tools change. The app itself also differs on every computer: it is signed with your key and holds the paths of your folders.
 
 ## Tested so far
 
-On 2026-12-31, on macOS with an Apple M4 Max, `RomFS.img`, all rewritten program files, the fonts, the stored pipeline list and the settings came out the same as in the port installed on the Lenovo Legion Y700. The installed port's `shaders.dmsv` comes from the shader tools of 2026-12-10 (commit `f78e3958`), and those tools still make that exact file from this dump. The rebuilt one has not been played.
+On 2026-12-31, on macOS with an Apple M4 Max, `RomFS.img`, all rewritten program files, the fonts, the stored pipeline list and the settings came out the same as in the port installed on the Lenovo Legion Y700. The port installed then had the `shaders.dmsv` of the shader tools of 2026-12-10 (commit `f78e3958`), and those tools still make that exact file from this dump. On 2027-01-01 the rebuilt file replaced it. The game reaches its title screen with all 100 stored pipelines, at the same 30 pictures a second and with the same picture as before; nothing past the title has been played with it.

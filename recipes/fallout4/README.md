@@ -29,7 +29,9 @@ bash recipes/fallout4/build.sh --host-only ../fallout4-work ../fallout4-release
 | Package | `org.nx2a.fallout4.test` |
 | RomFS image size | 62,948,975,526 bytes |
 | RomFS image SHA-256 | `f4b0dba6ec72c6f79e87b35f265dc055fc68346adb22260a5065d9caf24e314c` |
-| Shader bundle SHA-256 | `88b40902dcf8cf54cf256c980ef1cfa9bf07b1d9540366c11bb1ca8a0f02a3e2` |
+| Shader bundle SHA-256 | `466ee11c61146dae247eb996e7af6f1122833f301111f75b13b9878ce2bb4bdf` |
+
+These checksums come from a build at commit `1df8f290` on 2027-01-01. The shader bundle changes when the shader tools change; the port installed until then had `88b40902…`, from the tools of December 2026. With the new bundle the game reaches its title screen on the Y700 with all 133 stored pipelines and the same 40 pictures a second; nothing past the title has been played with it.
 
 ## Install and verify
 

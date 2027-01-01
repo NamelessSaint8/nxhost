@@ -14,9 +14,9 @@ This recipe rebuilds the Android port of version 1.0.1 (title `0100CAF00B744000`
 ## Build
 
 ```sh
-git clone --branch feat/android-switch2-perf https://github.com/NamelessSaint8/nxhost.git
+git clone https://github.com/NamelessSaint8/nxhost.git
 cd nxhost
-git checkout 180ee3fa
+git checkout 1df8f290
 python3 -m venv .venv
 .venv/bin/python -m pip install --require-hashes -r requirements.txt
 .venv/bin/python -m porter tools --download
@@ -28,7 +28,7 @@ bash recipes/valkyria-chronicles/build.sh /path/to/prod.keys \
   ../valkyria-chronicles-work ../valkyria-chronicles-release
 ```
 
-The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version of the branch; its files can then differ from the table.
+The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version; its files can then differ from the table.
 
 The work and release folders must be two different, new folders outside the repository. On an Apple M4 Max the whole build took 45 seconds:
 
@@ -54,11 +54,13 @@ shasum -a 256 RomFS.img shaders.dmsv mods/* cheats/* env.txt
 | File | Bytes | SHA-256 |
 |---|---|---|
 | `RomFS.img` | 7,973,467,574 | `750a97ab26f8eb52c72211ac358b897443e2c52f20e9baedfb69ad833524a511` |
-| `shaders.dmsv` | 17,862,952 | `de4b782e627b606def76a148be4a5dfb9a682bb8b22f5379e6829776280df26f` |
+| `shaders.dmsv` | 17,905,920 | `e47301bf21618ef34408c3e02974ab763cf38e068269bb1e88a0a4bc397fbea1` |
 | `mods/aarch32.dma` | 25,458,828 | `57fd2cb2cfd2e7f0e56ae59f5fe9a816669611c38114b7ae0d01d1a55ef628bd` |
 | `mods/aarch32-hooks.tsv` | 10,405 | `49db280c86d9f6c87cf9558a43a04dc68acf72bf43a16148c1529e9e8e786f77` |
 | `cheats/fe77ffb8cbfb3a5c.txt` | 845 | `de936fa6349c963313ec8b11d532d0bfae166036ea8130dd72b5ee78a81f58ce` |
 | `env.txt` | 230 | `23565d3255a0c6a9ff669958ea9ae125d82d3a1e825f2e765a489d64375e4c90` |
+
+These checksums come from a build at commit `1df8f290` on 2027-01-01. `shaders.dmsv` changes when the shader tools change.
 
 | Program file | Build ID |
 |---|---|
@@ -99,9 +101,11 @@ Always install the app and its data from the same build. After an update of the 
 
 ## Tested so far
 
+The tests below ran with the shader file of commit `180ee3fa`. On 2027-01-01 the Y700 got the new `shaders.dmsv` of this page: the opening scene ran as before at 30 FPS; no battle has been played with it. 131 of the 762 shaders changed, all to correct how they read neighbouring texture points on Adreno chips.
+
 On 2026-12-27, on macOS with an Apple M4 Max, and on the Lenovo Legion Y700 (TB323FU, Adreno 840, Android 16):
 
-- The six data files came out with the hashes above in every build. One of them was a fresh checkout with empty settings, a new Python environment and the commands of this page.
+- The six data files came out with the same hashes in every build. One of them was a fresh checkout with empty settings, a new Python environment and the commands of this page.
 - `porter install --microsd` put the app on the card's adopted part and the data on the shared part.
 - That app started from the card and loaded a save made with an earlier build. The first battle ran at 30.00 FPS for 30 seconds of running, turning and aiming: 900 frames, longest gap 33.3 ms, no sound gaps.
 
