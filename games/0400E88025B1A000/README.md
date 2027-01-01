@@ -10,6 +10,8 @@ The shader splitter reads VZIP members from `data.zip`, including the Viper engi
 
 ## Android deployment
 
+The [Star Fox Android recipe](../../recipes/star-fox/README.md) runs every step below from the dump folder.
+
 The standard `porter port` command rejects Switch 2 titles. The [Android profile](android.tsv) is for the direct developer build using `engine/android/build.py`, `shader_vk.py`, and `mkapk.py`. The package is `org.nx2a.starfox`. On the Y700, verify the APK and private data under the adopted microSD mount with `pm path` and `dumpsys package`. Place the data pack, logs, and captures under `Android/data/org.nx2a.starfox/files` on the portable microSD, with `nx2a-data.json` copied last.
 
 ## Android verification

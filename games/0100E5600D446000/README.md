@@ -2,6 +2,8 @@
 
 ## Android 1.0.2
 
+To build it from your dump and the shader file of an earlier build, use the [Ni no Kuni Android recipe](../../recipes/ni-no-kuni/README.md).
+
 The experimental profile runs the AArch32 update through Dynarmic and replays NVN through Vulkan. On the Lenovo Legion Y700 TB323FU, New Game on Normal played the opening movie and reached controllable gameplay in Motorville. The difficulty menu, dialogue and tutorial text render with the packed texture format fix. The opening and Motorville runs increased the translated shader bundle from 36 to 115 stages. The route through Phil's conversation, the town map and Oliver's house added 25 stages. All 25 passed `spirv-val`, and the original 115 entries were byte-identical. The expanded bundle loaded on cold launch and rendered the full Motorville map. The APK and app-private data used adopted microSD. Game data and test records used portable microSD.
 
 ### Recheck, 2026-12-27
