@@ -1,6 +1,6 @@
 # The data pack's swap (porter/datapack.py, HARD-07): the old pack is renamed aside before the new one goes in, and a crash between the two is put back by
 # the next build or install; the pushed pack names no host path (D-14); install hashes modules in pieces (porter/adb.py). Own NX2A_HOME; no device or toolchains.
-import hashlib, json, os, shutil, subprocess, sys, tempfile, unittest
+import hashlib, json, os, shutil, struct, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 
@@ -120,7 +120,7 @@ class Swap(unittest.TestCase):
         self.assertEqual((self.dst / 'mods/main.patched.bin').read_bytes(), b'second')
         self.assertFalse(self.sibling('.old').exists()); self.assertFalse(self.sibling('.partial').exists())
 
-    def test_pipeline_seed_matches_main_and_shader_bundle(self):
+    def test_pipeline_seed_matches_main_build(self):
         from porter import datapack
         profile = self.t / 'profile'
         main_id = '0123456789abcdef' * 2
@@ -145,14 +145,26 @@ class Swap(unittest.TestCase):
         self.assertNotIn('vk_pipelines.bin', datapack.OWNED)
         self.assertNotIn('vk_pipeline_cache.bin', datapack.OWNED)
 
-        shaders.write_bytes(b'DMSV-new-compiler')
-        self.assertIsNone(datapack.matching_pipeline_seed(profile, nso, shaders))
-        shaders.write_bytes(b'DMSV')
+        shaders.write_bytes(b'DMSV-new-compiler')   # a translator change keeps the list
+        self.assertEqual(datapack.matching_pipeline_seed(profile, nso, shaders), (main_id, source))
+        self.assertIsNone(datapack.matching_pipeline_seed(profile, nso, None))   # guest Vulkan
         nso.write_bytes(bytes(0x50))
         self.assertIsNone(datapack.matching_pipeline_seed(profile, nso, shaders))
         self.build()
         self.assertFalse((self.dst / datapack.PIPELINE_SEED).exists())
         self.assertNotIn('DM_VK_PIPE_SEED', (self.dst / 'env.txt').read_text())
+
+    def test_profiles_pipeline_lists(self):   # one list per main build, whole PPE3 records, and only shaders the profile's table names
+        builds = sorted((Path(__file__).parent.parent / 'games').glob('*/android-pipelines/*'))
+        self.assertTrue(builds)
+        for build in builds:
+            with self.subTest(build=f'{build.parts[-3]}/{build.name}'):
+                self.assertRegex(build.name, r'^[0-9a-f]{32}$')
+                source, = build.glob('*.ppe')
+                data = source.read_bytes()
+                self.assertEqual((data[:4], int.from_bytes(data[4:8], 'little'), (len(data) - 8) % 1016), (b'PPE3', 1016, 0))
+                keys = {f'{key:016x}' for at in range(8, len(data), 1016) for key in struct.unpack_from('<3Q', data, at) if key}
+                self.assertTrue(keys); self.assertLessEqual(keys, set((build.parents[1] / 'shader_map.tsv').read_text(encoding='utf-8').split()))
 
     def test_manifest_lists_dlc_images_and_legacy_folders_once(self):
         from porter import datapack

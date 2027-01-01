@@ -701,8 +701,11 @@ class Port:
         seed = datapack.matching_pipeline_seed(self.g.dir, main, self.dmsv)
         if seed is None and self.input_profile_dir and self.input_profile_dir != self.g.dir:
             # A derived profile rebuilds the shader tables. The original recipes
-            # still apply when the executable and rebuilt bundle both match.
+            # still apply when the executable matches.
             seed = datapack.matching_pipeline_seed(self.input_profile_dir, main, self.dmsv)
+        if seed: say('preloaded pipelines: the list recorded with this version of the game')
+        elif self.dmsv and any((d / 'android-pipelines').is_dir() for d in (self.g.dir, self.input_profile_dir) if d):
+            say('preloaded pipelines: none, the profile has a list for another version of the game only')
         cheats = datapack.matching_cheat_files(None if self.recipe else self.o.folder, main, self.g.dir, self.input_profile_dir)
         if cheats:
             say(f'preloaded cheats: {next(name for name in cheats if name.endswith(".txt"))}')

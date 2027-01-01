@@ -76,7 +76,7 @@ Measured on the Lenovo Legion Y700 TB323FU with Android 16, Adreno 840, system V
 
 An earlier 60 FPS walking run averaged 59.17 FPS and recorded a 375 ms gap. Validation covered the opening movie, title screen, new game, beach autosave reload and both Seedles in the tutorial battle. The startup log reports a zero fallback for one RGBA32F buffer texture. Later chapters and other Android GPUs remain unverified.
 
-Two extractions of the base NSP produced identical RomFS images. Two Vulkan cooks translated all 45,824 shaders and produced a bundle with SHA-256 `881a607636785ceef78896378f8ba72b5a79360940ff60344b7470ec94e97278`. The pack includes 249 Vulkan pipeline recipes recorded from the opening through the first battle. The porter selects the recipes only when the main build ID and shader bundle hash match.
+Two extractions of the base NSP produced identical RomFS images. Two Vulkan cooks translated all 45,824 shaders and produced a bundle with SHA-256 `881a607636785ceef78896378f8ba72b5a79360940ff60344b7470ec94e97278`. The pack includes 249 Vulkan pipeline recipes recorded from the opening through the first battle. The porter selects the recipes only when the main build ID matches.
 
 Two launches started with an empty driver cache and no learned pipeline file. They prepared all 249 profile pipelines in 6.42–7.16 seconds and loaded the beach autosave. To repeat the cold-cache check, stop the app and move `vk_pipelines.bin` and `vk_pipeline_cache.bin` out of the portable data folder. After relaunch, look for `249 of 249 profile pipelines ready` in `log.txt`.
 

@@ -12,7 +12,7 @@ python -m porter port "$game_dir" -k "/path/to/prod.keys" \
   --benchmark civilian-checkpoint -o "$game_dir/Android/Release"
 ```
 
-The build creates `ResidentEvil5.apk` and `ResidentEvil5-data/` (19.3 GiB). The default package is `org.nx2a.residentevil5`. Updates to an installed APK use the same package name and signing key. The shader bundle contains 19,730 vertex and pixel shaders from the four MT Framework packages. The porter includes the two pipeline states when the base executable and shader bundle match the seed. [Installation guide](../../packaging/INSTALL.md#4-put-it-on-the-device) · [ARC reader](../../docs/engine/reference/shaders.md#spk-shader-package-in-an-mt-framework-arc)
+The build creates `ResidentEvil5.apk` and `ResidentEvil5-data/` (19.3 GiB). The default package is `org.nx2a.residentevil5`. Updates to an installed APK use the same package name and signing key. The shader bundle contains 19,730 vertex and pixel shaders from the four MT Framework packages. The porter includes the two pipeline states when the base executable matches the seed. [Installation guide](../../packaging/INSTALL.md#4-put-it-on-the-device) · [ARC reader](../../docs/engine/reference/shaders.md#spk-shader-package-in-an-mt-framework-arc)
 
 A clean rebuild starts in a folder containing only the base NSP. Run `shasum -a 256 RomFS.img shaders.dmsv vk_pipeline_seed.ppe cheats/*` from `ResidentEvil5-data/` to verify the reproducible data files. APK signatures depend on the signing key.
 

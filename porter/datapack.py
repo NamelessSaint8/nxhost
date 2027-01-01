@@ -5,7 +5,7 @@
 #   program-romfs/ sibling programs' RomFS images, named <program index>.img
 #   shaders.dmsv   the Vulkan shaders (porttools/android/shader_vk.py)
 #   guest-vulkan-shaders/ optional replacement modules for the direct Vulkan debug host
-#   vk_pipeline_seed.ppe   optional first-use pipeline states for this main build and shader bundle
+#   vk_pipeline_seed.ppe   optional first-use pipeline states for this main build
 #   env.txt        host switches: the game language, the DLC folder, the profile's env rows
 #   settings.txt   the pause menu's first-launch defaults (the profile's setting rows); the installer never replaces the player's own
 #   nx2a-data.json what the pack is: the game, the package, the version, the device features the profile requires (android.tsv requires), which the installer checks
@@ -116,7 +116,7 @@ def dlc_indices(aoc):
 
 
 def matching_pipeline_seed(profile_dir, main_nso, shaders):
-    """Find host pipeline states recorded against these exact game and shader binaries."""
+    """Find host pipeline states recorded with this exact game binary."""
     if shaders is None:    # guest Vulkan submits its shaders at runtime
         return None
     seeds = profile_dir / 'android-pipelines'
@@ -124,12 +124,12 @@ def matching_pipeline_seed(profile_dir, main_nso, shaders):
         return None
     from porter.upstream import nsp
     build = nsp.build_id(main_nso)
-    if len(build) != 32 or not (seeds / build).is_dir():
+    if len(build) != 32:
         return None
-    with shaders.open('rb') as f:
-        digest = hashlib.file_digest(f, 'sha256').hexdigest()
-    seed = seeds / build / f'{digest}.ppe'
-    return (build, seed) if seed.is_file() else None
+    # The states name shaders by the hash of their Switch code, so a list outlives changes of the translator's output, and the app skips a state whose shader is
+    # missing. The file name only records the shaders.dmsv of the recording: matched as well, it silently dropped every list on 2026-12-22 (aa2882ea).
+    seed = next((seeds / build).glob('*.ppe'), None)
+    return (build, seed) if seed else None
 
 
 def matching_fpslock(main_nso, *profile_dirs):
