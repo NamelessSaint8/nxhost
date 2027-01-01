@@ -16,9 +16,9 @@ Without the DLC, leave its file out. That build has not been tried.
 ## Build
 
 ```sh
-git clone --branch feat/android-switch2-perf https://github.com/NamelessSaint8/nxhost.git
+git clone https://github.com/NamelessSaint8/nxhost.git
 cd nxhost
-git checkout 407b10ca
+git checkout 1df8f290
 python3 -m venv .venv
 .venv/bin/python -m pip install --require-hashes -r requirements.txt
 .venv/bin/python -m porter tools --download
@@ -29,7 +29,7 @@ python3 -m venv .venv
 
 `porter inspect` lists the base game, the update and the DLC it found. If one is missing there, fix its file name before you build.
 
-The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version of the branch; its files can then differ from the table.
+The `git checkout` line picks the commit that the hashes below belong to. Leave it out to build the newest version; its files can then differ from the table.
 
 On an Apple M4 Max the whole build took under 2 minutes. The slow steps:
 
@@ -53,12 +53,14 @@ shasum -a 256 RomFS.img aoc/*.img shaders.dmsv mods/*.patched.bin cheats/* env.t
 |---|---|---|
 | `RomFS.img` | 13,988,908,807 | `4ccbc8849000da3ca62417f9b7cce19fcc1b10a89d05b51b0386defae3ba9377` |
 | `aoc/1.img` | 2,425,434,449 | `fb7a0577c714e16106bcdce39f9ad8328e46204e59b72eb355c6ca96d70f2be2` |
-| `shaders.dmsv` | 7,891,804 | `ccda63b448c433ee118988abf92ddf236160dbac0e963383a55e2a7a77e9f5fe` |
+| `shaders.dmsv` | 7,892,772 | `a744f3f54a5a47e469b037b0b6f1316553311fda09898aa543ce571a6968821c` |
 | `mods/main.patched.bin` | 25,211,720 | `ada45d9d22a7b5c02b0dd3a1a00fc23ed566abfab52b8be8db8858a84838d94b` |
 | `mods/sdk.patched.bin` | 14,436,936 | `27d43d684c88b7f595ab2ca69e35c6288404d3cf2e3ca40ae17d5c1ef32d3af8` |
 | `cheats/fa48b344ed72f24d.meta.tsv` | 1,739 | `3e5aa39afbee80b03cdf6c389a7dae00792a114153e37508cb4e054f9301dfb6` |
 | `cheats/fa48b344ed72f24d.txt` | 3,250 | `141ab6d6ae15ac3dcbb29d36e25dd06029a283172b9f1d72c733c6fdd5531bad` |
-| `env.txt` | 448 | `3f232cda2da65dea41a6b73c59c7b19cb29a679eb10f2880f133d0f2e6829819` |
+| `env.txt` | 671 | `0d7a3af5eace59da0bce714624787d8422cc4639940c54e0893d8eb89307cf6a` |
+
+These checksums come from a build at commit `1df8f290` on 2027-01-01. `shaders.dmsv` changes when the shader tools change.
 
 | Program file | Build ID |
 |---|---|
@@ -96,9 +98,11 @@ Always install the app and its data from the same build. After an update of the 
 
 ## Tested so far
 
+The tests below ran with the shader file of commit `407b10ca`. On 2027-01-01 the Y700 got the new `shaders.dmsv` of this page: the title screen came up as before at 60 FPS; the game has not been played with it. Only 2 of the 521 shaders changed, all to correct how they read neighbouring texture points on Adreno chips.
+
 On 2026-12-28, on macOS with an Apple M4 Max, and on the Lenovo Legion Y700 (TB323FU, Adreno 840, Android 16) in its default Balance mode:
 
-- A fresh clone of the commit above, with a new Python environment and only the three game files in the folder, gave the hashes of this page. It used the keys and tools already set up on that Mac.
+- A fresh clone of commit `407b10ca`, with a new Python environment and only the three game files in the folder, gave the hashes this page had then. It used the keys and tools already set up on that Mac.
 - `porter port --recipe 0100EF50132BE000`, the command behind the Games tab, gave the same files from an empty folder.
 - `porter install --microsd` put the app on the card's adopted part and the data on the shared part in 18 minutes.
 - That app started from the card, held 60.0 FPS on the title screen for 12 seconds, mounted the Fatesworn DLC and showed all cheats. Play was measured before that, with a test build of the same code and data.
