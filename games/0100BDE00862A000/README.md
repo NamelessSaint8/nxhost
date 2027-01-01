@@ -16,10 +16,12 @@ The build produces `MarioTennisAces.apk` and `MarioTennisAces-data/` (about 2.7 
 
 For a clean check, build from a folder containing only the two dumps. The porter selects the 197-state pipeline preload when the main build ID matches. Check the SHA-256 hashes from `MarioTennisAces-data/` with `shasum -a 256 RomFS.img shaders.dmsv vk_pipeline_seed.ppe` or `sha256sum`.
 
+These checksums come from a build at commit `03ca5a68` on 2027-01-01. A change to the shader tools also changes `shaders.dmsv`, so compare it at that commit.
+
 | File | SHA-256 |
 |---|---|
 | `RomFS.img` | `02021426525854fd5ad1a32f4a6c942bfd2959a404cca8de719012df200d4968` |
-| `shaders.dmsv` | `3ddc46695652a19ec7be34ab116c4ef66f4d1487210a99c9637fb17cf12c1456` |
+| `shaders.dmsv` | `43d660b2e27eeae98761303bd0ff28c5e6979090e9725792e07c87338e6e7f8b` |
 | `vk_pipeline_seed.ppe` | `10464f771079ffb31dd65895c1eb33e3f99baf503358ab28f630a496c3e901c7` |
 
 The APK signature depends on your signing key. At launch, `log.txt` reports the game data and save paths, followed by `prewarm: 197 of 197 profile pipelines ready` on the reference tablet.

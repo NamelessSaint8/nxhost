@@ -16,10 +16,12 @@ The profile supplies the 60 FPS target and the engine's build-specific frame cap
 
 The build produces `ResidentEvil6.apk` and the 19.3 GiB `ResidentEvil6-data/`. The reference pack translated all 80,274 shaders with NDK 27.2.12479018 and .NET SDK 10 on macOS arm64.
 
+These checksums come from a build at commit `03ca5a68` on 2027-01-01. A change to the shader tools also changes `shaders.dmsv`, so compare it at that commit.
+
 | Data pack file | SHA-256 |
 |---|---|
 | `RomFS.img` | `b6df8ec0b0868e9e32ed23799ca2124242e5696dacb8e5989fa159cf904579e8` |
-| `shaders.dmsv` | `c008fe1865f65598d432caf072dbb8ab4c520dd861c2969bf09be7eee094c29c` |
+| `shaders.dmsv` | `f56bd0798322491201b2f8ec5c95beeda4a6657c426e9d9a71337662aa6ab897` |
 | `fpslock.tsv` | `674728033daf5c8bc0178efadb832336c0034f2c85e3b4d6de05fe76c8ec1969` |
 | `cheats/061d2a06cd700785.txt` | `7c76c7d81626f40966ddc3e4d29bc42b580d90e2ed3b9e4a57b4a558399b44db` |
 | `cheats/061d2a06cd700785.meta.tsv` | `91af0113fead765725bcba7dcbb56eb40c9deffca081d7098cc194fe2e698ead` |

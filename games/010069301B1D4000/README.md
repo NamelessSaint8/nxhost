@@ -18,10 +18,12 @@ python -m porter port "$game_dir" -k "$keys" --benchmark secret-path -o "$releas
 
 The port produces `MonsterHunterStories.apk` and `MonsterHunterStories-data/`. The data pack includes a 10.4 GiB `RomFS.img`, so the portable volume needs a filesystem that supports a single file of that size.
 
+These checksums come from a build at commit `03ca5a68` on 2027-01-01. A change to the shader tools also changes `shaders.dmsv`, so compare it at that commit.
+
 | Reference data pack file | SHA-256 |
 |---|---|
 | `RomFS.img` | `30126e3137213a41001fe5358c524d8e33f401085554667547605d41a89a0b13` |
-| `shaders.dmsv` | `9048e5a0cb7b05cb18ef5874f3ad2f4f5c1d7038ed66b008e0e73085dc5c0114` |
+| `shaders.dmsv` | `07c936a5ff200cc9d4594ba5f0a11559a2ab0d0ffb53fe47aad946d02164e454` |
 | `cheats/df1181b06f19b049.txt` | `cfc1c3c6efdb58b481b8ca8a2109e2a9a4ab545a0ad0f2b02bfd6853db61172c` |
 
 ## Install on microSD

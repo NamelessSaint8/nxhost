@@ -16,10 +16,12 @@ python -m porter port "$game_dir" -k "/path/to/prod.keys" --benchmark mushzoom -
 
 The build produces `NintendoWorldChampionshipsNesEdition.apk` and its matching `NintendoWorldChampionshipsNesEdition-data/` pack. The shader split finds 2,648 shaders in the Bezel archives. Android translates 2,608. The other 40 hit pooled texture binding limits in the Vulkan translator.
 
+These checksums come from a build at commit `03ca5a68` on 2027-01-01. A change to the shader tools also changes `shaders.dmsv`, so compare it at that commit.
+
 | Reference data pack file | SHA-256 |
 |---|---|
 | `RomFS.img` | `2b38acb495714e08870903ac3f54f4a2f01e6d27fcd3f9153c5d90fc8757fdb7` |
-| `shaders.dmsv` | `ffa20ff2cb80bbbeada93962ee77dd244f755a90bc3584cba0c3fa79ab80992d` |
+| `shaders.dmsv` | `603bab24430ddd55a2f558c1bdcef7e1614f88b57c56988b05a1a93ca254b2bd` |
 | `cheats/b9beab0b3adc694d.txt` | `5dc2846dc74c72565a51a1897a219e7293e7a6394e75f98fc19498f418d6fdb5` |
 | `cheats/b9beab0b3adc694d.meta.tsv` | `fc0e407216e3ed21194a86a61ea02ec85d0ed35f8b1751d8c7f530690e46b7b3` |
 

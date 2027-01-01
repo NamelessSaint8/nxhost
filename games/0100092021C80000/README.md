@@ -24,9 +24,11 @@ The profile bundles the first 256 unique Vulkan pipeline recipes from the record
 shasum -a 256 shaders.dmsv vk_pipeline_seed.ppe cheats/f5c3661e4631499d.txt
 ```
 
+These checksums come from a build at commit `03ca5a68` on 2027-01-01. A change to the shader tools also changes `shaders.dmsv`, so compare it at that commit.
+
 | File | SHA-256 |
 |---|---|
-| `shaders.dmsv` | `0fa58d3c3b62925a857f8aaeb0016e6e50ec75f065c44efbec8f71cd3187035a` |
+| `shaders.dmsv` | `33405b61112941de751d369848f48d758963efb6562016dccbb5596a4aa78376` |
 | `vk_pipeline_seed.ppe` | `b0ed781ef931c6f0aa1d34eea63c2ffa2bd971a7be4e7b9881a0849b7c36d84c` |
 | `cheats/f5c3661e4631499d.txt` | `3042ecb08af7c14c5252e05b6e0f2985a8d60f07551d8c14b7b553e20d5687e0` |
 

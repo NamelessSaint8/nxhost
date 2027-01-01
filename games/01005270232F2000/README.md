@@ -17,10 +17,12 @@ python -m porter port "$game_dir" -k "/path/to/prod.keys" \
 
 The release contains `OctopathTraveler0.apk` and `OctopathTraveler0-data/`. The 60 FPS option uses the game's existing Unreal frame-rate patch, which sets `t.MaxFPS=60` and `rhi.SyncInterval=1`.
 
+These checksums come from a build at commit `03ca5a68` on 2027-01-01. A change to the shader tools also changes `shaders.dmsv`, so compare it at that commit.
+
 | Reference data pack file | SHA-256 |
 |---|---|
 | `RomFS.img` | `2374bab5bbfe8abfaa24b8459ee90171e564a48627709d7b46382d12a4449787` |
-| `shaders.dmsv` | `9a249df7763456ec53fc3a5f65f9a491d450011c6fe29e18c84bf2ef72e4c8c0` |
+| `shaders.dmsv` | `1c8078a76ff66b9301d3aae9dca66f804973e705f4dc069c75d05362a98b0c20` |
 | `cheats/9fe60a212cff9b9a.txt` | `283d58d851dd106443ac8a677af76aaf33fa49044eaecefc85fb3df5d7441bbe` |
 | `cheats/9fe60a212cff9b9a.meta.tsv` | `a5d01e0b2d3ed71aa503b47749e02dce1a1eb7fa2b7c8f03f8ae01257f998b5e` |
 
