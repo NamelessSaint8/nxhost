@@ -12,6 +12,7 @@ date: 2026-12-31
 - **Mario Kart World:** a recipe of its own, `recipes/mario-kart-world/`. The leaner lookup of streamed textures is the only one now (`atlas_glsl.py`), `shader_vk.py --mark-read-only` marks the buffers a program only reads, and `settings_1440.py` makes the changed settings file, byte for byte the installed one.
 - **Ocarina of Time:** left as it is. The installed port is a set of trial settings with known faults (slow motion, wrong colours) and the work is paused. Its private package holds every file its settings name.
 - The atlas step of `shader_vk.py` runs in parallel now: 9,880 programs one after another took about 40 minutes.
+- **AMD's licence:** the full MIT text for FSR 1.0 is in `engine/third_party/fsr/LICENSE`, and the third-party overview names both files that use the code.
 
 ## Checked
 
