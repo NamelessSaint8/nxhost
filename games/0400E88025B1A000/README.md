@@ -54,7 +54,7 @@ Use `devtools/frame_pacing.py --profile 0400E88025B1A000 --benchmark corneria-fl
 
 ### First-flight pipeline preparation
 
-The first test used 32 complete Vulkan pipeline states recorded during the opening stretch of Corneria. The data pack selects the recipes by the main executable's build ID and the shader bundle's SHA-256. The tablet prepared all 32 states on three background threads in 4.67 seconds during startup. [Pipeline recipes](android-pipelines/a7730d0f74d168d90422354c8317f76f/2a5bfcb5e0972071395f769aba72af3cf4cdb45ec73e2c98ccc65c195675702f.ppe) · [Vulkan pipeline preparation](../../docs/engine/reference/shaders.md#recorded-vulkan-states-can-prepare-before-replay)
+The first test used 32 complete Vulkan pipeline states recorded during the opening stretch of Corneria. The data pack selects the recipes by the main executable's build ID. The tablet prepared all 32 states on three background threads in 4.67 seconds during startup. [Pipeline recipes](android-pipelines/a7730d0f74d168d90422354c8317f76f/2a5bfcb5e0972071395f769aba72af3cf4cdb45ec73e2c98ccc65c195675702f.ppe) · [Vulkan pipeline preparation](../../docs/engine/reference/shaders.md#recorded-vulkan-states-can-prepare-before-replay)
 
 Both runs started with empty application Vulkan caches and used the same steering and firing sequence in the opening of the Normal campaign mission. The first 40 seconds are shown because the control run reached game over later in its 60-second capture. Android reported thermal status 0 at both ends of both captures.
 

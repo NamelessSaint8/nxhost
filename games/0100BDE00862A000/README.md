@@ -14,7 +14,7 @@ python -m porter port "$game_dir" -k "/path/to/prod.keys" \
 
 The build produces `MarioTennisAces.apk` and `MarioTennisAces-data/` (about 2.7 GiB). It extracts and translates 21,703 Vulkan shaders. The default Android package is `org.nx2a.mariotennisaces`. Updates to an existing install use the same package name and signing key. [Installation guide](../../packaging/INSTALL.md#4-put-it-on-the-device)
 
-For a clean check, build from a folder containing only the two dumps. The porter selects the 197-state pipeline preload when the main build ID and shader bundle hash match. Check the SHA-256 hashes from `MarioTennisAces-data/` with `shasum -a 256 RomFS.img shaders.dmsv vk_pipeline_seed.ppe` or `sha256sum`.
+For a clean check, build from a folder containing only the two dumps. The porter selects the 197-state pipeline preload when the main build ID matches. Check the SHA-256 hashes from `MarioTennisAces-data/` with `shasum -a 256 RomFS.img shaders.dmsv vk_pipeline_seed.ppe` or `sha256sum`.
 
 | File | SHA-256 |
 |---|---|
@@ -56,7 +56,7 @@ Use `marina-singles` for Peach vs. Bowser on clay and `bask-ruins` for the Dry B
 
 The clay repeat settled at the adaptive 40 FPS tier. The first clay run's longest gap coincided with a pipeline-cache write. The Android profile defers scheduled cache writes, uses Adreno framebuffer compression and runs Vulkan replay on the prime cores.
 
-The [pipeline preload](android-pipelines/52cc27e48904c4073907588df35c4347/3ddc46695652a19ec7be34ab116c4ef66f4d1487210a99c9637fb17cf12c1456.ppe) contains 197 graphics states from all passes. The porter includes the 195 KiB file when the main build ID and shader bundle hash match. It preserves the 93 states from the first hard-court pass, which Vulkan prepared in 1.20 seconds on the measured cold launch.
+The [pipeline preload](android-pipelines/52cc27e48904c4073907588df35c4347/3ddc46695652a19ec7be34ab116c4ef66f4d1487210a99c9637fb17cf12c1456.ppe) contains 197 graphics states from all passes. The porter includes the 195 KiB file when the main build ID matches. It preserves the 93 states from the first hard-court pass, which Vulkan prepared in 1.20 seconds on the measured cold launch.
 
 Both cold hard-court runs started with empty app pipeline caches. They used the same release APK, match settings and timed A presses. The rallies progressed at different rates. The preload kept the opening points near 60 displayed FPS and cut the 99th-percentile frame interval from 83.34 to 16.67 ms on this tablet.
 

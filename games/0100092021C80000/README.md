@@ -18,7 +18,7 @@ The output contains `TombRaiderDefinitiveEdition.apk` and `TombRaiderDefinitiveE
 
 The `--fps60` build enables the Frame Rate control and imports the build-matched dynamic-resolution budget. In the on-screen pause menu, choose **Resolution** (docked) and **30 FPS** for the fidelity configuration, or choose **60 FPS** to switch the target. The display mode and frame-rate choices are saved separately. [FPSLocker Warehouse configuration](https://raw.githubusercontent.com/masagrator/FPSLocker-Warehouse/575eef0824e3519e6567c3fdb27707136448923a/SaltySD/plugins/FPSLocker/patches/0100092021C80000/F5C3661E4631499D.yaml)
 
-The profile bundles the first 256 unique Vulkan pipeline recipes from the recorded opening, in first-use order. The porter adds `vk_pipeline_seed.ppe` when the main executable and `shaders.dmsv` hash match. The tablet compiles the recipes into its own driver cache. A cold-cache launch on the Y700 prepared all 256 recipes in 684 ms. From the output data directory, verify the matching build with:
+The profile bundles the first 256 unique Vulkan pipeline recipes from the recorded opening, in first-use order. The porter adds `vk_pipeline_seed.ppe` when the main executable matches. The tablet compiles the recipes into its own driver cache. A cold-cache launch on the Y700 prepared all 256 recipes in 684 ms. From the output data directory, verify the matching build with:
 
 ```sh
 shasum -a 256 shaders.dmsv vk_pipeline_seed.ppe cheats/f5c3661e4631499d.txt
