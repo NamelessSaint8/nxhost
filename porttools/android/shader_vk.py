@@ -42,6 +42,7 @@ ap.add_argument('--nvn2-ubo-handles', action='store_true', help='NVN2: resolve f
 ap.add_argument('--indexed-gmem-map', action='store_true', help='try bounds-checked host address buckets before the raw pool search')
 ap.add_argument('--sparse-load-ir', action='store_true', help='lower verified read-only sparse bindings without recompiling the rest of the shader')
 ap.add_argument('--optimize-large', action='store_true', help='optimize large translated SPIR-V modules while retaining their bindings and stage interfaces')
+ap.add_argument('--mark-read-only', action='store_true', help='mark the storage buffers a program never stores to: what DM_VK_UBO_SNAP=2 may copy and need not count as a GPU write')
 ap.add_argument('--reuse-translated', type=Path, help='reuse this build’s raw translator output directory')
 STAGES = {'vs': 0, 'ps': 1, 'gs': 2, 'hs': 3, 'ds': 4, 'cs': 5, 'ts': 6, 'ms': 7}   # NVN stage numbers
 DMSV_WIDE_GMEM_MAP = 16
@@ -354,6 +355,7 @@ def spirv_bindings(spv):
         else: dt = '?'
         img = t if t and t[0] == 'image' else types.get(t[1]) if t and t[0] == 'sampled' else None
         name = names.get(vid, '')
+        if re.fullmatch(r'dm_atlasv_\d+', name): continue   # a second view of dm_atlas_<n>'s buffer (atlas_glsl.py)
         # spirv-cross names the block cp_c0 and its instance cp_c0_1. The
         # translator's ABI name belongs to the block after GLSL compilation.
         if dt in ('ubo', 'ssbo') and re.fullmatch(r'[a-z]+_[cs]\d+|support_buffer|dm_shadow_map', names.get(tid, '')): name = names[tid]
@@ -372,6 +374,21 @@ def spirv_bindings(spv):
         if k == 'i': io[sc][1] |= 1 << loc
         if k == 'u': io[sc][2] |= 1 << loc
     return out, local, io
+
+def stored_bindings(spv):
+    """The bindings a program may store to. A pointer chosen at run time counts for every candidate."""
+    w = struct.unpack(f'<{len(spv) // 4}I', spv); base, binding, stored, i = {}, {}, set(), 5
+    while i < len(w):
+        op, n = w[i] & 0xffff, w[i] >> 16
+        if op == OP_DECORATE and w[i + 2] == DEC_BINDING: binding[w[i + 1]] = w[i + 3]
+        elif op == OP_VARIABLE: base[w[i + 2]] = w[i + 2]
+        elif op in (65, 66, 67, 70, 83): base[w[i + 2]] = base.get(w[i + 3])   # access chains, OpCopyObject
+        elif op in (62, 63, 228): stored.add(base.get(w[i + 1]))   # OpStore, OpCopyMemory, OpAtomicStore
+        elif 229 <= op <= 242: stored.add(base.get(w[i + 3]))   # the atomics that return a value
+        elif op == 57: stored |= {base.get(x) for x in w[i + 4:i + n]}   # OpFunctionCall: an argument may be stored to
+        elif op in (169, 245): base[w[i + 2]] = None; stored |= {base.get(x) for x in w[i + 3:i + n]}   # OpSelect, OpPhi
+        i += n
+    return {binding[v] for v in stored if v in binding}
 
 
 def optimize_spirv(source, target):
@@ -492,7 +509,7 @@ def refl_bin(binds, c1, local):
         elif e.get('samp_ubo'): samp, sarg = SAMP_UBO, e['samp_ubo'][0] | e['samp_ubo'][1] << 8
         if e['kind'] in ('tex_expr', 'shadow_map'): sarg = e['expression_length']
         if e['kind'] == 'sbuf_push': sarg = e.get('push_storage_extent', 0)
-        flags = (1 if e.get('arrayed') else 0) | (2 if e.get('ms') else 0) | (4 if e.get('rw') else 0) | (8 if e.get('fetch1d') else 0) | (16 if e.get('atlas') else 0) | (32 if e.get('sparse_store') else 0)
+        flags = (1 if e.get('arrayed') else 0) | (2 if e.get('ms') else 0) | (4 if e.get('rw') else 0) | (8 if e.get('fetch1d') else 0) | (16 if e.get('atlas') else 0) | (32 if e.get('sparse_store') else 0) | (64 if e.get('read_only') else 0)
         out.append(struct.pack('<BBBBHHhBBii', kind, DESC.get(e['type'], 255), 0xff if e.get('dim') is None else e['dim'], flags, e['binding'], e['count'],
                                reg, samp, e.get('fmt') or 0, off, sarg))
     return b''.join(out) + bytes(c1)
@@ -513,11 +530,7 @@ def compile_atlas(spv, stage, path, reuse=False):
         subprocess.run(['spirv-val','--target-env','vulkan1.2',str(path)],check=True,capture_output=True)
         return path.read_bytes(), bindings
     glsl.write_text(source)
-    # Fragment materials repeat the atlas lookup tree many times: the size pass
-    # expands it by aggressive inlining. Preserve those calls for the device
-    # compiler; other stages retain their checked compilation path.
-    optimization = '-Od' if stage == 'ps' else '-Os'
-    subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',optimization,'-S',extension,str(glsl),'-o',str(path)],check=True,capture_output=True)
+    subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2','-Os','-S',extension,str(glsl),'-o',str(path)],check=True,capture_output=True)
     subprocess.run(['spirv-val','--target-env','vulkan1.2',str(path)],check=True,capture_output=True)
     return path.read_bytes(), bindings
 
@@ -852,14 +865,17 @@ def main():
             checked=Path(w)/(k+'.expressions.spv');checked.write_bytes(lowered)
             subprocess.run(['spirv-val','--target-env','vulkan1.2',str(checked)],check=True,capture_output=True)
     if a.virtual_atlas:
-        for k in list(spvs):
-            if 'nvn2_mesh' not in jobs[k] and any(b['type']=='sampled' and b['dim']==1 for b in spirv_bindings(spvs[k])[0]):
-                try:
-                    spvs[k], virtual_bindings[k] = compile_atlas(spvs[k], stages[k], Path(w)/(k+'.atlas.spv'))
-                except (ValueError, subprocess.CalledProcessError) as error:
-                    fails['atlas wrap: '+str(error)] += 1
-                    print(f'[RED] {k}: atlas wrap rejected ({error})', flush=True)
+        wrapped = [k for k in spvs if 'nvn2_mesh' not in jobs[k] and any(b['type']=='sampled' and b['dim']==1 for b in spirv_bindings(spvs[k])[0])]
+        def wrap(k):
+            try: return compile_atlas(spvs[k], stages[k], Path(w)/(k+'.atlas.spv'))
+            except (ValueError, subprocess.CalledProcessError) as error: return error
+        with cf.ThreadPoolExecutor(a.jobs) as ex:
+            for k, done in zip(wrapped, ex.map(wrap, wrapped)):
+                if isinstance(done, Exception):
+                    fails['atlas wrap: '+str(done)] += 1
+                    print(f'[RED] {k}: atlas wrap rejected ({done})', flush=True)
                     del spvs[k]
+                else: spvs[k], virtual_bindings[k] = done
     negations = negated = walks = 0
     for k in keys:
         if k not in spvs: continue
@@ -929,6 +945,9 @@ def main():
         # of Stellar Blade's all pass spirv-val.
         spv, flipped = not_compare_spv.lower(spv); negations += flipped; negated += bool(flipped)
         spv, reduced = lane_reduce_spv.lower(spv); walks += reduced
+        if a.mark_read_only and any(e['type'] == 'ssbo' for e in cl):
+            stored = stored_bindings(spv)
+            for e in cl: e['read_only'] = e['type'] == 'ssbo' and e['binding'] not in stored
         # header words 2-4: a compute shader's local size; a vertex shader's input locations (all, signed int, unsigned int); a pixel shader's output locations
         hdr3 = (local or jobs[k].get('local') or [1, 1, 1]) if st in ('cs', 'ts', 'ms') else io[1] if st == 'vs' else io[3] if st == 'ps' else [0, 0, 0]
         info = jobs[k].get('nvn2_mesh')

@@ -1,5 +1,6 @@
-# A profile's change to one translated shader (patches.py SHADER_GLSL, porttools/android/shader_vk.py rework): Tears of the Kingdom's enlarging step gets FSR 1.0's EASU
-import shutil, subprocess, sys, tempfile, unittest
+# A profile's change to one translated shader (patches.py SHADER_GLSL, porttools/android/shader_vk.py rework): Tears of the Kingdom's enlarging step gets FSR 1.0's EASU.
+# And the read-only marks (--mark-read-only) and the settings file of Mario Kart World's recipe
+import importlib.util, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -19,6 +20,14 @@ void main()
 }
 '''
 
+# one buffer that is only read, and three that are written: directly, by an atomic, and through a function
+STORES = '''#version 460
+layout(set = 0, binding = 1, std430) buffer A { uint a[]; }; layout(set = 0, binding = 2, std430) buffer B { uint b[]; };
+layout(set = 0, binding = 3, std430) buffer C { uint c[]; }; layout(set = 0, binding = 4, std430) buffer D { uint d[]; };
+void put(uint i) { d[i] = a[i + 1]; }
+void main() { b[0] = a[0]; atomicAdd(c[0], a[2]); put(gl_LocalInvocationIndex); }
+'''
+
 def have_tools():
     try: return bool(shutil.which('glslangValidator') and shutil.which('spirv-val')) and subprocess.run([shader_vk.TOOLS / 'spirv_cross_bin/spirv-cross', '--help'], capture_output=True).returncode == 0
     except OSError: return False
@@ -26,7 +35,19 @@ def have_tools():
 class ShaderRework(unittest.TestCase):
     def test_profiles(self):
         self.assertEqual(list(shader_vk.shader_reworks(TOTK)), ['ac58fc18eda5f387'])
+        self.assertEqual(list(shader_vk.shader_reworks(REPO / 'games/0400C3F00006E000')), ['cacbc7cf09dc4227'])
         self.assertEqual(shader_vk.shader_reworks(REPO / 'games/0100000000010000'), {})   # a profile without the table
+
+    @unittest.skipUnless(shutil.which('glslangValidator'), 'glslangValidator is required')
+    def test_read_only_marks(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / 'in.comp'; p.write_text(STORES); subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.2', str(p), '-o', d + '/in.spv'], check=True, capture_output=True)
+            self.assertEqual(shader_vk.stored_bindings(Path(d, 'in.spv').read_bytes()), {2, 3, 4})
+
+    def test_settings_file(self):
+        spec = importlib.util.spec_from_file_location('settings_1440', REPO / 'recipes/mario-kart-world/settings_1440.py'); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+        v = {'ResolutionLowFor3D': 1080, 'On': True, 'Scale': 0.5, 'PostProcess': {'UpscaleMethod': 'Bilinear', 'Empty': {}}}
+        self.assertEqual(m.read(m.write(v)), v); self.assertIs(m.read(m.write(v))['On'], True)
 
     @unittest.skipUnless(have_tools(), 'glslangValidator, spirv-val and a spirv-cross that runs here are required')
     def test_rework(self):

@@ -66,6 +66,8 @@ Kingdoms of Amalur: Re-Reckoning 1.0.7 with its DLC builds with `porter port`, a
 
 Star Fox v131072, a Switch 2 game, has its own build script for an unpacked dump folder. [Star Fox Android recipe](../recipes/star-fox/README.md)
 
+Mario Kart World 1.8.0, a Switch 2 game, has its own build script for an unpacked dump folder. [Mario Kart World Android recipe](../recipes/mario-kart-world/README.md)
+
 Luigi's Mansion 2 HD 1.0.0, a 32-bit game, has its own build script for the base NSP. [Luigi's Mansion 2 HD Android recipe](../recipes/luigis-mansion-2/README.md)
 
 Ni no Kuni: Wrath of the White Witch 1.0.2, a 32-bit game, has its own build script for the base and update NSP. It also needs the shader file of an earlier build. [Ni no Kuni Android recipe](../recipes/ni-no-kuni/README.md)

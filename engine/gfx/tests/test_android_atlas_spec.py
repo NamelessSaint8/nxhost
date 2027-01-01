@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT/'porttools/android'))
@@ -47,7 +48,13 @@ class AtlasSpecialization(unittest.TestCase):
         return result.stdout,{key:defaults[value] for key,value in specs.items()}
 
     def test_retained_helpers_distinguish_implicit_from_explicit_lod(self):
-        binary=self.compile('frag','#version 450\nlayout(binding=0)uniform sampler2DArray a;layout(binding=3)uniform sampler2DArray b;layout(location=0)in vec2 p;layout(location=0)out vec4 o;void main(){o=textureLod(a,vec3(p,0),1)+texture(b,vec3(p,0));}')
+        source='#version 450\nlayout(binding=0)uniform sampler2DArray a;layout(binding=3)uniform sampler2DArray b;layout(location=0)in vec2 p;layout(location=0)out vec4 o;void main(){o=textureLod(a,vec3(p,0),1)+texture(b,vec3(p,0));}'
+        report,specs=self.transform(self.compile('frag',source))
+        self.assertIn('mask=0x9',report);self.assertIn('directional=0x8',report)
+        self.assertEqual(specs,{20000:0,20003:0})
+        # Ports installed before 2026-12-31 have pixel shaders built with -Od: the lookup stays in functions of its own.
+        run=subprocess.run
+        with patch.object(shader_vk.subprocess,'run',lambda c,**k:run(['-Od' if x=='-Os' else x for x in c],**k)):binary=self.compile('frag',source)
         report,specs=self.transform(binary)
         self.assertIn('mask=0x9',report);self.assertIn('directional=0x8',report)
         self.assertEqual(specs,{20000:0,20003:0})

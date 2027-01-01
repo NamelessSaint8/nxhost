@@ -102,7 +102,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [Luigi's Mansion 3](#luigis-mansion-3) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Mario + Rabbids Kingdom Battle](#mario--rabbids-kingdom-battle) | 6 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Mario + Rabbids® Sparks of Hope](#mario--rabbids-sparks-of-hope) | 7 | 0 | 0 | 0 | 0 | `build` → `game` ×2 |
-| [Mario Kart World](#mario-kart-world) | 1 | 0 | 0 | 0 | 0 | `build` → unreviewed |
+| [Mario Kart World](#mario-kart-world) | 1 | 0 | 0 | 0 | 0 | `build` → unreviewed, `game` |
 | [Mario Tennis Aces](#mario-tennis-aces) | 1 | 0 | 0 | 0 | 0 | `build` |
 | [METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version](#metal-gear-solid-2-sons-of-liberty---master-collection-version) | 2 | 0 | 0 | 0 | 0 | `build` → unreviewed |
 | [METAL GEAR SOLID 3: Snake Eater - Master Collection Version](#metal-gear-solid-3-snake-eater---master-collection-version) | 2 | 0 | 0 | 0 | 0 | `build` → unreviewed |
@@ -461,8 +461,9 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 [Mario Kart World](../../../games/0400C3F00006E000/README.md), `0400C3F00006E000`, [patches.py](../../../games/0400C3F00006E000/patches.py).
 
 - **`build` → unreviewed**, frame rate, unreviewed, judgement: Steps per picture from the picture's own time. The instruction sits in the game's own frame loop; no other build of the game has been looked at
+- **`game`**, rendering, at goal, judgement: FSR 1.0 in the scene's last step (`SHADER_GLSL`). The shader's own code hash; an update that changes the shader keeps the game's program, and the build says so
 
-- **1.8.0 `main`** `d00e4f39…` ([patches.py:6](../../../games/0400C3F00006E000/patches.py#L6))
+- **1.8.0 `main`** `d00e4f39…` ([patches.py:8](../../../games/0400C3F00006E000/patches.py#L8))
   - cut `+0x69cc78`: steps per picture: ldr x9,[x19,#0x128] (computing time) → ldr x9,[x19,#0xe8] (the picture's time)
 
 ### Mario Tennis Aces

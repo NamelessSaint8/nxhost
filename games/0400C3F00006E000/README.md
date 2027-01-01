@@ -23,8 +23,9 @@ What it took, in the order of its effect:
 3. **Real speed** (`patches.py`): the game counted its steps from its computing time and ran in slow motion (52-74 %).
 4. **Fewer pauses**: a fast digest for atlas tiles, an atlas that grows only when it has to, `DM_VK_IMAGE_BUDGET_MB=3072` and `DM_VK_PCACHE_DEFER=1`.
 
-**Not in the repository yet:** the leaner set with its marks, the FSR step in place of the game's last bilinear sample, and the changed settings archive (3D limit 1440). They were made on top of
-the November set outside the repository. `android.tsv` therefore leaves the overlap off: without the marks it draws single wrong pictures.
+[`recipes/mario-kart-world`](../../recipes/mario-kart-world/README.md) builds all of it from the dump: the leaner set with its marks, FSR 1.0 in place of the game's last bilinear sample
+(`patches.py`, `SHADER_GLSL`) and the changed settings archive (3D limit 1440). `android.tsv` switches the overlap on, so a shader file built without `shader_vk.py --mark-read-only`
+draws single wrong pictures.
 
 Measured and not worth building: depth or colour that never leaves the GPU's on-chip memory (0 +- 2 ms of 45), 2x2 shading everywhere (3 +- 2 ms), Mesa's Turnip driver (same GPU time, more
 pauses). **Open:**
