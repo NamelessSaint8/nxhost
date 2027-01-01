@@ -292,6 +292,7 @@ None yet.
 | 48 | Android shaders: a textureGather exactly on a texel centre reads the right four pixels on Adreno (`gather_bias` in dmsh_xlate, set by shader_vk.py), also with separate samplers; shaders of 11 games compared, not yet run on a tablet | 2026-12-31 | this row's commit | — |
 | 49 | Stored pipeline lists are picked by the game's build ID alone, so a translator change no longer drops them (17 games got none since 2026-12-22); the port log says whether one is used; not yet run on a tablet | 2026-12-31 | this row's commit | — |
 | 261231-rcp | Rebuild recipes for installed games that had none: Super Mario Galaxy 1 and 2 in the catalog (new flag `experimental`), scripts for Star Fox, Luigi's Mansion 2 HD and Ni no Kuni, commands for Kingdom Hearts Final Mix, Metal Gear 2 and Bravely Default II; each built from the dump and compared with the installed port | 2026-12-31 | this row's commit | [261231-rcp-recipes-for-games-without-one](./quick/261231-rcp-recipes-for-games-without-one/) |
+| 261231-kit | Android recipes carry what the tablet had and they lacked: 26 pipeline lists, four cheat files, the better start settings of Tomb Raider and Resident Evil 6, Tears of the Kingdom's 60 fps settings; private packages of all installed ports are kept outside the repository | 2026-12-31 | this row's commit | [261231-kit-complete-android-recipes](./quick/261231-kit-complete-android-recipes/) |
 
 ## Deferred Items
 

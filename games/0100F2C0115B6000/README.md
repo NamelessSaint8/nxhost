@@ -26,7 +26,7 @@ Update 1.4.3 (v720896) over the base game, SDK 20.5.22. Nintendo EPD's engine (s
 
 ## Android
 
-The Android profile for update 1.4.3 defaults to a 30 FPS target and 100% render scale in docked mode on the Legion Y700 TB323FU. The game composes a 1920×1080 frame from a 3D scene that can reach 1600×896. The game's dynamic resolution reached 1432×808 in the cave capture. The profile uses asynchronous Vulkan replay on the prime cores and lets Adreno compress eligible images through `DM_VK_UBWC=3`.
+The Android profile for update 1.4.3 defaults to a 60 FPS target and 100% render scale in docked mode on the Legion Y700 TB323FU. Replay and GPU work overlap: on the Great Sky Island an outdoor camera turn showed 52–54 pictures a second on 2026-12-31, against 20–25 with the earlier 30 FPS profile. The cave figures below were taken with that earlier profile. The game composes a 1920×1080 frame from a 3D scene that can reach 1600×896. The game's dynamic resolution reached 1432×808 in the cave capture. The profile uses asynchronous Vulkan replay on the prime cores and lets Adreno compress eligible images through `DM_VK_UBWC=3`.
 
 ### Build on Android
 
@@ -37,7 +37,7 @@ python -m porter port "/path/to/Tears of the Kingdom" \
   --title-id 0100F2C0115B6000 --benchmark cave-walk -k "/path/to/prod.keys"
 ```
 
-The `cave-walk` and `cave-idle` benchmarks both select update 1.4.3 (`v720896`). The porter writes `ZeldaTearsOfTheKingdom.apk` and `ZeldaTearsOfTheKingdom-data/` to the game folder. New installs start docked at `DM_RENDER_SCALE=1.0` with a 30 FPS target. The pack includes `vk_pipeline_seed.ppe` when the executable matches the recorded build.
+The `cave-walk` and `cave-idle` benchmarks both select update 1.4.3 (`v720896`). The porter writes `ZeldaTearsOfTheKingdom.apk` and `ZeldaTearsOfTheKingdom-data/` to the game folder. New installs start docked at `DM_RENDER_SCALE=1.0` with a 60 FPS target. The pack includes `vk_pipeline_seed.ppe` when the executable matches the recorded build.
 
 A fresh source build on macOS with NDK r27c from the base XCI and the 1.4.3 update NSP rebuilt all 28,669 shaders and reproduced the shader bundle and pipeline seed byte for byte.
 

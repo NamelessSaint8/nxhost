@@ -4,7 +4,8 @@ tested	1.0.2 Prelude on Lenovo Legion Y700 TB323FU (Adreno 840, Android 16)
 package	org.nx2a.t01002a000cd48000
 orientation	landscape
 requires	bcn
-setting	docked=0
+# 1920x1080 ran at 59.8 fps in the Prelude (README.md).
+setting	docked=1
 env	DM_FPS_PIN=60
 env	DM_PIN_REPLAY=prime
 env	DM_VK_PCACHE_DEFER=1

@@ -16,6 +16,12 @@ Recipe builds use their own Android work directory and ignore supplemental shade
 
 The catalog has 55 recipes for Switch 1 games. Two of them, Super Mario Galaxy and Super Mario Galaxy 2, carry the flag `experimental`: they draw with Vulkan themselves, which porter otherwise takes only with `--experimental`. The Games tab offers a recipe only when the checkout also has the profile of its game. The [Metal Gear Solid 4 recipe](../games/0100D0B01C4F4002/README.md#build-on-android) uses the current reader to recover the startup shader from the registered executable. The Xenoblade Chronicles 3 recipe uses the newer 2.2.1 first-field result in its [Android profile](../games/010074F013262000/android.tsv). The 2.2.0 results included a separate shader-capture session.
 
+### What a recipe carries
+
+With your dump, a recipe brings everything else a port needs that may be public: the start settings, the host switches, the cheats, and a list of up to 256 graphics pipelines that the app prepares at its first start. The list keeps the first play from stopping whenever something new is drawn.
+
+The shader file, the rewritten game code and the game images are game content. The build makes them from your dump, and they are never in this repository. The shader tools improve over time, so a later build makes a slightly different `shaders.dmsv`. To keep one port exactly as it is, save its APK and its data folder without `RomFS.img` and `aoc/`.
+
 ### Clean recipe checks
 
 | Game | Input | Clean build | On-device check |

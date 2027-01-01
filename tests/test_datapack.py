@@ -155,7 +155,7 @@ class Swap(unittest.TestCase):
         self.assertNotIn('DM_VK_PIPE_SEED', (self.dst / 'env.txt').read_text())
 
     def test_profiles_pipeline_lists(self):   # one list per main build, whole PPE3 records, and only shaders the profile's table names
-        builds = sorted((Path(__file__).parent.parent / 'games').glob('*/android-pipelines/*'))
+        builds = sorted((Path(__file__).parent.parent / 'games').glob('**/android-pipelines/*'))
         self.assertTrue(builds)
         for build in builds:
             with self.subTest(build=f'{build.parts[-3]}/{build.name}'):
@@ -163,6 +163,7 @@ class Swap(unittest.TestCase):
                 source, = build.glob('*.ppe')
                 data = source.read_bytes()
                 self.assertEqual((data[:4], int.from_bytes(data[4:8], 'little'), (len(data) - 8) % 1016), (b'PPE3', 1016, 0))
+                self.assertLessEqual((len(data) - 8) // 1016, 256)   # gfx_vk_recipes.inc refuses a longer list whole
                 keys = {f'{key:016x}' for at in range(8, len(data), 1016) for key in struct.unpack_from('<3Q', data, at) if key}
                 self.assertTrue(keys); self.assertLessEqual(keys, set((build.parents[1] / 'shader_map.tsv').read_text(encoding='utf-8').split()))
 

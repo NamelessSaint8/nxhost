@@ -38,7 +38,7 @@ The tablet log confirmed each toggle applied its replacement instruction and res
 
 ## Tablet verification
 
-The Lenovo Legion Y700 TB323FU with Adreno 840 passed the first-run license agreement and calibration, loaded the main menu, and reached the opening Scavenger's Den sequence. The Android profile defaults to handheld mode (1280×720) with asynchronous Vulkan replay on the prime cores.
+The Lenovo Legion Y700 TB323FU with Adreno 840 passed the first-run license agreement and calibration, loaded the main menu, and reached the opening Scavenger's Den sequence. New installs start in docked mode (1920×1080) at 30 FPS. The profile uses asynchronous Vulkan replay on the prime cores.
 
 SurfaceFlinger measured 60.00 displayed FPS over 30 seconds at the start of Scavenger's Den on the release APK with adaptive pacing. The capture recorded 1,800 displayed frames. The 99th-percentile interval and longest gap both rounded to 16.67 ms. The development build also reached 60.00 FPS in two captures at the opening swing sequence. The adaptive rate stepped down to 40 and 30 FPS during the opening shipwreck scene.
 
