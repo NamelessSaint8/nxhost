@@ -295,6 +295,7 @@ None yet.
 | 261231-kit | Android recipes carry what the tablet had and they lacked: 26 pipeline lists, four cheat files, the better start settings of Tomb Raider and Resident Evil 6, Tears of the Kingdom's 60 fps settings; private packages of all installed ports are kept outside the repository | 2026-12-31 | this row's commit | [261231-kit-complete-android-recipes](./quick/261231-kit-complete-android-recipes/) |
 | 261231-tab | What only the tablet's ports had is in the project: FSR 1.0 in both enlarging steps of Tears of the Kingdom (`DM_PRESENT_UPSCALE=fsr`, `SHADER_GLSL` in patches.py), a recipe for Mario Kart World with the lean atlas lookup, FSR, 1440 setting and overlap, Fallout 4's 12 slots; both rebuilds measured against the installed games on the Y700 | 2026-12-31 | this row's commit | [261231-tab-tablet-only-improvements](./quick/261231-tab-tablet-only-improvements/) |
 | 50 | The `shaders.dmsv` checksums in nine game notes are right again, measured with full builds at `03ca5a68`, and each table names that commit | 2027-01-01 | this row's commit | — |
+| 51 | The checksums in the five recipes without a named commit are measured again with full builds at `1df8f290` and name it; Fallout 4's shader checksum was outdated, Mario Kart World's game image had held eleven `.DS_Store` files; Fallout 4, Luigi's Mansion 2 and Star Fox have the new shader files on the Y700 (title screens checked) | 2027-01-01 | this row's commit | — |
 
 ## Deferred Items
 
