@@ -1,0 +1,7 @@
+# build 8e9978d50bdd20b4 1.6.0
+name	kind	pair	note
+Infinite Arrows	data		Refills the equipped arrow type to 999. Open the equipment menu to refresh the count.
+Moon Jump (R+B)	patch-on	Restore Normal Jump	Hold R and B together to rise.
+Restore Normal Jump	patch-off	Moon Jump (R+B)	Restores the normal value when Moon Jump is disabled.
+Run Speed x4	patch-on	Restore Normal Run Speed	Four times normal running speed.
+Restore Normal Run Speed	patch-off	Run Speed x4	Restores normal speed when Run Speed x4 is disabled.

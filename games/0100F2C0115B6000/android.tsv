@@ -1,13 +1,25 @@
 # Tears of the Kingdom 1.4.3 on the Lenovo Legion Y700 TB323FU (Adreno 840).
-# The 30 fps target uses the game's frame-step patch. At 100% in docked
-# mode the game controls its original 3D render size.
+# At 100% in docked mode the game controls its original 3D render size.
+# With a 60 fps target and overlapping replay and GPU work (SYNC_LAG and the
+# three SNAP lines) an outdoor camera turn on the Great Sky Island showed
+# 52-54 pictures a second, against 20-25 with a 30 fps target and no overlap.
+# DIRTY_BATCH_FAULTS keeps the process below Linux's limit of 65,530 memory
+# areas: without it, reloading an outdoor save ended the app.
 status	wip
 tested	1.4.3 Lenovo Legion Y700 TB323FU
 package	org.nx2a.totk
 orientation	landscape
 requires	bcn
 setting	docked=1
-env	DM_FPS_TARGET=30
+setting	rate60=1
+env	DM_FPS_TARGET=60
+env	DM_FPS_HOLD=off
+env	DM_NVN_SYNC_LAG=1
+env	DM_VK_UBO_SNAP=1
+env	DM_VK_B2T_SNAP=1
+env	DM_VK_BIG_SNAP=1
+env	DM_NVN_DIRTY_BATCH_FAULTS=1
+env	DM_VK_FDZ=0
 env	DM_ADAPTIVE_FPS=0
 env	DM_RENDER_SCALE=1.0
 env	DM_PIN_REPLAY=prime

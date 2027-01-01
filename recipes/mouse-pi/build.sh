@@ -119,6 +119,7 @@ game = work / 'extract' / version
 datapack.build(output / 'MousePIForHire-data', profile=android_profile.load(os.environ['DM_GAME']), version=version, display='1.2.2.8822',
                patched=work / f'patched_{version}', romfs=game / 'RomFS.img', shaders=work / 'shaders.dmsv',
                fonts=(ENGINE / 'font/standard.ttf', ENGINE / 'font/nintendo_ext.ttf'),
-               files=datapack.matching_cheat_files(None, game / 'ExeFS/main', SRC / 'games' / os.environ['DM_GAME']))
+               files=datapack.matching_cheat_files(None, game / 'ExeFS/main', SRC / 'games' / os.environ['DM_GAME']),
+               pipeline_seed=datapack.matching_pipeline_seed(SRC / 'games' / os.environ['DM_GAME'], game / 'ExeFS/main', work / 'shaders.dmsv'))
 PY
 step "done: $output"
