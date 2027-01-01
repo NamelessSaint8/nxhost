@@ -35,6 +35,14 @@ class BuildRecipes(unittest.TestCase):
                 variant, _ = profiles.by_version(g, recipe.version)
                 self.assertIn(recipe.version, (variant or g).builds())
 
+    def test_files_a_data_pack_takes_from_the_profile_lie_where_the_recipe_looks(self):
+        for title, recipe in recipes.load().items():
+            g, _ = profiles.by_title(int(title, 16))
+            variant, _ = profiles.by_version(g, recipe.version)
+            if not variant: continue
+            for name in ('cheats', 'android-pipelines', 'android-fpslock'):   # the port reads the version's own profile folder, never the title's
+                self.assertFalse((g.dir / name).exists(), f'{g.dir / name} belongs in {variant.dir}')
+
     def test_recipe_selects_tested_version_even_with_a_newer_update_available(self):
         old, new = self.folder / '1.0.1.nsp', self.folder / '1.0.2.nsp'
         port = self.port('010062B01525C000', [(65536, old), (131072, new)])
