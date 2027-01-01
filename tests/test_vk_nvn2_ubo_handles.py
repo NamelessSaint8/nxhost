@@ -325,6 +325,12 @@ class TranslatedHandles(unittest.TestCase):
                 self.assertEqual(self.cook(self.TABLE, self.TEXTURE, self.COORDS, read, self.IMAGE, self.STORE, self.EXIT), [(kind, 13, 0x50, None), self.OUTPUT])
                 self.assertIn(op, self.ops)
 
+    def test_gather_bias(self):   # 103 OpImageQuerySizeLod, for the 1/512 texel that Adreno needs; without the job's switch (the Apple chain) nothing is added
+        for options, biased in (({}, False), (dict(gather_bias=8), True)):
+            with self.subTest(options=options):
+                self.assertEqual(self.cook(self.TABLE, self.TEXTURE, self.COORDS, self.GATHER, self.IMAGE, self.STORE, self.EXIT, **options), [('tex_ubo', 13, 0x50, None), self.OUTPUT])
+                self.assertEqual((96 in self.ops, 103 in self.ops), (True, biased))
+
     def test_texel_buffer_named_by_the_games_uniform_buffer(self):   # a graphics shader's setting (shader_vk.py): without it Unreal's vertex fetch read a 1D texture, so zero
         for setting, kind in ((True, 'tbuf_ubo'), (False, 'tex_ubo')):
             with self.subTest(setting=setting):

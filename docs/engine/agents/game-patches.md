@@ -40,9 +40,9 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | `build` → `host` | frame limiter wait: yield → sleep | power | gap | checked: Mac runs with the cut undone, 2026-10-26 (the game note) | 1 | [Fire Emblem: Three Houses](../../../games/010055D009F78000/README.md) | without it the host's yield back-off (thr_yield) holds 59.7 to 59.8 fps, at 0.9 to 1.2 W of CPU against 0.14 to 0.42 W (2026-10-26): a back-off that reaches a yield-and-tick loop's deadline sooner would make the cut unnecessary for every game |
 | `game` → `host` | Metal encoding on its own thread on the Mac | frame rate | gap | judgement | 1 | `enc_thread`: [Need For Speed™ Hot Pursuit Remastered](../../../games/010029B0118E8000/README.md) | what iOS does for every game: a default for every game after `regress.py check` on the games |
 | `game` → `host` | MTL4Compiler pipelines on iOS | rendering | gap | judgement | 1 | `pso_mtl4`: [The Legend of Zelda: Breath of the Wild](../../../games/01007EF00011E000/README.md) | a setting the game was tested with on an iPhone: a default for every game after `regress.py check` on the games |
-| `game` → `host` | one vertex shader's visibility counter (VertexCounterLowering) | shaders | gap | judgement | — | [Program.cs:356](../../../porttools/shaders/dmsh_xlate/Program.cs#L356) | a general lowering of subgroup ballots in vertex shaders would cover any shader that counts that way |
+| `game` → `host` | one vertex shader's visibility counter (VertexCounterLowering) | shaders | gap | judgement | — | [Program.cs:359](../../../porttools/shaders/dmsh_xlate/Program.cs#L359) | a general lowering of subgroup ballots in vertex shaders would cover any shader that counts that way |
 | `game` → `host` | present snapshots | rendering | gap | judgement | 1 | `present_snap`: [The Legend of Zelda: Breath of the Wild](../../../games/01007EF00011E000/README.md) | a setting the game was tested with: a default for every game after `regress.py check` on the games |
-| `game` → `host` | three vertex shaders' uniform load-index broadcasts (VertexUniformLoads) | shaders | gap | judgement | — | [Program.cs:273](../../../porttools/shaders/dmsh_xlate/Program.cs#L273); [Program.cs:274](../../../porttools/shaders/dmsh_xlate/Program.cs#L274); [Program.cs:275](../../../porttools/shaders/dmsh_xlate/Program.cs#L275) | a general vertex subgroup lowering could recognize broadcasts whose two paths load the same data |
+| `game` → `host` | three vertex shaders' uniform load-index broadcasts (VertexUniformLoads) | shaders | gap | judgement | — | [Program.cs:276](../../../porttools/shaders/dmsh_xlate/Program.cs#L276); [Program.cs:277](../../../porttools/shaders/dmsh_xlate/Program.cs#L277); [Program.cs:278](../../../porttools/shaders/dmsh_xlate/Program.cs#L278) | a general vertex subgroup lowering could recognize broadcasts whose two paths load the same data |
 | `build` → `engine` | Unity QualitySettings.vSyncCount held at 1 | frame rate | gap | judgement | 1 | [Fire Emblem Engage](../../../games/0100A6301214E000/README.md) | an IL2CPP player registers the setter by its icall name, so the place can be found in any Unity game; holding it at 1 stays this profile's choice (its logic steps by the count) |
 | `build` → `game` | 1.6.0 scene render scale | rendering | gap | judgement | 1 | [The Legend of Zelda: Breath of the Wild](../../../games/01007EF00011E000/README.md) | the scale and both view ratios are assigned by a build-specific branch in the game renderer |
 | `build` → `game` | blend state: the channel mask goes to every colour target, not only the first | rendering | gap | judgement | 1 | [Kingdoms of Amalur: Re-Reckoning](../../../games/0100EF50132BE000/README.md) | the game's own renderer; a function-matched rule could carry it over updates (1.0.7 is the newest) |
@@ -102,7 +102,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [Luigi's Mansion 3](#luigis-mansion-3) | 0 | 0 | 0 | 0 | 1 | `build` → `engine` |
 | [Mario + Rabbids Kingdom Battle](#mario--rabbids-kingdom-battle) | 6 | 0 | 0 | 0 | 0 | `build` → `game` |
 | [Mario + Rabbids® Sparks of Hope](#mario--rabbids-sparks-of-hope) | 7 | 0 | 0 | 0 | 0 | `build` → `game` ×2 |
-| [Mario Kart World](#mario-kart-world) | 1 | 0 | 0 | 0 | 0 | `build` → unreviewed |
+| [Mario Kart World](#mario-kart-world) | 1 | 0 | 0 | 0 | 0 | `build` → unreviewed, `game` |
 | [Mario Tennis Aces](#mario-tennis-aces) | 1 | 0 | 0 | 0 | 0 | `build` |
 | [METAL GEAR SOLID 2: Sons of Liberty - Master Collection Version](#metal-gear-solid-2-sons-of-liberty---master-collection-version) | 2 | 0 | 0 | 0 | 0 | `build` → unreviewed |
 | [METAL GEAR SOLID 3: Snake Eater - Master Collection Version](#metal-gear-solid-3-snake-eater---master-collection-version) | 2 | 0 | 0 | 0 | 0 | `build` → unreviewed |
@@ -120,7 +120,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 | [The Legend of Zelda: Breath of the Wild](#the-legend-of-zelda-breath-of-the-wild) | 7 | 0 | 6 | 0 | 0 | `build` → `game` ×3 |
 | [The Legend of Zelda: Link's Awakening](#the-legend-of-zelda-links-awakening) | 2 | 0 | 0 | 0 | 0 | `build` → `game` ×2 |
 | [The Legend of Zelda: Ocarina of Time](#the-legend-of-zelda-ocarina-of-time) | 0 | 5 | 1 | 0 | 0 | `build`, `build` → `game` |
-| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 9 | 0 | 0 | `build` → `game` |
+| [The Legend of Zelda: Tears of the Kingdom](#the-legend-of-zelda-tears-of-the-kingdom) | 0 | 0 | 9 | 0 | 0 | `build` → `game`, `game` |
 | [Valkyria Chronicles 4](#valkyria-chronicles-4) | 1 | 0 | 2 | 0 | 0 | `build` → `game` ×2 |
 | [Xenoblade Chronicles 3](#xenoblade-chronicles-3) | 6 | 0 | 0 | 0 | 0 | `build` → `game` |
 
@@ -461,8 +461,9 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 [Mario Kart World](../../../games/0400C3F00006E000/README.md), `0400C3F00006E000`, [patches.py](../../../games/0400C3F00006E000/patches.py).
 
 - **`build` → unreviewed**, frame rate, unreviewed, judgement: Steps per picture from the picture's own time. The instruction sits in the game's own frame loop; no other build of the game has been looked at
+- **`game`**, rendering, at goal, judgement: FSR 1.0 in the scene's last step (`SHADER_GLSL`). The shader's own code hash; an update that changes the shader keeps the game's program, and the build says so
 
-- **1.8.0 `main`** `d00e4f39…` ([patches.py:6](../../../games/0400C3F00006E000/patches.py#L6))
+- **1.8.0 `main`** `d00e4f39…` ([patches.py:8](../../../games/0400C3F00006E000/patches.py#L8))
   - cut `+0x69cc78`: steps per picture: ldr x9,[x19,#0x128] (computing time) → ldr x9,[x19,#0xe8] (the picture's time)
 
 ### Mario Tennis Aces
@@ -698,6 +699,7 @@ Every patch bound tighter than it could be: the open gaps, then the blocked, kep
 [The Legend of Zelda: Tears of the Kingdom](../../../games/0100F2C0115B6000/README.md), `0100F2C0115B6000`, [patches.py](../../../games/0100F2C0115B6000/patches.py).
 
 - **`build` → `game`**, frame rate, blocked: frame-step stubs have no function-matched form yet, judgement: 60 fps frame step and render scale. The game's own timing object
+- **`game`**, rendering, at goal, judgement: FSR 1.0 in the program that enlarges the scene (`SHADER_GLSL`). The shader's own code hash; an update that changes the shader keeps the game's program, and the build says so
 
 - **1.4.3 `main`** `277178b7…` ([patches.py:136](../../../games/0100F2C0115B6000/patches.py#L136))
   - frame step `+0xd5cc0`: view render size x the host render scale (1.0 = original)
@@ -837,10 +839,10 @@ Applied to the `sdk` of any build without CUTS, found by function fingerprint ([
 
 ## Translator rules keyed by a shader's code
 
-- [Program.cs:273](../../../porttools/shaders/dmsh_xlate/Program.cs#L273): These RE4 NVN2 vertex shaders use SHFL.IDX only to broadcast the first active lane's load index. (**`game` → `host`**, gap: a general vertex subgroup lowering could recognize broadcasts whose two paths load the same data)
-- [Program.cs:274](../../../porttools/shaders/dmsh_xlate/Program.cs#L274): These RE4 NVN2 vertex shaders use SHFL.IDX only to broadcast the first active lane's load index. (**`game` → `host`**, gap: a general vertex subgroup lowering could recognize broadcasts whose two paths load the same data)
-- [Program.cs:275](../../../porttools/shaders/dmsh_xlate/Program.cs#L275): These RE4 NVN2 vertex shaders use SHFL.IDX only to broadcast the first active lane's load index. (**`game` → `host`**, gap: a general vertex subgroup lowering could recognize broadcasts whose two paths load the same data)
-- [Program.cs:356](../../../porttools/shaders/dmsh_xlate/Program.cs#L356): Tears of the Kingdom 1.4.3 visibility counter (one vertex shader, exact code SHA-256 below) (**`game` → `host`**, gap: a general lowering of subgroup ballots in vertex shaders would cover any shader that counts that way)
+- [Program.cs:276](../../../porttools/shaders/dmsh_xlate/Program.cs#L276): These RE4 NVN2 vertex shaders use SHFL.IDX only to broadcast the first active lane's load index. (**`game` → `host`**, gap: a general vertex subgroup lowering could recognize broadcasts whose two paths load the same data)
+- [Program.cs:277](../../../porttools/shaders/dmsh_xlate/Program.cs#L277): These RE4 NVN2 vertex shaders use SHFL.IDX only to broadcast the first active lane's load index. (**`game` → `host`**, gap: a general vertex subgroup lowering could recognize broadcasts whose two paths load the same data)
+- [Program.cs:278](../../../porttools/shaders/dmsh_xlate/Program.cs#L278): These RE4 NVN2 vertex shaders use SHFL.IDX only to broadcast the first active lane's load index. (**`game` → `host`**, gap: a general vertex subgroup lowering could recognize broadcasts whose two paths load the same data)
+- [Program.cs:359](../../../porttools/shaders/dmsh_xlate/Program.cs#L359): Tears of the Kingdom 1.4.3 visibility counter (one vertex shader, exact code SHA-256 below) (**`game` → `host`**, gap: a general lowering of subgroup ballots in vertex shaders would cover any shader that counts that way)
 
 ## Profile switches
 

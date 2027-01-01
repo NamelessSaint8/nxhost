@@ -227,7 +227,10 @@ namespace Ryujinx.Graphics.Shader.Translation.Transforms
             bool isIndexed = resourceManager.IsArrayOfTexturesOrImages(texOp.Binding, isImage: false);
 
             int coordsCount = texOp.Type.Dimensions;
-            int coordsIndex = isBindless || isIndexed ? 1 : 0;
+
+            // A separate sampler's index sits between the texture's and the coordinates.
+            bool isSeparate = texOp.SamplerBinding >= 0;
+            int coordsIndex = isBindless || isIndexed ? (isSeparate ? 2 : 1) : 0;
 
             int normCoordsCount = (texOp.Type & SamplerType.Mask) == SamplerType.TextureCube ? 2 : coordsCount;
 
@@ -237,18 +240,16 @@ namespace Ryujinx.Graphics.Shader.Translation.Transforms
                 Operand scaledSize = Local();
                 Operand bias = Local();
 
-                Operand[] texSizeSources;
+                Operand[] texSizeSources = new Operand[coordsIndex + 1];
 
-                if (isBindless || isIndexed)
+                for (int i = 0; i < coordsIndex; i++)
                 {
-                    texSizeSources = [texOp.GetSource(0), Const(0)];
-                }
-                else
-                {
-                    texSizeSources = [Const(0)];
+                    texSizeSources[i] = texOp.GetSource(i);
                 }
 
-                node.List.AddBefore(node, new TextureOperation(
+                texSizeSources[coordsIndex] = Const(0);
+
+                TextureOperation sizeOp = new(
                     Instruction.TextureQuerySize,
                     texOp.Type,
                     texOp.Format,
@@ -257,7 +258,14 @@ namespace Ryujinx.Graphics.Shader.Translation.Transforms
                     texOp.Binding,
                     index,
                     [coordSize],
-                    texSizeSources));
+                    texSizeSources);
+
+                if (isSeparate)
+                {
+                    sizeOp.TurnIntoArray(new SetBindingPair(texOp.Set, texOp.Binding), new SetBindingPair(texOp.SamplerSet, texOp.SamplerBinding));
+                }
+
+                node.List.AddBefore(node, sizeOp);
 
                 node.List.AddBefore(node, new Operation(
                     Instruction.FP32 | Instruction.Multiply,

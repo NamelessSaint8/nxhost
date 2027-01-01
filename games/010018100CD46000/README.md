@@ -12,16 +12,18 @@ python -m porter port "$game_dir" -k "/path/to/prod.keys" \
   --benchmark civilian-checkpoint -o "$game_dir/Android/Release"
 ```
 
-The build creates `ResidentEvil5.apk` and `ResidentEvil5-data/` (19.3 GiB). The default package is `org.nx2a.residentevil5`. Updates to an installed APK use the same package name and signing key. The shader bundle contains 19,730 vertex and pixel shaders from the four MT Framework packages. The porter includes the two pipeline states when the base executable and shader bundle match the seed. [Installation guide](../../packaging/INSTALL.md#4-put-it-on-the-device) · [ARC reader](../../docs/engine/reference/shaders.md#spk-shader-package-in-an-mt-framework-arc)
+The build creates `ResidentEvil5.apk` and `ResidentEvil5-data/` (19.3 GiB). The default package is `org.nx2a.residentevil5`. Updates to an installed APK use the same package name and signing key. The shader bundle contains 19,730 vertex and pixel shaders from the four MT Framework packages. The porter includes the two pipeline states when the base executable matches the seed. [Installation guide](../../packaging/INSTALL.md#4-put-it-on-the-device) · [ARC reader](../../docs/engine/reference/shaders.md#spk-shader-package-in-an-mt-framework-arc)
 
 A clean rebuild starts in a folder containing only the base NSP. Run `shasum -a 256 RomFS.img shaders.dmsv vk_pipeline_seed.ppe cheats/*` from `ResidentEvil5-data/` to verify the reproducible data files. APK signatures depend on the signing key.
 
 The reference rebuild on macOS with NDK 27.2.12479018 used a fresh folder, extracted the base NSP, rewrote all three modules and translated all 19,730 shaders. All five hashes matched. The tablet log reported `prewarm: 2 of 2 profile pipelines ready` on the cold-cache run.
 
+These checksums come from a build at commit `03ca5a68` on 2027-01-01. A change to the shader tools also changes `shaders.dmsv`, so compare it at that commit.
+
 | File | SHA-256 |
 |---|---|
 | `RomFS.img` | `b97c0df4bc33791b0de00bcc69ab9b00b5d6adc4c7a25f707254ff76e00577eb` |
-| `shaders.dmsv` | `778b8988470a284f6ea552439462ecb66f8e31583ce16e13aa0ca32bf7bb3a53` |
+| `shaders.dmsv` | `f9a40890a51884b479d87781e940104e47bcd0a67e72bf396c9a2161ba270e33` |
 | `vk_pipeline_seed.ppe` | `e3dc93e61805c53c2d11fbf27b350a712bf7f192175a6d6833d81dc4cbf1be05` |
 | `cheats/ebffdb223149a725.txt` | `b52412d1a1630c12d2d10b8c3d6a441027b7025f843ec1819f13e9be779f6571` |
 | `cheats/ebffdb223149a725.meta.tsv` | `ec5491e44691ac9370fecc04e8d7fc228c56cae5c2237453101aa58745b7c631` |

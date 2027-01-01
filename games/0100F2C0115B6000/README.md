@@ -26,7 +26,9 @@ Update 1.4.3 (v720896) over the base game, SDK 20.5.22. Nintendo EPD's engine (s
 
 ## Android
 
-The Android profile for update 1.4.3 defaults to a 30 FPS target and 100% render scale in docked mode on the Legion Y700 TB323FU. The game composes a 1920×1080 frame from a 3D scene that can reach 1600×896. The game's dynamic resolution reached 1432×808 in the cave capture. The profile uses asynchronous Vulkan replay on the prime cores and lets Adreno compress eligible images through `DM_VK_UBWC=3`.
+The Android profile for update 1.4.3 defaults to a 60 FPS target and 100% render scale in docked mode on the Legion Y700 TB323FU. Replay and GPU work overlap: on the Great Sky Island an outdoor camera turn showed 52–54 pictures a second on 2026-12-31, against 20–25 with the earlier 30 FPS profile. The cave figures below were taken with that earlier profile. The game composes a 1920×1080 frame from a 3D scene that can reach 1600×896. The game's dynamic resolution reached 1432×808 in the cave capture. The profile uses asynchronous Vulkan replay on the prime cores and lets Adreno compress eligible images through `DM_VK_UBWC=3`.
+
+The picture is enlarged twice, and both steps use FSR 1.0. The game's own step from the scene to 1920×1080 (pixel program `ac58fc18eda5f387`) is AMD CAS, which sharpens the stair-steps of an edge along with the picture. [`patches.py`](patches.py) puts FSR's EASU in its place wherever the scene is really enlarged, when the shaders are built. This needs the repository's `spirv-cross`, a macOS program, and `glslangValidator`; without them the build prints a `[RED]` line and keeps the game's step. The step from 1920×1080 to the screen is `DM_PRESENT_UPSCALE=fsr`. On the Y700 an outdoor camera turn ran at 54.5 and 53.7 pictures a second with EASU against 54.5 and 52.8 with CAS, and the last step cost about half a picture a second. Each picture is cleaner; edges crawl in motion as much as before. A build from the recipe was compared with the earlier hand-made one on 2026-12-31, on the same outdoor save: 53–54 pictures a second standing, 52 turning and 55–57 running with either, the same picture, no error line.
 
 ### Build on Android
 
@@ -37,7 +39,7 @@ python -m porter port "/path/to/Tears of the Kingdom" \
   --title-id 0100F2C0115B6000 --benchmark cave-walk -k "/path/to/prod.keys"
 ```
 
-The `cave-walk` and `cave-idle` benchmarks both select update 1.4.3 (`v720896`). The porter writes `ZeldaTearsOfTheKingdom.apk` and `ZeldaTearsOfTheKingdom-data/` to the game folder. New installs start docked at `DM_RENDER_SCALE=1.0` with a 30 FPS target. The pack includes `vk_pipeline_seed.ppe` when the executable and shader bundle match the recorded build.
+The `cave-walk` and `cave-idle` benchmarks both select update 1.4.3 (`v720896`). The porter writes `ZeldaTearsOfTheKingdom.apk` and `ZeldaTearsOfTheKingdom-data/` to the game folder. New installs start docked at `DM_RENDER_SCALE=1.0` with a 60 FPS target. The pack includes `vk_pipeline_seed.ppe` when the executable matches the recorded build.
 
 A fresh source build on macOS with NDK r27c from the base XCI and the 1.4.3 update NSP rebuilt all 28,669 shaders and reproduced the shader bundle and pipeline seed byte for byte.
 
@@ -92,7 +94,7 @@ The fixed Vulkan bundle contains all 28,669 shaders. Vertex shader `1eee2726aae7
 
 ### Pipeline prewarming and replay tuning
 
-The Android pack prewarms 256 graphics pipelines when the executable and Vulkan shader bundle match the recipe file. The recipes prioritize shader combinations that took at least 50 ms to compile on the title-to-cave route. With empty application caches, all 256 finished prewarming in 2.43–2.44 s.
+The Android pack prewarms 256 graphics pipelines when the executable matches the recorded build. The recipes prioritize shader combinations that took at least 50 ms to compile on the title-to-cave route. With empty application caches, all 256 finished prewarming in 2.43–2.44 s.
 
 Each 40-second sample began at the title and included loading the same autosave. The earlier prewarming comparison used identical docked settings at 75% render scale. Compilation counts start at Continue and exclude compute pipelines.
 

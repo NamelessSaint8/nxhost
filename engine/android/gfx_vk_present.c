@@ -13,6 +13,7 @@
 #include "font5x7.h"
 #include "overlay_vert.spv.h"
 #include "overlay_frag.spv.h"
+#include "present_fsr_frag.spv.h"
 
 __attribute__((weak)) ANativeWindow *dm_front_window(void) { return NULL; }
 static uint64_t g_presents;
@@ -144,6 +145,7 @@ enum { SP_DISC = OV_N, SP_BLACK, SP_N };
 static struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkSampler samp; VkDescriptorSetLayout dsl; VkPipelineLayout layout; VkDescriptorPool pool; VkDescriptorSet set;
                 VkDescriptorPool pic_pool; VkDescriptorSet pic_set[8];   // the game's picture, drawn through the same pipeline when the window origin is lower left
                 VkPipeline pipe; VkPipeline pipe_pic;   // pipe_pic: the same shaders with blending off, for the opaque picture
+                VkPipeline pipe_fsr;   // the picture enlarged with FSR (DM_PRESENT_UPSCALE=fsr); none: the blit does it
                 VkFormat pfmt; uint32_t w, h, sh, pw, ph, gh, gs, gc, gr; VkBuffer up; VkDeviceMemory upm; uint8_t *px; int uploaded, panel; float sp[SP_N][3];
                 VkRenderPass rp; VkFramebuffer fb[8]; VkImageView fbview[8]; VkExtent2D fbext[8]; } g_ov;
 // Without dynamic rendering (a Vulkan 1.1 / 1.2 device, V.has_dynrender) the overlay draws in a render pass object over the swapchain image: one pass for the swapchain's
@@ -570,7 +572,13 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
         VkResult r = vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &g_ov.pipe);
         ba.blendEnable = 0;   // the game's picture goes through the same shaders, opaque: exactly the bytes the blit used to copy
         VkResult r2 = vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &g_ov.pipe_pic);
-        vkDestroyShaderModule(V.dev, vm, NULL); vkDestroyShaderModule(V.dev, fm, NULL);
+        vkDestroyShaderModule(V.dev, fm, NULL); g_ov.pipe_fsr = VK_NULL_HANDLE;
+        fc.codeSize = sizeof present_fsr_frag_spv; fc.pCode = present_fsr_frag_spv;
+        if (!vkCreateShaderModule(V.dev, &fc, NULL, &ss[1].module)) {
+            if (vkCreateGraphicsPipelines(V.dev, V.pcache, 1, &ci, NULL, &g_ov.pipe_fsr)) g_ov.pipe_fsr = VK_NULL_HANDLE;
+            vkDestroyShaderModule(V.dev, ss[1].module, NULL);
+        }
+        vkDestroyShaderModule(V.dev, vm, NULL);
         if (r || r2) { VKRED_ONCE(92, "overlay pipeline failed: %d / %d", r, r2); return 0; }
         g_ov.pfmt = g_sfmt;
     }
@@ -740,6 +748,13 @@ static int present_flip(void) {   // DM_VK_PRESENT_FLIP=0/1 forces the blit or t
     const char *e = getenv("DM_VK_PRESENT_FLIP");
     return e ? atoi(e) != 0 : mtl_origin_lower_left();
 }
+static int present_fsr(void) {   // DM_PRESENT_UPSCALE=fsr (live): a picture smaller than its rectangle on the screen is enlarged with FSR 1.0 instead of the bilinear blit
+    const char *e = getenv("DM_PRESENT_UPSCALE"); static _Atomic int said;
+    if (!e || !*e || !strcmp(e, "off")) return 0;
+    if (!strcmp(e, "fsr")) return 1;
+    if (!atomic_exchange(&said, 1)) VKLOG("[RED] DM_PRESENT_UPSCALE=%s: fsr or off here; keeping off", e);
+    return 0;
+}
 static int pic_view(vkimg_t *im) {   // a view of the whole window image for the flipped draw; kept with the image (img_drop frees it)
     if (im->full) return 1;
     VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, NULL, 0, im->img, VK_IMAGE_VIEW_TYPE_2D, im->fmt,
@@ -780,10 +795,13 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     // A lower-left origin game (NVN's default, kept by any game that never calls nvnDeviceSetWindowOriginMode) renders GL-style into a top-left Vulkan image,
     // so its window texture is stored bottom-up: Metal and GL flip it at present, and here the picture is drawn through the quad pipeline with V flipped instead
     // of blitted. The overlay still draws on top, upright. DM_VK_PRESENT_FLIP=0/1 forces the blit or the flip (P4G keeps the lower-left origin)
-    int flip = present_flip() && im->samples == 1 && (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) && im->img;
-    int ov_ok = (ovm || menu >= 0 || fps || hint || flip) && overlay_ready(cb, k, menu) && (V.has_dynrender || ov_fb(idx));   // without dynamic rendering, only with the image's framebuffer
-    if (flip && (!ov_ok || (!im->full && !pic_view(im)))) flip = 0;   // no drawing path or no view to sample: keep the blit rather than show nothing
-    if (!flip) { VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, cy, 0}, {cx + cw, cy + ch, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{dx, dy, 0}, {dx + dw, dy + dh, 1}}};
+    int pic = im->samples == 1 && (im->aspect & VK_IMAGE_ASPECT_COLOR_BIT) && im->img, flip = present_flip() && pic, fsr = pic && dw > cw && dh > ch && present_fsr();
+    int ov_ok = (ovm || menu >= 0 || fps || hint || flip || fsr) && overlay_ready(cb, k, menu) && (V.has_dynrender || ov_fb(idx));   // without dynamic rendering, only with the image's framebuffer
+    if ((flip || fsr) && (!ov_ok || (!im->full && !pic_view(im)))) flip = fsr = 0;   // no drawing path or no view to sample: keep the blit rather than show nothing
+    if (fsr && !g_ov.pipe_fsr) { VKRED_ONCE(98, "no pipeline for DM_PRESENT_UPSCALE=fsr: the picture is stretched"); fsr = 0; }
+    static int shown[5]; int now[5] = {fsr, cw, ch, dw, dh};
+    if (memcmp(shown, now, sizeof now)) { memcpy(shown, now, sizeof now); VKLOG("present: %dx%d shown at %dx%d, %s", cw, ch, dw, dh, fsr ? "enlarged with FSR" : flip ? "drawn bilinearly" : "blitted bilinearly"); }
+    if (!flip && !fsr) { VkImageBlit b = {{VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{cx, cy, 0}, {cx + cw, cy + ch, 1}}, {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}, {{dx, dy, 0}, {dx + dw, dy + dh, 1}}};
                  vkCmdBlitImage(cb, im->img, VK_IMAGE_LAYOUT_GENERAL, g_simg[idx], VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_LINEAR); }
     VkImageLayout lay = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
     if (ov_ok) {
@@ -796,15 +814,16 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
                vkCmdBeginRenderPass(cb, &rbi, VK_SUBPASS_CONTENTS_INLINE); }
         VkViewport vp = {0, 0, (float)g_sext.width, (float)g_sext.height, 0, 1}; VkRect2D sc = {{0, 0}, g_sext};
         vkCmdSetViewport(cb, 0, 1, &vp); vkCmdSetScissor(cb, 0, 1, &sc);
-        if (flip) {   // the picture: the crop, sampled bottom-up (Metal's uv flip), opaque
+        if (flip || fsr) {   // the picture: the crop, opaque; sampled bottom-up for a lower-left origin (Metal's uv flip)
             VkDescriptorImageInfo ii = {g_ov.samp, im->full, VK_IMAGE_LAYOUT_GENERAL};
             VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g_ov.pic_set[k], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii};
             vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
-            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ov.pipe_pic);
+            vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, fsr ? g_ov.pipe_fsr : g_ov.pipe_pic);
             vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ov.layout, 0, 1, &g_ov.pic_set[k], 0, NULL);
             float W = (float)g_sext.width, H = (float)g_sext.height;
             ov_quad q = {{(float)dx / W * 2 - 1, (float)dy / H * 2 - 1, (float)(dx + dw) / W * 2 - 1, (float)(dy + dh) / H * 2 - 1},
-                         {(float)cx / im->w, (float)(cy + ch) / im->h, (float)(cx + cw) / im->w, (float)cy / im->h}, 1.0f};
+                         {(float)cx / im->w, (float)(flip ? cy + ch : cy) / im->h, (float)(cx + cw) / im->w, (float)(flip ? cy : cy + ch) / im->h},
+                         fsr ? g_want == VK_FORMAT_R8G8B8A8_SRGB : 1.0f};   // the last field: present_fsr.frag's srgb, overlay.frag's opacity
             ov_draw(cb, &q);
         }
         vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g_ov.pipe);

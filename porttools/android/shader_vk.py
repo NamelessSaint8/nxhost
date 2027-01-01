@@ -9,12 +9,12 @@
 # Bundle (read by engine/android/gfx_vk_shader.c): "DMSV", u32 version, u32 count, then the key-sorted index and payloads.
 # Each entry holds a u64 key, u32 stage, SPIR-V offset and u32 length, reflection offset and u32 length, and u32 flags.
 # Version 1 has u32 offsets. Version 2 has u64 offsets for bundles of 4 GiB or more.
-import argparse, collections, collections.abc, concurrent.futures as cf, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
+import argparse, collections, collections.abc, concurrent.futures as cf, hashlib, importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent / 'shaders'
-sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(TOOLS)); sys.path.append(str(HERE.parent))   # porttools: what a profile's patches.py imports
 import dmsh_chain, dmsh_ampere   # noqa: E402  (DM_GAME picks the profile; dmsh_ampere reads an NVN2 control section's lengths)
 from dmsh_subgroup import spv_single_lane   # noqa: E402
 import dmsv_pad   # noqa: E402  (the SPIR-V side of dmsh_build.py vs_pad: outputs a pixel stage reads that its vertex stage does not write)
@@ -42,6 +42,7 @@ ap.add_argument('--nvn2-ubo-handles', action='store_true', help='NVN2: resolve f
 ap.add_argument('--indexed-gmem-map', action='store_true', help='try bounds-checked host address buckets before the raw pool search')
 ap.add_argument('--sparse-load-ir', action='store_true', help='lower verified read-only sparse bindings without recompiling the rest of the shader')
 ap.add_argument('--optimize-large', action='store_true', help='optimize large translated SPIR-V modules while retaining their bindings and stage interfaces')
+ap.add_argument('--mark-read-only', action='store_true', help='mark the storage buffers a program never stores to: what DM_VK_UBO_SNAP=2 may copy and need not count as a GPU write')
 ap.add_argument('--reuse-translated', type=Path, help='reuse this build’s raw translator output directory')
 STAGES = {'vs': 0, 'ps': 1, 'gs': 2, 'hs': 3, 'ds': 4, 'cs': 5, 'ts': 6, 'ms': 7}   # NVN stage numbers
 DMSV_WIDE_GMEM_MAP = 16
@@ -354,6 +355,7 @@ def spirv_bindings(spv):
         else: dt = '?'
         img = t if t and t[0] == 'image' else types.get(t[1]) if t and t[0] == 'sampled' else None
         name = names.get(vid, '')
+        if re.fullmatch(r'dm_atlasv_\d+', name): continue   # a second view of dm_atlas_<n>'s buffer (atlas_glsl.py)
         # spirv-cross names the block cp_c0 and its instance cp_c0_1. The
         # translator's ABI name belongs to the block after GLSL compilation.
         if dt in ('ubo', 'ssbo') and re.fullmatch(r'[a-z]+_[cs]\d+|support_buffer|dm_shadow_map', names.get(tid, '')): name = names[tid]
@@ -372,6 +374,21 @@ def spirv_bindings(spv):
         if k == 'i': io[sc][1] |= 1 << loc
         if k == 'u': io[sc][2] |= 1 << loc
     return out, local, io
+
+def stored_bindings(spv):
+    """The bindings a program may store to. A pointer chosen at run time counts for every candidate."""
+    w = struct.unpack(f'<{len(spv) // 4}I', spv); base, binding, stored, i = {}, {}, set(), 5
+    while i < len(w):
+        op, n = w[i] & 0xffff, w[i] >> 16
+        if op == OP_DECORATE and w[i + 2] == DEC_BINDING: binding[w[i + 1]] = w[i + 3]
+        elif op == OP_VARIABLE: base[w[i + 2]] = w[i + 2]
+        elif op in (65, 66, 67, 70, 83): base[w[i + 2]] = base.get(w[i + 3])   # access chains, OpCopyObject
+        elif op in (62, 63, 228): stored.add(base.get(w[i + 1]))   # OpStore, OpCopyMemory, OpAtomicStore
+        elif 229 <= op <= 242: stored.add(base.get(w[i + 3]))   # the atomics that return a value
+        elif op == 57: stored |= {base.get(x) for x in w[i + 4:i + n]}   # OpFunctionCall: an argument may be stored to
+        elif op in (169, 245): base[w[i + 2]] = None; stored |= {base.get(x) for x in w[i + 3:i + n]}   # OpSelect, OpPhi
+        i += n
+    return {binding[v] for v in stored if v in binding}
 
 
 def optimize_spirv(source, target):
@@ -492,7 +509,7 @@ def refl_bin(binds, c1, local):
         elif e.get('samp_ubo'): samp, sarg = SAMP_UBO, e['samp_ubo'][0] | e['samp_ubo'][1] << 8
         if e['kind'] in ('tex_expr', 'shadow_map'): sarg = e['expression_length']
         if e['kind'] == 'sbuf_push': sarg = e.get('push_storage_extent', 0)
-        flags = (1 if e.get('arrayed') else 0) | (2 if e.get('ms') else 0) | (4 if e.get('rw') else 0) | (8 if e.get('fetch1d') else 0) | (16 if e.get('atlas') else 0) | (32 if e.get('sparse_store') else 0)
+        flags = (1 if e.get('arrayed') else 0) | (2 if e.get('ms') else 0) | (4 if e.get('rw') else 0) | (8 if e.get('fetch1d') else 0) | (16 if e.get('atlas') else 0) | (32 if e.get('sparse_store') else 0) | (64 if e.get('read_only') else 0)
         out.append(struct.pack('<BBBBHHhBBii', kind, DESC.get(e['type'], 255), 0xff if e.get('dim') is None else e['dim'], flags, e['binding'], e['count'],
                                reg, samp, e.get('fmt') or 0, off, sarg))
     return b''.join(out) + bytes(c1)
@@ -513,14 +530,28 @@ def compile_atlas(spv, stage, path, reuse=False):
         subprocess.run(['spirv-val','--target-env','vulkan1.2',str(path)],check=True,capture_output=True)
         return path.read_bytes(), bindings
     glsl.write_text(source)
-    # Fragment materials repeat the atlas lookup tree many times: the size pass
-    # expands it by aggressive inlining. Preserve those calls for the device
-    # compiler; other stages retain their checked compilation path.
-    optimization = '-Od' if stage == 'ps' else '-Os'
-    subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2',optimization,'-S',extension,str(glsl),'-o',str(path)],check=True,capture_output=True)
+    subprocess.run(['glslangValidator','-V','--target-env','vulkan1.2','-Os','-S',extension,str(glsl),'-o',str(path)],check=True,capture_output=True)
     subprocess.run(['spirv-val','--target-env','vulkan1.2',str(path)],check=True,capture_output=True)
     return path.read_bytes(), bindings
 
+
+def shader_reworks(folder):
+    """SHADER_GLSL of a profile's patches.py: {shader key: function(the program as GLSL, easu.glsl) -> the GLSL to build}"""
+    path = Path(folder) / 'patches.py'
+    if not path.is_file(): return {}
+    spec = importlib.util.spec_from_file_location('profile_patches', path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return getattr(m, 'SHADER_GLSL', {})
+
+def rework(spv, stage, path, change):
+    """A translated program after its profile's change, with no binding added and the same stage interface."""
+    path = Path(path); glsl = path.with_suffix({'vs': '.vert', 'ps': '.frag', 'cs': '.comp'}[stage]); original = path.with_suffix('.input.spv'); original.write_bytes(spv)
+    source = subprocess.run([str(TOOLS/'spirv_cross_bin/spirv-cross'), str(original), '--vulkan-semantics', '--version', '460'], check=True, capture_output=True, text=True).stdout
+    glsl.write_text(change(source, (HERE / 'easu.glsl').read_text(encoding='utf-8')), encoding='utf-8')
+    subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.2', '-Os', '-S', glsl.suffix[1:], str(glsl), '-o', str(path)], check=True, capture_output=True)
+    subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(path)], check=True, capture_output=True)
+    new = path.read_bytes(); (a, al, aio), (b, bl, bio) = spirv_bindings(spv), spirv_bindings(new)
+    if not {(x['set'], x['binding'], x['type']) for x in b} <= {(x['set'], x['binding'], x['type']) for x in a} or (al, aio) != (bl, bio): raise ValueError('the change moved a binding or the stage interface')
+    return new
 
 def replace_sparse_loads(source, access, function):
     pattern = re.compile(r'\b' + re.escape(access) + r'\[')
@@ -625,6 +656,7 @@ def main():
         ap.error(f'raw translation directory does not exist: {a.reuse_translated}')
     GAME = dmsh_chain.load_game(); FACTS = dmsh_facts.load()
     MAP = str(GAME.table('shader_map.tsv'))
+    reworks = shader_reworks(GAME.dir)
     XLATE_DLL = a.xlate or str(TOOLS / 'dmsh_xlate_bin/dmsh_xlate.dll')
     loc = {}
     for ln in open(MAP, encoding='utf-8'):
@@ -640,6 +672,7 @@ def main():
         raise SystemExit(f'[RED] {error}') from error
     if a.keys:
         layer_rules = {k: layer_rules[k] for k in selected if k in layer_rules}
+    for k in sorted(set(reworks) - set(loc)): print(f"[RED] {k}: the profile's patches.py changes this shader, and this version of the game does not have it", flush=True)
     packs = {}
     w = tempfile.mkdtemp(prefix='shvk_', dir=os.environ.get('WORK'))
     jobs, c1s, stages = {}, {}, {}
@@ -661,6 +694,7 @@ def main():
     for job in jobs.values():
         job['wide_gmem_map'] = True
         job['uniform_image_handles'] = True
+        job['gather_bias'] = 8   # 1/512 texel: Adreno rounds a gather exactly on a texel centre the other way than NVIDIA (dmsh_xlate QueryHostGatherBiasPrecision)
         if a.nvn2_ubo_handles and job.get('arch') == 'sm86':
             job['ubo_handles' if job['stage'] == 'cs' else 'ubo_texel_buffers'] = True
         if a.indexed_gmem_map:
@@ -831,14 +865,17 @@ def main():
             checked=Path(w)/(k+'.expressions.spv');checked.write_bytes(lowered)
             subprocess.run(['spirv-val','--target-env','vulkan1.2',str(checked)],check=True,capture_output=True)
     if a.virtual_atlas:
-        for k in list(spvs):
-            if 'nvn2_mesh' not in jobs[k] and any(b['type']=='sampled' and b['dim']==1 for b in spirv_bindings(spvs[k])[0]):
-                try:
-                    spvs[k], virtual_bindings[k] = compile_atlas(spvs[k], stages[k], Path(w)/(k+'.atlas.spv'))
-                except (ValueError, subprocess.CalledProcessError) as error:
-                    fails['atlas wrap: '+str(error)] += 1
-                    print(f'[RED] {k}: atlas wrap rejected ({error})', flush=True)
+        wrapped = [k for k in spvs if 'nvn2_mesh' not in jobs[k] and any(b['type']=='sampled' and b['dim']==1 for b in spirv_bindings(spvs[k])[0])]
+        def wrap(k):
+            try: return compile_atlas(spvs[k], stages[k], Path(w)/(k+'.atlas.spv'))
+            except (ValueError, subprocess.CalledProcessError) as error: return error
+        with cf.ThreadPoolExecutor(a.jobs) as ex:
+            for k, done in zip(wrapped, ex.map(wrap, wrapped)):
+                if isinstance(done, Exception):
+                    fails['atlas wrap: '+str(done)] += 1
+                    print(f'[RED] {k}: atlas wrap rejected ({done})', flush=True)
                     del spvs[k]
+                else: spvs[k], virtual_bindings[k] = done
     negations = negated = walks = 0
     for k in keys:
         if k not in spvs: continue
@@ -899,11 +936,18 @@ def main():
         if st in ('ts', 'ms') and any(e['kind'] == '?' for e in cl):
             raise ValueError(f'{k}: unclassified native task/mesh bindings: {cl}')
         for e in cl: kinds_all[e['kind']] += 1
+        if k in reworks:
+            # shortcut: the repository's spirv-cross is a macOS program; other hosts keep the game's own program until one is built there
+            try: spv = rework(spv, st, Path(w) / (k + '.rework.spv'), reworks[k]); print(f"{k}: reworked by the profile's patches.py", flush=True)
+            except (OSError, ValueError, AssertionError, subprocess.CalledProcessError) as e: print(f"[RED] {k}: the profile's change is left out, the game's own program stays ({str(e)[:200]})", flush=True)
         # After the last rebuild of a module (atlas wrap, sparse access, pool lookups), so that none brings the shape back, and before its reflection is read.
         # Not validated per module: the rewrite puts one instruction in another's place with the same result, and the 1,035 changed modules of a 1,513 sample
         # of Stellar Blade's all pass spirv-val.
         spv, flipped = not_compare_spv.lower(spv); negations += flipped; negated += bool(flipped)
         spv, reduced = lane_reduce_spv.lower(spv); walks += reduced
+        if a.mark_read_only and any(e['type'] == 'ssbo' for e in cl):
+            stored = stored_bindings(spv)
+            for e in cl: e['read_only'] = e['type'] == 'ssbo' and e['binding'] not in stored
         # header words 2-4: a compute shader's local size; a vertex shader's input locations (all, signed int, unsigned int); a pixel shader's output locations
         hdr3 = (local or jobs[k].get('local') or [1, 1, 1]) if st in ('cs', 'ts', 'ms') else io[1] if st == 'vs' else io[3] if st == 'ps' else [0, 0, 0]
         info = jobs[k].get('nvn2_mesh')

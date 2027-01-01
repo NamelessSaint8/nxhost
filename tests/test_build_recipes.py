@@ -35,6 +35,14 @@ class BuildRecipes(unittest.TestCase):
                 variant, _ = profiles.by_version(g, recipe.version)
                 self.assertIn(recipe.version, (variant or g).builds())
 
+    def test_files_a_data_pack_takes_from_the_profile_lie_where_the_recipe_looks(self):
+        for title, recipe in recipes.load().items():
+            g, _ = profiles.by_title(int(title, 16))
+            variant, _ = profiles.by_version(g, recipe.version)
+            if not variant: continue
+            for name in ('cheats', 'android-pipelines', 'android-fpslock'):   # the port reads the version's own profile folder, never the title's
+                self.assertFalse((g.dir / name).exists(), f'{g.dir / name} belongs in {variant.dir}')
+
     def test_recipe_selects_tested_version_even_with_a_newer_update_available(self):
         old, new = self.folder / '1.0.1.nsp', self.folder / '1.0.2.nsp'
         port = self.port('010062B01525C000', [(65536, old), (131072, new)])
@@ -47,6 +55,14 @@ class BuildRecipes(unittest.TestCase):
         port = self.port('0100a4301aa0c001', [(None, self.folder / 'update.nsp')])
         port.inputs()
         self.assertEqual((port.o.title_id, port.o.program_index, port.pkg_ver), ('0100A4301AA0C000', 1, 'v720896'))
+
+    def test_recipe_can_select_the_direct_vulkan_bridge(self):
+        for title in ('010099C022B96000', '0100FD8022DAA000'):   # Super Mario Galaxy 1 and 2: porter refuses their Vulkan without --experimental
+            with self.subTest(title=title):
+                port = self.port(title, [(327680, self.folder / 'update.nsp')])
+                port.inputs()
+                self.assertEqual((port.pkg_ver, port.o.experimental, port.o.debug, port.derived), ('v327680', True, True, ''))
+        self.assertFalse(self.port('010062B01525C000').o.experimental)
 
     def test_recipe_does_not_substitute_another_update_or_omit_required_dlc(self):
         port = self.port('0100152000022000', [(1441792, self.folder / 'update.nsp')])

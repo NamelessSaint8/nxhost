@@ -14,7 +14,13 @@ The [recipe catalog](../games/android_recipes.tsv) records the selected update, 
 
 Recipe builds use their own Android work directory and ignore supplemental shaders and cheat files from earlier development builds. For clean verification, start with a folder containing only the packages. Record the source revision, APK and data-pack result, and the furthest verified checkpoint on the reference device. For a benchmark also record the save or route, settings, and cache state. A successful build establishes that the artifacts can be regenerated. Verify boot, rendering and gameplay separately on the device.
 
-The catalog has 53 recipes for Switch 1 games. The Games tab offers a recipe only when the checkout also has the profile of its game. The [Metal Gear Solid 4 recipe](../games/0100D0B01C4F4002/README.md#build-on-android) uses the current reader to recover the startup shader from the registered executable. The Xenoblade Chronicles 3 recipe uses the newer 2.2.1 first-field result in its [Android profile](../games/010074F013262000/android.tsv). The 2.2.0 results included a separate shader-capture session.
+The catalog has 55 recipes for Switch 1 games. Two of them, Super Mario Galaxy and Super Mario Galaxy 2, carry the flag `experimental`: they draw with Vulkan themselves, which porter otherwise takes only with `--experimental`. The Games tab offers a recipe only when the checkout also has the profile of its game. The [Metal Gear Solid 4 recipe](../games/0100D0B01C4F4002/README.md#build-on-android) uses the current reader to recover the startup shader from the registered executable. The Xenoblade Chronicles 3 recipe uses the newer 2.2.1 first-field result in its [Android profile](../games/010074F013262000/android.tsv). The 2.2.0 results included a separate shader-capture session.
+
+### What a recipe carries
+
+With your dump, a recipe brings everything else a port needs that may be public: the start settings, the host switches, the cheats, and a list of up to 256 graphics pipelines that the app prepares at its first start. The list keeps the first play from stopping whenever something new is drawn.
+
+The shader file, the rewritten game code and the game images are game content. The build makes them from your dump, and they are never in this repository. The shader tools improve over time, so a later build makes a slightly different `shaders.dmsv`. To keep one port exactly as it is, save its APK and its data folder without `RomFS.img` and `aoc/`.
 
 ### Clean recipe checks
 
@@ -57,6 +63,18 @@ Valkyria Chronicles 4 1.0.0 with its DLC builds with `porter port`, and installs
 Big Buck Hunter: Ultimate Trophy 0.1.2 builds with `porter port`, and installs on a microSD card with one command. [Big Buck Hunter: Ultimate Trophy Android recipe](../recipes/big-buck-hunter/README.md)
 
 Kingdoms of Amalur: Re-Reckoning 1.0.7 with its DLC builds with `porter port`, and installs on a microSD card with one command. [Kingdoms of Amalur: Re-Reckoning Android recipe](../recipes/kingdoms-of-amalur/README.md)
+
+Star Fox v131072, a Switch 2 game, has its own build script for an unpacked dump folder. [Star Fox Android recipe](../recipes/star-fox/README.md)
+
+Mario Kart World 1.8.0, a Switch 2 game, has its own build script for an unpacked dump folder. [Mario Kart World Android recipe](../recipes/mario-kart-world/README.md)
+
+Luigi's Mansion 2 HD 1.0.0, a 32-bit game, has its own build script for the base NSP. [Luigi's Mansion 2 HD Android recipe](../recipes/luigis-mansion-2/README.md)
+
+Ni no Kuni: Wrath of the White Witch 1.0.2, a 32-bit game, has its own build script for the base and update NSP. It also needs the shader file of an earlier build. [Ni no Kuni Android recipe](../recipes/ni-no-kuni/README.md)
+
+Metal Gear 2: Solid Snake 1.1.1 is the same program as Metal Gear, started with another word on its command line. [Metal Gear 1 and 2](../games/010083801AA14001/README.md)
+
+Bravely Default II 1.0.0 has no profile yet. `python -m porter port <folder> --experimental --debug` surveys the base NSP and writes one while it builds, with the same result each time.
 
 Ocarina of Time 1.1.1 has an experimental Hexagon reconstruction and Vulkan FSR comparison. The [cross-game upscaling pipeline](UPSCALING_PIPELINE.md) links to the reference measurements, optional NPU runtime build, and validation procedure for additional titles.
 

@@ -142,6 +142,7 @@ class Port:
             o.title_id, o.program_index, o.version = self.recipe.application, self.recipe.program, self.recipe.version
             o.debug = 'debug' in self.recipe.flags
             o.fps60 = 'fps60' in self.recipe.flags
+            o.experimental = 'experimental' in self.recipe.flags
         if o.benchmark and o.platform != 'android':
             raise BuildError('--benchmark requires --platform android')
         if o.program_romfs:
@@ -602,6 +603,8 @@ class Port:
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
         shader_tools = [SRC / 'porttools/android' / name for name in ('shader_vk.py', 'layer_index_spv.py', 'nvn2_ubo_handles.py', 'dmsv_pad.py', 'not_compare_spv.py', 'lane_reduce_spv.py')]
+        patches = self.g.dir / 'patches.py'   # only a profile that reworks a shader has its patches among the shaders' inputs
+        if patches.is_file() and 'SHADER_GLSL' in patches.read_text(encoding='utf-8'): shader_tools += [patches, SRC / 'porttools/android/easu.glsl']
         captures = sorted(cap.glob('*.bin')) if cap is not None else []
         key = nsp.fingerprint(nsp.package_key(pkg), ('files', shader_tools + nsp.tool_files(SRC)), ('files', nsp.profile_files(self.g)), xkey,
                               ('files', captures))
@@ -701,8 +704,11 @@ class Port:
         seed = datapack.matching_pipeline_seed(self.g.dir, main, self.dmsv)
         if seed is None and self.input_profile_dir and self.input_profile_dir != self.g.dir:
             # A derived profile rebuilds the shader tables. The original recipes
-            # still apply when the executable and rebuilt bundle both match.
+            # still apply when the executable matches.
             seed = datapack.matching_pipeline_seed(self.input_profile_dir, main, self.dmsv)
+        if seed: say('preloaded pipelines: the list recorded with this version of the game')
+        elif self.dmsv and any((d / 'android-pipelines').is_dir() for d in (self.g.dir, self.input_profile_dir) if d):
+            say('preloaded pipelines: none, the profile has a list for another version of the game only')
         cheats = datapack.matching_cheat_files(None if self.recipe else self.o.folder, main, self.g.dir, self.input_profile_dir)
         if cheats:
             say(f'preloaded cheats: {next(name for name in cheats if name.endswith(".txt"))}')

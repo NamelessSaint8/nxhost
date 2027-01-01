@@ -837,6 +837,15 @@ Vulkan also needs an R16 image for the color attachment. It copies the D16 texel
 - **Found on:** [The Legend of Zelda: Breath of the Wild — upscaling and measurements](../../../games/01007EF00011E000/README.md#upscaling-current).
 - **Limit:** the scaler takes the presented frame, including any filtering and HUD drawing the game already performed. Feeding it an earlier scene target would mean replacing a draw of the game's own, and nothing general identifies which draw is a plain upscale. Scaler support is checked at runtime; unsupported devices, sizes and formats use standard scaling.
 
+### The Android present enlarges with FSR 1.0
+
+- **Symptom:** outlines show coarse stair-steps on a high-resolution Android screen.
+- **Cause:** `present_now` (`engine/android/gfx_vk_present.c`) blitted the window texture to the screen with a bilinear filter, 1920x1080 to 3040x1710 on the Legion Y700.
+- **Fix:** `DM_PRESENT_UPSCALE=fsr` (live; off by default, a profile may set it): a picture smaller than its rectangle is drawn through the overlay's quad pipeline with `shaders/present_fsr.frag`, FSR 1.0's EASU, in place of the blit. Crop, letterbox and a lower-left origin stay as they were. The log names the step once per size: `present: 1920x1080 shown at 3040x1710, enlarged with FSR`. Without the pipeline or a view to sample, the blit stays.
+- **Cost:** outdoors in Tears of the Kingdom 52.8-53.4 pictures a second against 53.4-54.1 with the blit (Y700, 2026-12-31).
+- **Limit:** FSR's second step, sharpening (RCAS), is left out: it brings the stair-steps back. Edges still crawl in motion as much as before.
+- **Found on:** [The Legend of Zelda: Tears of the Kingdom](../../../games/0100F2C0115B6000/README.md).
+
 ### The NVN present crops by the vi layer crop
 
 - **Symptom:** in handheld mode the picture fills only two thirds of the screen's width and height, in the bottom-left corner (the top-left with the upper-left origin), the rest black.

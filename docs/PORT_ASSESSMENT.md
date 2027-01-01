@@ -1,4 +1,4 @@
-# Port assessment, 2026-12-31
+# Port assessment, 2027-01-01
 
 Every game with an Android profile (66), checked against the player-facing points of [PORT_STANDARDS.md](PORT_STANDARDS.md): on-screen gamepad, external controllers, cheats and enhancements, the metrics overlay, and the icon and launch screen. The other 111 game folders have no Android profile and are not covered.
 
@@ -12,10 +12,10 @@ How it was checked: by reading the code, the profiles, the recipes and the test 
 | External controller, Bluetooth or USB-C | All 66 by code: Android reports both the same way. The gamepad on screen hides within about a second and comes back when the last controller goes. Only Skyrim and Hades II record play with a real controller on Android; 10 more record a virtual one. |
 | Connecting during play | Could close the game, now fixed: see below. |
 | Menus with a controller | Was unreliable, now fixed: see below. |
-| Cheats | 17 games ship cheats, 103 in all. 49 ship none. Two of those, Castlevania and Princess Peach: Showtime!, take a cheat file from the player's own game folder. |
+| Cheats | 21 games ship cheats, 121 in all. 45 ship none. A player can add a cheat file for any game before porting it. |
 | Other enhancements | All 66 have the picture mode switch. 54 have the 60/30 FPS switch; in the other 12 the game sets its own rate. |
 | Metrics overlay | All 66 have an FPS counter, and **Show FPS** in the pause menu hides it. It is off at first start in 59, and on in 7 that are still being measured. |
-| Icon | All 66 use the game's own icon. It was a plain square; it is now an adaptive icon. |
+| Icon | The game's own, taken from the dump. It was a plain square; it is now an adaptive icon. The dumps used for Mario Kart World, MOUSE and Star Fox hold no icon: those recipes take a picture from the player, and without one the app gets a drawn gamepad. |
 | Launch screen | None had one. All 66 get one with their next build. |
 | 60 FPS | 42 games on record, 10 in part. |
 | 30 FPS | 7 more hold 30. 5 do not hold it yet, and 2 have no published figure. |
@@ -44,7 +44,7 @@ In the order that brings the most to players:
 4. **Benchmarks for the playable games.** 34 profiles have a repeatable benchmark, but of the 14 playable games only Smash Ultimate does. A bare "60" in the table is what the status page or profile says, with no capture behind it.
 5. **Stops on record:** Skyrim 200-900 ms when an area loads, Castlevania 825 ms on a first run, Final Fantasy X up to 233 ms in a fight, Ocarina of Time two freezes of 9-11 s, Stellar Blade and Mario Kart World about 0.3 s. Ni no Kuni II has an open freeze and Big Buck Hunter an unexplained crash.
 6. **The counter is on at first start** in LEGO Star Wars, Metroid Prime 4, MOUSE, Persona 5 Royal, Mario Kart World, Ocarina of Time and Star Fox. It goes off before any of them is marked playable; `tests/arch_rules.py` checks that.
-7. **Fallout 4's status.** Its profile says playable, [PORT_STATUS.md](PORT_STATUS.md) lists it under experimental testing, its package still ends in `.test`, and Diamond City runs at about 30 FPS.
+7. **Fallout 4's status.** Its profile says playable, [PORT_STATUS.md](PORT_STATUS.md) lists it under experimental testing, its package still ends in `.test`, and Diamond City runs at 29 to 30 FPS.
 8. **Only one player.** A second controller takes over player 1 instead of joining as player 2, in every game. The Switch side already handles more players; the Android front end does not pass them on. It matters most for Mario Kart 8, Mario Party, Smash Ultimate, Mario Tennis and Mario Golf.
 9. **Gamepad size and opacity** cannot be set by the player in any game. The size follows the screen's density.
 10. **Fallout 4's console code** (`engine/android/fallout_console.inc`) is game code inside the shared runtime, which [ARCHITECTURE.md](ARCHITECTURE.md) does not allow. The rule check reads no `.inc` files, so it does not report it.
@@ -54,7 +54,7 @@ In the order that brings the most to players:
 The on-screen gamepad, controller support, hideable counter, icon and launch screen are the same in every row, so the table shows only what differs.
 
 - **Goal met**: 60 means 59.5 or more displayed FPS on every recorded route. "30, 60 in part" means it reaches 60 in some places or stays just under it.
-- **Cheats**: number of cheats, not counting the entries that switch one off. "yours" means the port packs a cheat file from the player's game folder.
+- **Cheats**: number of cheats, not counting the entries that switch one off.
 - **60/30 switch**: whether the pause menu offers it.
 
 | Game | Status | Goal met | Displayed FPS on record | Cheats | 60/30 switch | Counter at first start | Controller test on record |
@@ -62,10 +62,10 @@ The on-screen gamepad, controller support, hideable counter, icon and launch scr
 | 13 Sentinels: Aegis Rim | playable | 60 | 60 | none | yes | off | none |
 | Advance Wars 1+2: Re-Boot Camp | playable | 60 | 60 | none | yes | off | none |
 | Big Buck Hunter: Ultimate Trophy | wip | 60 | 60.0, no late frame in 48 hunts; one crash | 11 | yes | off | none |
-| Castlevania: Belmont's Curse | wip | 60 | 60.00; 57.80 cold, with one stop of 825 ms | yours, 2 tested | the game decides | off | virtual |
+| Castlevania: Belmont's Curse | wip | 60 | 60.00; 57.80 cold, with one stop of 825 ms | 2 | the game decides | off | virtual |
 | Donkey Kong Country Returns HD | playable | 60 | 60 | none | yes | off | none |
 | Dr Kawashima's Brain Training | wip | 60 | 59.73-60.00 | none | the game decides | off | virtual |
-| Fallout 4 Anniversary Edition | playable | 30, 60 in part | 59.95 Sanctuary Hills, about 30 Diamond City | 2 | the game decides | off | virtual |
+| Fallout 4 Anniversary Edition | playable | 30, 60 in part | 59.95 Sanctuary Hills, 29-30 Diamond City | 2 | the game decides | off | virtual |
 | Final Fantasy X/X-2 HD Remaster | wip | 30 | 30.00 (X), 29.98 (X-2); gaps up to 233 ms in a fight | none | yes | off | none |
 | Graveyard Keeper 2 | playable | 60 | 60 | none | yes | off | none |
 | Hades II | playable | 60 | 60 | none | yes | off | real |
@@ -73,10 +73,10 @@ The on-screen gamepad, controller support, hideable counter, icon and launch scr
 | Kingdom Hearts Final Mix | experimental | no figure | none published | none | yes | off | virtual |
 | Kingdoms of Amalur: Re-Reckoning | wip | 60 | 60, a few single late frames | 14 | yes | off | none |
 | L.A. Noire | wip | 30, 60 in part | 59.94; 59.00 on the repeat, longest gap 100 ms | none | yes | off | none |
-| The Legend of Zelda: Breath of the Wild | wip | 30 | 40.92-42.00 at the 60 target | none | yes | off | none |
+| The Legend of Zelda: Breath of the Wild | wip | 30 | 40.92-42.00 at the 60 target | 9 | yes | off | none |
 | The Legend of Zelda: Link's Awakening | wip | 30, 60 in part | 58.75 over 30 min | none | yes | off | none |
 | The Legend of Zelda: Ocarina of Time | experimental | not yet | 29.2 shown, but the game looks slow; two freezes of 9-11 s | none | yes | on | none |
-| The Legend of Zelda: Tears of the Kingdom | wip | 30 | 28.36-30.00 at full scale; 32.69 at the 60 target | 2 | yes | off | none |
+| The Legend of Zelda: Tears of the Kingdom | wip | 30 | 52-54 outdoors at the 60 target, 57 running; caves not measured again since | 2 | yes | off | none |
 | LEGO Star Wars: The Skywalker Saga | wip | 60 | 59.85; loading stops | none | yes | on | none |
 | Luigi's Mansion 2 HD (32-bit) | wip | 30 | 30.00, 45 s | none | yes | off | none |
 | Luigi's Mansion 3 | wip | 60 | 60.00 | none | yes | off | none |
@@ -84,7 +84,7 @@ The on-screen gamepad, controller support, hideable counter, icon and launch scr
 | Mario + Rabbids Kingdom Battle | wip | 60 | 60.00 | 3 | yes | off | virtual |
 | Mario Golf: Super Rush | wip | 30, 60 in part | 58.2-60.0 | none | yes | off | none |
 | Mario Kart 8 Deluxe | wip | 60 | 59.89-60.00 | none | yes | off | none |
-| Mario Kart World | experimental | not yet | 25-30; game speed 70-100%; stops of 0.3 s | none | yes | on | none |
+| Mario Kart World | experimental | not yet | 25-30, first races 16-17; game speed 58-98%; stops of 0.3 s | none | yes | on | none |
 | Mario Tennis Aces | wip | 60 | 59.91-60.00 | none | yes | off | none |
 | Mario vs. Donkey Kong | playable | 60 | 60 | none | yes | off | none |
 | Metal Gear & Metal Gear 2: Solid Snake | wip | 60 | 59.89 and 60.00 | none | yes | off | none |
@@ -103,8 +103,8 @@ The on-screen gamepad, controller support, hideable counter, icon and launch scr
 | Persona 4 Golden | boots | 30, 60 in part | 58-60 | none | yes | off | none |
 | Persona 5 Royal | wip | 60 | 60.00, longest gap 16.67 ms | none | yes | on | none |
 | Phoenix Wright: Ace Attorney Trilogy | wip | 60 | 60.00 | 2 | the game decides | off | virtual |
-| Princess Peach: Showtime! | wip | 60 | 60.00, 45 s | yours | yes | off | none |
-| Resident Evil 4 | wip | 60 | 59.52 | none | yes | off | none |
+| Princess Peach: Showtime! | wip | 60 | 60.00, 45 s | 4 | yes | off | none |
+| Resident Evil 4 | wip | 60 | 59.52 | 3 | yes | off | none |
 | Resident Evil 5 | wip | 60 | 60.00 (30.00 in the 30 fps build) | 3 | yes | off | none |
 | Resident Evil 6 | wip | 60 | 59.83-60.00 | 4 | yes | off | virtual |
 | Star Fox | experimental | not yet | 29.89, longest gap 116.67 ms | none | yes | on | none |
@@ -117,7 +117,7 @@ The on-screen gamepad, controller support, hideable counter, icon and launch scr
 | Super Smash Bros. Ultimate | playable | 60 | 59.81-59.97 | none | yes | off | none |
 | Tales of Eternia Remastered | playable | 60 | 60 | none | yes | off | none |
 | The Elder Scrolls V: Skyrim | playable | 60 | 60, p99 16.67 ms; 200-900 ms stops when an area loads | none | yes | off | real |
-| Tomb Raider: Definitive Edition | wip | 30, 60 in part | 52.86 shipwreck, 60.00 Scavenger's Den; 30.00 at 1080p | 2 | yes | off | none |
+| Tomb Raider: Definitive Edition | wip | 30, 60 in part | 30.00 at 1080p, the default; 52.86-60.00 in handheld mode | 2 | yes | off | none |
 | Unicorn Overlord | boots | 60 | 60 | none | yes | off | none |
 | Unicorn Overlord (Asia) | experimental | no figure | none published | none | yes | off | none |
 | Unpacking | playable | 60 | 60 | none | yes | off | none |

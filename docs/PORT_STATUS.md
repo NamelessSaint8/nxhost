@@ -54,7 +54,7 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 **The Legend of Zelda: Breath of the Wild** has a work-in-progress Android profile for update 1.6.0. On the Legion Y700 TB323FU, the 60 fps target produced 40.92–42.00 displayed fps in the Great Plateau test and 41.98 in the Shrine of Resurrection. The Mac 1.6.0 profile uses the game's native cadence. [Android benchmarks](../games/01007EF00011E000/README.md#android-160) · [Mac profile notes](../games/01007EF00011E000/README.md#mac-160)
 
-**The Legend of Zelda: Tears of the Kingdom** has a work-in-progress Android profile for update 1.4.3. On the Legion Y700 TB323FU, the docked profile targets 30 FPS at 100% render scale and prewarms 256 graphics pipelines. [Android build and benchmark instructions](../games/0100F2C0115B6000/README.md#build-on-android)
+**The Legend of Zelda: Tears of the Kingdom** has a work-in-progress Android profile for update 1.4.3. On the Legion Y700 TB323FU, the docked profile targets 60 FPS at 100% render scale, showed 52–54 pictures a second outdoors on the Great Sky Island, and prewarms 256 graphics pipelines. [Android build and benchmark instructions](../games/0100F2C0115B6000/README.md#build-on-android)
 
 **[Super Smash Bros. Ultimate](../games/01006A800016E000/README.md#build-on-android)** is playable on update 13.0.2. Warm docked replays on the Legion Y700 TB323FU with Adreno 840 averaged 59.81–59.97 displayed FPS at 1920×1080 in the measured Garreg Mach, Midgar, and four-fighter Final Destination matches.
 
@@ -102,7 +102,7 @@ Which games each release has been checked to port: [RELEASE_CHECK.md](RELEASE_CH
 
 ## Experimental Android testing
 
-**Mario Kart World** (Switch 2) has an experimental Android profile. In a race on the Legion Y700 it shows 25 to 30 pictures a second at 1664x936. Game speed was 94-100% on Peach Beach and 70-95% on one road race. The graphics chip can stop for 0.3 seconds. Other courses were not raced. [Measurements and open problems](../games/0400C3F00006E000/README.md)
+**Mario Kart World** (Switch 2) has an experimental Android profile. In a race on the Legion Y700 it shows 25 to 30 pictures a second at 1664x936. Game speed was 94-100% on Peach Beach and 70-95% on one road race. The first races of a new install are slower, 16 to 17 pictures a second, while the driver builds the effects. The graphics chip can stop for 0.3 seconds. Other courses were not raced. [Measurements and open problems](../games/0400C3F00006E000/README.md)
 
 **The Legend of Zelda: Ocarina of Time** (Switch 2) has an experimental Android profile, paused on 2026-12-22. One walk showed 29.2 FPS, but the game looks slower than the counter says, the colours are wrong, and one build froze twice for 9 to 11 seconds. [State and next steps](../games/0400486024DEC000/README.md)
 

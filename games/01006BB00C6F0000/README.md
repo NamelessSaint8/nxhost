@@ -71,7 +71,7 @@ Build the Android app from your own base game and 1.1.0 update after following t
 python -m porter port "/path/to/Links Awakening" -k "/path/to/prod.keys" --benchmark sword-pickup
 ```
 
-The [Android profile](android.tsv) sets handheld mode on new installs. The porter attaches `vk_pipeline_seed.ppe` when the game build and shader bundle match.
+The [Android profile](android.tsv) sets handheld mode on new installs. The porter attaches `vk_pipeline_seed.ppe` when the game build matches.
 
 ### Repeat the handheld measurements
 
@@ -132,7 +132,7 @@ The first sword pickup on the patched build reproduced the 442 ms display hold. 
 
 After synchronously prewarming 301 learned pipeline recipes and reloading the pre-sword save, the five-second pickup window averaged 58.59 displayed fps. Its longest hold fell from 441.69 to 33.34 ms. The screenshot confirmed the pickup in both runs.
 
-The Android profile enables the compile filter and uses the game's own present interval. The porter attaches the 17 pipeline recipes when the 1.1.0 main build and shader bundle match. Separate launches with empty application caches prepared all 17 on the Y700 in 238 ms with the [rebuilt shader bundle](android-pipelines/909e904af78ac1b8deefe97ab2ccdb51/a26713e1067dfb40590417ac9ba68d069c96130621aee7111dea1d8b3c34a777.ppe) and 232 ms with the [original benchmark bundle](android-pipelines/909e904af78ac1b8deefe97ab2ccdb51/f2743d3f481a8db397ff5f428631b8e063ce614db7fd032aaac27a8056ad6f82.ppe).
+The Android profile enables the compile filter and uses the game's own present interval. The porter attaches the 17 pipeline recipes when the 1.1.0 main build matches. Separate launches with empty application caches prepared [all 17](android-pipelines/909e904af78ac1b8deefe97ab2ccdb51/a26713e1067dfb40590417ac9ba68d069c96130621aee7111dea1d8b3c34a777.ppe) on the Y700 in 238 ms with the rebuilt shader bundle and 232 ms with the original benchmark bundle.
 
 ## Found on this game
 

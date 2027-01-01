@@ -11,12 +11,14 @@ game_dir="/path/to/Castlevania Belmonts Curse"
 python -m porter port "$game_dir" -p v65536 -o "$game_dir/Android/Release"
 ```
 
-The profile packages 160 Vulkan pipeline states learned from the title screen through the Bank of the River Seine. The porter selects the seed when both the executable build ID and the shader bundle hash match. The tablet creates its Vulkan pipelines from the seed at startup.
+The profile packages 160 Vulkan pipeline states learned from the title screen through the Bank of the River Seine. The porter selects the seed when the executable build ID matches. The tablet creates its Vulkan pipelines from the seed at startup.
+
+These checksums come from a build at commit `03ca5a68` on 2027-01-01. A change to the shader tools also changes `shaders.dmsv`, so compare it at that commit.
 
 | Build input or output | ID or SHA-256 |
 |---|---|
 | Main executable build ID | `0f1169aa7d0fa4529c861f96adec306e` |
-| `shaders.dmsv` SHA-256 | `ceb1bd07f39a1cf23230dddfd8b660728ad7ee1483f1ce07e1168939d840b003` |
+| `shaders.dmsv` SHA-256 | `fe7f7c38e56e215509511c234afd8ad0e580d31481d42c12835b49016a48266a` |
 | `vk_pipeline_seed.ppe` SHA-256 | `ce353f18e48cbb6cd362aedf4b0182567cd32998b141dd3eef6f3a4e774f8e9a` |
 
 To regenerate the seed, replay the opening through the riverbank on the matching build and copy the tablet's `vk_pipelines.bin` in first-use order. The measured cache has an 8-byte PPE3 header and 160 unique 1,016-byte records. [Profile seed format and lookup](../../docs/ARCHITECTURE.md#game-profiles-on-android)

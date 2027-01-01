@@ -10,7 +10,7 @@ After [setting up nxhost](../../README.md#setup-from-the-repository), put your b
 python -m porter port "/path/to/Resident Evil 4" --benchmark village -k "/path/to/prod.keys"
 ```
 
-The `village` preset selects update 1.0.2. The porter creates `ResidentEvil4.apk` and `ResidentEvil4-data/`. The profile starts new installs in docked mode with a 60 fps presentation target. The data pack includes `vk_pipeline_seed.ppe` when the executable and shader bundle match the recorded recipes. Add `--debug` to build with the same diagnostics as the benchmark APK.
+The `village` preset selects update 1.0.2. The porter creates `ResidentEvil4.apk` and `ResidentEvil4-data/`. The profile starts new installs in docked mode with a 60 fps presentation target. The data pack includes `vk_pipeline_seed.ppe` when the executable matches the recorded recipes. Add `--debug` to build with the same diagnostics as the benchmark APK.
 
 ### Repeat the 60 fps measurements
 
@@ -44,7 +44,7 @@ In the same forest checkpoint, the prime-core run averaged 59.50 displayed fps o
 
 Following the forest steps above on the same Y700, the seeded tablet build averaged 59.51 displayed fps over 32 seconds with a 25.00 ms longest interval.
 
-The data pack includes 256 pipeline recipes matched to the exact 1.0.2 executable and Vulkan shader bundle. With empty runtime caches, all 256 recipes finished prewarming in 1.39 seconds. Between skipping the opening movie and the first movement in the forest, the number of pipeline creations taking at least 10 ms fell from 19 to one. The seed had little effect on title-screen pacing. With the seed and prime-core affinity active, a 45-second sample in the first cabin encounter averaged 59.52 displayed fps, with a 25.00 ms 99th-percentile interval and a 33.34 ms maximum.
+The data pack includes 256 pipeline recipes matched to the exact 1.0.2 executable. With empty runtime caches, all 256 recipes finished prewarming in 1.39 seconds. Between skipping the opening movie and the first movement in the forest, the number of pipeline creations taking at least 10 ms fell from 19 to one. The seed had little effect on title-screen pacing. With the seed and prime-core affinity active, a 45-second sample in the first cabin encounter averaged 59.52 displayed fps, with a 25.00 ms 99th-percentile interval and a 33.34 ms maximum.
 
 Three Android screenshots taken during a title-screen test each caused an 817–892 ms display gap. Timing runs now take screenshots outside the sample window. A screenshot-free opening run still had a 383 ms scene-transition gap that overlapped a 117 ms read from the portable microSD card. Shortening the pacing guard left the 99th-percentile interval at 25 ms. Disabling the host pacer increased the 95th-percentile interval from 16.67 to 25.00 ms. Changing the command-buffer draw threshold gave similar results to the default.
 

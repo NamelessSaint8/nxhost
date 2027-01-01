@@ -45,10 +45,12 @@ python -m porter port "$game_dir" -k "$keys" --benchmark world-1-1 -o "$release"
 
 The build produces `MarioRabbidsKingdomBattle.apk` and `MarioRabbidsKingdomBattle-data/`, including a 2.8 GiB RomFS image and 11,625 shaders translated for Vulkan. The profile starts in Resolution mode with a 60 FPS presentation target, prime-core replay, and Vulkan dynamic rendering. [Android profile](android.tsv)
 
+These checksums come from a build at commit `03ca5a68` on 2027-01-01. A change to the shader tools also changes `shaders.dmsv`, so compare it at that commit.
+
 | Data pack file | SHA-256 |
 |---|---|
 | `RomFS.img` | `05270add8482a1f68ff0b74f7ba49e584fce907b054c3d1e30a7e041d9690fff` |
-| `shaders.dmsv` | `91d0dfa4526d2b84b1c4885be14875864f2e2d30f5caf547fc0dc93a0c850e94` |
+| `shaders.dmsv` | `3b3b5ac3592d197f419b6e12e66019b4bfdaa5ab9bde617bc01df9de0ab159b9` |
 | `cheats/3b39e0c06b8841f1.txt` | `3dce308419d7df4ee67b8bd63a51a64407de32e1747cebb1c158d6d43b154696` |
 
 ### Install on microSD

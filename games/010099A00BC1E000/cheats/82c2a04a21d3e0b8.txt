@@ -1,0 +1,15 @@
+# RE4 1.0.2, exact main build 82C2A04A21D3E0B8
+# Money and Leon health from ibnux/switch-cheat, RE4 exact-build file.
+# Ammo from nsboy.net/thread-23707-1-1.html. Off word from the original game.
+
+[Infinite Ammo - On]
+04000000 00299978 79400428
+
+[Infinite Ammo - Off]
+04000000 00299978 B8006288
+
+[Infinite Health - Leon]
+040F0000 01279360 09D060E3
+
+[Max Money]
+040F0000 01279354 05F5E0FF
