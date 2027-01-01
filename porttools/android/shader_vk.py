@@ -9,12 +9,12 @@
 # Bundle (read by engine/android/gfx_vk_shader.c): "DMSV", u32 version, u32 count, then the key-sorted index and payloads.
 # Each entry holds a u64 key, u32 stage, SPIR-V offset and u32 length, reflection offset and u32 length, and u32 flags.
 # Version 1 has u32 offsets. Version 2 has u64 offsets for bundles of 4 GiB or more.
-import argparse, collections, collections.abc, concurrent.futures as cf, hashlib, json, os, re, shutil, struct, subprocess, sys, tempfile
+import argparse, collections, collections.abc, concurrent.futures as cf, hashlib, importlib.util, json, os, re, shutil, struct, subprocess, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 TOOLS = HERE.parent / 'shaders'
-sys.path.insert(0, str(TOOLS))
+sys.path.insert(0, str(TOOLS)); sys.path.append(str(HERE.parent))   # porttools: what a profile's patches.py imports
 import dmsh_chain, dmsh_ampere   # noqa: E402  (DM_GAME picks the profile; dmsh_ampere reads an NVN2 control section's lengths)
 from dmsh_subgroup import spv_single_lane   # noqa: E402
 import dmsv_pad   # noqa: E402  (the SPIR-V side of dmsh_build.py vs_pad: outputs a pixel stage reads that its vertex stage does not write)
@@ -522,6 +522,24 @@ def compile_atlas(spv, stage, path, reuse=False):
     return path.read_bytes(), bindings
 
 
+def shader_reworks(folder):
+    """SHADER_GLSL of a profile's patches.py: {shader key: function(the program as GLSL, easu.glsl) -> the GLSL to build}"""
+    path = Path(folder) / 'patches.py'
+    if not path.is_file(): return {}
+    spec = importlib.util.spec_from_file_location('profile_patches', path); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+    return getattr(m, 'SHADER_GLSL', {})
+
+def rework(spv, stage, path, change):
+    """A translated program after its profile's change, with no binding added and the same stage interface."""
+    path = Path(path); glsl = path.with_suffix({'vs': '.vert', 'ps': '.frag', 'cs': '.comp'}[stage]); original = path.with_suffix('.input.spv'); original.write_bytes(spv)
+    source = subprocess.run([str(TOOLS/'spirv_cross_bin/spirv-cross'), str(original), '--vulkan-semantics', '--version', '460'], check=True, capture_output=True, text=True).stdout
+    glsl.write_text(change(source, (HERE / 'easu.glsl').read_text(encoding='utf-8')), encoding='utf-8')
+    subprocess.run(['glslangValidator', '-V', '--target-env', 'vulkan1.2', '-Os', '-S', glsl.suffix[1:], str(glsl), '-o', str(path)], check=True, capture_output=True)
+    subprocess.run(['spirv-val', '--target-env', 'vulkan1.2', str(path)], check=True, capture_output=True)
+    new = path.read_bytes(); (a, al, aio), (b, bl, bio) = spirv_bindings(spv), spirv_bindings(new)
+    if not {(x['set'], x['binding'], x['type']) for x in b} <= {(x['set'], x['binding'], x['type']) for x in a} or (al, aio) != (bl, bio): raise ValueError('the change moved a binding or the stage interface')
+    return new
+
 def replace_sparse_loads(source, access, function):
     pattern = re.compile(r'\b' + re.escape(access) + r'\[')
     parts, end = [], 0
@@ -625,6 +643,7 @@ def main():
         ap.error(f'raw translation directory does not exist: {a.reuse_translated}')
     GAME = dmsh_chain.load_game(); FACTS = dmsh_facts.load()
     MAP = str(GAME.table('shader_map.tsv'))
+    reworks = shader_reworks(GAME.dir)
     XLATE_DLL = a.xlate or str(TOOLS / 'dmsh_xlate_bin/dmsh_xlate.dll')
     loc = {}
     for ln in open(MAP, encoding='utf-8'):
@@ -640,6 +659,7 @@ def main():
         raise SystemExit(f'[RED] {error}') from error
     if a.keys:
         layer_rules = {k: layer_rules[k] for k in selected if k in layer_rules}
+    for k in sorted(set(reworks) - set(loc)): print(f"[RED] {k}: the profile's patches.py changes this shader, and this version of the game does not have it", flush=True)
     packs = {}
     w = tempfile.mkdtemp(prefix='shvk_', dir=os.environ.get('WORK'))
     jobs, c1s, stages = {}, {}, {}
@@ -900,6 +920,10 @@ def main():
         if st in ('ts', 'ms') and any(e['kind'] == '?' for e in cl):
             raise ValueError(f'{k}: unclassified native task/mesh bindings: {cl}')
         for e in cl: kinds_all[e['kind']] += 1
+        if k in reworks:
+            # shortcut: the repository's spirv-cross is a macOS program; other hosts keep the game's own program until one is built there
+            try: spv = rework(spv, st, Path(w) / (k + '.rework.spv'), reworks[k]); print(f"{k}: reworked by the profile's patches.py", flush=True)
+            except (OSError, ValueError, AssertionError, subprocess.CalledProcessError) as e: print(f"[RED] {k}: the profile's change is left out, the game's own program stays ({str(e)[:200]})", flush=True)
         # After the last rebuild of a module (atlas wrap, sparse access, pool lookups), so that none brings the shape back, and before its reflection is read.
         # Not validated per module: the rewrite puts one instruction in another's place with the same result, and the 1,035 changed modules of a 1,513 sample
         # of Stellar Blade's all pass spirv-val.

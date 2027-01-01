@@ -603,6 +603,8 @@ class Port:
         xlate, xkey = self.translator()
         PROG.set(step='checking the inputs')
         shader_tools = [SRC / 'porttools/android' / name for name in ('shader_vk.py', 'layer_index_spv.py', 'nvn2_ubo_handles.py', 'dmsv_pad.py', 'not_compare_spv.py', 'lane_reduce_spv.py')]
+        patches = self.g.dir / 'patches.py'   # only a profile that reworks a shader has its patches among the shaders' inputs
+        if patches.is_file() and 'SHADER_GLSL' in patches.read_text(encoding='utf-8'): shader_tools += [patches, SRC / 'porttools/android/easu.glsl']
         captures = sorted(cap.glob('*.bin')) if cap is not None else []
         key = nsp.fingerprint(nsp.package_key(pkg), ('files', shader_tools + nsp.tool_files(SRC)), ('files', nsp.profile_files(self.g)), xkey,
                               ('files', captures))
