@@ -19,7 +19,7 @@ LIT_RUN = {q: re.compile(f'{q}[^{q}\\n]*{q}(?:\\s*\\+?\\s*{q}[^{q}\\n]*{q})*') f
 def join_literals(code):
     for q, rx in LIT_RUN.items(): code = rx.sub(lambda m: q + ''.join(re.findall(f'{q}([^{q}\\n]*){q}', m.group(0))) + q, code)
     return code
-profiles = sorted(p.name for p in (R / 'games').iterdir() if p.is_dir() and re.fullmatch(r'0100[0-9A-F]{12}', p.name))
+profiles = sorted(p.name for p in (R / 'games').iterdir() if p.is_dir() and re.fullmatch(r'0[14]00[0-9A-F]{12}', p.name))   # 0400: Switch 2
 names = set()
 for pid in profiles:
     g = R / 'games' / pid / 'game.tsv'
@@ -30,14 +30,14 @@ pkgs = set()
 for pid in profiles:
     a = R / 'games' / pid / 'android.tsv'
     if a.exists(): pkgs |= {l.split('\t')[1].strip() for l in a.read_text(encoding='utf-8').splitlines() if l.startswith('package\t')}
-GAME_RX = re.compile(r'0100[0-9A-Fa-f]{12}|\bNEO\b|Viractal|' + '|'.join(re.escape(k) + r'\b' for k in pkgs))   # profiles' own packages, not generic defaults
+GAME_RX = re.compile(r'0[14]00[0-9A-Fa-f]{12}|\bNEO\b|Viractal|' + '|'.join(re.escape(k) + r'\b' for k in pkgs))   # profiles' own packages, not generic defaults
 
 # 1. Core, Android runtime: no title IDs, game names or per-game branches in code
 hits = []
 for f in files:
-    if not f.startswith(('engine/android/', 'porttools/android/')) or not f.endswith(('.c', '.h', '.py', '.m')): continue
+    if not f.startswith(('engine/android/', 'porttools/android/')) or not f.endswith(('.c', '.h', '.cpp', '.inc', '.py', '.m')): continue
     s = (R / f).read_text(encoding='utf-8', errors='replace')
-    code = join_literals(strip_c(s) if f.endswith(('.c', '.h', '.m')) else strip_py(s))
+    code = join_literals(strip_py(s) if f.endswith('.py') else strip_c(s))
     code = re.sub(r'"[^"\n]*"', lambda m: m.group(0) if GAME_RX.search(m.group(0)) or any(n in m.group(0) for n in names) else '""', code)
     for m in GAME_RX.finditer(code): hits.append(f'{f}: {m.group(0)}')
     for n in names:
@@ -50,7 +50,7 @@ hits = []
 for f in files:
     if not re.match(r'engine/(host|gfx)/', f) or not f.endswith(('.c', '.h', '.m')): continue
     code = strip_c((R / f).read_text(encoding='utf-8', errors='replace'))
-    if re.search(r'DM_ANDROID|__ANDROID__', code) and re.search(r'0100[0-9A-Fa-f]{12}', code): hits.append(f)
+    if re.search(r'DM_ANDROID|__ANDROID__', code) and re.search(r'0[14]00[0-9A-Fa-f]{12}', code): hits.append(f)
 check('shared core: no title-ID branch in Android-guarded code', not hits, ', '.join(hits))
 
 # 3. Game profiles: data only, android.tsv keys from the documented set
@@ -58,7 +58,7 @@ KEYS = {'status', 'tested', 'package', 'orientation', 'runtime', 'requires', 'se
 STATUS = {'playable', 'wip', 'boots', 'experimental'}
 bad = []
 for f in files:
-    m = re.match(r'games/(0100[0-9A-F]{12})/(.+)', f)
+    m = re.match(r'games/(0[14]00[0-9A-F]{12})/(.+)', f)
     if not m: continue
     if f.endswith(('.c', '.h', '.m', '.cs', '.sh')) or (f.endswith('.py') and m.group(2) != 'patches.py'): bad.append(f)
 check('profiles hold data only (code only as patches.py)', not bad, ', '.join(bad))

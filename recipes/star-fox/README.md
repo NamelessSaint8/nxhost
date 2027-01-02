@@ -16,10 +16,10 @@ python3 -m venv .venv
 .venv/bin/python -m porter tools --download
 brew install glslang spirv-tools
 
-bash recipes/star-fox/build.sh "/path/to/Star Fox" ../star-fox-work ../star-fox-release
+bash recipes/star-fox/build.sh "/path/to/Star Fox" ../star-fox-work ../star-fox-release cover.png
 ```
 
-The dump holds no icon, so the app gets a drawn gamepad. To choose your own, add the path of a square picture as a fourth argument.
+The dump holds no icon, so name a square picture of the game as the fourth argument (`cover.png` above). Without one the build stops: a finished app carries its game's icon ([PORT_STANDARDS.md](../../docs/PORT_STANDARDS.md)).
 
 The shader step ends with `2853 of 2856 shaders`. The other three belong to views for the game's developers. If the build stops after that step, run the same command again: it keeps the finished `shaders.dmsv` in the work folder. Delete that file after an update of the repository.
 

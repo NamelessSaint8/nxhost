@@ -1,0 +1,16 @@
+# What docs/PORT_STANDARDS.md asks and what was seen (porttools/android/standards.py): rule, result, date, device, build, what was seen
+pad-menu	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	with the gamepad off and no controller, a tap on the menu button opened the menu
+pad-choice	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	turned off by touch, still so after a restart
+pad-look	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	largest size by touch, still so after a restart; lowest opacity by touch, still so after a restart
+ctl-connect	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	two times in and out while the game ran: the same process
+ctl-hide	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	hidden 0.5 s after the controller came, back 0.9 s after it went
+ctl-keys	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	every button, the d-pad and both sticks reached the game in the Switch's places
+ctl-drop	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	pulled out with A and the left stick held: the game read both, then only the next button
+menu-use	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	touch alone: the menu opened, gamepad off, size, opacity, FPS on, Resume closed it; controller alone: opened, moved to Show FPS and changed it, B closed it
+menu-chord	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	Select and Start together opened the menu
+menu-pause	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	the app used 86% of a core before and 1% with the menu open; 0 new pictures in 2 s; its sound stopped
+fps-counter	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	turned on by touch, still so after a restart
+launch	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	picture up within 0.3 s of the start, the game's own within 10.2 s
+resume	open	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	Home, 10 s: the game went on with its sound; not tried: 10 minutes (--long), a locked screen (the device has a PIN)
+config	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	dark mode, font size, the app's language and a shorter window while it ran: the same process, still drawing
+update	pass	2027-01-01	TB323FU (Android 16)	1.3.1 b99a09a48903	installed over itself: the same data folder, settings as they were, the game started from its save folder

@@ -174,9 +174,10 @@ def matching_cheat_files(game_folder, main_nso, *profile_dirs):
     return {}
 
 
-def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, language='en-US', package=None, build=None, env=(), files=None, progress=None, fonts=(), pipeline_seed=None, program_images=None, guest_vulkan_shaders=()):
+def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, language='en-US', package=None, build=None, env=(), files=None, progress=None, fonts=(), pipeline_seed=None, program_images=None, guest_vulkan_shaders=(), languages=()):
     romfs = Path(romfs) if romfs else romfs   # romfs.py's Path subclass answers is_file() with False; a real pathlib.Path here
     """Write the pack to dst (replacing it). profile: the AndroidProfile; package: the app's, when not the profile's; build: the build folder, named in the sidecar;
+    languages: the game's, when the player chose none: the app then starts in the device's if it is one of them;
     env: more env.txt rows, after the profile's; files: {relative path in the pack: source}. Returns the manifest"""
     package = package or profile.package
     recover(dst)
@@ -214,6 +215,7 @@ def build(dst, *, profile, version, display, patched, romfs, shaders, aoc=None, 
         b += target.stat().st_size
     rows = [f'# Written by nx2android\'s porter for {profile.name} ({profile.id}); KEY=VALUE per line, read by the app at launch',
             f'DM_LANG={language}']
+    if languages: rows.append('DM_LANGS=' + ','.join(languages))
     if pipeline_seed:
         main_build, source = pipeline_seed
         contents = source.read_bytes()

@@ -89,6 +89,7 @@ class ComponentOutputs(unittest.TestCase):
         self.enterContext(patch.object(pipeline.nsp, 'run', side_effect=make_apk))
         self.enterContext(patch.object(pipeline.paths, 'signing_key', return_value='key'))
         self.enterContext(patch.object(pipeline.Port, 'icon', return_value=None))
+        self.enterContext(patch.object(pipeline.standards, 'summary', return_value=''))
         pack = self.enterContext(patch.object(pipeline.datapack, 'build', return_value={'files': 0, 'bytes': 0}))
         for index in (0, 1, 2):
             with self.subTest(index=index):

@@ -69,9 +69,13 @@ __attribute__((weak)) float dm_overlay_scale(void) { return 1; }
 __attribute__((weak)) void dm_overlay_knob(int stick, float *dx, float *dy) { (void)stick; *dx = *dy = 0; }
 __attribute__((weak)) int64_t dm_overlay_pressed(int ctl, uint64_t bit) { (void)ctl; (void)bit; return 0; }
 __attribute__((weak)) int dm_menu_state(void) { return -1; }
+__attribute__((weak)) int dm_menu_cheat_ask(void) { return -1; }
+__attribute__((weak)) float dm_overlay_size(void) { return 1; }
+__attribute__((weak)) float dm_overlay_alpha(void) { return 1; }
 __attribute__((weak)) int dm_overlay_fps(void) { return 0; }   // front_android.c: the pause menu's Show FPS
 __attribute__((weak)) int dm_overlay_hint(void) { return 0; }  // front_android.c: name the menu's keys for the controller just attached
-__attribute__((weak)) void dm_launch_frame(int now) { (void)now; }   // launch_screen.cpp: the launch picture goes once the game presents
+__attribute__((weak)) void dm_launch_frame(int now) { (void)now; }   // launch_screen.cpp: the launch picture goes once the game shows something
+__attribute__((weak)) int dm_launch_shown(void) { return 0; }
 __attribute__((weak)) void dm_overlay_menu_xy(float *x, float *y) { *x = *y = 0; for (int i = 0; i < OV_N; i++) if (OV_CTLS[i].kind == OV_MENU) { *x = OV_CTLS[i].x; *y = OV_CTLS[i].y; } }
 __attribute__((weak)) int dm_text_entry(char *title, int tcap, char *text, int xcap, int *sel, int *shift) { (void)title; (void)tcap; (void)text; (void)xcap; (void)sel; (void)shift; return 0; }
 static void pace_reset(void); static void ov_fb_drop(void);
@@ -146,7 +150,7 @@ static struct { VkImage img; VkDeviceMemory mem; VkImageView view; VkSampler sam
                 VkDescriptorPool pic_pool; VkDescriptorSet pic_set[8];   // the game's picture, drawn through the same pipeline when the window origin is lower left
                 VkPipeline pipe; VkPipeline pipe_pic;   // pipe_pic: the same shaders with blending off, for the opaque picture
                 VkPipeline pipe_fsr;   // the picture enlarged with FSR (DM_PRESENT_UPSCALE=fsr); none: the blit does it
-                VkFormat pfmt; uint32_t w, h, sh, pw, ph, gh, gs, gc, gr; VkBuffer up; VkDeviceMemory upm; uint8_t *px; int uploaded, panel; float sp[SP_N][3];
+                VkFormat pfmt; uint32_t w, h, sh, pw, ph, gh, gs, gc, gr; VkBuffer up; VkDeviceMemory upm; uint8_t *px; int uploaded, panel; float size, sp[SP_N][3];
                 VkRenderPass rp; VkFramebuffer fb[8]; VkImageView fbview[8]; VkExtent2D fbext[8]; } g_ov;
 // Without dynamic rendering (a Vulkan 1.1 / 1.2 device, V.has_dynrender) the overlay draws in a render pass object over the swapchain image: one pass for the swapchain's
 // format (load and store, the image already in COLOR_ATTACHMENT_OPTIMAL), and a framebuffer per swapchain image, made again when its view or the extent changes
@@ -288,6 +292,19 @@ static void ov_text_panel(const ov_canvas *cv) {
     while (hs > 1 && cv_text_w(k, hs) > W - 2 * pad) hs--;
     cv_text(cv, (W - cv_text_w(k, hs)) / 2, H * 0.95f, k, hs, dim);
 }
+static int ov_segments(ov_canvas *cv, float pad, float rh, float cy, const char *label, int size, const char *const *seg, int n, int cur) {   // a row's choices side by side, the current one filled
+    static const uint8_t off[4] = {80, 80, 92, 255}, dim[4] = {200, 200, 210, 255};
+    float sh = rh * 0.46f, x1 = (float)cv->w - pad * 1.6f, room = (x1 - pad * 2.6f - cv_text_w(label, size)) / n, wide = 0;
+    for (;; size--) {
+        wide = 0; for (int k = 0; k < n; k++) wide = fmaxf(wide, cv_text_w(seg[k], size));
+        if (size <= 1 || wide + sh <= room) break;
+    }
+    float sw = wide + sh, x0 = x1 - n * sw;
+    cv_rrect(cv, x0, cy - sh / 2, x1, cy + sh / 2, sh / 2, off);
+    cv_rrect(cv, x0 + cur * sw, cy - sh / 2, x0 + (cur + 1) * sw, cy + sh / 2, sh / 2, C_ACCENT);
+    for (int k = 0; k < n; k++) cv_text(cv, x0 + k * sw + (sw - cv_text_w(seg[k], size)) / 2, cy, seg[k], size, k == cur ? C_WHITE : dim);
+    return 1;
+}
 static void ov_panel(ov_canvas cv, int st) {   // the pause menu, for menu state st (dm_menu_state), into the panel's rows of the upload buffer
     for (uint32_t y = 0; y < cv.h; y++) memset(cv.px + 4 * ((size_t)(cv.y0 + y) * cv.stride + cv.x0), 0, (size_t)cv.w * 4);
     if (st >> 16 & 1) { ov_text_panel(&cv); return; }   // a text entry is open (dm_menu_state)
@@ -307,7 +324,7 @@ static void ov_panel(ov_canvas cv, int st) {   // the pause menu, for menu state
     }
     float ty = pad + rh / 2; cv_text(&cv, (W - cv_text_w(title, ts)) / 2, ty, title, ts, C_WHITE);
     cv_rrect(&cv, pad, pad + rh - 1, W - pad, pad + rh, 0.5f, line);
-    static const char *labels[OVM_N] = {"Controller overlay", "Rumble", "Show FPS", "Mode", "Frame rate", "Cheats", "Console", "Resume"};
+    static const char *labels[OVM_N] = {"Controller overlay", "Overlay size", "Overlay opacity", "Rumble", "Show FPS", "Mode", "Frame rate", "Cheats", "Console", "Resume"};
     int sel = (st >> 4 & 15) - 1;
     for (int i = 0; i < OVM_N; i++) {
         float y0 = pad + (i + 1) * rh, cy = y0 + rh / 2;
@@ -321,7 +338,9 @@ static void ov_panel(ov_canvas cv, int st) {   // the pause menu, for menu state
             if (label) cv_text(&cv, (W - cv_text_w(label, is)) / 2, cy, label, is, total ? C_ACCENT : dim);
             if (i < OVC_PER_PAGE && start + i < total) {
                 dm_cheat_menu_row *row = &cheats[i];
-                const char *status = row->disabled ? "Unavailable" : row->once ? (row->on ? "Queued" : "Apply") : row->on ? "ON" : "OFF";
+                int ask = row->index == dm_menu_cheat_ask();   // pressed once: say what it does to the save before it does it
+                if (ask) snprintf(row->name, sizeof row->name, "This can change your save for good. Press again to go on");
+                const char *status = ask ? "Sure?" : row->disabled ? "Unavailable" : row->once ? (row->on ? "Queued" : "Apply") : row->on ? "ON" : "OFF";
                 float right = W - pad * 1.6f - cv_text_w(status, is);
                 float room = right - pad * 2.6f;
                 char *second = NULL;
@@ -352,32 +371,18 @@ static void ov_panel(ov_canvas cv, int st) {   // the pause menu, for menu state
             cv_text(&cv, W - pad * 1.6f - cv_text_w(word, is), cy, word, is, C_ACCENT);
             continue;
         }
-        if (i == OVM_MODE) {   // two segments, the current one filled: Performance (handheld) | Resolution (docked)
-            static const char *seg[2] = {"Performance", "Resolution"}; int docked = st >> 2 & 1;
-            float sh = rh * 0.46f, x1 = W - pad * 1.6f;
-            int size = is;
-            float max_segment = (x1 - pad * 2.6f - cv_text_w(labels[i], is)) / 2;
-            while (size > 1 && fmaxf(cv_text_w(seg[0], size), cv_text_w(seg[1], size)) + sh > max_segment) size--;
-            float sw = fmaxf(cv_text_w(seg[0], size), cv_text_w(seg[1], size)) + sh, x0 = x1 - 2 * sw;
-            cv_rrect(&cv, x0, cy - sh / 2, x1, cy + sh / 2, sh / 2, off);
-            cv_rrect(&cv, x0 + docked * sw, cy - sh / 2, x0 + (docked + 1) * sw, cy + sh / 2, sh / 2, C_ACCENT);
-            for (int k = 0; k < 2; k++) cv_text(&cv, x0 + k * sw + (sw - cv_text_w(seg[k], size)) / 2, cy, seg[k], size, k == docked ? C_WHITE : dim);
+        if (i == OVM_RATE && st & OV_MENU_GAME_RATE) {
+            const char *word = "Game controlled";
+            cv_text(&cv, W - pad * 1.6f - cv_text_w(word, is), cy, word, is, dim);
             continue;
         }
-        if (i == OVM_RATE) {
-            if (st & OV_MENU_GAME_RATE) {
-                const char *word = "Game controlled";
-                cv_text(&cv, W - pad * 1.6f - cv_text_w(word, is), cy, word, is, dim);
-                continue;
-            }
-            // The NVN host can set its present interval while the game runs.
-            static const char *seg[2] = {"60 fps", "30 fps"}; int low = !(st >> 8 & 1);
-            float sh = rh * 0.46f, sw = fmaxf(cv_text_w(seg[0], is), cv_text_w(seg[1], is)) + sh, x1 = W - pad * 1.6f, x0 = x1 - 2 * sw;
-            cv_rrect(&cv, x0, cy - sh / 2, x1, cy + sh / 2, sh / 2, off);
-            cv_rrect(&cv, x0 + low * sw, cy - sh / 2, x0 + (low + 1) * sw, cy + sh / 2, sh / 2, C_ACCENT);
-            for (int k = 0; k < 2; k++) cv_text(&cv, x0 + k * sw + (sw - cv_text_w(seg[k], is)) / 2, cy, seg[k], is, k == low ? C_WHITE : dim);
-            continue;
-        }
+        static const char *const sizes[] = {"Small", "Medium", "Large"}, *const alphas[] = {"40%", "70%", "100%"}, *const modes[] = {"Performance", "Resolution"}, *const rates[] = {"60 fps", "30 fps"};
+        int segments = i == OVM_SIZE ? ov_segments(&cv, pad, rh, cy, labels[i], is, sizes, 3, OV_MENU_SIZE(st))
+                     : i == OVM_ALPHA ? ov_segments(&cv, pad, rh, cy, labels[i], is, alphas, 3, OV_MENU_OPACITY(st))
+                     : i == OVM_MODE ? ov_segments(&cv, pad, rh, cy, labels[i], is, modes, 2, st >> 2 & 1)   // handheld | docked
+                     : i == OVM_RATE ? ov_segments(&cv, pad, rh, cy, labels[i], is, rates, 2, !(st >> 8 & 1))   // the NVN host can set its present interval while the game runs
+                     : 0;
+        if (segments) continue;
         int on = st >> (i == OVM_OVERLAY ? 0 : i == OVM_RUMBLE ? 1 : 3) & 1; float sh = rh * 0.40f, sw = sh * 1.85f, sx1 = W - pad * 1.6f, sx0 = sx1 - sw;   // the switch
         cv_rrect(&cv, sx0, cy - sh / 2, sx1, cy + sh / 2, sh / 2, on ? C_ACCENT : off);
         cv_disc(&cv, on ? sx1 - sh / 2 : sx0 + sh / 2, cy, sh / 2 - fmaxf(2, sh * 0.1f), on ? C_WHITE : knob_off);
@@ -505,11 +510,12 @@ static void ov_render(VkCommandBuffer cb, int mode, int menu, int fps, int hint)
         float r[4]; ov_menu_rect(W, H, r);
         ov_rect(cb, r[0], r[1], r[0] + r[2], r[1] + r[3], 0, (float)(g_ov.h + g_ov.sh), (float)g_ov.pw, (float)(g_ov.h + g_ov.sh + g_ov.ph), 1);
     } else if (mode == 1) {
-        ov_rect(cb, 0, 0, W, H, 0, 0, (float)g_ov.w, (float)g_ov.h, 1);
+        float seen = dm_overlay_alpha();
+        ov_rect(cb, 0, 0, W, H, 0, 0, (float)g_ov.w, (float)g_ov.h, seen);
         for (int i = 0; i < OV_N; i++) { const ov_ctl *c = &OV_CTLS[i]; float cr = ov_r(c) * H;
             if (c->kind == OV_STICK_L || c->kind == OV_STICK_R) {
                 float dx, dy; dm_overlay_knob(c->kind == OV_STICK_R, &dx, &dy); float travel = cr * (1 - OV_KNOB);   // the knob's edge reaches the ring
-                ov_sprite(cb, i, c->x * W + dx * travel, c->y * H + dy * travel, cr * OV_KNOB, 1);
+                ov_sprite(cb, i, c->x * W + dx * travel, c->y * H + dy * travel, cr * OV_KNOB, seen);
             } else if (c->kind == OV_BUTTON) { float g = ov_glow(dm_overlay_pressed(i, 0), now); if (g <= 0) continue;
                 if (ov_shoulder(c)) ov_sprite(cb, i, c->x * W, c->y * H, cr * OV_SHOULDER_EXT, g); else ov_sprite(cb, SP_DISC, c->x * W, c->y * H, cr * 0.93f, g); }
             else if (c->kind == OV_DPAD) for (int k = 0; k < 4; k++) {
@@ -582,7 +588,7 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
         if (r || r2) { VKRED_ONCE(92, "overlay pipeline failed: %d / %d", r, r2); return 0; }
         g_ov.pfmt = g_sfmt;
     }
-    if (g_ov.w != w || g_ov.h != h) {   // (re)rasterize for this window size
+    if (g_ov.w != w || g_ov.h != h || g_ov.size != dm_overlay_size()) {   // (re)rasterize for this window size and the player's gamepad size
         vkDeviceWaitIdle(V.dev);
         if (g_ov.view) { vkDestroyImageView(V.dev, g_ov.view, NULL); vkDestroyImage(V.dev, g_ov.img, NULL); vk_memory_free(V.dev, g_ov.mem, NULL); vkDestroyBuffer(V.dev, g_ov.up, NULL); vk_memory_free(V.dev, g_ov.upm, NULL); }
         uint32_t sh = ov_layout_sprites(h, g_ov.sp); float mr[4]; ov_menu_rect((float)g_sext.width, (float)g_sext.height, mr);
@@ -603,7 +609,7 @@ static int overlay_ready(VkCommandBuffer cb, uint32_t k, int menu) {   // k: thi
         VkMemoryAllocateInfo bi = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, NULL, bq.size, vk_mem_type(bq.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, 0)};
         VKCHK(vk_memory_allocate(V.dev, &bi, NULL, &g_ov.upm)); VKCHK(vkBindBufferMemory(V.dev, g_ov.up, g_ov.upm, 0));
         void *px; VKCHK(vkMapMemory(V.dev, g_ov.upm, 0, VK_WHOLE_SIZE, 0, &px)); g_ov.px = px;
-        g_ov.w = w; g_ov.h = h; g_ov.sh = sh; ov_raster(g_ov.px, w, h, sh, g_ov.sp); memset(g_ov.px + (size_t)w * (h + sh) * 4, 0, (size_t)w * (g_ov.ph + g_ov.gh * g_ov.gr) * 4); ov_fps_glyphs();
+        g_ov.w = w; g_ov.h = h; g_ov.size = dm_overlay_size(); g_ov.sh = sh; ov_raster(g_ov.px, w, h, sh, g_ov.sp); memset(g_ov.px + (size_t)w * (h + sh) * 4, 0, (size_t)w * (g_ov.ph + g_ov.gh * g_ov.gr) * 4); ov_fps_glyphs();
         VkDescriptorImageInfo ii = {g_ov.samp, g_ov.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
         VkWriteDescriptorSet wr = {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, g_ov.set, 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &ii};
         vkUpdateDescriptorSets(V.dev, 1, &wr, 0, NULL);
@@ -765,6 +771,7 @@ static int pic_view(vkimg_t *im) {   // a view of the whole window image for the
     return 1;
 }
 #include "gfx_vk_keep.inc"
+#include "gfx_vk_lit.inc"
 static void present_window(vkimg_t *im, const int crop[4], double period, uint64_t ticket) {   // period: the game's frame period (s); < 0 for a redraw (ticket 0)
     uint32_t k = g_pi++ % 8;
     vkWaitForFences(V.dev, 1, &g_pfence[k], 1, UINT64_MAX);
@@ -774,12 +781,14 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     uint32_t idx; VkResult r = vkAcquireNextImageKHR(V.dev, g_swap, UINT64_MAX, g_acq[k], VK_NULL_HANDLE, &idx);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) { swap_destroy(); if (!swap_make()) return; r = vkAcquireNextImageKHR(V.dev, g_swap, UINT64_MAX, g_acq[k], VK_NULL_HANDLE, &idx); }
     if (r < 0) { VKRED_ONCE(90, "vkAcquireNextImageKHR: %d", r); return; }
+    lit_collect();
     vkResetFences(V.dev, 1, &g_pfence[k]);
     VkCommandBuffer cb = g_pcb[k];
     VkCommandBufferBeginInfo bi = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, NULL, VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT}; vkBeginCommandBuffer(cb, &bi);
     if (g_present_queries) vkCmdResetQueryPool(cb, g_present_queries, k * 2, 2);
     vk_img_barrier_all(cb);   // after everything submitted before on this queue
     keep_record(cb, k, im, ticket);
+    lit_record(cb, k, im);
     barrier(cb, g_simg[idx], VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     // Start after producer dependencies and image acquisition (the submit waits
     // at TRANSFER), so earlier guest rendering is outside the measured interval.
@@ -856,7 +865,7 @@ static void present_window(vkimg_t *im, const int crop[4], double period, uint64
     r = vkQueuePresentKHR(g_vk_present_q, &pi);
     if (V.has_dtiming && r >= 0) present_time_map(ptm.presentID, ticket);
     if (!own) pthread_mutex_unlock(&g_vk_queue_mu);
-    if (r >= 0 && (ticket || menu >= 0)) dm_launch_frame(menu >= 0);
+    if (r >= 0 && (menu >= 0 || (ticket && lit_ready()))) dm_launch_frame(menu >= 0);
     if (trace) pace_trace_write(trace, ptm, ticket, r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR) swap_destroy();
 }

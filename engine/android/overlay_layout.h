@@ -30,7 +30,13 @@ void dm_overlay_menu_xy(float *x, float *y);
 // 6.7" phone made them 7 mm against 12 on an 8.8" tablet). Positions stay where they are
 #define OV_MIN_MM 10.0f
 float dm_overlay_scale(void);
-static inline float ov_r(const ov_ctl *c) { return c->r * dm_overlay_scale(); }
+// the player's size and opacity for the gamepad (pause menu; kept in settings.txt). The menu button keeps its own: it has to be found. At OV_SCALE_MAX the face
+// buttons of a 16:10 window just touch
+static const float OV_SIZES[3] = {0.8f, 1, 1.25f}, OV_ALPHAS[3] = {0.4f, 0.7f, 1};
+#define OV_SCALE_MAX 1.45f
+float dm_overlay_size(void);
+float dm_overlay_alpha(void);
+static inline float ov_r(const ov_ctl *c) { float s = dm_overlay_scale(); return c->r * (c->kind == OV_MENU ? s : fminf(OV_SCALE_MAX, s * dm_overlay_size())); }
 static inline void ov_xy(const ov_ctl *c, float *x, float *y) { if (c->kind == OV_MENU) dm_overlay_menu_xy(x, y); else { *x = c->x; *y = c->y; } }   // where it is now
 #define OV_REACH_MIN 0.045f   // a small button (-, +, the menu button: half the face buttons' size, as on a Joy-Con) still takes touches this far from its centre
 // L, R, ZL and ZR are drawn as the Switch's shoulder buttons, not discs: a box whose top outer corner is a quarter ellipse (L, R: a wide, low bumper whose
@@ -61,13 +67,16 @@ static inline void ov_dpad_dir(int k, float *ox, float *oy, float *r) { float s 
 static const uint64_t OV_DPAD_BITS[4] = {DM_BTN_RIGHT, DM_BTN_LEFT, DM_BTN_DOWN, DM_BTN_UP};
 
 // ---- the pause menu: a panel in the middle of the window, a title row and one row per item ----
-// OVM_FPS: the frame rate counter; OVM_MODE: Performance (handheld) or Resolution (docked); OVM_RATE: 60 or 30 fps;
+// OVM_SIZE, OVM_ALPHA: the gamepad's size and opacity; OVM_FPS: the frame rate counter; OVM_MODE: Performance (handheld) or Resolution (docked); OVM_RATE: 60 or 30 fps;
 // OVM_CONSOLE: the command prompt (front_android.c console_open: the same grammar as DM_CTL, typed on the overlay's keyboard)
-enum { OVM_OVERLAY, OVM_RUMBLE, OVM_FPS, OVM_MODE, OVM_RATE, OVM_CHEATS, OVM_CONSOLE, OVM_RESUME, OVM_N };
+enum { OVM_OVERLAY, OVM_SIZE, OVM_ALPHA, OVM_RUMBLE, OVM_FPS, OVM_MODE, OVM_RATE, OVM_CHEATS, OVM_CONSOLE, OVM_RESUME, OVM_N };
 enum { OVC_PER_PAGE = OVM_N - 3, OVC_PREV = OVC_PER_PAGE, OVC_NEXT, OVC_BACK };
 #define OV_MENU_CHEATS (1 << 9)
 #define OV_MENU_GAME_RATE (1 << 10)   // normal menu only, shared with the cheat page number
 #define OV_MENU_CHEAT_PAGE(st) (((st) >> 10) & 63)
+#define OV_MENU_SIZE(st) ((st) >> 11 & 3)      // normal menu only, as OV_MENU_GAME_RATE: the gamepad's size and opacity (OV_SIZES, OV_ALPHAS)
+#define OV_MENU_OPACITY(st) ((st) >> 13 & 3)
+int dm_menu_cheat_ask(void);   // the cheat (dm_cheat_menu_row.index) that waits for a second press because it changes the save, -1 none
 #define OV_MENU_ROW 0.115f   // row height, of the window's height
 #define OV_MENU_W 0.70f      // panel width, of the window's height
 #define OV_MENU_PAD 0.03f

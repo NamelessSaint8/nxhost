@@ -41,6 +41,7 @@ struct Scene {
     AHardwareBuffer *atlas, *panel, *fps, *hint;
     float sprites[SPRITES][3];
     int width, height, aw, ah, panel_state;
+    float size;   // the gamepad size the atlas was drawn for
     Layer layers[LAYERS];
 };
 Scene scene;
@@ -101,9 +102,9 @@ AHardwareBuffer *upload(const uint8_t *rgba, int w, int h) {
 }
 
 bool prepare(int w, int h) {
-    if (scene.root && scene.width == w && scene.height == h) return true;
+    if (scene.root && scene.width == w && scene.height == h && scene.size == dm_overlay_size()) return true;
     discard_scene();
-    scene.width = w; scene.height = h; scene.aw = (w + 1) / 2; scene.ah = (h + 1) / 2;
+    scene.width = w; scene.height = h; scene.size = dm_overlay_size(); scene.aw = (w + 1) / 2; scene.ah = (h + 1) / 2;
     scene.panel_state = -1;
     int strip = dm_overlay_sprite_layout(scene.ah, scene.sprites);
     int rows = scene.ah + strip;
@@ -253,7 +254,7 @@ int update() {
     int delay = -1;
     int64_t now = monotonic_ns();
     if (menu >= 0) { dm_launch_frame(1); show_panel(d, menu); }   // the launch picture is above these layers
-    else if (mode == 1) quad(d, BASE, scene.atlas, {0,0,scene.aw,scene.ah}, {0,0,w,h}, 1);
+    else if (mode == 1) quad(d, BASE, scene.atlas, {0,0,scene.aw,scene.ah}, {0,0,w,h}, dm_overlay_alpha());
     for (int i = 0; i < OV_N; ++i) {
         const ov_ctl &c = OV_CTLS[i];
         float x,y; ov_xy(&c,&x,&y); x *= w; y *= h;
@@ -264,7 +265,7 @@ int update() {
         } else if (mode != 1 || menu >= 0) continue;
         else if (c.kind == OV_STICK_L || c.kind == OV_STICK_R) {
             float dx,dy; dm_overlay_knob(c.kind == OV_STICK_R,&dx,&dy);
-            sprite(d, CONTROL+i, i, x+dx*r*(1-OV_KNOB),y+dy*r*(1-OV_KNOB),r*OV_KNOB,1);
+            sprite(d, CONTROL+i, i, x+dx*r*(1-OV_KNOB),y+dy*r*(1-OV_KNOB),r*OV_KNOB,dm_overlay_alpha());
         } else if (c.kind == OV_BUTTON) {
             bool shoulder = ov_shoulder(&c) != 0;
             sprite(d, CONTROL+i, shoulder ? i : DISC, x,y,r*(shoulder ? OV_SHOULDER_EXT : .93f),

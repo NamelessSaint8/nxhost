@@ -234,7 +234,7 @@ const char *dm_cheat_name_at(int i);
 const char *dm_cheat_why_at(int i);   // The disabled state's reason (" (unsupported opcode N)", " (off: ...)"); "" when plain
 int dm_cheat_kind_at(int i);          // 0 a plain row (click toggles), 1 master (always on, no toggle), 2 disabled (broken or killed at run time), 3 a label (credits, a section marker)
 int dm_cheat_on_at(int i);
-typedef struct { char name[128]; int index, on, disabled, once; } dm_cheat_menu_row;
+typedef struct { char name[128]; int index, on, disabled, once, saves; } dm_cheat_menu_row;   // saves: what it does stays in the save (a one-time change, or the meta column "save")
 int dm_cheats_menu_view(int start, dm_cheat_menu_row *rows, int cap, int *safe);
 void dm_cheat_toggle(int i);          // The click on a plain row: flips the cheat (an on / off pair as one switch) and rewrites <build ID>.enabled
 void dm_cheats_reload(void);          // "Reload cheats": re-reads the file (the same path), so edits during play need no re-launch

@@ -50,7 +50,7 @@ When the game boots on the device:
 2. Check `game.tsv` by hand against survey.md (the survey's values are guesses where the README says so); scrub any local path from its comments.
 3. Write `android.tsv`: a comment header (game, engine, SDK, what was tested on which device and date, known gaps), then rows. Only these keys exist:
    ```
-   status       playable | boots | experimental
+   status       playable | wip | boots | experimental
    tested       <version> <device>
    package      org.nx2a.<name>            (default org.nx2a.t<title id>)
    orientation  landscape | any
@@ -67,6 +67,9 @@ When the game boots on the device:
 ## 4. Playable
 
 [docs/PORT_STANDARDS.md](../../../../docs/PORT_STANDARDS.md) says what `playable` requires and has the checklist: 30 FPS held and 60 as the goal, no hitches, controllers, cheats, the counter, icon and launch screen, saves, and the evidence for each. Update the game's row in [docs/PORT_ASSESSMENT.md](../../../../docs/PORT_ASSESSMENT.md).
+
+- `python porttools/android/standards.py <title ID>` lists what is not proven yet. `wip` needs a row for every must of sections 3 to 7, `playable` every must; the tests refuse the status otherwise.
+- `python devtools/standards_check.py <title ID>` on the installed game writes the rows a machine can prove (about 4 minutes, nobody at the device; `--long` for the 10 minutes in the background). `--pacing` and `--session 30` measure while you play. Add the rows a person has to see, hear or hold by hand.
 
 - Play it on the device: title, menus, gameplay, a save, the pause menu, the on-screen gamepad, a controller if the game uses one, text entry if it asks for names, a few minutes of steady frame rate (`[perf]` lines) and no new `[RED]` lines.
 - Set `status playable` and `tested <version> <device>`; update the header comment and the games table in docs/PORT_STATUS.md (the game's icon is the build's `<title ID>_build/extract/<version>/icon.jpg`, copied to docs/images/).

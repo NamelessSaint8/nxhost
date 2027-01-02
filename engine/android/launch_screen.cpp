@@ -2,6 +2,7 @@
 // a data pack on a card): the screen was black for that time. mkapk.py packs a picture made from the app's icon (assets/launch.bin: the art blurred and dark, and the
 // art itself), and two layers above the window show it until the game has presented. They are the compositor's (ASurfaceControl), as in guest_overlay.cpp: the window
 // stays free for the swapchain, which cannot be made on a window something else has drawn into. Nothing here is about a game: the picture comes with the APK.
+// After SIGN_AFTER_S a light runs to and fro under the art: a first start can take a minute, and a still picture looks the same as a hang.
 #include <android/asset_manager.h>
 #include <android/hardware_buffer.h>
 #include <android/native_window.h>
@@ -10,20 +11,23 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 #define LOG(...) (fputs("[dm] [launch] ", stderr), fprintf(stderr, __VA_ARGS__), fputc('\n', stderr))   // log.txt, as dm.h's (which is C only)
 
 namespace {
-enum { BACK, ART, LAYERS };
+enum { BACK, ART, SIGN, LAYERS };
+enum { SIGN_AFTER_S = 10, SIGN_STEP_US = 50000, SIGN_STEPS = 32 };   // 1.6 s from one side to the other
 struct Layer { ASurfaceControl *control; AHardwareBuffer *buffer; };
 pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 Layer layers[LAYERS];
 ANativeWindow *above;   // the window they are above
 int shown;              // the picture is up
-int frames;             // the game's presents so far
+int frames;             // the game's presents so far, from the first with something on it (gfx_vk_lit.inc)
 // A present is on the screen a few refreshes after the call, so the picture stays for two more. Under direct Vulkan it goes with the first: a layer takes over the
 // scale of the game's buffers, which need not have the window's size (guest_overlay.cpp)
 #ifdef DM_GUEST_VULKAN
+// shortcut: a direct Vulkan game's first present counts, black or not; read its swapchain image back when a game shows a long black start
 enum { LAUNCH_FRAMES = 1 };
 #else
 enum { LAUNCH_FRAMES = 3 };
@@ -63,6 +67,8 @@ bool load(ANativeWindow *w, AAssetManager *assets) {   // under mu: "NXL1", four
     else {
         layers[BACK] = {ASurfaceControl_createFromWindow(w, "NX launch back"), upload(p + 12, s[0], s[1])};
         layers[ART] = {ASurfaceControl_createFromWindow(w, "NX launch art"), upload(p + 12 + back, s[2], s[3])};
+        static const uint8_t light[4 * 4] = {200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200, 200};   // 2 x 2, premultiplied
+        layers[SIGN] = {ASurfaceControl_createFromWindow(w, "NX launch sign"), upload(light, 2, 2)};
         for (auto &l : layers) ok = ok && l.control && l.buffer;
         if (!ok) LOG("[RED] the system gave no layer for the launch picture");
     }
@@ -73,7 +79,7 @@ void place(ANativeWindow *w) {   // under mu: the back over the whole window (it
     int W = ANativeWindow_getWidth(w), H = ANativeWindow_getHeight(w);
     if (W <= 0 || H <= 0) return;
     ASurfaceTransaction *t = ASurfaceTransaction_create();
-    for (int i = 0; i < LAYERS; i++) {
+    for (int i = 0; i < SIGN; i++) {
         AHardwareBuffer_Desc d; AHardwareBuffer_describe(layers[i].buffer, &d);
         int bw = (int)d.width, bh = (int)d.height;
         ARect src = {0, 0, bw, bh}, dst = {0, 0, W, H};
@@ -95,6 +101,29 @@ void place(ANativeWindow *w) {   // under mu: the back over the whole window (it
     }
     ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
 }
+void place_sign(ANativeWindow *w, int step) {   // under mu: a bar a sixth of the art's width, in a track as wide as the art and just under it
+    int W = ANativeWindow_getWidth(w), H = ANativeWindow_getHeight(w), side = (W < H ? W : H) * 42 / 100, len = side / 6, high = side / 80 + 2;
+    if (W <= 0 || H <= 0) return;
+    int at = step % (2 * SIGN_STEPS); if (at > SIGN_STEPS) at = 2 * SIGN_STEPS - at;
+    ARect src = {0, 0, 2, 2}, dst; dst.left = (W - side) / 2 + (side - len) * at / SIGN_STEPS; dst.top = (H + side) / 2 + side / 10; dst.right = dst.left + len; dst.bottom = dst.top + high;
+    ASurfaceTransaction *t = ASurfaceTransaction_create(); ASurfaceControl *c = layers[SIGN].control;
+    ASurfaceTransaction_setBuffer(t, c, layers[SIGN].buffer, -1);
+    ASurfaceTransaction_setBufferTransparency(t, c, ASURFACE_TRANSACTION_TRANSPARENCY_TRANSLUCENT);
+    ASurfaceTransaction_setGeometry(t, c, src, dst, 0);
+    ASurfaceTransaction_setZOrder(t, c, 100 + SIGN);
+    ASurfaceTransaction_setVisibility(t, c, ASURFACE_TRANSACTION_VISIBILITY_SHOW);
+    ASurfaceTransaction_apply(t); ASurfaceTransaction_delete(t);
+}
+void *sign_thread(void *) {
+    sleep(SIGN_AFTER_S);
+    for (int n = 0; __atomic_load_n(&frames, __ATOMIC_ACQUIRE) < LAUNCH_FRAMES; n++) {
+        pthread_mutex_lock(&mu);
+        if (above) { place_sign(above, n); if (!n) LOG("no picture after %d s: the sign of work is up", (int)SIGN_AFTER_S); }   // without a window (the app was left) it waits for the next one
+        pthread_mutex_unlock(&mu);
+        usleep(SIGN_STEP_US);
+    }
+    return nullptr;
+}
 } // namespace
 
 // The main thread: a window came, changed its size, or went (w null). The app can be left and entered again while the game still loads
@@ -104,7 +133,8 @@ extern "C" void dm_launch_window(ANativeWindow *w, AAssetManager *assets) {
     if (above && w != above) drop();
     if (w && __atomic_load_n(&frames, __ATOMIC_ACQUIRE) < LAUNCH_FRAMES) {
         if (above) place(w);   // a new size
-        else if (load(w, assets)) { above = w; __atomic_store_n(&shown, 1, __ATOMIC_RELEASE); place(w); LOG("the launch picture is up"); }
+        else if (load(w, assets)) { above = w; __atomic_store_n(&shown, 1, __ATOMIC_RELEASE); place(w); LOG("the launch picture is up");
+            static pthread_t sign; if (!sign && !pthread_create(&sign, nullptr, sign_thread, nullptr)) pthread_detach(sign); }
         else drop();
     }
     pthread_mutex_unlock(&mu);

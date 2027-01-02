@@ -2,20 +2,22 @@
 # mkapk.py: build and sign a NativeActivity APK using the Python standard library.
 #   binary AndroidManifest.xml (AXML) -> stored ZIP with the .so page-aligned -> APK Signature Scheme v2 (RSA-2048, SHA-256) with a self-signed cert.
 # Usage: mkapk.py <lib.so> <out.apk> [key.json] [--package P] [--label L] [--lib NAME] [--landscape] [--icon icon.png] [--release] [--version-code N] [--version-name V]   (the key is created on first use, whole and readable only by its owner, and reused, so reinstalls keep the same signer;
-#   a key that exists but cannot be read stops the build instead of being replaced). The launcher icon, the start window and the launch picture come from --icon (launch_art.py)
+#   a key that exists but cannot be read stops the build instead of being replaced). Every way of building an app ends here, so docs/PORT_STANDARDS.md is checked here (porttools/android/standards.py). The launcher icon, the start window and the launch picture come from --icon (launch_art.py)
 import hashlib, json, os, secrets, struct, sys, tempfile, time, zlib
 import launch_art
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../../porttools/android'))
+import standards   # noqa: E402
 
 import argparse as _ap
 _p = _ap.ArgumentParser(); _p.add_argument('so'); _p.add_argument('out'); _p.add_argument('key', nargs='?'); _p.add_argument('--package', default='org.nx2a.probe')
 _p.add_argument('--label', default='NX2A Probe'); _p.add_argument('--lib', default='probe'); _p.add_argument('--landscape', action='store_true')
 _p.add_argument('--extra-so', action='append', default=[], help='another arm64 library packed beside the main one (a Vulkan validation layer)')
 _p.add_argument('--dex', help='optional classes.dex for Java UI helpers')
-_p.add_argument('--icon', help='the app\'s icon, a square 8-bit PNG: the launcher icon, the start window and the launch picture are made from it (launch_art.py); without one, a drawn gamepad')
+_p.add_argument('--icon', help='the app\'s icon, a square 8-bit PNG: the launcher icon, the start window and the launch picture are made from it (launch_art.py); without one NX2A_ICON\'s file, and only a test build (package org.nx2a.<name>.test) may have neither: it gets a drawn gamepad')
 _p.add_argument('--release', action='store_true', help='not debuggable')
 _p.add_argument('--version-code', type=int, default=1, help='versionCode: a later port of the game must have a higher one to install over it')
 _p.add_argument('--version-name', default='1.0', help='versionName: the version the player sees (the game\'s display version)'); ARGS = _p.parse_args()
-PKG, LIB, LABEL = ARGS.package, ARGS.lib, ARGS.label
+PKG, LIB, LABEL = ARGS.package, ARGS.lib, ARGS.label; ARGS.icon = ARGS.icon or os.environ.get('NX2A_ICON')
 MIN_SDK, TARGET_SDK = 29, 36
 ANDROID_NS = 'http://schemas.android.com/apk/res/android'
 
@@ -250,6 +252,7 @@ def load_key(keyf):   # (k, crt); an unreadable key stops the build: a new one w
 
 def main():
     so, out = ARGS.so, ARGS.out
+    if faults := standards.app_faults(PKG, LABEL, ARGS.icon): sys.exit('[RED] not a finished app (docs/PORT_STANDARDS.md): ' + '; '.join(faults))
     keyf = ARGS.key if ARGS.key else os.path.join(os.path.dirname(os.path.abspath(out)), 'probe-signing-key.json')
     if os.path.exists(keyf): k, crt = load_key(keyf)
     else:
@@ -266,5 +269,6 @@ def main():
     with open(out + '.partial', 'wb') as f: f.write(apk)
     os.replace(out + '.partial', out)   # an install never pushes a half-written APK
     print(f'{out}: {len(apk)} bytes, signer SHA-256 {hashlib.sha256(crt).hexdigest()[:16]}...')
+    if p := standards.by_package(PKG): print(standards.summary(p))
 
 if __name__ == '__main__': main()
